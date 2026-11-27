@@ -83,10 +83,14 @@ class _MainScreenScrollableState extends State<MainScreenScrollable>
   bool _isOffline = false;
   DateTime? _lastBackPressTime;
   bool _hasShownMaintenanceNotice = false;
+  bool _wasContentLoading = false;
+  late final ValueNotifier<bool> _showFinishSweep;
+  Timer? _finishSweepTimer;
 
   @override
   void initState() {
     super.initState();
+    _showFinishSweep = ValueNotifier<bool>(false);
     // Initialize HomeBloc for screen-level state management
     _homeBloc = getIt<HomeBloc>()..add(HomeStartedEvent());
 
@@ -331,6 +335,8 @@ class _MainScreenScrollableState extends State<MainScreenScrollable>
 
   @override
   void dispose() {
+    _finishSweepTimer?.cancel();
+    _showFinishSweep.dispose();
     _tagBlacklistService.removeListener(_handleTagBlacklistChanged);
     _connectivitySubscription?.cancel();
     _homeBloc.close();
@@ -453,10 +459,29 @@ class _MainScreenScrollableState extends State<MainScreenScrollable>
             ),
             BlocListener<ContentBloc, ContentState>(
               listenWhen: (previous, current) =>
+                  previous is ContentLoading ||
+                  current is ContentLoading ||
                   current is ContentLoaded ||
                   current is ContentError ||
                   current is ContentEmpty,
-              listener: (context, state) => _clearSwitchingSource(),
+              listener: (context, state) {
+                if (state is ContentLoaded && _wasContentLoading) {
+                  _finishSweepTimer?.cancel();
+                  _showFinishSweep.value = true;
+                  _finishSweepTimer = Timer(
+                    const Duration(milliseconds: 260),
+                    () {
+                      _showFinishSweep.value = false;
+                    },
+                  );
+                }
+                _wasContentLoading = state is ContentLoading;
+                if (state is ContentLoaded ||
+                    state is ContentError ||
+                    state is ContentEmpty) {
+                  _clearSwitchingSource();
+                }
+              },
             ),
           ],
           child: BlocBuilder<HomeBloc, HomeState>(
@@ -525,7 +550,32 @@ class _MainScreenScrollableState extends State<MainScreenScrollable>
       },
       builder: (context, state) => Container(
         color: Theme.of(context).colorScheme.surface,
-        child: _buildScrollableContent(state),
+        child: Stack(
+          children: [
+            _buildScrollableContent(state),
+            ValueListenableBuilder<bool>(
+              valueListenable: _showFinishSweep,
+              builder: (context, showSweep, _) {
+                if (!showSweep) return const SizedBox.shrink();
+                final colorScheme = Theme.of(context).colorScheme;
+                return Positioned(
+                  top: 0,
+                  left: 0,
+                  right: 0,
+                  child: IgnorePointer(
+                    child: KuronSakugaProgressBar(
+                      progress: 1.0,
+                      height: 6,
+                      borderRadius: BorderRadius.zero,
+                      color: colorScheme.primary,
+                      backgroundColor: Colors.transparent,
+                    ),
+                  ),
+                );
+              },
+            ),
+          ],
+        ),
       ),
     );
   }
@@ -619,6 +669,7 @@ class _MainScreenScrollableState extends State<MainScreenScrollable>
                         backgroundColor: Theme.of(context)
                             .colorScheme
                             .surfaceContainerHighest,
+                        surge: true,
                       ),
                     ),
                     const SizedBox(height: 14),
@@ -687,6 +738,7 @@ class _MainScreenScrollableState extends State<MainScreenScrollable>
             borderRadius: BorderRadius.circular(7),
             color: colorScheme.primary,
             backgroundColor: colorScheme.surfaceContainerHighest,
+            surge: true,
           ),
         ),
         const Expanded(child: ListShimmer(itemCount: 8)),

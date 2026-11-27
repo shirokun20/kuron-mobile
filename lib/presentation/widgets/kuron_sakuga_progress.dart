@@ -11,6 +11,11 @@ import 'package:nhasixapp/presentation/utils/kuron_motion_policy.dart';
 ///
 /// In `quiet`, `reducedMotion`, `note` themes, or [isReader], it degrades to a
 /// clean, static progress bar with zero cloud or animation.
+///
+/// When [surge] is true and the bar is still loading (`progress < 1.0`), a
+/// bounded one-shot surge animation advances the displayed fill asymptotically
+/// from [progress] toward 0.78 without ever reaching 1.0, so indeterminate
+/// waits feel alive. When [progress] reaches 1.0 the bar snaps cleanly to full.
 class KuronSakugaProgressBar extends StatefulWidget {
   const KuronSakugaProgressBar({
     super.key,
@@ -21,6 +26,7 @@ class KuronSakugaProgressBar extends StatefulWidget {
     required this.backgroundColor,
     this.isReader = false,
     this.isAnimating = true,
+    this.surge = false,
   });
 
   final double progress;
@@ -30,14 +36,17 @@ class KuronSakugaProgressBar extends StatefulWidget {
   final Color backgroundColor;
   final bool isReader;
   final bool isAnimating;
+  final bool surge;
 
   @override
   State<KuronSakugaProgressBar> createState() => _KuronSakugaProgressBarState();
 }
 
 class _KuronSakugaProgressBarState extends State<KuronSakugaProgressBar>
-    with SingleTickerProviderStateMixin {
+    with TickerProviderStateMixin {
   late final AnimationController _boilController;
+  late final AnimationController _surgeController;
+  late final Animation<double> _surgeAnim;
 
   @override
   void initState() {
@@ -46,11 +55,20 @@ class _KuronSakugaProgressBarState extends State<KuronSakugaProgressBar>
       vsync: this,
       duration: const Duration(milliseconds: 2400),
     );
+    _surgeController = AnimationController(
+      vsync: this,
+      duration: const Duration(milliseconds: 1800),
+    );
+    _surgeAnim = CurvedAnimation(
+      parent: _surgeController,
+      curve: Curves.easeOutCubic,
+    );
   }
 
   @override
   void dispose() {
     _boilController.dispose();
+    _surgeController.dispose();
     super.dispose();
   }
 
@@ -71,6 +89,20 @@ class _KuronSakugaProgressBarState extends State<KuronSakugaProgressBar>
       _boilController.stop();
     }
 
+    final surgeActive = widget.surge && sakugaEnabled && target < 1.0;
+    if (surgeActive) {
+      if (!_surgeController.isAnimating && _surgeController.value < 1.0) {
+        _surgeController.forward();
+      }
+    } else {
+      if (_surgeController.isAnimating) {
+        _surgeController.stop();
+      }
+      if (target >= 1.0 && _surgeController.value != 0.0) {
+        _surgeController.reset();
+      }
+    }
+
     final colorScheme = Theme.of(context).colorScheme;
 
     return RepaintBoundary(
@@ -81,20 +113,29 @@ class _KuronSakugaProgressBarState extends State<KuronSakugaProgressBar>
             : Duration.zero,
         curve: Curves.easeOutCubic,
         builder: (context, animatedProgress, _) => AnimatedBuilder(
-          animation: _boilController,
-          builder: (context, _) => CustomPaint(
-            size: Size(double.infinity, widget.height),
-            painter: _SakugaProgressPainter(
-              progress: animatedProgress,
-              boilPhase: _boilController.value * math.pi * 2,
-              sakugaEnabled: sakugaEnabled,
-              borderRadius: widget.borderRadius,
-              fillColor: widget.color,
-              trackColor: widget.backgroundColor,
-              cloudShade: colorScheme.primaryContainer,
-              cloudOutline: colorScheme.outline,
-            ),
-          ),
+          animation: Listenable.merge([_boilController, _surgeController]),
+          builder: (context, _) {
+            var displayed = animatedProgress;
+            if (surgeActive && displayed < 0.78) {
+              displayed = displayed + (0.78 - displayed) * _surgeAnim.value;
+            }
+            if (target >= 1.0) {
+              displayed = 1.0;
+            }
+            return CustomPaint(
+              size: Size(double.infinity, widget.height),
+              painter: _SakugaProgressPainter(
+                progress: displayed,
+                boilPhase: _boilController.value * math.pi * 2,
+                sakugaEnabled: sakugaEnabled,
+                borderRadius: widget.borderRadius,
+                fillColor: widget.color,
+                trackColor: widget.backgroundColor,
+                cloudShade: colorScheme.primaryContainer,
+                cloudOutline: colorScheme.outline,
+              ),
+            );
+          },
         ),
       ),
     );

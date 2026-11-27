@@ -64,4 +64,58 @@ void main() {
     expect(tester.takeException(), isNull);
     await settleAndClose(tester, injected);
   });
+
+  testWidgets('surge advances toward 0.78 without throwing', (tester) async {
+    final injected = await pumpFxApp(
+      tester,
+      mode: KuronFxMode.standard,
+      home: const Scaffold(
+        body: Center(
+          child: SizedBox(
+            width: 240,
+            child: KuronSakugaProgressBar(
+              progress: 0.25,
+              height: 44,
+              borderRadius: BorderRadius.all(Radius.circular(12)),
+              color: Colors.pink,
+              backgroundColor: Colors.black12,
+              surge: true,
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.pump(const Duration(milliseconds: 300));
+    await tester.pump(const Duration(milliseconds: 600));
+    await tester.pump(const Duration(milliseconds: 900));
+    expect(find.byType(KuronSakugaProgressBar), findsOneWidget);
+    expect(tester.takeException(), isNull);
+    await settleAndClose(tester, injected);
+  });
+
+  testWidgets('surge respects quiet mode with a static bar', (tester) async {
+    final injected = await pumpFxApp(
+      tester,
+      mode: KuronFxMode.quiet,
+      home: const Scaffold(
+        body: Center(
+          child: SizedBox(
+            width: 240,
+            child: KuronSakugaProgressBar(
+              progress: 0.25,
+              height: 44,
+              borderRadius: BorderRadius.all(Radius.circular(12)),
+              color: Colors.pink,
+              backgroundColor: Colors.black12,
+              surge: true,
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(find.byType(KuronSakugaProgressBar), findsOneWidget);
+    expect(tester.takeException(), isNull);
+    await settleAndClose(tester, injected);
+  });
 }
