@@ -18,11 +18,13 @@ class RecommendedSection extends StatefulWidget {
   const RecommendedSection({
     super.key,
     required this.excludeIds,
+    this.sourceId,
     this.onBrowse,
   });
 
   /// Ids currently on the home grid (dedup exclusions for the engine).
   final Set<String> excludeIds;
+  final String? sourceId;
   final VoidCallback? onBrowse;
 
   @override
@@ -40,7 +42,10 @@ class _RecommendedSectionState extends State<RecommendedSection>
     super.initState();
     WidgetsBinding.instance.addObserver(this);
     _cubit = getIt<RecommendationCubit>()
-      ..loadRecommendations(excludeIds: widget.excludeIds);
+      ..loadRecommendations(
+        excludeIds: widget.excludeIds,
+        sourceId: widget.sourceId,
+      );
     _busSub = getIt<RecommendationRefreshBus>().stream.listen((_) {
       if (mounted) _cubit.refresh();
     });
@@ -51,17 +56,28 @@ class _RecommendedSectionState extends State<RecommendedSection>
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
     if (state == AppLifecycleState.resumed && mounted) {
-      _cubit.loadRecommendations(excludeIds: widget.excludeIds);
+      _cubit.loadRecommendations(
+        excludeIds: widget.excludeIds,
+        sourceId: widget.sourceId,
+      );
     }
   }
 
   @override
   void didUpdateWidget(RecommendedSection oldWidget) {
     super.didUpdateWidget(oldWidget);
+    final sourceChanged = widget.sourceId != oldWidget.sourceId;
+    if (sourceChanged) {
+      _shownRecorded.clear();
+    }
     // Value comparison: the parent rebuilds a fresh Set literal on every
     // build, so `!=` (identity) retriggered a reload on every home rebuild.
-    if (!setEquals(widget.excludeIds, oldWidget.excludeIds) && mounted) {
-      _cubit.loadRecommendations(excludeIds: widget.excludeIds);
+    if ((sourceChanged || !setEquals(widget.excludeIds, oldWidget.excludeIds)) &&
+        mounted) {
+      _cubit.loadRecommendations(
+        excludeIds: widget.excludeIds,
+        sourceId: widget.sourceId,
+      );
     }
   }
 

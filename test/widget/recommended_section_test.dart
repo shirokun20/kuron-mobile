@@ -89,6 +89,7 @@ void main() {
     getRecs = _MockGetRecommendations();
     when(() => getRecs(any())).thenAnswer((_) async => [_rec('a')]);
     when(() => getRecs.isCacheValid).thenReturn(false);
+    when(() => getRecs.isCacheValidFor(any())).thenReturn(false);
     GetIt.instance.registerFactory<RecommendationCubit>(
       () => RecommendationCubit(
         getRecommendationsUseCase: getRecs,

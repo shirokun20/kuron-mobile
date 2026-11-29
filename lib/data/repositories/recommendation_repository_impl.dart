@@ -41,14 +41,20 @@ class RecommendationRepositoryImpl implements RecommendationRepository {
   /// home on network.
   static const backfillMaxDetails = 8;
 
-  List<Recommendation>? _cached;
-  DateTime? _cachedAt;
+  final Map<String, ({List<Recommendation> items, DateTime cachedAt})>
+      _cacheBySource = {};
+
+  static String _cacheKey(String? sourceId) => sourceId ?? '__all__';
 
   @override
-  bool get isCacheValid =>
-      _cached != null &&
-      _cachedAt != null &&
-      DateTime.now().difference(_cachedAt!) < cacheTtl;
+  bool get isCacheValid => isCacheValidFor(null);
+
+  @override
+  bool isCacheValidFor(String? sourceId) {
+    final entry = _cacheBySource[_cacheKey(sourceId)];
+    return entry != null &&
+        DateTime.now().difference(entry.cachedAt) < cacheTtl;
+  }
 
   // ---------- public API ----------
 
@@ -56,22 +62,27 @@ class RecommendationRepositoryImpl implements RecommendationRepository {
   Future<List<Recommendation>> getRecommendations({
     int limit = 20,
     Set<String> excludeIds = const {},
+    String? sourceId,
     bool forceRefresh = false,
   }) async {
+    final cKey = _cacheKey(sourceId);
     try {
       final now = DateTime.now();
+      final cachedEntry = _cacheBySource[cKey];
       if (!forceRefresh &&
-          _cached != null &&
-          _cachedAt != null &&
-          now.difference(_cachedAt!) < cacheTtl) {
-        return _cached!.take(limit).toList();
+          cachedEntry != null &&
+          now.difference(cachedEntry.cachedAt) < cacheTtl) {
+        return cachedEntry.items.take(limit).toList();
       }
 
-      final seeds = await _gatherSeeds(now);
-      if (seeds.isEmpty) return []; // cold start → UI placeholder
+      final seeds = await _gatherSeeds(now, sourceId: sourceId);
+      if (seeds.isEmpty) {
+        _cacheBySource[cKey] = (items: const [], cachedAt: now);
+        return []; // cold start → UI placeholder
+      }
 
-      final blocked = await _blockedIds(now, excludeIds);
-      final readIds = await _readIds();
+      final blocked = await _blockedIds(now, excludeIds, sourceId: sourceId);
+      final readIds = await _readIds(sourceId: sourceId);
 
       // Discovery pool: related content of the strongest seeds (scored).
       // Strongest seed of EACH source first (multi-source readers keep
@@ -145,13 +156,16 @@ class RecommendationRepositoryImpl implements RecommendationRepository {
 
       for (final k in [...pool.keys]) {
         final c = pool[k]!;
-        if (blocked.contains(c.id) || readIds.contains(c.id)) {
+        if ((sourceId != null && c.sourceId != sourceId) ||
+            blocked.contains(c.id) ||
+            readIds.contains(c.id)) {
           pool.remove(k);
         }
       }
       for (final k in [...explorePool.keys]) {
         final c = explorePool[k]!;
-        if (blocked.contains(c.id) ||
+        if ((sourceId != null && c.sourceId != sourceId) ||
+            blocked.contains(c.id) ||
             readIds.contains(c.id) ||
             pool.containsKey(k)) {
           explorePool.remove(k);
@@ -195,7 +209,7 @@ class RecommendationRepositoryImpl implements RecommendationRepository {
 
       // Fresh (never-shown) first; shown-within-24h repeats fill only what
       // fresh could not — an empty home is worse than a repeat.
-      final shown = await _shownIds(now);
+      final shown = await _shownIds(now, sourceId: sourceId);
       final result = <Recommendation>[];
       final usedIds = <String>{};
       void takeRanked(Iterable<_Scored> candidates, int count) {
@@ -240,17 +254,16 @@ class RecommendationRepositoryImpl implements RecommendationRepository {
         return counts.toString();
       }
 
-      _logger.i('Recommendations: seeds=${seeds.length} '
+      _logger.i('Recommendations(source=$sourceId): seeds=${seeds.length} '
           '${bySource(seeds.map((s) => s.sourceId))} '
           'pool=${pool.length} ${bySource(pool.values.map((c) => c.sourceId))} '
           'untagged=${untagged.length} explore=${explorePool.length} '
           'result=${result.length} ${bySource(result.map((r) => r.sourceId))}');
-      _cached = result;
-      _cachedAt = now;
+      _cacheBySource[cKey] = (items: result, cachedAt: now);
       return result;
     } catch (e, stackTrace) {
       _logger.e('Recommendations failed', error: e, stackTrace: stackTrace);
-      return _cached ?? [];
+      return _cacheBySource[cKey]?.items ?? [];
     }
   }
 
@@ -334,7 +347,12 @@ class RecommendationRepositoryImpl implements RecommendationRepository {
 
   @override
   Future<void> recordDismissed(String contentId, {String? sourceId}) async {
-    _cached = null; // dismissed items must vanish immediately
+    if (sourceId != null) {
+      _cacheBySource.remove(_cacheKey(sourceId));
+      _cacheBySource.remove(_cacheKey(null));
+    } else {
+      _cacheBySource.clear(); // dismissed items must vanish immediately
+    }
     await _userData.recordRecommendationDismissed(contentId,
         sourceId: sourceId);
   }
@@ -387,7 +405,7 @@ class RecommendationRepositoryImpl implements RecommendationRepository {
     }
   }
 
-  Future<List<_Seed>> _gatherSeeds(DateTime now) async {
+  Future<List<_Seed>> _gatherSeeds(DateTime now, {String? sourceId}) async {
     final seeds = <_Seed>[];
     final cutoff = now.subtract(seedWindow);
     _backfillUsed = 0;
@@ -400,6 +418,7 @@ class RecommendationRepositoryImpl implements RecommendationRepository {
       if (rows.isEmpty) break;
       for (final h in rows) {
         if (h.lastViewed.isBefore(cutoff)) break outer;
+        if (sourceId != null && h.sourceId != sourceId) continue;
         if (h.progress <= 0) continue; // opened but unread → not a signal
         final tags = await _tagsWithBackfill(
           id: h.contentId,
@@ -435,6 +454,7 @@ class RecommendationRepositoryImpl implements RecommendationRepository {
           _logger.d('Recommendations: skipping favorite without source: $id');
           continue;
         }
+        if (sourceId != null && sid != sourceId) continue;
         if (seeds.any((s) => s.id == id && s.sourceId == sid)) continue;
         final tags = await _tagsWithBackfill(
           id: id,
@@ -459,13 +479,14 @@ class RecommendationRepositoryImpl implements RecommendationRepository {
   }
 
   /// Ids of everything ever read (any progress > 0), for exclusion.
-  Future<Set<String>> _readIds() async {
+  Future<Set<String>> _readIds({String? sourceId}) async {
     final ids = <String>{};
     var page = 1;
     while (true) {
       final rows = await _userData.getHistory(page: page, limit: 200);
       if (rows.isEmpty) break;
       for (final h in rows) {
+        if (sourceId != null && h.sourceId != sourceId) continue;
         if (h.progress > 0) ids.add(h.contentId);
       }
       page++;
@@ -476,11 +497,18 @@ class RecommendationRepositoryImpl implements RecommendationRepository {
   /// Hard blocks: caller excludes + dismissed (30d). Shown-within-24h is a
   /// SOFT block (see [_shownIds]) — it yields when the list would otherwise
   /// come back empty, so a returning user never faces a vanishing section.
-  Future<Set<String>> _blockedIds(DateTime now, Set<String> extra) async {
+  Future<Set<String>> _blockedIds(
+    DateTime now,
+    Set<String> extra, {
+    String? sourceId,
+  }) async {
     final blocked = {...extra};
     try {
       final rows = await _userData.getRecommendationHistoryRows();
       for (final r in rows) {
+        if (sourceId != null && r['source_id']?.toString() != sourceId) {
+          continue;
+        }
         final id = r['content_id']?.toString() ?? '';
         if (id.isEmpty) continue;
         if ((r['dismissed'] as int? ?? 0) == 1) {
@@ -500,11 +528,14 @@ class RecommendationRepositoryImpl implements RecommendationRepository {
 
   /// Ids shown within the last 24h. Excluded by preference, but allowed as
   /// repeats when nothing fresh remains (better a repeat than an empty home).
-  Future<Set<String>> _shownIds(DateTime now) async {
+  Future<Set<String>> _shownIds(DateTime now, {String? sourceId}) async {
     final shown = <String>{};
     try {
       final rows = await _userData.getRecommendationHistoryRows();
       for (final r in rows) {
+        if (sourceId != null && r['source_id']?.toString() != sourceId) {
+          continue;
+        }
         final id = r['content_id']?.toString() ?? '';
         if (id.isEmpty) continue;
         final shownAt = r['shown_at'] as int?;

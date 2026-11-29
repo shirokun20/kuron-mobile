@@ -130,6 +130,7 @@ class DownloadBloc extends Bloc<DownloadEvent, DownloadBlocState> {
   static const int _kDbSaveInterval = 10;
   // Session download completion counter (not total in DB)
   int _sessionCompletedCount = 0;
+  final List<String> _sessionCompletedTitles = [];
 
   // 2.2: foreground-aware maxParallelImages
   // LifecycleWatcher sets this; DownloadBloc reads it before starting downloads
@@ -2340,12 +2341,20 @@ class DownloadBloc extends Bloc<DownloadEvent, DownloadBlocState> {
   void _notifyAllDownloadsComplete() {
     final cs = state;
     if (cs is! DownloadLoaded) return;
-    final active = cs.downloads
-        .where((d) => d.state == DownloadState.downloading)
-        .toList();
-    if (active.isEmpty && _sessionCompletedCount > 0) {
-      _notificationService.showDownloadGroupCompleted(_sessionCompletedCount);
+    final hasRemaining = cs.downloads.any(
+      (d) =>
+          d.state == DownloadState.downloading ||
+          d.state == DownloadState.queued,
+    );
+    if (!hasRemaining && _sessionCompletedCount > 0) {
+      if (_sessionCompletedCount > 1) {
+        _notificationService.showDownloadGroupCompleted(
+          _sessionCompletedCount,
+          titles: List.unmodifiable(_sessionCompletedTitles),
+        );
+      }
       _sessionCompletedCount = 0;
+      _sessionCompletedTitles.clear();
     }
   }
 
@@ -2566,20 +2575,59 @@ class DownloadBloc extends Bloc<DownloadEvent, DownloadBlocState> {
         _logger.d('Updated state with completed download');
       }
 
-      if (currentState is DownloadLoaded &&
-          currentState.settings.enableNotifications) {
-        _logger.d('Showing completion notification for ${event.contentId}');
-        await _notificationService
-            .showDownloadCompleted(
-              contentId: event.contentId,
-              title: completedDownload.title ?? event.contentId,
-              downloadPath: downloadPath ?? '',
-            )
-            .catchError((e) {
-              _logger.w(
-                'DownloadBloc: Failed to show completion notification: $e',
-              );
-            });
+      final latestState = state;
+      final notificationsEnabled = latestState is DownloadLoaded &&
+          latestState.settings.enableNotifications;
+      final hasMoreWork = latestState is DownloadLoaded &&
+          latestState.downloads.any(
+            (d) =>
+                d.state == DownloadState.downloading ||
+                d.state == DownloadState.queued,
+          );
+      final completedTitle = completedDownload.title ?? event.contentId;
+
+      if (notificationsEnabled) {
+        _sessionCompletedCount++;
+        _sessionCompletedTitles.add(completedTitle);
+        if (_sessionCompletedCount == 1 && !hasMoreWork) {
+          // Single standalone download: show one rich card with Read Now,
+          // no duplicate group summary notification.
+          _logger.d('Showing completion notification for ${event.contentId}');
+          await _notificationService
+              .showDownloadCompleted(
+                contentId: event.contentId,
+                title: completedTitle,
+                downloadPath: downloadPath ?? '',
+              )
+              .catchError((e) {
+                _logger.w(
+                  'DownloadBloc: Failed to show completion notification: $e',
+                );
+              });
+          _sessionCompletedCount = 0;
+          _sessionCompletedTitles.clear();
+        } else {
+          // Batch / multi-chapter download: clear per-item progress/complete
+          // card and consolidate into one summary notification so Android
+          // does not stack N identical cards.
+          await _notificationService
+              .cancelDownloadNotification(event.contentId)
+              .catchError((e) {
+                _logger.w(
+                  'DownloadBloc: Failed to cancel per-item notification: $e',
+                );
+              });
+          await _notificationService
+              .showDownloadGroupCompleted(
+                _sessionCompletedCount,
+                titles: List.unmodifiable(_sessionCompletedTitles),
+              )
+              .catchError((e) {
+                _logger.w(
+                  'DownloadBloc: Failed to show group completion notification: $e',
+                );
+              });
+        }
       } else {
         await _notificationService
             .cancelDownloadNotification(event.contentId)
@@ -2590,7 +2638,6 @@ class DownloadBloc extends Bloc<DownloadEvent, DownloadBlocState> {
             });
       }
 
-      _sessionCompletedCount++;
       _updateDownloadGroupNotification();
       _notifyAllDownloadsComplete();
 

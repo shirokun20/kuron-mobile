@@ -267,6 +267,8 @@ class KuronMascotNotificationHandler {
     String? contentId,
     String? speechText,
     String? metaText,
+    String? actionType,
+    String? actionLabel,
   }) async {
     _debounceTimer?.cancel();
     _debounceTimer = null;
@@ -278,6 +280,8 @@ class KuronMascotNotificationHandler {
       'contentId': contentId,
       'speech': speech,
       'meta': meta,
+      'actionType': ?actionType,
+      'actionLabel': ?actionLabel,
     };
     await _channel.invokeMethod<void>('showCompleteNotification', payload);
   }

@@ -23,32 +23,43 @@ class RecommendationCubit extends BaseCubit<RecommendationState> {
   final RecordRecommendationEventUseCase _recordEvent;
 
   Set<String> _lastExcludeIds = const {};
+  String? _lastSourceId;
 
   Future<void> loadRecommendations({
     Set<String> excludeIds = const {},
+    String? sourceId,
     bool forceRefresh = false,
   }) async {
+    final sourceChanged = sourceId != _lastSourceId;
     _lastExcludeIds = excludeIds;
-    // Skip no-op reloads: items already shown and the repository cache is
-    // still valid, so a recompute would return the same list while churning
-    // Loading/Loaded states (carousel + card rebuilds) for nothing.
+    _lastSourceId = sourceId;
+    // Skip no-op reloads: items already shown for this source and the
+    // repository cache is still valid, so a recompute would return the same
+    // list while churning Loading/Loaded states for nothing.
     final current = state;
     if (!forceRefresh &&
+        !sourceChanged &&
         current is RecommendationLoaded &&
         current.items.isNotEmpty &&
-        _getRecommendations.isCacheValid) {
+        _getRecommendations.isCacheValidFor(sourceId)) {
       return;
     }
     final hasItems =
-        current is RecommendationLoaded && current.items.isNotEmpty;
+        !sourceChanged &&
+        current is RecommendationLoaded &&
+        current.items.isNotEmpty;
     if (!hasItems) emit(const RecommendationLoading());
-    if (current is RecommendationLoaded) {
+    if (hasItems) {
       emit(current.copyWith(isLoading: true, error: () => null));
     }
     try {
       final items = await _getRecommendations(
         GetRecommendationsParams(
-            limit: 10, excludeIds: excludeIds, forceRefresh: forceRefresh),
+          limit: 10,
+          excludeIds: excludeIds,
+          sourceId: sourceId,
+          forceRefresh: forceRefresh,
+        ),
       );
       emit(RecommendationLoaded(
         items: items,
@@ -56,11 +67,13 @@ class RecommendationCubit extends BaseCubit<RecommendationState> {
             ? current.similarByContent
             : const {},
       ));
-      logInfo('Loaded ${items.length} recommendations');
+      logInfo('Loaded ${items.length} recommendations (source: $sourceId)');
     } catch (e, stackTrace) {
       handleError(e, stackTrace, 'loadRecommendations');
       final fallbackItems =
-          current is RecommendationLoaded ? current.items : const [];
+          !sourceChanged && current is RecommendationLoaded
+              ? current.items
+              : const <Recommendation>[];
       if (fallbackItems.isEmpty) {
         emit(RecommendationError(e.toString()));
       } else {
@@ -70,9 +83,12 @@ class RecommendationCubit extends BaseCubit<RecommendationState> {
     }
   }
 
-  /// Recompute honoring the last exclude set (refresh triggers call this).
-  Future<void> refresh() =>
-      loadRecommendations(excludeIds: _lastExcludeIds, forceRefresh: true);
+  /// Recompute honoring the last exclude set and source (refresh triggers).
+  Future<void> refresh() => loadRecommendations(
+        excludeIds: _lastExcludeIds,
+        sourceId: _lastSourceId,
+        forceRefresh: true,
+      );
 
   Future<void> loadSimilarContent(String contentId, {String? sourceId}) async {
     final current = state;

@@ -64,14 +64,21 @@ object KuronNotificationBuilder {
         )
     }
 
-    private fun contentIntent(context: Context, contentId: String?): PendingIntent {
+    private fun contentIntent(
+        context: Context,
+        contentId: String?,
+        route: String? = null,
+        notificationId: Int = 9001,
+    ): PendingIntent {
         val intent = Intent(context, MainActivity::class.java).apply {
             action = Intent.ACTION_MAIN
             addCategory(Intent.CATEGORY_LAUNCHER)
             addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP)
             if (contentId != null) putExtra(EXTRA_CONTENT_ID, contentId)
+            if (route != null) putExtra("route", route)
         }
-        return PendingIntent.getActivity(context, 9001, intent, pendingFlags())
+        val requestCode = contentId?.hashCode() ?: (route?.hashCode() ?: notificationId)
+        return PendingIntent.getActivity(context, requestCode, intent, pendingFlags())
     }
 
     private fun str(data: Map<String, Any?>, key: String, fallback: String): String =
@@ -265,12 +272,17 @@ object KuronNotificationBuilder {
         ensureChannel(context)
         val contentId = data["contentId"] as? String
         val ongoing = (data["ongoing"] as? Boolean) ?: true
+        val notificationId = int(data, "notificationId", 0)
+        val title = str(data, "title", if (isBatch) "Downloading queue" else "Downloading chapter")
+        val meta = str(data, "meta", "${int(data, "progress", 0)}%")
         val collapsed = if (isBatch) buildBatchCollapsed(context, data)
         else buildSingleCollapsed(context, data)
         val expanded = if (isBatch) buildBatchExpanded(context, data)
         else buildSingleExpanded(context, data)
         return NotificationCompat.Builder(context, CHANNEL_ID)
             .setSmallIcon(R.drawable.ic_notification_kuron)
+            .setContentTitle(title)
+            .setContentText(meta)
             .setCustomContentView(collapsed)
             .setCustomBigContentView(expanded)
             .setStyle(NotificationCompat.DecoratedCustomViewStyle())
@@ -280,7 +292,7 @@ object KuronNotificationBuilder {
             .setShowWhen(false)
             .setPriority(NotificationCompat.PRIORITY_LOW)
             .setCategory(NotificationCompat.CATEGORY_PROGRESS)
-            .setContentIntent(contentIntent(context, contentId))
+            .setContentIntent(contentIntent(context, contentId, notificationId = notificationId))
             .build()
     }
 
@@ -312,14 +324,27 @@ object KuronNotificationBuilder {
         )
         val notificationId = int(data, "notificationId", 0)
         val contentId = data["contentId"] as? String
+        val actionType = str(data, "actionType", if (contentId == null) "view_queue" else "open")
         views.setOnClickPendingIntent(
             R.id.btn_complete_dismiss,
             actionIntent(context, ACTION_DISMISS, notificationId, contentId),
         )
-        views.setOnClickPendingIntent(
-            R.id.btn_complete_read,
-            actionIntent(context, ACTION_OPEN, notificationId, contentId),
-        )
+        if (actionType == "view_queue") {
+            views.setTextViewText(R.id.btn_complete_read, str(data, "actionLabel", "View Downloads"))
+            views.setOnClickPendingIntent(
+                R.id.btn_complete_read,
+                contentIntent(context, null, route = "downloads", notificationId = notificationId),
+            )
+        } else {
+            val label = data["actionLabel"] as? String
+            if (label != null) {
+                views.setTextViewText(R.id.btn_complete_read, label)
+            }
+            views.setOnClickPendingIntent(
+                R.id.btn_complete_read,
+                actionIntent(context, ACTION_OPEN, notificationId, contentId),
+            )
+        }
         return views
     }
 
@@ -345,10 +370,20 @@ object KuronNotificationBuilder {
         ensureChannel(context)
         val merged = data + mapOf("notificationId" to notificationId)
         val contentId = data["contentId"] as? String
+        val actionType = str(data, "actionType", if (contentId == null) "view_queue" else "open")
+        val title = str(data, "title", "Download Complete")
+        val meta = str(data, "meta", "All pages packed! • 100% Complete • Ready offline")
         val collapsed = buildCompleteCollapsed(context, merged)
         val expanded = buildCompleteExpanded(context, merged)
+        val tapIntent = if (actionType == "view_queue" || contentId == null) {
+            contentIntent(context, null, route = "downloads", notificationId = notificationId)
+        } else {
+            contentIntent(context, contentId, notificationId = notificationId)
+        }
         val notification = NotificationCompat.Builder(context, CHANNEL_ID_COMPLETE)
             .setSmallIcon(R.drawable.ic_notification_kuron)
+            .setContentTitle(title)
+            .setContentText(meta)
             .setCustomContentView(collapsed)
             .setCustomBigContentView(expanded)
             .setStyle(NotificationCompat.DecoratedCustomViewStyle())
@@ -357,7 +392,7 @@ object KuronNotificationBuilder {
             .setShowWhen(true)
             .setPriority(NotificationCompat.PRIORITY_DEFAULT)
             .setCategory(NotificationCompat.CATEGORY_STATUS)
-            .setContentIntent(contentIntent(context, contentId))
+            .setContentIntent(tapIntent)
             .build()
         NotificationManagerCompat.from(context).notify(notificationId, notification)
     }
@@ -437,8 +472,12 @@ object KuronNotificationBuilder {
         val merged = data + mapOf("notificationId" to notificationId)
         val contentId = data["contentId"] as? String
         val ongoing = (data["ongoing"] as? Boolean) ?: true
+        val title = str(data, "title", "Converting to PDF")
+        val meta = str(data, "meta", "${int(data, "progress", 0)}%")
         val notification = NotificationCompat.Builder(context, CHANNEL_ID)
             .setSmallIcon(R.drawable.ic_notification_kuron)
+            .setContentTitle(title)
+            .setContentText(meta)
             .setCustomContentView(buildPdfCollapsed(context, merged))
             .setCustomBigContentView(buildPdfExpanded(context, merged))
             .setStyle(NotificationCompat.DecoratedCustomViewStyle())
@@ -448,7 +487,7 @@ object KuronNotificationBuilder {
             .setShowWhen(false)
             .setPriority(NotificationCompat.PRIORITY_LOW)
             .setCategory(NotificationCompat.CATEGORY_PROGRESS)
-            .setContentIntent(contentIntent(context, contentId))
+            .setContentIntent(contentIntent(context, contentId, notificationId = notificationId))
             .build()
         NotificationManagerCompat.from(context).notify(notificationId, notification)
     }
@@ -464,8 +503,12 @@ object KuronNotificationBuilder {
             "speech" to str(data, "speech", "🐾 Kuron: PDF siap dibaca! Rapi & bersih ✨"),
         )
         val contentId = data["contentId"] as? String
+        val title = str(data, "title", "PDF Ready")
+        val meta = str(data, "meta", "PDF conversion complete")
         val notification = NotificationCompat.Builder(context, CHANNEL_ID_COMPLETE)
             .setSmallIcon(R.drawable.ic_notification_kuron)
+            .setContentTitle(title)
+            .setContentText(meta)
             .setCustomContentView(buildCompleteCollapsed(context, merged))
             .setCustomBigContentView(buildCompleteExpanded(context, merged))
             .setStyle(NotificationCompat.DecoratedCustomViewStyle())
@@ -474,7 +517,7 @@ object KuronNotificationBuilder {
             .setShowWhen(true)
             .setPriority(NotificationCompat.PRIORITY_DEFAULT)
             .setCategory(NotificationCompat.CATEGORY_STATUS)
-            .setContentIntent(contentIntent(context, contentId))
+            .setContentIntent(contentIntent(context, contentId, notificationId = notificationId))
             .build()
         NotificationManagerCompat.from(context).notify(notificationId, notification)
     }
@@ -515,6 +558,8 @@ object KuronNotificationBuilder {
         )
         val notification = NotificationCompat.Builder(context, CHANNEL_ID)
             .setSmallIcon(R.drawable.ic_notification_kuron)
+            .setContentTitle(str(merged, "title", "PDF Cancelled"))
+            .setContentText(str(merged, "meta", "Conversion cancelled"))
             .setCustomContentView(collapsed)
             .setCustomBigContentView(expanded)
             .setStyle(NotificationCompat.DecoratedCustomViewStyle())
@@ -523,7 +568,7 @@ object KuronNotificationBuilder {
             .setShowWhen(true)
             .setPriority(NotificationCompat.PRIORITY_LOW)
             .setCategory(NotificationCompat.CATEGORY_STATUS)
-            .setContentIntent(contentIntent(context, contentId))
+            .setContentIntent(contentIntent(context, contentId, notificationId = notificationId))
             .build()
         NotificationManagerCompat.from(context).notify(notificationId, notification)
     }
@@ -586,6 +631,8 @@ object KuronNotificationBuilder {
         val ongoing = (data["ongoing"] as? Boolean) ?: true
         val notification = NotificationCompat.Builder(context, CHANNEL_ID)
             .setSmallIcon(R.drawable.ic_notification_kuron)
+            .setContentTitle(str(merged, "title", "Working..."))
+            .setContentText(str(merged, "meta", "${int(merged, "progress", 0)}%"))
             .setCustomContentView(buildTaskProgressCollapsed(context, merged))
             .setCustomBigContentView(buildTaskProgressExpanded(context, merged))
             .setStyle(NotificationCompat.DecoratedCustomViewStyle())
@@ -595,7 +642,7 @@ object KuronNotificationBuilder {
             .setShowWhen(false)
             .setPriority(NotificationCompat.PRIORITY_LOW)
             .setCategory(NotificationCompat.CATEGORY_PROGRESS)
-            .setContentIntent(contentIntent(context, null))
+            .setContentIntent(contentIntent(context, null, notificationId = notificationId))
             .build()
         NotificationManagerCompat.from(context).notify(notificationId, notification)
     }
@@ -629,6 +676,8 @@ object KuronNotificationBuilder {
         val views = buildTaskCompleteViews(context, merged, R.drawable.kuro_happy)
         val notification = NotificationCompat.Builder(context, CHANNEL_ID_COMPLETE)
             .setSmallIcon(R.drawable.ic_notification_kuron)
+            .setContentTitle(str(merged, "title", "Task Complete"))
+            .setContentText(str(merged, "meta", "All done ✓"))
             .setCustomContentView(views.first)
             .setCustomBigContentView(views.second)
             .setStyle(NotificationCompat.DecoratedCustomViewStyle())
@@ -637,7 +686,7 @@ object KuronNotificationBuilder {
             .setShowWhen(true)
             .setPriority(NotificationCompat.PRIORITY_DEFAULT)
             .setCategory(NotificationCompat.CATEGORY_STATUS)
-            .setContentIntent(contentIntent(context, null))
+            .setContentIntent(contentIntent(context, null, notificationId = notificationId))
             .build()
         NotificationManagerCompat.from(context).notify(notificationId, notification)
     }
@@ -648,6 +697,8 @@ object KuronNotificationBuilder {
         val views = buildTaskCompleteViews(context, merged, R.drawable.kuro_frozen_cry)
         val notification = NotificationCompat.Builder(context, CHANNEL_ID)
             .setSmallIcon(R.drawable.ic_notification_kuron)
+            .setContentTitle(str(merged, "title", "Task Failed"))
+            .setContentText(str(merged, "meta", "Something went wrong"))
             .setCustomContentView(views.first)
             .setCustomBigContentView(views.second)
             .setStyle(NotificationCompat.DecoratedCustomViewStyle())
@@ -656,7 +707,7 @@ object KuronNotificationBuilder {
             .setShowWhen(true)
             .setPriority(NotificationCompat.PRIORITY_LOW)
             .setCategory(NotificationCompat.CATEGORY_STATUS)
-            .setContentIntent(contentIntent(context, null))
+            .setContentIntent(contentIntent(context, null, notificationId = notificationId))
             .build()
         NotificationManagerCompat.from(context).notify(notificationId, notification)
     }

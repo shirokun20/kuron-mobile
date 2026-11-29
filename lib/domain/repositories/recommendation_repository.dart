@@ -4,9 +4,12 @@ import '../entities/recommendation.dart';
 // on-device database and download library — zero network requests.
 abstract class RecommendationRepository {
   /// Top-N ranked recommendations, excluding [excludeIds].
+  /// When [sourceId] is non-null, seeds, candidates, and cache are scoped to
+  /// that active source.
   Future<List<Recommendation>> getRecommendations({
     int limit = 20,
     Set<String> excludeIds = const {},
+    String? sourceId,
     bool forceRefresh = false,
   });
 
@@ -22,6 +25,9 @@ abstract class RecommendationRepository {
   /// cache without recompute. Lets callers skip reload churn on resume /
   /// rebuild while the cache window is still valid.
   bool get isCacheValid;
+
+  /// Per-source variant of [isCacheValid].
+  bool isCacheValidFor(String? sourceId);
 
   /// Dedup bookkeeping: shown (24h window), tapped, dismissed (30 days).
   Future<void> recordShown(String contentId, {String? sourceId});

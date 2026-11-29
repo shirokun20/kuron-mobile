@@ -15,6 +15,7 @@ class GetRecommendationsUseCase
       return await _repository.getRecommendations(
         limit: params.limit,
         excludeIds: params.excludeIds,
+        sourceId: params.sourceId,
         forceRefresh: params.forceRefresh,
       );
     } catch (e) {
@@ -25,21 +26,26 @@ class GetRecommendationsUseCase
   /// Passthrough for [RecommendationRepository.isCacheValid] so presentation
   /// can skip no-op reloads without importing the data layer.
   bool get isCacheValid => _repository.isCacheValid;
+
+  bool isCacheValidFor(String? sourceId) =>
+      _repository.isCacheValidFor(sourceId);
 }
 
 class GetRecommendationsParams extends UseCaseParams {
   const GetRecommendationsParams({
     this.limit = 20,
     this.excludeIds = const {},
+    this.sourceId,
     this.forceRefresh = false,
   });
 
   final int limit;
   final Set<String> excludeIds;
+  final String? sourceId;
 
   /// Bypass the 1-hour repository cache (refresh triggers).
   final bool forceRefresh;
 
   @override
-  List<Object?> get props => [limit, excludeIds, forceRefresh];
+  List<Object?> get props => [limit, excludeIds, sourceId, forceRefresh];
 }

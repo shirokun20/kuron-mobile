@@ -1059,6 +1059,8 @@ class DetailCubit extends BaseCubit<DetailState> {
         lastUpdated: currentState.lastUpdated,
         imageMetadata: currentState.imageMetadata,
         chapterHistory: currentState.chapterHistory,
+        relatedContent: currentState.relatedContent,
+        comments: currentState.comments,
       ));
     } else if (currentState is DetailActionFailure) {
       emit(DetailLoaded(
@@ -1067,6 +1069,8 @@ class DetailCubit extends BaseCubit<DetailState> {
         lastUpdated: currentState.lastUpdated,
         imageMetadata: currentState.imageMetadata,
         chapterHistory: currentState.chapterHistory,
+        relatedContent: currentState.relatedContent,
+        comments: currentState.comments,
       ));
     }
   }

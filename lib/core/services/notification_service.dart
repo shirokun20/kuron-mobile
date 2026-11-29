@@ -1146,9 +1146,13 @@ class NotificationService {
   }
 
   // Grouped "all done" notification.
-  Future<void> showDownloadGroupCompleted(int count) async {
+  Future<void> showDownloadGroupCompleted(
+    int count, {
+    List<String> titles = const [],
+  }) async {
     if (!isEnabled) return;
     try {
+      final summaryMeta = _formatBatchSummaryMeta(titles);
       if (_useKuronMascotNotification && _mascotHandler != null) {
         final title = count == 1
             ? _getLocalized('kuronNotifDownloadGroupDoneTitle',
@@ -1166,16 +1170,20 @@ class NotificationService {
                   args: {'count': '$count'},
                   fallback:
                       '🐾 Kuron: All $count downloads packed and ready! 🎉'),
-          metaText: _getLocalized('kuronNotifDownloadGroupMeta',
-              fallback: 'Everything safely delivered offline • Ready to read'),
+          metaText: summaryMeta ??
+              _getLocalized('kuronNotifDownloadGroupMeta',
+                  fallback: 'Everything safely delivered offline • Ready to read'),
+          actionType: 'view_queue',
+          actionLabel:
+              _getLocalized('viewDownloads', fallback: 'View Downloads'),
         );
         _logger.i('Kuron mascot download group completed notification shown for $count items');
         return;
       }
 
       final title = 'Downloads Complete';
-      final body =
-          count == 1 ? '1 download completed' : '$count downloads completed';
+      final body = summaryMeta ??
+          (count == 1 ? '1 download completed' : '$count downloads completed');
       await _notificationsPlugin.show(
         id: _downloadGroupId,
         title: title,
@@ -1186,6 +1194,20 @@ class NotificationService {
     } catch (e) {
       _logger.e('Failed to show download group completed notification: $e');
     }
+  }
+
+  String? _formatBatchSummaryMeta(List<String> titles) {
+    final clean = titles
+        .map((t) => _truncateTitle(t.trim(), maxLength: 28))
+        .where((t) => t.isNotEmpty)
+        .toList();
+    if (clean.isEmpty) return null;
+    final recent = clean.reversed.take(2).toList();
+    final remaining = clean.length - recent.length;
+    if (remaining > 0) {
+      return '${recent.join(', ')} +$remaining more';
+    }
+    return recent.join(', ');
   }
 
   // Cancel grouped download.

@@ -40,6 +40,7 @@ void main() {
     getRecs = _MockGetRecommendations();
     getSimilar = _MockGetSimilar();
     recordEvent = _MockRecordEvent();
+    when(() => getRecs.isCacheValidFor(any())).thenReturn(false);
     cubit = RecommendationCubit(
       getRecommendationsUseCase: getRecs,
       getSimilarContentUseCase: getSimilar,
@@ -111,7 +112,7 @@ void main() {
   test('reload while loaded + cache valid emits nothing (thermal fix)',
       () async {
     when(() => getRecs(any())).thenAnswer((_) async => [_rec('a')]);
-    when(() => getRecs.isCacheValid).thenReturn(true);
+    when(() => getRecs.isCacheValidFor(any())).thenReturn(true);
     await cubit.loadRecommendations();
     expect(cubit.state, isA<RecommendationLoaded>());
     clearInteractions(getRecs);
@@ -130,7 +131,7 @@ void main() {
 
   test('reload while loaded + cache stale still refetches', () async {
     when(() => getRecs(any())).thenAnswer((_) async => [_rec('a')]);
-    when(() => getRecs.isCacheValid).thenReturn(false);
+    when(() => getRecs.isCacheValidFor(any())).thenReturn(false);
     await cubit.loadRecommendations();
     expect(cubit.state, isA<RecommendationLoaded>());
 
@@ -141,12 +142,35 @@ void main() {
 
   test('forced refresh bypasses the cache-valid skip', () async {
     when(() => getRecs(any())).thenAnswer((_) async => [_rec('a')]);
-    when(() => getRecs.isCacheValid).thenReturn(true);
+    when(() => getRecs.isCacheValidFor(any())).thenReturn(true);
     await cubit.loadRecommendations();
 
     await cubit.loadRecommendations(forceRefresh: true);
     verify(() => getRecs(any(
         that: isA<GetRecommendationsParams>()
             .having((p) => p.forceRefresh, 'forceRefresh', true)))).called(1);
+  });
+
+  test('switching sourceId bypasses previous source cache and reloads',
+      () async {
+    when(() => getRecs(any(
+        that: isA<GetRecommendationsParams>()
+            .having((p) => p.sourceId, 'sourceId', 'nhentai'))))
+        .thenAnswer((_) async => [_rec('nh-1')]);
+    when(() => getRecs(any(
+        that: isA<GetRecommendationsParams>()
+            .having((p) => p.sourceId, 'sourceId', 'mangafire'))))
+        .thenAnswer((_) async => [_rec('mf-1')]);
+    when(() => getRecs.isCacheValidFor('nhentai')).thenReturn(true);
+    when(() => getRecs.isCacheValidFor('mangafire')).thenReturn(false);
+
+    await cubit.loadRecommendations(sourceId: 'nhentai');
+    expect((cubit.state as RecommendationLoaded).items.first.contentId, 'nh-1');
+
+    await cubit.loadRecommendations(sourceId: 'mangafire');
+    expect((cubit.state as RecommendationLoaded).items.first.contentId, 'mf-1');
+    verify(() => getRecs(any(
+        that: isA<GetRecommendationsParams>()
+            .having((p) => p.sourceId, 'sourceId', 'mangafire')))).called(1);
   });
 }

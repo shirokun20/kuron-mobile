@@ -45,6 +45,41 @@ import 'services/detail_mangafire_coordinator.dart';
 import '../../widgets/kuron_checkbox.dart';
 
 class DetailScreen extends StatefulWidget {
+  /// Returns true when [BlocBuilder] should rebuild the detail body for a
+  /// [DetailState] transition. Exposed for widget testing.
+  static bool shouldRebuildDetailBody(
+    DetailState previous,
+    DetailState current,
+  ) {
+    // Transient side-effect states are handled by BlocListener;
+    // rebuilding the body for them flashes an empty screen.
+    if (current is DetailReaderReady || current is DetailActionFailure) {
+      return false;
+    }
+    // Always rebuild when exiting DetailReaderReady / DetailActionFailure back
+    // to DetailLoaded (via resetToLoaded): both extend DetailLoaded, so
+    // falling through to the DetailLoaded field comparison below would return
+    // false and leave DetailOpeningChapter's KuroLoading overlay stuck on screen.
+    if (previous is DetailReaderReady || previous is DetailActionFailure) {
+      return true;
+    }
+    if (previous is DetailLoaded && current is DetailLoaded) {
+      if ((previous is DetailOpeningChapter) !=
+          (current is DetailOpeningChapter)) {
+        return true;
+      }
+      // Favorite icon & menu have their own BlocSelectors.
+      return previous.content != current.content ||
+          previous.isChaptersLoading != current.isChaptersLoading ||
+          previous.chapterHistory != current.chapterHistory ||
+          previous.relatedContent != current.relatedContent ||
+          previous.comments != current.comments ||
+          previous.chaptersError != current.chaptersError ||
+          previous.chaptersChallengeUrl != current.chaptersChallengeUrl;
+    }
+    return previous.runtimeType != current.runtimeType || previous != current;
+  }
+
   final String contentId;
   final String? sourceId;
   final String? chapterId; // Chapter ID from history for read indicator
@@ -923,36 +958,7 @@ class _DetailScreenState extends State<DetailScreen> {
                   }
                 },
                 child: BlocBuilder<DetailCubit, DetailState>(
-                  buildWhen: (previous, current) {
-                    // Transient side-effect states are handled by BlocListener;
-                    // rebuilding the body for them flashes an empty screen.
-                    if (current is DetailReaderReady ||
-                        current is DetailActionFailure) {
-                      return false;
-                    }
-                    if (previous is DetailReaderReady ||
-                        previous is DetailActionFailure) {
-                      return false;
-                    }
-                    if (previous is DetailLoaded && current is DetailLoaded) {
-                      if ((previous is DetailOpeningChapter) !=
-                          (current is DetailOpeningChapter)) {
-                        return true;
-                      }
-                      // Favorite icon & menu have their own BlocSelectors.
-                      return previous.content != current.content ||
-                          previous.isChaptersLoading !=
-                              current.isChaptersLoading ||
-                          previous.chapterHistory != current.chapterHistory ||
-                          previous.relatedContent != current.relatedContent ||
-                          previous.comments != current.comments ||
-                          previous.chaptersError != current.chaptersError ||
-                          previous.chaptersChallengeUrl !=
-                              current.chaptersChallengeUrl;
-                    }
-                    return previous.runtimeType != current.runtimeType ||
-                        previous != current;
-                  },
+                  buildWhen: DetailScreen.shouldRebuildDetailBody,
                   builder: (context, state) =>
                       _buildDetailStateBody(state, isOfflineMode),
                 ),

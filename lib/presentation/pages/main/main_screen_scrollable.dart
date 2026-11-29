@@ -947,6 +947,7 @@ class _MainScreenScrollableState extends State<MainScreenScrollable>
             SliverToBoxAdapter(
               child: RecommendedSection(
                 excludeIds: {for (final c in state.contents) c.id},
+                sourceId: context.watch<SourceCubit>().state.activeSource?.id,
                 onBrowse: () => context.push(AppRoute.search),
               ),
             ),

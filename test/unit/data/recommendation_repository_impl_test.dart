@@ -799,5 +799,47 @@ void main() {
       expect(tagless.single.sourceId, 'komik');
       expect(result.any((r) => r.contentId == 'tagged-cand'), isTrue);
     });
+
+    test('sourceId scopes seeds, candidates, and per-source cache', () async {
+      final now = DateTime.now();
+      stubHistoryForTest(
+        [
+          _history('nh-seed', lastViewed: now, sourceId: 'nhentai'),
+          _history('mf-seed', lastViewed: now, sourceId: 'mangafire'),
+        ],
+        {
+          'nh-seed': {'action'},
+          'mf-seed': {'comedy'},
+        },
+      );
+      when(() => contentRepo.getRelatedContent(
+            contentId: any(named: 'contentId'),
+            limit: any(named: 'limit'),
+            sourceId: 'nhentai',
+          )).thenAnswer((_) async => [
+            _content('nh-cand', sourceId: 'nhentai', tagNames: ['action']),
+            _content('leaked-mf', sourceId: 'mangafire', tagNames: ['action']),
+          ]);
+      when(() => contentRepo.getRelatedContent(
+            contentId: any(named: 'contentId'),
+            limit: any(named: 'limit'),
+            sourceId: 'mangafire',
+          )).thenAnswer((_) async => [
+            _content('mf-cand', sourceId: 'mangafire', tagNames: ['comedy']),
+          ]);
+
+      final engine = engineForTest();
+      final nhResult =
+          await engine.getRecommendations(limit: 10, sourceId: 'nhentai');
+      expect(nhResult.map((r) => r.contentId), ['nh-cand']);
+      expect(engine.isCacheValidFor('nhentai'), isTrue);
+      expect(engine.isCacheValidFor('mangafire'), isFalse);
+
+      // Switching source must not serve nhentai's cached items.
+      final mfResult =
+          await engine.getRecommendations(limit: 10, sourceId: 'mangafire');
+      expect(mfResult.map((r) => r.contentId), ['mf-cand']);
+      expect(engine.isCacheValidFor('mangafire'), isTrue);
+    });
   });
 }

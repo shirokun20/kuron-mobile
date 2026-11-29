@@ -84,9 +84,11 @@ class MainActivity: FlutterFragmentActivity() {
         if (contentId != null) {
             Log.d("Navigation", "Notification tapped with contentId: $contentId")
             sendNotificationAction(KuronNotificationBuilder.ACTION_OPEN, contentId, 0)
+        } else if (route == "downloads") {
+            Log.d("Navigation", "Notification tapped - route: $route")
+            sendNotificationAction(KuronNotificationBuilder.ACTION_VIEW_QUEUE, null, 0)
         } else if (route != null) {
             Log.d("Navigation", "Notification tapped - route: $route, contentId: $contentId")
-            // Flutter will handle this via MethodChannel callback
         }
     }
     
