@@ -13,7 +13,7 @@
 | **Repo** | `shirokun20/nhasixapp` |
 | **Platform** | Android (Flutter) |
 | **Flutter SDK** | Stable 3.50.1 / Dart 3.14.0 via FVM (`.fvmrc` = `stable`, upgrade in-place) |
-| **Version** | 0.9.28+38 |
+| **Version** | 0.10.0+40 |
 | **Architecture** | Clean Architecture (Domain → Data → Presentation) |
 | **State Management** | `flutter_bloc` / `Cubit` (extending `BaseCubit`) |
 | **DI** | `GetIt` (`core/di/`) |

@@ -8,6 +8,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ## [Unreleased]
 
+## [0.10.0+40] - 2026-11-30
+
+ - 🐛 (download/notifications): keep batch download completion summary notification visible by guarding `cancelDownloadGroup()` in `DownloadBloc._updateDownloadGroupNotification()` with `_sessionCompletedCount == 0`.
+
  - 🔧 (kuron_fx/toggle): match gallery toggle.js frame-for-frame — ON steps discrete frames 0→42 at 30 fps (1433 ms) with knob smear/slam, 7-tongue/7-drop splash crown (34×26, gravity 520), flood/slosh wash and a late glint, while OFF replays only frames 11→0 backward (400 ms) so it never shows the crown/flood/glint; reduced motion jumps to the end state, with no words, assets or per-frame allocation.
  - 📤 (settings/kuron_fx): remove sticker options from the Visual Effects setting entirely (on/off only) and null every burst's default sticker so no die-cut asset is rendered on any trigger path, including satire; the burst is procedural/baked-word only.
  - 🐛 (kuron_fx/slider): make the fast-release CAIR! beat reachable with one line on every slider via `Widget.withKuronSliderFx()` — a transparent pointer wrapper samples velocity in range fractions/s and fires the katalog `|peak| > 1.3` release beat without a cooldown, anchored through `thumbRectOf` on the slider box; applied to all settings sliders while the reader slider uses `isReader: true` to stay hard-off.

@@ -2272,7 +2272,9 @@ class DownloadBloc extends Bloc<DownloadEvent, DownloadBlocState> {
         .where((d) => d.state == DownloadState.downloading)
         .toList();
     if (active.isEmpty) {
-      _notificationService.cancelDownloadGroup();
+      if (_sessionCompletedCount == 0) {
+        _notificationService.cancelDownloadGroup();
+      }
       return;
     }
     if (active.length == 1) {
