@@ -1,3 +1,5 @@
+import 'dart:io';
+
 import 'package:flutter_test/flutter_test.dart';
 import 'package:kuron_special/src/webview_proxy/webview_proxy_engine.dart';
 
@@ -12,10 +14,10 @@ import 'package:kuron_special/src/webview_proxy/webview_proxy_engine.dart';
 void main() {
   /// Mirrors ProxyWebViewHandler.shouldInterceptRequest allow matching.
   bool covers(List<String> allowed, String host) => allowed.any(
-        (entry) => entry.startsWith('.')
-            ? host == entry.substring(1) || host.endsWith(entry)
-            : host == entry,
-      );
+    (entry) => entry.startsWith('.')
+        ? host == entry.substring(1) || host.endsWith(entry)
+        : host == entry,
+  );
 
   List<String> shellSubresourceHosts(String html) {
     final hosts = <String>{};
@@ -49,6 +51,51 @@ void main() {
     expect(script, isNot(contains('/api/v1/manga')));
   });
 
+  test('v2 browse reads rendered cards for the requested page', () async {
+    final script = buildBrowseScript(
+      passPayloadName: 'passC',
+      expectedKeywordJson: '"one piece"',
+      apiPathMarker: '/api/v2/titles',
+      targetPage: 2,
+      urlFragment: 'relevance',
+    );
+    final result = await Process.run('node', [
+      '-e',
+      '''
+global.window = global;
+global.location = new URL('https://mangafire.to/browse?page=2&keyword=one+piece&sort=relevance:desc');
+global.XMLHttpRequest = class {};
+const card = {
+  href: 'https://mangafire.to/title/example-one-piece',
+  querySelector: selector => selector === '.manga-row__title'
+    ? {textContent: 'One Piece'} : {getAttribute: () => 'https://s.mfcdn.nl/cover.jpg'},
+};
+let activePage = '1';
+global.document = {
+  querySelector: selector => {
+    if (selector.includes('pagination__page')) return {textContent: activePage};
+    if (selector.includes('Next page')) return {disabled: false};
+    return null;
+  },
+  querySelectorAll: selector => selector.includes('.manga-list') ? [card] : [],
+};
+let received;
+global.passC = payload => { received = JSON.parse(payload); };
+const poll = () => { $script };
+poll();
+if (received) throw Error('captured wrong page');
+activePage = '2';
+poll();
+const item = received?.result?.data[0];
+if (item?.id !== 'example' || item?.title !== 'One Piece' ||
+    item?.url !== '/title/example-one-piece' || !received.result.meta.hasNext) {
+  throw Error('missing rendered listing or pagination');
+}
+''',
+    ]);
+    expect(result.exitCode, 0, reason: result.stderr.toString());
+  });
+
   test('comix gate unchanged by default', () {
     final script = buildBrowseScript(
       passPayloadName: 'passC',
@@ -67,9 +114,11 @@ void main() {
     // fetch/XHR hooks may capture when a keyword is expected.
     expect(
       script,
-      isNot(contains(
-        'else if (parsed && (Array.isArray(parsed.items) || (parsed.result && Array.isArray(parsed.result.items)))) {\n                capture(parsed, true);',
-      )),
+      isNot(
+        contains(
+          'else if (parsed && (Array.isArray(parsed.items) || (parsed.result && Array.isArray(parsed.result.items)))) {\n                capture(parsed, true);',
+        ),
+      ),
     );
     expect(script, contains('rely on fetch/XHR hooks'));
   });

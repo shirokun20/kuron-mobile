@@ -40,10 +40,8 @@ class ComixAdapter implements GenericAdapter {
   /// from Tier-1/2 in seconds. Both stay under the 120s WebView deadline.
   @override
   Duration get detailTimeout => Duration(
-        seconds: configuredDetailTimeoutSeconds ??
-            (isMangafire ? 150 : 45),
-      );
-
+    seconds: configuredDetailTimeoutSeconds ?? (isMangafire ? 150 : 45),
+  );
 
   /// Isolated Dio for Tier-1b direct API calls: plain dart:io transport
   /// with NO cookie store or browser-mimicking interceptors. The shared
@@ -51,12 +49,12 @@ class ComixAdapter implements GenericAdapter {
   /// the hand-set `Cookie` header with stale values — the server then
   /// rejects the session as invalid. Injectable for tests.
   static Dio _newDirectDio() => Dio(
-        BaseOptions(
-          connectTimeout: const Duration(seconds: 30),
-          receiveTimeout: const Duration(seconds: 30),
-          sendTimeout: const Duration(seconds: 30),
-        ),
-      );
+    BaseOptions(
+      connectTimeout: const Duration(seconds: 30),
+      receiveTimeout: const Duration(seconds: 30),
+      sendTimeout: const Duration(seconds: 30),
+    ),
+  );
 
   final Dio _directDio;
   final int? configuredDetailTimeoutSeconds;
@@ -109,7 +107,8 @@ class ComixAdapter implements GenericAdapter {
   static Map<String, String> _resolveGenreMapping(
     Map<String, dynamic> rawConfig,
   ) {
-    final configured = (rawConfig['genreMapping'] as Map<String, dynamic>?) ??
+    final configured =
+        (rawConfig['genreMapping'] as Map<String, dynamic>?) ??
         ((rawConfig['navigation'] as Map<String, dynamic>?)?['genreMapping']
             as Map<String, dynamic>?);
     if (configured != null && configured.isNotEmpty) {
@@ -124,7 +123,8 @@ class ComixAdapter implements GenericAdapter {
   }) {
     final network = rawConfig['network'] as Map<String, dynamic>?;
     final webView = rawConfig['webView'] as Map<String, dynamic>?;
-    final script = (webView?['initializationScript'] as String?) ??
+    final script =
+        (webView?['initializationScript'] as String?) ??
         (network?['initializationScript'] as String?) ??
         ((network?['webView'] as Map<String, dynamic>?)?['initializationScript']
             as String?);
@@ -137,7 +137,8 @@ class ComixAdapter implements GenericAdapter {
   static List<String>? _resolveAllowedHosts(Map<String, dynamic> rawConfig) {
     final network = rawConfig['network'] as Map<String, dynamic>?;
     final webView = rawConfig['webView'] as Map<String, dynamic>?;
-    final hosts = (webView?['allowedHosts'] as List?) ??
+    final hosts =
+        (webView?['allowedHosts'] as List?) ??
         (network?['allowedHosts'] as List?) ??
         ((network?['webView'] as Map<String, dynamic>?)?['allowedHosts']
             as List?);
@@ -301,8 +302,9 @@ class ComixAdapter implements GenericAdapter {
       });
     }
 
-    final searchConfig = ((rawConfig['adapterConfig'] ??
-            rawConfig['searchConfig']) as Map<String, dynamic>?);
+    final searchConfig =
+        ((rawConfig['adapterConfig'] ?? rawConfig['searchConfig'])
+            as Map<String, dynamic>?);
     final sortValues = searchConfig?['sortValues'] as Map<String, dynamic>?;
     final defaultParams =
         searchConfig?['defaultParams'] as Map<String, dynamic>?;
@@ -389,8 +391,9 @@ class ComixAdapter implements GenericAdapter {
         !params.containsKey('content_rating')) {
       final defaultRatingFromConfig =
           defaultParams?['content_rating[]']?.toString() ??
-              defaultParams?['content_rating']?.toString();
-      final contentRating = radios['content_rating'] ??
+          defaultParams?['content_rating']?.toString();
+      final contentRating =
+          radios['content_rating'] ??
           defaultRatingFromConfig ??
           'safe,suggestive,erotica,pornographic';
       for (final v in contentRating.split(',').map((e) => e.trim())) {
@@ -539,8 +542,9 @@ class ComixAdapter implements GenericAdapter {
     final genreMap = rawConfig != null
         ? _resolveGenreMapping(rawConfig)
         : _mangafireGenreNameToId;
-    final searchConfig = ((rawConfig?['adapterConfig'] ??
-            rawConfig?['searchConfig']) as Map<String, dynamic>?);
+    final searchConfig =
+        ((rawConfig?['adapterConfig'] ?? rawConfig?['searchConfig'])
+            as Map<String, dynamic>?);
     final sortValues = searchConfig?['sortValues'] as Map<String, dynamic>?;
     final defaultParams =
         searchConfig?['defaultParams'] as Map<String, dynamic>?;
@@ -619,8 +623,10 @@ class ComixAdapter implements GenericAdapter {
     } else if (query.isNotEmpty) {
       final typed = _parseTypeQuery(query);
       if (typed != null) {
-        final normalizedName =
-            typed.name.toLowerCase().replaceAll('-', ' ').trim();
+        final normalizedName = typed.name
+            .toLowerCase()
+            .replaceAll('-', ' ')
+            .trim();
         final genreId = genreMap[normalizedName];
         if (genreId != null) {
           addParam('genres_in', genreId);
@@ -632,8 +638,7 @@ class ComixAdapter implements GenericAdapter {
           addParam('keyword', typed.name);
         }
       } else {
-        final normalizedQuery =
-            query.toLowerCase().replaceAll('-', ' ').trim();
+        final normalizedQuery = query.toLowerCase().replaceAll('-', ' ').trim();
         final genreId = genreMap[normalizedQuery];
         if (genreId != null) {
           addParam('genres_in', genreId);
@@ -653,8 +658,10 @@ class ComixAdapter implements GenericAdapter {
           addParam('genres_in', '${firstTag.id}');
           break;
         } else {
-          final normalizedTagName =
-              firstTag.name.toLowerCase().replaceAll('-', ' ').trim();
+          final normalizedTagName = firstTag.name
+              .toLowerCase()
+              .replaceAll('-', ' ')
+              .trim();
           final genreId = genreMap[normalizedTagName];
           if (genreId != null) {
             addParam('genres_in', genreId);
@@ -755,14 +762,18 @@ class ComixAdapter implements GenericAdapter {
   Future<
     ({List<Content> items, bool hasNext, int? totalItems, int? totalPages})
   >
-  _mangafireListFromWebView(Uri url, Map<String, dynamic> rawConfig,
-      {CancelToken? cancelToken}) async {
+  _mangafireListFromWebView(
+    Uri url,
+    Map<String, dynamic> rawConfig, {
+    CancelToken? cancelToken,
+  }) async {
     final docResponse = await _dio.getUri(
       url,
       cancelToken: cancelToken,
       options: Options(responseType: ResponseType.plain),
     );
-    final filterMarker = url.queryParameters['genres_in'] ??
+    final filterMarker =
+        url.queryParameters['genres_in'] ??
         url.queryParameters['keyword'] ??
         url.queryParameters['authors'] ??
         url.queryParameters['artists'] ??
@@ -772,12 +783,12 @@ class ComixAdapter implements GenericAdapter {
             : '');
     final apiEndpoint =
         (rawConfig['api'] as Map<String, dynamic>?)?['endpoints'] != null
-            ? ((rawConfig['api'] as Map<String, dynamic>)['endpoints']
-                    as Map<String, dynamic>)['allGalleries']
-                ?.toString()
-                .split('?')
-                .first
-            : null;
+        ? ((rawConfig['api'] as Map<String, dynamic>)['endpoints']
+                  as Map<String, dynamic>)['allGalleries']
+              ?.toString()
+              .split('?')
+              .first
+        : null;
     final payload = await _engine.runInWebView(
       pageUrl: url.toString(),
       html: docResponse.data as String,
@@ -788,12 +799,13 @@ class ComixAdapter implements GenericAdapter {
       ),
       extraAllowedHosts: _resolveAllowedHosts(rawConfig),
       buildScript: (pass, _) {
-        final pageNum =
-            int.tryParse(url.queryParameters['page'] ?? '') ?? 1;
+        final pageNum = int.tryParse(url.queryParameters['page'] ?? '') ?? 1;
         // Pin the sort lane so the first /api/titles response can't come
         // from a different shell section (home/trending vs browse).
-        final sortField =
-            (url.queryParameters['sort'] ?? '').split(':').first.trim();
+        final sortField = (url.queryParameters['sort'] ?? '')
+            .split(':')
+            .first
+            .trim();
         return buildBrowseScript(
           passPayloadName: pass,
           expectedKeywordJson: jsonEncode(filterMarker),
@@ -818,11 +830,17 @@ class ComixAdapter implements GenericAdapter {
   Future<
     ({List<Content> items, bool hasNext, int? totalItems, int? totalPages})
   >
-  _mangaListFromBrowse(Uri url, Map<String, dynamic> rawConfig,
-      {CancelToken? cancelToken}) async {
+  _mangaListFromBrowse(
+    Uri url,
+    Map<String, dynamic> rawConfig, {
+    CancelToken? cancelToken,
+  }) async {
     if (isMangafire) {
-      return _mangafireListFromWebView(url, rawConfig,
-          cancelToken: cancelToken);
+      return _mangafireListFromWebView(
+        url,
+        rawConfig,
+        cancelToken: cancelToken,
+      );
     }
     // Tier 1 — native signed API.
     final signed = await getSigned<Map<String, dynamic>>(
@@ -861,8 +879,8 @@ class ComixAdapter implements GenericAdapter {
       // was millis — if the server validates it, that alone explains
       // `invalid_token`. If the error persists without `_`, the token
       // lives elsewhere (login session vs guest).
-      final directUri =
-          Uri.parse('$base/api/v1/manga').replace(queryParameters: queryParams);
+      final directUri = Uri.parse('$base/api/v1/manga')
+          .replace(queryParameters: queryParams);
       // Same session the proxied WebView holds — without it the API
       // answers 403 `missing_token` even with browser headers.
       cookies = await _engine.readCookies(base);
@@ -882,15 +900,17 @@ class ComixAdapter implements GenericAdapter {
           '(KHTML, like Gecko) Chrome/120.0 Mobile Safari/537.36';
       final directResponse = await _directDio.getUri(
         directUri,
-        options: Options(headers: {
-          // Browser parity: the site's own fetch sends these; without the
-          // page Referer + XHR marker the API answers 403 (live-proven).
-          'User-Agent': browserUa,
-          'Referer': url.toString(),
-          'X-Requested-With': 'XMLHttpRequest',
-          'Accept': 'application/json',
-          if (cookies.isNotEmpty) 'Cookie': cookies,
-        }),
+        options: Options(
+          headers: {
+            // Browser parity: the site's own fetch sends these; without the
+            // page Referer + XHR marker the API answers 403 (live-proven).
+            'User-Agent': browserUa,
+            'Referer': url.toString(),
+            'X-Requested-With': 'XMLHttpRequest',
+            'Accept': 'application/json',
+            if (cookies.isNotEmpty) 'Cookie': cookies,
+          },
+        ),
       );
       final directData = directResponse.data is String
           ? jsonDecode(directResponse.data as String)
@@ -907,8 +927,10 @@ class ComixAdapter implements GenericAdapter {
             totalPages: response.totalPages,
           );
         }
-        _logger.d('comix: Tier-1b direct API returned 0 items '
-            '(hasCookie=${cookies.isNotEmpty}, total=${response.totalItems})');
+        _logger.d(
+          'comix: Tier-1b direct API returned 0 items '
+          '(hasCookie=${cookies.isNotEmpty}, total=${response.totalItems})',
+        );
       }
     } catch (e) {
       // Fall through to Tier-2/3. Log the failure body (truncated, no
@@ -917,12 +939,15 @@ class ComixAdapter implements GenericAdapter {
       var detail = '$e';
       if (e is DioException) {
         final body = e.response?.data?.toString() ?? '';
-        final snippet =
-            body.length > 300 ? '${body.substring(0, 300)}...' : body;
+        final snippet = body.length > 300
+            ? '${body.substring(0, 300)}...'
+            : body;
         detail = 'HTTP ${e.response?.statusCode} body=$snippet';
       }
-      _logger.d('comix: Tier-1b direct API failed, falling through '
-          '(hasCookie=${cookies.isNotEmpty}, error=$detail)');
+      _logger.d(
+        'comix: Tier-1b direct API failed, falling through '
+        '(hasCookie=${cookies.isNotEmpty}, error=$detail)',
+      );
     }
     // Tier 2 — HTML scrape.
     final docResponse = await _dio.getUri(
@@ -946,7 +971,8 @@ class ComixAdapter implements GenericAdapter {
         .where((e) => e.key.startsWith('genres_in'))
         .expand((e) => e.value)
         .firstOrNull;
-    final keyword = url.queryParameters['q'] ??
+    final keyword =
+        url.queryParameters['q'] ??
         url.queryParameters['keyword'] ??
         genreMarker ??
         '';
@@ -997,8 +1023,8 @@ class ComixAdapter implements GenericAdapter {
       final cleanName = name.replaceAll(RegExp(r'\[\d*\]'), '[]');
       params[cleanName] =
           cleanName == 'content_rating' || cleanName == 'content_rating[]'
-              ? filtered.expand((v) => v.split(',')).toList()
-              : filtered;
+          ? filtered.expand((v) => v.split(',')).toList()
+          : filtered;
     });
     params.putIfAbsent('limit', () => ['$_defaultPageLimit']);
     return params;
@@ -1107,8 +1133,9 @@ class ComixAdapter implements GenericAdapter {
     if (trimmed.startsWith('//')) {
       return 'https:$trimmed';
     }
-    final cleanBase =
-        base.endsWith('/') ? base.substring(0, base.length - 1) : base;
+    final cleanBase = base.endsWith('/')
+        ? base.substring(0, base.length - 1)
+        : base;
     final cleanPath = trimmed.startsWith('/') ? trimmed : '/$trimmed';
     return '$cleanBase$cleanPath';
   }
@@ -1177,8 +1204,7 @@ class ComixAdapter implements GenericAdapter {
     CancelToken? cancelToken,
   }) async {
     if (isMangafire) {
-      return _mangafireDetail(contentId, rawConfig,
-          cancelToken: cancelToken);
+      return _mangafireDetail(contentId, rawConfig, cancelToken: cancelToken);
     }
     final base = _baseUrl(rawConfig);
     final slug = contentId.startsWith('title/')
@@ -1248,12 +1274,12 @@ class ComixAdapter implements GenericAdapter {
     );
     final apiEndpoint =
         (rawConfig['api'] as Map<String, dynamic>?)?['endpoints'] != null
-            ? ((rawConfig['api'] as Map<String, dynamic>)['endpoints']
-                    as Map<String, dynamic>)['detail']
-                ?.toString()
-                .split('{id}')
-                .first
-            : null;
+        ? ((rawConfig['api'] as Map<String, dynamic>)['endpoints']
+                  as Map<String, dynamic>)['detail']
+              ?.toString()
+              .split('{id}')
+              .first
+        : null;
     final payload = await _engine.runInWebView(
       pageUrl: pageUrl,
       html: docResponse.data as String,
@@ -1266,9 +1292,11 @@ class ComixAdapter implements GenericAdapter {
       buildScript: (pass, _) => buildApiCaptureScript(
         payloadKey: '__mfDetailPayload',
         passPayloadName: pass,
-        captureTestJs:
-            'parsed && parsed.data && typeof parsed.data.hid === "string"',
+        captureTestJs: 'parsed && parsed.data && ((typeof parsed.data.hid === "string" && parsed.data.hid.length > 0) || (parsed.data.id !== undefined && parsed.data.id !== null && String(parsed.data.id).length > 0))',
         apiPathMarker: apiEndpoint ?? '/api/titles/',
+        renderedPayloadJs: apiEndpoint == '/api/v2/titles/'
+            ? mangaFireRenderedDetailJs
+            : '',
       ),
       cancelToken: cancelToken,
     );
@@ -1284,21 +1312,13 @@ class ComixAdapter implements GenericAdapter {
         Tag(
           id: g.id > 0
               ? g.id
-              : int.tryParse(
-                    genreMap[g.name.toLowerCase()] ?? '0',
-                  ) ??
-                  0,
+              : int.tryParse(genreMap[g.name.toLowerCase()] ?? '0') ?? 0,
           name: g.name,
           type: 'tag',
           count: 0,
         ),
       for (final lang in detail.languages)
-        Tag(
-          id: 0,
-          name: lang,
-          type: '__mangafire_chapter_language',
-          count: 0,
-        ),
+        Tag(id: 0, name: lang, type: '__mangafire_chapter_language', count: 0),
       const Tag(
         id: 0,
         name: 'Chapter',
@@ -1325,9 +1345,7 @@ class ComixAdapter implements GenericAdapter {
       groups: const [],
       language: detail.languages.contains('en')
           ? 'en'
-          : (detail.languages.isNotEmpty
-              ? detail.languages.first
-              : 'unknown'),
+          : (detail.languages.isNotEmpty ? detail.languages.first : 'unknown'),
       pageCount: 0,
       imageUrls: const [],
       uploadDate: DateTime.fromMillisecondsSinceEpoch(0),
@@ -1359,13 +1377,21 @@ class ComixAdapter implements GenericAdapter {
     try {
       var ids = const <String>[];
       if (type == 'tag') {
-        ids = await _searchTagIds('genre', name, rawConfig,
-            cancelToken: cancelToken);
+        ids = await _searchTagIds(
+          'genre',
+          name,
+          rawConfig,
+          cancelToken: cancelToken,
+        );
       }
       ids = ids.isNotEmpty
           ? ids
-          : await _searchTagIds(type, name, rawConfig,
-              cancelToken: cancelToken);
+          : await _searchTagIds(
+              type,
+              name,
+              rawConfig,
+              cancelToken: cancelToken,
+            );
       return _cacheTagIds(key, ids);
     } catch (_) {
       return const [];
@@ -1488,14 +1514,17 @@ class ComixAdapter implements GenericAdapter {
         : contentId;
     slug = slug.startsWith('title/') ? slug.substring('title/'.length) : slug;
     final pageUrl = '$base/title/$slug';
-    final detailMap = (rawConfig['api'] as Map<String, dynamic>?)?['detail']
-        as Map<String, dynamic>?;
-    final chapterGroup = (detailMap?['chapters'] as Map<String, dynamic>?)?[
-                'fields']?['scanGroup']?['value']
+    final detailMap =
+        (rawConfig['api'] as Map<String, dynamic>?)?['detail']
+            as Map<String, dynamic>?;
+    final chapterGroup =
+        (detailMap?['chapters']
+                as Map<String, dynamic>?)?['fields']?['scanGroup']?['value']
             ?.toString() ??
         'Chapter';
-    final volumeGroup = (detailMap?['volumes'] as Map<String, dynamic>?)?[
-                'fields']?['scanGroup']?['value']
+    final volumeGroup =
+        (detailMap?['volumes']
+                as Map<String, dynamic>?)?['fields']?['scanGroup']?['value']
             ?.toString() ??
         'Volume';
     final isVolume = scanGroup == volumeGroup;
@@ -1518,31 +1547,43 @@ class ComixAdapter implements GenericAdapter {
         payloadKey: isVolume
             ? '__mfVolumesPayload'
             : (targetPage != null && targetPage > 1
-                ? '__mfChaptersPayload_p$targetPage'
-                : '__mfChaptersPayload'),
+                  ? '__mfChaptersPayload_p$targetPage'
+                  : '__mfChaptersPayload'),
         passPayloadName: pass,
-        captureTestJs:
-            'parsed && Array.isArray(parsed.items) && (parsed.items.length === 0 || typeof parsed.items[0].number === "number")',
+        captureTestJs: 'parsed && ((Array.isArray(parsed.items) && (parsed.items.length === 0 || typeof parsed.items[0].number === "number")) || (Array.isArray(parsed.data) && (parsed.data.length === 0 || typeof parsed.data[0].number === "number")))',
         apiPathMarker: isVolume ? '/volumes' : '/chapters',
         targetPage: targetPage,
+        renderedPayloadJs:
+            !isVolume &&
+                (rawConfig['api'] as Map?)?['endpoints']?['detail']
+                        ?.toString()
+                        .startsWith('/api/v2/titles/') ==
+                    true &&
+                (language == null || language == 'en')
+            ? mangaFireRenderedChaptersJs
+            : '',
       ),
       extendDeadlineOnApiTraffic: true,
       cancelToken: cancelToken,
     );
     final decoded = jsonDecode(payload) as Map<String, dynamic>;
-    final items = (decoded['items'] as List? ?? [])
-        .map((e) => ComixChapter.fromJson(e as Map<String, dynamic>))
-        .toList();
+    final rawItems =
+        (decoded['items'] as List?) ?? (decoded['data'] as List?) ?? const [];
+    final items = rawItems.map((e) {
+      final map = e as Map<String, dynamic>;
+      final chapter = ComixChapter.fromJson(map);
+      return (id: map['id']?.toString() ?? '${chapter.id}', chapter: chapter);
+    }).toList();
     final lang = (language ?? 'en').toLowerCase();
     final filtered = items
         .where(
           (c) =>
-              c.language == null ||
-              c.language!.isEmpty ||
-              c.language!.toLowerCase() == lang,
+              c.chapter.language == null ||
+              c.chapter.language!.isEmpty ||
+              c.chapter.language!.toLowerCase() == lang,
         )
         .toList();
-    filtered.sort((a, b) => b.number.compareTo(a.number));
+    filtered.sort((a, b) => b.chapter.number.compareTo(a.chapter.number));
     final itemGroup = isVolume ? volumeGroup : chapterGroup;
     final urlSegment = isVolume ? 'volume' : 'chapter';
     final idPrefix = isVolume ? 'vol-' : '';
@@ -1550,19 +1591,23 @@ class ComixAdapter implements GenericAdapter {
         .map(
           (c) => Chapter(
             id: '$idPrefix${c.id}:$slug',
-            title: c.displayName(group: itemGroup),
+            title: c.chapter.displayName(group: itemGroup),
             url: 'title/$slug/$urlSegment/${c.id}',
-            uploadDate: c.uploadDate(),
+            uploadDate: c.chapter.uploadDate(),
             scanGroup: itemGroup,
             language: (language != null && language.isNotEmpty)
                 ? language
-                : (c.language?.isNotEmpty == true ? c.language : 'en'),
+                : (c.chapter.language?.isNotEmpty == true
+                      ? c.chapter.language
+                      : 'en'),
             pages: null,
           ),
         )
         .toList();
     for (final c in items) {
-      _chapterPathCache[c.id] = slug;
+      final numericId = int.tryParse(c.id);
+      if (numericId == null) continue;
+      _chapterPathCache[numericId] = slug;
       if (_chapterPathCache.length > 500) {
         _chapterPathCache.remove(_chapterPathCache.keys.first);
       }
@@ -1722,8 +1767,11 @@ class ComixAdapter implements GenericAdapter {
     CancelToken? cancelToken,
   }) async {
     if (isMangafire) {
-      return _mangafireChapterImages(chapterId, rawConfig,
-          cancelToken: cancelToken);
+      return _mangafireChapterImages(
+        chapterId,
+        rawConfig,
+        cancelToken: cancelToken,
+      );
     }
     final base = _baseUrl(rawConfig);
     final numericId = int.tryParse(chapterId.split(':').first);
@@ -1804,11 +1852,24 @@ class ComixAdapter implements GenericAdapter {
         'Legacy numeric chapter ID without title context',
       );
     }
-    final numericId = int.tryParse(parts[0]) ?? -1;
+    final readerId = parts.first;
+    if (!RegExp(r'^[a-zA-Z0-9]+$').hasMatch(readerId)) {
+      throw const FormatException('Invalid MangaFire chapter or volume ID');
+    }
     final titleId = parts[1];
     final routeType = isVolume ? 'volume' : 'chapter';
-    final apiMarker = isVolume ? '/api/volumes/' : '/api/chapters/';
-    final pageUrl = '$base/title/$titleId/$routeType/$numericId';
+    final endpoints =
+        (rawConfig['api'] as Map<String, dynamic>?)?['endpoints']
+            as Map<String, dynamic>?;
+    final imagesEndpoint = isVolume
+        ? null
+        : endpoints?['images']?.toString().split('{').first;
+    final apiMarker = isVolume
+        ? '/api/volumes/'
+        : (imagesEndpoint != null && imagesEndpoint.isNotEmpty
+              ? imagesEndpoint
+              : '/api/chapters/');
+    final pageUrl = '$base/title/$titleId/$routeType/$readerId';
     final docResponse = await _dio.getUri(
       Uri.parse(pageUrl),
       cancelToken: cancelToken,
@@ -1828,13 +1889,21 @@ class ComixAdapter implements GenericAdapter {
         passPayloadName: pass,
         captureTestJs: 'parsed && ((parsed.data && parsed.data.pages) || (parsed.result && parsed.result.pages) || (Array.isArray(parsed.items) && parsed.items.length > 0 && typeof parsed.items[0].url === "string"))',
         apiPathMarker: apiMarker,
+        renderedPayloadJs: apiMarker == '/api/v2/chapters/'
+            ? mangaFireRenderedReaderJs
+            : '',
       ),
       cancelToken: cancelToken,
     );
     final decoded = jsonDecode(payload) as Map<String, dynamic>;
     final data = decoded['data'];
     if (data is Map<String, dynamic> && data.containsKey('pages')) {
-      final pages = data['pages'] as List?;
+      final rawPages = data['pages'];
+      final List? pages = rawPages is List
+          ? rawPages
+          : (rawPages is Map<String, dynamic>
+                ? rawPages['items'] as List?
+                : null);
       if (pages == null || pages.isEmpty) {
         throw const FormatException('Empty or invalid reader pages');
       }

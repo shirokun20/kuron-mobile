@@ -42,10 +42,10 @@ class TagSearchHit {
   final String slug;
 
   factory TagSearchHit.fromJson(Map<String, dynamic> json) => TagSearchHit(
-        id: (json['id'] as num).toInt(),
-        label: json['label'] as String? ?? '',
-        slug: json['slug'] as String? ?? '',
-      );
+    id: (json['id'] as num).toInt(),
+    label: json['label'] as String? ?? '',
+    slug: json['slug'] as String? ?? '',
+  );
 
   /// Exact-name match against a tap/search name (case-insensitive label,
   /// or slugified name). Live tags/search returns near-synonym mashups
@@ -66,10 +66,10 @@ class ComixPoster {
   final String? large;
 
   factory ComixPoster.fromJson(Map<String, dynamic> json) => ComixPoster(
-        small: json['small'] as String?,
-        medium: json['medium'] as String?,
-        large: json['large'] as String?,
-      );
+    small: json['small'] as String?,
+    medium: json['medium'] as String?,
+    large: json['large'] as String?,
+  );
 
   String from(String? quality) {
     switch (quality) {
@@ -146,8 +146,13 @@ class ComixManga {
       return primary.isNotEmpty ? primary : _strings(b);
     }
 
+    final rawHid = json['hid']?.toString();
+    final hid = (rawHid != null && rawHid.isNotEmpty)
+        ? rawHid
+        : (json['id']?.toString() ?? '');
+
     return ComixManga(
-      hid: json['hid'] as String? ?? '',
+      hid: hid,
       title: json['title'] as String? ?? '',
       altTitles: alt(json['altTitles'], json['alt_titles']),
       synopsis: json['synopsis'] as String?,
@@ -168,8 +173,9 @@ class ComixManga {
       rank: (json['rank'] as num?)?.toInt() ?? 0,
       year: (json['year'] as num?)?.toInt(),
       originalLanguage: json['originalLanguage'] as String?,
-      links: (json['links'] as Map?)
-          ?.map((k, v) => MapEntry(k.toString(), v?.toString())),
+      links: (json['links'] as Map?)?.map(
+        (k, v) => MapEntry(k.toString(), v?.toString()),
+      ),
       url: json['url'] as String?,
     );
   }
@@ -233,7 +239,8 @@ class ComixManga {
       }
       if (contentRating.isNotBlank) {
         extras.add(
-            '**Content rating**: ${contentRating[0].toUpperCase()}${contentRating.substring(1)}');
+          '**Content rating**: ${contentRating[0].toUpperCase()}${contentRating.substring(1)}',
+        );
       }
       if (rank > 0) extras.add('**Rank**: #$rank');
       if (ratedCount > 0) extras.add('**Rated by**: $ratedCount');
@@ -336,21 +343,26 @@ class _Meta {
   bool resolveHasNext() => hasNext ?? page < (effectiveLastPage ?? 1);
 
   factory _Meta.fromJson(Map<String, dynamic> json) => _Meta(
-        page: (json['page'] as num?)?.toInt() ?? 1,
-        lastPage: max(
-          (json['lastPage'] as num?)?.toInt() ?? 1,
-          (json['last_page'] as num?)?.toInt() ?? 1,
-        ),
-        total: (json['total'] as num?)?.toInt(),
-        perPage: (json['perPage'] as num?)?.toInt() ??
-            (json['per_page'] as num?)?.toInt(),
-        hasNext: json['hasNext'] as bool?,
-      );
+    page: (json['page'] as num?)?.toInt() ?? 1,
+    lastPage: max(
+      (json['lastPage'] as num?)?.toInt() ?? 1,
+      (json['last_page'] as num?)?.toInt() ?? 1,
+    ),
+    total: (json['total'] as num?)?.toInt(),
+    perPage:
+        (json['perPage'] as num?)?.toInt() ??
+        (json['per_page'] as num?)?.toInt(),
+    hasNext: json['hasNext'] as bool?,
+  );
 }
 
 class SearchResponse {
-  const SearchResponse(this.items, this.hasNext,
-      {this.totalItems, this.totalPages});
+  const SearchResponse(
+    this.items,
+    this.hasNext, {
+    this.totalItems,
+    this.totalPages,
+  });
 
   final List<ComixManga> items;
   final bool hasNext;
@@ -359,17 +371,20 @@ class SearchResponse {
 
   factory SearchResponse.fromJson(Map<String, dynamic> json) {
     dynamic node = json['result'];
-    if (node == null && json['items'] is List) {
-      // Mangafire envelope: top-level {items, meta} (live `$.items[*]`).
+    if (node == null && (json['items'] is List || json['data'] is List)) {
+      // Mangafire envelope: top-level {items, meta} or v2 {data, meta}.
       node = json;
     }
     if (node is Map<String, dynamic> &&
         node['items'] == null &&
+        node['data'] == null &&
         node['result'] is Map) {
       node = node['result'];
     }
     final map = node as Map<String, dynamic>? ?? {};
-    final items = ((map['items'] as List?) ?? [])
+    final rawList =
+        (map['items'] as List?) ?? (map['data'] as List?) ?? const [];
+    final items = rawList
         .map((e) => ComixManga.fromJson(e as Map<String, dynamic>))
         .toList();
     final paged = _PagedItems<ComixManga>(
@@ -387,8 +402,12 @@ class SearchResponse {
 }
 
 class ChapterDetailsResponse {
-  const ChapterDetailsResponse(this.items, this.hasNext,
-      {this.totalItems, this.totalPages});
+  const ChapterDetailsResponse(
+    this.items,
+    this.hasNext, {
+    this.totalItems,
+    this.totalPages,
+  });
 
   final List<ComixChapter> items;
   final bool hasNext;
@@ -454,13 +473,18 @@ class ComixChapter {
     // Known keys first (current + previously rotated obfuscations), then
     // structural fallback so a fresh `comix.to` key rotation still parses:
     // raw API items are posted verbatim by the WebView capture script.
-    final group = json['group'] as Map<String, dynamic>? ??
+    final group =
+        json['group'] as Map<String, dynamic>? ??
         json['cW'] as Map<String, dynamic>? ??
         _firstGroupMap(json);
-    final createdAt = json['createdAt'] ?? json['createdAtEpoch'];
-    final epoch = createdAt is num
+    final createdAt =
+        json['createdAt'] ?? json['created_at'] ?? json['createdAtEpoch'];
+    int? epoch = createdAt is num
         ? createdAt.toInt()
         : int.tryParse('${createdAt ?? ''}');
+    if (epoch == null && createdAt is String && createdAt.trim().isNotEmpty) {
+      epoch = DateTime.tryParse(createdAt.trim())?.millisecondsSinceEpoch;
+    }
     final rawId = _aliased(json, const ['id', 'Od', 'QV']);
     var id = _numAsInt(rawId) ?? 0;
     if (id == 0) id = _fallbackChapterId(json) ?? 0;
@@ -472,7 +496,8 @@ class ComixChapter {
         (rawName as String?) ?? _fallbackName(json, excluded: language) ?? '';
     return ComixChapter(
       id: id,
-      url: json['url'] as String? ??
+      url:
+          json['url'] as String? ??
           json['ek'] as String? ??
           json['Az'] as String? ??
           json['href'] as String? ??
@@ -480,18 +505,20 @@ class ComixChapter {
           '',
       number: number,
       name: name,
-      votes: (json['votes'] as num?)?.toInt() ??
+      votes:
+          (json['votes'] as num?)?.toInt() ??
           (json['EH'] as num?)?.toInt() ??
           0,
-      createdAtFormatted: json['createdAtFormatted'] as String? ??
+      createdAtFormatted:
+          json['createdAtFormatted'] as String? ??
           json['created_at_formatted'] as String? ??
           json['Fa'] as String? ??
           _fallbackDate(json) ??
           '',
       createdAtEpoch: epoch,
       language: language,
-      groupId: (group?['id'] as num?)?.toInt() ??
-          (group?['NY'] as num?)?.toInt(),
+      groupId:
+          (group?['id'] as num?)?.toInt() ?? (group?['NY'] as num?)?.toInt(),
       groupName: group?['name'] as String? ?? group?['gf'] as String?,
       isOfficial: json['isOfficial'] as bool? ?? false,
       chapterCount: (json['chapterCount'] as num?)?.toInt(),
@@ -534,7 +561,8 @@ class ComixChapter {
   }
 
   static final _dateRegex = RegExp(
-      r'^(\d+)\s*(s|m|h|d|w|mo|mos|y|yr|yrs|min|mins|sec|secs|hr|hrs|day|days|week|weeks|month|months|year|years)$');
+    r'^(\d+)\s*(s|m|h|d|w|mo|mos|y|yr|yrs|min|mins|sec|secs|hr|hrs|day|days|week|weeks|month|months|year|years)$',
+  );
 
   /// Parses keiyoushi relative dates (`3 days ago`) to epoch millis.
   static int? parseRelativeDate(String dateStr) {
@@ -574,11 +602,13 @@ class ChapterPagesResponse {
       final piList = json['pi'] as List;
       final items = piList
           .whereType<Map<String, dynamic>>()
-          .map((e) => ChapterPageDto(
-                (e['ek'] ?? e['url'] ?? e['Az'] ?? _firstUrlString(e) ?? '')
-                    .toString(),
-                s: (e['s'] as num?)?.toInt() ?? 0,
-              ))
+          .map(
+            (e) => ChapterPageDto(
+              (e['ek'] ?? e['url'] ?? e['Az'] ?? _firstUrlString(e) ?? '')
+                  .toString(),
+              s: (e['s'] as num?)?.toInt() ?? 0,
+            ),
+          )
           .where((e) => e.url.isNotEmpty)
           .toList();
       return ChapterPagesResponse('', items);
@@ -588,27 +618,31 @@ class ChapterPagesResponse {
     if (json['result'] is Map<String, dynamic> &&
         (json['result'] as Map<String, dynamic>)['pages']
             is Map<String, dynamic>) {
-      pages = (json['result'] as Map<String, dynamic>)['pages']
-          as Map<String, dynamic>;
+      pages =
+          (json['result'] as Map<String, dynamic>)['pages']
+              as Map<String, dynamic>;
     } else if (json['pages'] is Map<String, dynamic>) {
       pages = json['pages'] as Map<String, dynamic>;
     } else if (json['data'] is Map<String, dynamic> &&
         (json['data'] as Map<String, dynamic>)['pages']
             is Map<String, dynamic>) {
-      pages = (json['data'] as Map<String, dynamic>)['pages']
-          as Map<String, dynamic>;
+      pages =
+          (json['data'] as Map<String, dynamic>)['pages']
+              as Map<String, dynamic>;
     } else if (json['result'] is Map<String, dynamic>) {
       pages = json['result'] as Map<String, dynamic>;
     } else {
       pages = json;
     }
 
-    final rawItems = (pages['items'] ??
-            pages['pages'] ??
-            pages['Yw'] ??
-            json['items'] ??
-            json['Yw'] ??
-            _genericPageItems(json)) as List?;
+    final rawItems =
+        (pages['items'] ??
+                pages['pages'] ??
+                pages['Yw'] ??
+                json['items'] ??
+                json['Yw'] ??
+                _genericPageItems(json))
+            as List?;
     // Filter out non-page entries (e.g. mixed envelopes): keep maps that
     // carry at least one URL string.
     final maps = ((rawItems) ?? []).whereType<Map<String, dynamic>>().toList();
@@ -632,10 +666,10 @@ class ChapterPageDto {
   final int s;
 
   factory ChapterPageDto.fromJson(Map<String, dynamic> json) => ChapterPageDto(
-        (json['url'] ?? json['ek'] ?? json['Az'] ?? _firstUrlString(json) ?? '')
-            .toString(),
-        s: (json['s'] as num?)?.toInt() ?? 0,
-      );
+    (json['url'] ?? json['ek'] ?? json['Az'] ?? _firstUrlString(json) ?? '')
+        .toString(),
+    s: (json['s'] as num?)?.toInt() ?? 0,
+  );
 }
 
 /// First non-empty value under [keys], else null. Lets known (current +
@@ -869,7 +903,7 @@ class MangafireDetail {
   static List<String> _titles(dynamic v) {
     if (v is List) {
       return v
-          .map((e) => e is Map ? '${e['title'] ?? ''}' : '$e')
+          .map((e) => e is Map ? '${e['title'] ?? e['name'] ?? ''}' : '$e')
           .where((e) => e.isNotEmpty)
           .toList();
     }
@@ -898,13 +932,19 @@ class MangafireDetail {
         ? json['data'] as Map<String, dynamic>
         : json;
     final poster = data['poster'];
-    final genresRaw = data['genres'] ?? data['genre'];
+    final rawHid = data['hid']?.toString();
+    final hid = (rawHid != null && rawHid.isNotEmpty)
+        ? rawHid
+        : '${data['id'] ?? ''}';
+    final genresRaw = data['genres'] ?? data['genre'] ?? data['tags'];
     final authorsRaw = data['authors'] ?? data['author'];
     return MangafireDetail(
-      hid: '${data['hid'] ?? ''}',
+      hid: hid,
       title: '${data['title'] ?? ''}',
       synopsisHtml:
-          data['synopsisHtml'] as String? ?? data['synopsis'] as String?,
+          data['synopsis_html'] as String? ??
+          data['synopsisHtml'] as String? ??
+          data['synopsis'] as String?,
       posterLarge: poster is Map ? poster['large'] as String? : null,
       status: '${data['status'] ?? ''}',
       type: '${data['type'] ?? ''}',
@@ -914,7 +954,10 @@ class MangafireDetail {
       authors: _titles(authorsRaw),
       authorsWithIds: _tagsWithIds(authorsRaw),
       year: (data['year'] as num?)?.toInt(),
-      hasVolumes: (data['hasVolumes'] as bool?) ?? false,
+      hasVolumes:
+          (data['hasVolumes'] as bool?) ??
+          (data['has_volumes'] as bool?) ??
+          false,
     );
   }
 

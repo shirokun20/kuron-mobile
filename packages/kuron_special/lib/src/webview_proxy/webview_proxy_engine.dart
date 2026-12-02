@@ -48,15 +48,18 @@ String _selectorJson(
   Map<String, String>? selectors,
   String key,
   String fallback,
-) =>
-    jsonEncode(selectors?[key] ?? fallback);
+) => jsonEncode(selectors?[key] ?? fallback);
 
 /// Thrown by [WebViewProxyEngine.runInWebView] when the site answers with a
 /// WAF/bot challenge (`CAPTCHA_REQUIRED:<challengePath>` from the capture
 /// script) instead of content. Callers surface a user-visible verification
 /// action; never attempt to bypass the challenge automatically.
 class WebViewChallengeException implements Exception {
-  const WebViewChallengeException(this.challengePath, {this.pageUrl, this.userAgent});
+  const WebViewChallengeException(
+    this.challengePath, {
+    this.pageUrl,
+    this.userAgent,
+  });
 
   /// Challenge path as reported by the site (`/@waf/challenge`, relative
   /// or absolute). Resolve against the site origin before opening.
@@ -167,16 +170,20 @@ String buildBrowseScript({
     // blind JSON.parse capture is disabled: only URL-verified fetch/XHR
     // responses may capture, so shell/trending lanes can't win the race.
     const allowBlindCapture = targetPageNum == null && !urlFragment;
+    const isMangaFireV2 = apiPathMarker === '/api/v2/titles';
     const capture = (parsed, allowEmpty = false) => {
         try {
-            if (parsed && Array.isArray(parsed.items)) {
+            if (parsed && (Array.isArray(parsed.items) || Array.isArray(parsed.data))) {
                 parsed = { result: parsed };
             }
+            const resultItems = parsed && parsed.result
+                ? (Array.isArray(parsed.result.items)
+                    ? parsed.result.items
+                    : (Array.isArray(parsed.result.data) ? parsed.result.data : null))
+                : null;
             if (
-                parsed &&
-                parsed.result &&
-                Array.isArray(parsed.result.items) &&
-                (allowEmpty || parsed.result.items.length > 0)
+                resultItems &&
+                (allowEmpty || resultItems.length > 0)
             ) {
                 window[payloadKey] = JSON.stringify(parsed);
                 window.$passPayloadName(window[payloadKey]);
@@ -195,6 +202,30 @@ String buildBrowseScript({
     } catch (e) {}
 
     if (window[payloadKey]) return window[payloadKey];
+    // MangaFire v2 can render a listing without exposing a plain JSON
+    // response to the fetch/XHR hooks. Read the visible browse list on polls.
+    if (isMangaFireV2 && window.location.pathname === '/browse') {
+        const page = targetPageNum ?? 1;
+        const selectedPage = document.querySelector(
+            'main .pagination__page[aria-current="page"], main .pagination__page.control--primary'
+        );
+        if (selectedPage ? Number(selectedPage.textContent) === page : page === 1) {
+            const cards = document.querySelectorAll('main .manga-list a.manga-row[href]');
+            const data = Array.from(cards).flatMap(card => {
+                const url = new URL(card.href, window.location.origin);
+                if (url.origin !== window.location.origin || !url.pathname.startsWith('/title/')) return [];
+                const id = url.pathname.split('/')[2]?.split('-')[0];
+                const title = card.querySelector('.manga-row__title')?.textContent?.trim();
+                if (!id || !title) return [];
+                const cover = card.querySelector('img.manga-row__thumb')?.getAttribute('src');
+                return [{id, title, url: url.pathname, poster: cover ? {large: cover} : null}];
+            });
+            const next = document.querySelector('main button[aria-label="Next page"]');
+            if (data.length && capture({data, meta: {page, hasNext: !!next && !next.disabled}})) {
+                return window[payloadKey];
+            }
+        }
+    }
     if (window.__comixBrowseCaptureInstalled) return null;
     window.__comixBrowseCaptureInstalled = true;
 
@@ -219,7 +250,9 @@ String buildBrowseScript({
     const shouldCaptureUrl = rawUrl => {
         try {
             const url = new URL(rawUrl || '', window.location.origin);
-            if (!url.pathname.includes(apiPathMarker)) return false;
+            if (isMangaFireV2
+                ? url.origin !== window.location.origin || url.pathname !== apiPathMarker
+                : !url.pathname.includes(apiPathMarker)) return false;
             if (!pageMatches(rawUrl)) return false;
             if (urlFragment && !String(rawUrl || '').includes(urlFragment)) return false;
             if (!expectedKeyword) return true;
@@ -305,6 +338,7 @@ String buildApiCaptureScript({
   required String captureTestJs,
   String apiPathMarker = '',
   int? targetPage,
+  String renderedPayloadJs = '',
 }) {
   final targetPageNum = targetPage ?? 1;
   final paginationTriggerJs = (targetPageNum > 1)
@@ -317,6 +351,23 @@ String buildApiCaptureScript({
             return;
         }
         try {
+            const chapterButtons = document.querySelectorAll('.chapters button.pagination__page');
+            if (chapterButtons.length) {
+                const current = Array.from(chapterButtons).find(
+                    button => button.classList.contains('control--primary'));
+                if (Number(current?.textContent) === targetPage) {
+                    clearInterval(pageTimer);
+                    return;
+                }
+                const next = Array.from(chapterButtons).find(
+                    button => Number(button.textContent) === targetPage);
+                if (next && !next.disabled) {
+                    clearInterval(pageTimer);
+                    next.click();
+                }
+                return;
+            }
+
             // 1. Try React Fiber onPageChange on pager container
             const pagerEl = document.querySelector('.title-detail__chapters-pager, .npager');
             if (pagerEl) {
@@ -382,6 +433,8 @@ String buildApiCaptureScript({
     };
 
     if (window[payloadKey]) return window[payloadKey];
+    $renderedPayloadJs
+    if (window[payloadKey]) return window[payloadKey];
     const installedKey = '__comixApiCaptureInstalled_' + payloadKey;
     if (window[installedKey]) return null;
     window[installedKey] = true;
@@ -439,6 +492,65 @@ String buildApiCaptureScript({
 })();
 ''';
 }
+
+const mangaFireRenderedDetailJs = r'''
+    const hero = document.querySelector('main .hero, .hero');
+    const title = hero?.querySelector('h1.hero__title')?.textContent?.trim();
+    const id = location.pathname.split('/')[2]?.split('-')[0];
+    if (title && id) {
+        const cover = hero.querySelector('img.hero__img')?.getAttribute('src');
+        const synopsis = document.querySelector('.synopsis__text')?.innerHTML;
+        const authors = Array.from(hero.querySelectorAll('a[href*="authors_in"]'),
+            link => link.textContent.trim()).filter(Boolean);
+        capture({data: {id, title, synopsis_html: synopsis, authors,
+            poster: cover ? {large: cover} : null}});
+    }
+''';
+
+const mangaFireRenderedChaptersJs = r'''
+    const list = document.querySelector('.chapters__list');
+    const selected = document.querySelector('.chapters .pagination__page.control--primary');
+    if (list && (selected ? Number(selected.textContent) === targetPage : targetPage === 1)) {
+        const data = Array.from(list.querySelectorAll('a.chapter__num[href]')).flatMap(link => {
+            const url = new URL(link.href, location.origin);
+            const parts = url.pathname.split('/');
+            const number = Number(link.querySelector('.chapter__label')?.textContent?.match(/[0-9]+(?:\.[0-9]+)?/)?.[0]);
+            if (url.origin !== location.origin || parts[3] !== 'chapter' ||
+                !parts[4] || !Number.isFinite(number)) return [];
+            const flag = link.querySelector('img.flag')?.getAttribute('src')?.match(/\/([a-z]{2})\.png/)?.[1];
+            const languages = {gb: 'en', us: 'en', jp: 'ja', kr: 'ko',
+                cn: 'zh', br: 'pt-br', vn: 'vi', ua: 'uk'};
+            const language = flag ? (languages[flag] || flag) : null;
+            return [{id: parts[4], number, language, name: ''}];
+        });
+        if (data.length) capture({data});
+    }
+''';
+
+const mangaFireRenderedReaderJs = r'''
+    const strip = document.querySelector('.reader-strip');
+    const pages = Array.from(strip?.querySelectorAll('.reader-page[data-index]') || []);
+    if (pages.length) {
+        const reader = window.__mfRenderedReader ??= {images: {}, cursor: 0, nextScroll: 0};
+        for (const page of pages) {
+            const url = page.querySelector('img.reader-page__image')?.getAttribute('src');
+            if (url && /^https?:/.test(url)) reader.images[page.dataset.index] = url;
+        }
+        const missing = pages.filter(page => !reader.images[page.dataset.index]);
+        if (!missing.length) {
+            const items = pages.map(page => ({url: reader.images[page.dataset.index]}));
+            capture({data: {pages: {items}}});
+        } else if (Date.now() >= reader.nextScroll) {
+            // The site can unmount an image when it leaves the viewport.
+            // Keep URLs already seen and circle back to pending pages.
+            const next = missing.find(page => Number(page.dataset.index) >= reader.cursor)
+                || missing[0];
+            next.scrollIntoView({block: 'center'});
+            reader.cursor = Number(next.dataset.index) + 1;
+            reader.nextScroll = Date.now() + 350;
+        }
+    }
+''';
 
 /// Chapter-list capture script — rotation-proof hybrid.
 ///
@@ -1552,6 +1664,7 @@ class WebViewProxyEngine {
       return '';
     }
   }
+
   /// Runs [buildScript] in a per-request WebView loading [pageUrl]+[html].
   /// Returns the captured payload; caches cipher material when valid.
   Future<String> runInWebView({
@@ -1623,9 +1736,11 @@ class WebViewProxyEngine {
         // Fire-and-forget: abort + destroy the native WebView immediately
         // on cancel. Unknown/already-settled bridge names are ignored.
         unawaited(
-          cancelToken.whenCancel.then<void>((_) {
-            return _native.cancelProxyWebView(bridgeName: bridgeName);
-          }).catchError((_) {}),
+          cancelToken.whenCancel
+              .then<void>((_) {
+                return _native.cancelProxyWebView(bridgeName: bridgeName);
+              })
+              .catchError((_) {}),
         );
         raw = await Future.any([
           pending,
