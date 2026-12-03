@@ -490,6 +490,73 @@ void main() {
         throwsFormatException,
       );
     });
+
+    test(
+      'v2 volumes support pagination and rendered volume DOM fallback',
+      () async {
+        payload = {
+          'data': [
+            {'id': 'eok4n4', 'number': 116, 'language': 'en'},
+          ],
+        };
+        final volumes = await adapter.fetchChapters(
+          'dkw',
+          v2Config,
+          scanGroup: 'Volume',
+          page: 2,
+        );
+        expect(volumes.single.id, 'vol-eok4n4:dkw');
+        expect(volumes.single.scanGroup, 'Volume');
+        expect(
+          arguments['captureScript'],
+          allOf(
+            contains('__mfVolumesPayload_p2'),
+            contains('const targetPage = 2;'),
+            contains('volume-card'),
+          ),
+        );
+      },
+    );
+
+    test(
+      'v2 chapters enable rendered DOM fallback for non-English languages',
+      () async {
+        payload = {
+          'data': [
+            {'id': 'jp1', 'number': 1, 'language': 'ja'},
+          ],
+        };
+        final chapters = await adapter.fetchChapters(
+          'dkw',
+          v2Config,
+          language: 'ja',
+        );
+        expect(chapters.single.language, 'ja');
+        expect(arguments['captureScript'], contains('.chapters__list'));
+      },
+    );
+
+    test('v2 volume reader uses /api/v2/volumes/ marker and enables rendered reader', () async {
+      payload = {
+        'data': {
+          'id': 'eok4n4',
+          'pages': {
+            'items': [
+              {'url': 'https://cdn.example/vol116_p1.jpg'},
+            ],
+          },
+        },
+      };
+      final result = await adapter.fetchChapterImages(
+        'vol-eok4n4:dkw',
+        v2Config,
+      );
+      expect(
+        arguments['captureScript'],
+        allOf(contains('/api/v2/volumes/'), contains('.reader-strip')),
+      );
+      expect(result!.images, ['https://cdn.example/vol116_p1.jpg']);
+    });
   });
 
   // Optional local probe exports the exact production scripts, not a JS rewrite.

@@ -33,7 +33,7 @@
 ### General Rules (All AI Tools)
 - **Single source of truth**: this `AGENTS.md` only. Tidak ada `CLAUDE.md` maupun `.github/copilot-instructions.md` di repo — jangan buat lagi, dan jangan pakai `.cursorrules`/`.github/instructions` sebagai aturan terpisah. Butuh tool tertentu? Tambah di `.github/agents/` (agent/chatmode) atau `.github/prompts/`, bukan file instruction root.
 - Reuse existing project rules instead of creating parallel rule sets.
-- Startup sequence: `MEMORY.md` -> active `openspec/changes/` (non-archived) -> `proposal.md` + `tasks.md`.
+- Startup sequence: read `MEMORY.md`, then choose the workflow under **Development Workflow**.
 
 ## ⚡ Core Commands
 
@@ -67,37 +67,38 @@ Located in `scripts/` folder. **ALWAYS run after project changes:**
 
 ## 🧠 Development Workflow (CRITICAL)
 
-We operate with professional discipline. Code is ephemeral; Architecture is permanent.
+Read `MEMORY.md` first. Choose the workflow by the scope of the work. Plan before changing code.
 
-### The Project Lifecycle
-**Never write code without a plan.**
+- **OpenSpec** untuk fitur atau kapabilitas yang belum pernah ada di Kuron dan masih perlu dirancang dari awal. Lanjutkan active change jika tugas memang bagian dari implementasi fitur baru tersebut.
+- **Superpowers** untuk bugfix, regresi, dan perbaikan fitur yang sudah ada. Gunakan workflow ini juga saat perbaikan menyentuh beberapa file atau layer. Catat rencana dan hasil verifikasi di workflow Superpowers. Bugfix dan perbaikan fitur existing berjalan tanpa proposal atau checklist OpenSpec.
 
-#### 🧭 Active Steering (Automatic Context)
-**CRITICAL**: At the start of every session, YOU MUST:
-1. Read `MEMORY.md` for cross-session context.
-2. Check `openspec/changes/` for active (non-archived) changes.
-3. If an active change exists, READ its `proposal.md` and `tasks.md` immediately.
-4. **Treat `tasks.md` as the Master Plan**. Do not implement features not listed there.
-5. **Update `tasks.md`** automatically as tasks are completed.
+### Superpowers
 
-#### Phases (OpenSpec Workflow):
+1. Untuk bugfix dan regresi, gunakan `systematic-debugging` untuk mereproduksi masalah dan menemukan penyebabnya. Untuk perbaikan perilaku fitur existing, gunakan `brainstorming` untuk menetapkan hasil yang diinginkan.
+2. Gunakan `writing-plans` untuk perubahan multi-langkah dan `test-driven-development` untuk implementasi sesuai standar proyek.
+3. Gunakan `verification-before-completion` dan verifikasi lewat jalur aplikasi yang terdampak sebelum menyatakan selesai.
+
+### OpenSpec
+
+Untuk tugas OpenSpec, cek change aktif di `openspec/changes/`. Baca `proposal.md` dan `tasks.md` dari change yang relevan. Jadikan `tasks.md` rencana utama untuk change tersebut.
 
 1. **Exploration / Analysis**
    - Use `/opsx-explore` or create change via `openspec new change "<name>"`
    - Folder: `openspec/changes/<name>/`
    - Main artifact: `proposal.md`
    - **READ-ONLY**: Document findings only. No code changes.
-   - **STOP & WAIT**: Do not implement without explicit user approval.
+   - Minta persetujuan eksplisit sebelum implementasi.
 
 2. **Execution** (active `openspec/changes/<name>/`)
    - Requires `tasks.md` (generated via `/opsx-apply`)
-   - **MUST** work through tasks.md in order. Mark `[x]` on completion.
+   - Kerjakan `tasks.md` secara berurutan dan tandai `[x]` untuk tugas yang selesai.
    - **Use MCP**: `Sequential Thinking`, `Context7`, `Docfork` for complex tasks.
    - **Approval**: Only start after explicit user approval.
 
 3. **Completion** (archived to `openspec/changes/archive/<date>-<name>/`)
    - Run `openspec archive -y` or move folder manually.
-   - **Git**: DO NOT run `git add/commit`. User handles source control.
+
+User handles source control for both workflows. Leave staging and commits to the user.
 
 ## 🛠 Code Standards
 

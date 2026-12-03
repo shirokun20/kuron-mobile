@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:flutter/services.dart';
 import 'package:kuron_special/kuron_special.dart';
 import 'package:url_launcher/url_launcher.dart';
+
 import '../../../domain/value_objects/value_objects.dart';
 import '../../../domain/usecases/content/content_usecases.dart';
 import '../../../domain/usecases/favorites/favorites_usecases.dart';
@@ -11,6 +12,7 @@ import '../../../core/models/image_metadata.dart';
 import '../../../core/utils/offline_content_manager.dart';
 import '../../../core/services/image_metadata_service.dart';
 import '../base/base_cubit.dart';
+
 import 'package:kuron_core/kuron_core.dart';
 
 import '../../../../core/utils/error_message_utils.dart';
@@ -37,16 +39,13 @@ bool shouldReuseEmbeddedRelated(Content content) {
 bool isChapterReadable({
   required List<String> images,
   required int streamCount,
-}) =>
-    images.isNotEmpty || streamCount > 0;
+}) => images.isNotEmpty || streamCount > 0;
 
 List<Chapter> mergeChaptersById(
   List<Chapter> existing,
   List<Chapter> incoming,
 ) {
-  final merged = <Chapter>[
-    ...existing,
-  ];
+  final merged = <Chapter>[...existing];
   final seenIds = merged.map((chapter) => chapter.id).toSet();
   for (final chapter in incoming) {
     if (seenIds.add(chapter.id)) {
@@ -74,9 +73,7 @@ class DetailCubit extends BaseCubit<DetailState> {
     this._languageService,
     this._commentsCubitFactory,
     required super.logger,
-  })  : super(
-          initialState: const DetailInitial(),
-        );
+  }) : super(initialState: const DetailInitial());
 
   final GetContentDetailUseCase _getContentDetailUseCase;
   final GetRelatedContentUseCase _getRelatedContentUseCase;
@@ -107,6 +104,7 @@ class DetailCubit extends BaseCubit<DetailState> {
   ) {
     return _remoteConfigService?.isFeatureEnabled(sourceId, predicate) ?? true;
   }
+
   MaintenanceInfo? getFeatureMaintenance(String source, String feature) {
     return _remoteConfigService?.getFeatureMaintenance(source, feature);
   }
@@ -119,8 +117,9 @@ class DetailCubit extends BaseCubit<DetailState> {
     final rawConfig = _remoteConfigService?.getRawConfig(sourceId);
     return rawConfig != null &&
         (((rawConfig['scraper'] as Map?)?.cast<String, dynamic>()['selectors']
-                        as Map?)
-                    ?.cast<String, dynamic>()['reader'] as Map?)
+                            as Map?)
+                        ?.cast<String, dynamic>()['reader']
+                    as Map?)
                 ?.containsKey('pagination') ==
             true;
   }
@@ -150,8 +149,8 @@ class DetailCubit extends BaseCubit<DetailState> {
       return _languageService?.displayName(lang) ?? lang;
     }
     final rawConfig = _remoteConfigService?.getRawConfig(content.sourceId);
-    final defaultLang =
-        (rawConfig?['defaultLanguage'] as String?)?.toLowerCase();
+    final defaultLang = (rawConfig?['defaultLanguage'] as String?)
+        ?.toLowerCase();
     if (defaultLang != null && defaultLang.isNotEmpty) {
       return _languageService?.displayName(defaultLang) ?? defaultLang;
     }
@@ -203,20 +202,21 @@ class DetailCubit extends BaseCubit<DetailState> {
       );
       return false;
     } else {
-      await authService.addFavorite(
-        sourceId: sourceId,
-        galleryId: galleryId,
-      );
+      await authService.addFavorite(sourceId: sourceId, galleryId: galleryId);
       return true;
     }
   }
 
-  int resolveChapterPageLimit(String sourceId) {
+  static int resolveMangaFirePageLimitForTesting(String? scanGroup) =>
+      scanGroup == 'Volume' ? 30 : 20;
+
+  int resolveChapterPageLimit(String sourceId, {String? scanGroup}) {
     if (sourceId == 'mangafire') {
-      return 20;
+      return resolveMangaFirePageLimitForTesting(scanGroup);
     }
     final cfg = _remoteConfigService?.getRawConfig(sourceId);
-    final chapterCfg = (cfg?['api']?['detail']?['chapters'] as Map?) ??
+    final chapterCfg =
+        (cfg?['api']?['detail']?['chapters'] as Map?) ??
         (cfg?['api']?['chapters'] as Map?);
     final endpoint = chapterCfg?['endpoint']?.toString() ?? '';
     final match = RegExp(r'limit=(\d+)').firstMatch(endpoint);
@@ -224,18 +224,23 @@ class DetailCubit extends BaseCubit<DetailState> {
   }
 
   Future<({List<Chapter> newChapters, bool isFullyLoaded})>
-      loadMoreChaptersForBottomSheet({
+  loadMoreChaptersForBottomSheet({
     required String contentId,
     required String sourceId,
     required String languageKey,
     required List<Chapter> currentChapters,
     String? scanGroup,
   }) async {
-    final limit = resolveChapterPageLimit(sourceId);
+    final limit = resolveChapterPageLimit(sourceId, scanGroup: scanGroup);
     final loadedForLang = currentChapters
-        .where((c) =>
-            ChapterLanguagePresenter.normalize(c.language) ==
-            ChapterLanguagePresenter.normalize(languageKey))
+        .where(
+          (c) =>
+              (scanGroup == null ||
+                  c.scanGroup == null ||
+                  c.scanGroup == scanGroup) &&
+              ChapterLanguagePresenter.normalize(c.language) ==
+                  ChapterLanguagePresenter.normalize(languageKey),
+        )
         .length;
     final isPageSource = sourceId == 'mangafire';
     final next = await _getContentChaptersUseCase(
@@ -243,7 +248,9 @@ class DetailCubit extends BaseCubit<DetailState> {
         contentId: ContentId(contentId),
         sourceId: sourceId,
         language: languageKey,
-        page: isPageSource ? (loadedForLang ~/ limit + 1) : null,
+        page: isPageSource
+            ? (loadedForLang == 0 ? 1 : (loadedForLang / limit).ceil() + 1)
+            : null,
         offset: isPageSource ? null : loadedForLang,
         scanGroup: scanGroup ?? 'Chapter',
       ),
@@ -252,7 +259,7 @@ class DetailCubit extends BaseCubit<DetailState> {
     final nextChapters = next
         .where((chapter) => existingIds.add(chapter.id))
         .toList(growable: false);
-    final isFullyLoaded = next.length < limit;
+    final isFullyLoaded = isPageSource ? next.isEmpty : next.length < limit;
     return (newChapters: nextChapters, isFullyLoaded: isFullyLoaded);
   }
 
@@ -260,27 +267,46 @@ class DetailCubit extends BaseCubit<DetailState> {
   // cubit rebuilds and language switches without cross-pollution.
   final Map<String, List<Chapter>> _allChaptersByLang = {};
 
-  // Save expanded chapter list from bottom sheet, keyed by language.
-  void setAllChapters(List<Chapter> chapters,
-      {String? sourceId, String? language, String? scanGroup}) {
+  String _chapterCacheKey(String? language, {String? scanGroup}) {
     final lang = language ?? 'default';
-    _allChaptersByLang[lang] = chapters;
+    return scanGroup != null && scanGroup.isNotEmpty
+        ? '$scanGroup:$lang'
+        : lang;
+  }
+
+  // Save expanded chapter list from bottom sheet, keyed by scanGroup + language.
+  void setAllChapters(
+    List<Chapter> chapters, {
+    String? sourceId,
+    String? language,
+    String? scanGroup,
+  }) {
+    final key = _chapterCacheKey(language, scanGroup: scanGroup);
+    _allChaptersByLang[key] = chapters;
     final currentState = state;
     if (currentState is DetailLoaded) {
       final merged = mergeChaptersById(
         currentState.content.chapters ?? const <Chapter>[],
         chapters,
       );
-      emit(currentState.copyWith(
-        content: currentState.content.copyWith(chapters: merged),
-        lastUpdated: DateTime.now(),
-      ));
+      emit(
+        currentState.copyWith(
+          content: currentState.content.copyWith(chapters: merged),
+          lastUpdated: DateTime.now(),
+        ),
+      );
     }
   }
 
   // Get chapters for a given language. Returns null for unknown language.
-  List<Chapter>? chaptersByLang(String? language) {
-    if (language != null && _allChaptersByLang.containsKey(language)) {
+  List<Chapter>? chaptersByLang(String? language, {String? scanGroup}) {
+    final scopedKey = _chapterCacheKey(language, scanGroup: scanGroup);
+    if (language != null && _allChaptersByLang.containsKey(scopedKey)) {
+      return _allChaptersByLang[scopedKey];
+    }
+    if (scanGroup == null &&
+        language != null &&
+        _allChaptersByLang.containsKey(language)) {
       return _allChaptersByLang[language];
     }
     return null;
@@ -335,16 +361,19 @@ class DetailCubit extends BaseCubit<DetailState> {
       }
 
       // Generate image metadata for performance optimization
-      final imageMetadata =
-          await generateImageMetadata(contentId, content.imageUrls);
+      final imageMetadata = await generateImageMetadata(
+        contentId,
+        content.imageUrls,
+      );
 
       if (isClosed) return;
 
       // Load chapter history
-      final chapterHistoryList =
-          await _userDataRepository.getAllChapterHistory(contentId);
+      final chapterHistoryList = await _userDataRepository.getAllChapterHistory(
+        contentId,
+      );
       final chapterHistory = {
-        for (var history in chapterHistoryList) history.chapterId!: history
+        for (var history in chapterHistoryList) history.chapterId!: history,
       };
 
       if (isClosed) return;
@@ -361,17 +390,16 @@ class DetailCubit extends BaseCubit<DetailState> {
           if (shouldReuseEmbeddedRelated(content)) {
             relatedContent = content.relatedContent;
           } else {
-            relatedFuture =
-                source.getRelated(content.id).catchError((_) => <Content>[]);
+            relatedFuture = source
+                .getRelated(content.id)
+                .catchError((_) => <Content>[]);
           }
-          final commentsFuture =
-              source.getComments(content.id).catchError((_) => <Comment>[]);
+          final commentsFuture = source
+              .getComments(content.id)
+              .catchError((_) => <Comment>[]);
 
           if (relatedFuture != null) {
-            final results = await Future.wait([
-              relatedFuture,
-              commentsFuture,
-            ]);
+            final results = await Future.wait([relatedFuture, commentsFuture]);
             relatedContent = results[0] as List<Content>;
             comments = results[1] as List<Comment>;
           } else {
@@ -379,12 +407,14 @@ class DetailCubit extends BaseCubit<DetailState> {
           }
 
           logInfo(
-              'Fetched ${(relatedContent ?? const <Content>[]).length} related, ${comments.length} comments for content: ${content.id}');
+            'Fetched ${(relatedContent ?? const <Content>[]).length} related, ${comments.length} comments for content: ${content.id}',
+          );
         }
       } catch (e, stackTrace) {
         handleError(e, stackTrace, 'fetch related/comments');
         logWarning(
-            'Failed to fetch related/comments for content: ${content.id}');
+          'Failed to fetch related/comments for content: ${content.id}',
+        );
         // Continue anyway - not critical
       }
 
@@ -392,28 +422,33 @@ class DetailCubit extends BaseCubit<DetailState> {
 
       final shouldLoadChaptersAsync = content.chapters?.isEmpty ?? true;
 
-      emit(DetailLoaded(
-        content: content,
-        isFavorited: isFavorited,
-        isChaptersLoading: shouldLoadChaptersAsync,
-        lastUpdated: DateTime.now(),
-        imageMetadata: imageMetadata,
-        chapterHistory: chapterHistory,
-        relatedContent: relatedContent,
-        comments: comments,
-      ));
+      emit(
+        DetailLoaded(
+          content: content,
+          isFavorited: isFavorited,
+          isChaptersLoading: shouldLoadChaptersAsync,
+          lastUpdated: DateTime.now(),
+          imageMetadata: imageMetadata,
+          chapterHistory: chapterHistory,
+          relatedContent: relatedContent,
+          comments: comments,
+        ),
+      );
 
       if (shouldLoadChaptersAsync) {
         // Load initial chapters filtered by the source's default language
         // (e.g. English for MangaDex and MangaFire) so users see the right language first.
         final initialLanguage = content.sourceId == 'mangafire'
-            ? (content.tags.any((t) =>
-                    t.type == '__mangafire_chapter_language' &&
-                    t.name.toLowerCase() == 'en')
-                ? 'en'
-                : (content.language.isNotEmpty && content.language != 'unknown'
-                    ? content.language
-                    : 'en'))
+            ? (content.tags.any(
+                    (t) =>
+                        t.type == '__mangafire_chapter_language' &&
+                        t.name.toLowerCase() == 'en',
+                  )
+                  ? 'en'
+                  : (content.language.isNotEmpty &&
+                            content.language != 'unknown'
+                        ? content.language
+                        : 'en'))
             : null;
         unawaited(
           _loadInitialChapters(
@@ -428,13 +463,15 @@ class DetailCubit extends BaseCubit<DetailState> {
     } on LoginRequiredException catch (e) {
       if (isClosed) return;
 
-      emit(DetailError(
-        message: e.message,
-        errorType: 'login_required',
-        canRetry: false,
-        contentId: contentId,
-        error: e,
-      ));
+      emit(
+        DetailError(
+          message: e.message,
+          errorType: 'login_required',
+          canRetry: false,
+          contentId: contentId,
+          error: e,
+        ),
+      );
     } catch (e, stackTrace) {
       if (isClosed) return;
       handleError(e, stackTrace, 'load content detail');
@@ -442,13 +479,15 @@ class DetailCubit extends BaseCubit<DetailState> {
       final errorType = determineErrorType(e);
       final message = ErrorMessageUtils.getFriendlyErrorMessage(e);
 
-      emit(DetailError(
-        message: message,
-        errorType: errorType,
-        canRetry: isRetryableError(errorType),
-        contentId: contentId,
-        error: e,
-      ));
+      emit(
+        DetailError(
+          message: message,
+          errorType: errorType,
+          canRetry: isRetryableError(errorType),
+          contentId: contentId,
+          error: e,
+        ),
+      );
     }
   }
 
@@ -465,16 +504,19 @@ class DetailCubit extends BaseCubit<DetailState> {
     if ((currentState.content.relatedContent.isNotEmpty) ||
         ((currentState.relatedContent ?? const <Content>[]).isNotEmpty)) {
       logInfo(
-          'Related content already available for: ${currentState.content.id}');
+        'Related content already available for: ${currentState.content.id}',
+      );
       return;
     }
 
     // Skip sources without a related implementation to avoid useless calls.
-    final source =
-        _contentSourceRegistry.getSource(currentState.content.sourceId);
+    final source = _contentSourceRegistry.getSource(
+      currentState.content.sourceId,
+    );
     if (source == null || !source.supportsRelated) {
       logInfo(
-          'Source does not support related content: ${currentState.content.sourceId}');
+        'Source does not support related content: ${currentState.content.sourceId}',
+      );
       return;
     }
 
@@ -513,13 +555,16 @@ class DetailCubit extends BaseCubit<DetailState> {
           chapters: currentState.content.chapters,
         );
 
-        emit(currentState.copyWith(
-          content: updatedContent,
-          lastUpdated: DateTime.now(),
-        ));
+        emit(
+          currentState.copyWith(
+            content: updatedContent,
+            lastUpdated: DateTime.now(),
+          ),
+        );
 
         logInfo(
-            'Successfully loaded ${relatedContents.length} related content items');
+          'Successfully loaded ${relatedContents.length} related content items',
+        );
       } else {
         logInfo('No related content found');
       }
@@ -541,12 +586,14 @@ class DetailCubit extends BaseCubit<DetailState> {
       return;
     }
 
-    emit(currentState.copyWith(
-      isChaptersLoading: true,
-      clearChaptersError: true,
-      clearChaptersChallengeUrl: true,
-      clearChaptersChallengeUserAgent: true,
-    ));
+    emit(
+      currentState.copyWith(
+        isChaptersLoading: true,
+        clearChaptersError: true,
+        clearChaptersChallengeUrl: true,
+        clearChaptersChallengeUserAgent: true,
+      ),
+    );
 
     try {
       final incoming = await _getContentChaptersUseCase(
@@ -571,14 +618,16 @@ class DetailCubit extends BaseCubit<DetailState> {
         latestState.content.chapters ?? const <Chapter>[],
         incoming,
       );
-      emit(latestState.copyWith(
-        content: latestState.content.copyWith(chapters: merged),
-        isChaptersLoading: false,
-        clearChaptersError: true,
-        clearChaptersChallengeUrl: true,
-        clearChaptersChallengeUserAgent: true,
-        lastUpdated: DateTime.now(),
-      ));
+      emit(
+        latestState.copyWith(
+          content: latestState.content.copyWith(chapters: merged),
+          isChaptersLoading: false,
+          clearChaptersError: true,
+          clearChaptersChallengeUrl: true,
+          clearChaptersChallengeUserAgent: true,
+          lastUpdated: DateTime.now(),
+        ),
+      );
     } catch (e, stackTrace) {
       if (isClosed) return;
       handleError(e, stackTrace, 'load chapter lane');
@@ -587,13 +636,15 @@ class DetailCubit extends BaseCubit<DetailState> {
         return;
       }
       final parts = _chapterErrorParts(e, latestState.content);
-      emit(latestState.copyWith(
-        isChaptersLoading: false,
-        chaptersError: parts.message,
-        chaptersChallengeUrl: parts.challengeUrl,
-        chaptersChallengeUserAgent: parts.userAgent,
-        lastUpdated: DateTime.now(),
-      ));
+      emit(
+        latestState.copyWith(
+          isChaptersLoading: false,
+          chaptersError: parts.message,
+          chaptersChallengeUrl: parts.challengeUrl,
+          chaptersChallengeUserAgent: parts.userAgent,
+          lastUpdated: DateTime.now(),
+        ),
+      );
     }
   }
 
@@ -625,16 +676,20 @@ class DetailCubit extends BaseCubit<DetailState> {
         return;
       }
 
-      emit(latestState.copyWith(
-        content: latestState.content.copyWith(
-          chapters: incoming.isEmpty ? latestState.content.chapters : incoming,
+      emit(
+        latestState.copyWith(
+          content: latestState.content.copyWith(
+            chapters: incoming.isEmpty
+                ? latestState.content.chapters
+                : incoming,
+          ),
+          isChaptersLoading: false,
+          clearChaptersError: true,
+          clearChaptersChallengeUrl: true,
+          clearChaptersChallengeUserAgent: true,
+          lastUpdated: DateTime.now(),
         ),
-        isChaptersLoading: false,
-        clearChaptersError: true,
-        clearChaptersChallengeUrl: true,
-        clearChaptersChallengeUserAgent: true,
-        lastUpdated: DateTime.now(),
-      ));
+      );
     } catch (e, stackTrace) {
       if (isClosed) return;
       handleError(e, stackTrace, 'load initial chapters');
@@ -643,13 +698,15 @@ class DetailCubit extends BaseCubit<DetailState> {
         return;
       }
       final parts = _chapterErrorParts(e, latestState.content);
-      emit(latestState.copyWith(
-        isChaptersLoading: false,
-        chaptersError: parts.message,
-        chaptersChallengeUrl: parts.challengeUrl,
-        chaptersChallengeUserAgent: parts.userAgent,
-        lastUpdated: DateTime.now(),
-      ));
+      emit(
+        latestState.copyWith(
+          isChaptersLoading: false,
+          chaptersError: parts.message,
+          chaptersChallengeUrl: parts.challengeUrl,
+          chaptersChallengeUserAgent: parts.userAgent,
+          lastUpdated: DateTime.now(),
+        ),
+      );
     }
   }
 
@@ -660,13 +717,15 @@ class DetailCubit extends BaseCubit<DetailState> {
       return;
     }
     if (isClosed) return;
-    emit(currentState.copyWith(
-      isChaptersLoading: true,
-      clearChaptersError: true,
-      clearChaptersChallengeUrl: true,
-      clearChaptersChallengeUserAgent: true,
-      lastUpdated: DateTime.now(),
-    ));
+    emit(
+      currentState.copyWith(
+        isChaptersLoading: true,
+        clearChaptersError: true,
+        clearChaptersChallengeUrl: true,
+        clearChaptersChallengeUserAgent: true,
+        lastUpdated: DateTime.now(),
+      ),
+    );
     await _loadInitialChapters(
       currentState.content.id,
       sourceId: currentState.content.sourceId,
@@ -678,10 +737,7 @@ class DetailCubit extends BaseCubit<DetailState> {
   /// request User-Agent to reuse for interactive verification (WAF cookies
   /// can be User-Agent bound).
   ({String message, String? challengeUrl, String? userAgent})
-      _chapterErrorParts(
-    Object e,
-    Content content,
-  ) {
+  _chapterErrorParts(Object e, Content content) {
     String? challengePath;
     String? userAgent;
     if (e is WebViewChallengeException) {
@@ -698,14 +754,13 @@ class DetailCubit extends BaseCubit<DetailState> {
       if (challengePath.startsWith('http')) {
         challengeUrl = challengePath;
       } else {
-        final origin = Uri.tryParse(
-          content.sourceUrl ?? 'https://comix.to',
-        );
+        final origin = Uri.tryParse(content.sourceUrl ?? 'https://comix.to');
         final host = origin != null && origin.host.isNotEmpty
             ? '${origin.scheme.isEmpty ? 'https' : origin.scheme}://${origin.host}'
             : 'https://comix.to';
-        final path =
-            challengePath.startsWith('/') ? challengePath : '/$challengePath';
+        final path = challengePath.startsWith('/')
+            ? challengePath
+            : '/$challengePath';
         challengeUrl = '$host$path';
       }
     }
@@ -736,10 +791,12 @@ class DetailCubit extends BaseCubit<DetailState> {
       logInfo('Toggling favorite for content: ${currentState.content.id}');
 
       // Show optimistic update
-      emit(currentState.copyWith(
-        isFavorited: !currentState.isFavorited,
-        isTogglingFavorite: true,
-      ));
+      emit(
+        currentState.copyWith(
+          isFavorited: !currentState.isFavorited,
+          isTogglingFavorite: true,
+        ),
+      );
 
       // Perform actual toggle operation
       if (currentState.isFavorited) {
@@ -756,20 +813,24 @@ class DetailCubit extends BaseCubit<DetailState> {
       if (isClosed) return;
 
       // Update state with final result
-      emit(currentState.copyWith(
-        isFavorited: !currentState.isFavorited,
-        isTogglingFavorite: false,
-        lastUpdated: DateTime.now(),
-      ));
+      emit(
+        currentState.copyWith(
+          isFavorited: !currentState.isFavorited,
+          isTogglingFavorite: false,
+          lastUpdated: DateTime.now(),
+        ),
+      );
     } catch (e, stackTrace) {
       if (isClosed) return;
       handleError(e, stackTrace, 'toggle favorite');
 
       // Revert optimistic update on error
-      emit(currentState.copyWith(
-        isFavorited: currentState.isFavorited, // Revert to original state
-        isTogglingFavorite: false,
-      ));
+      emit(
+        currentState.copyWith(
+          isFavorited: currentState.isFavorited, // Revert to original state
+          isTogglingFavorite: false,
+        ),
+      );
 
       // Show error as snackbar or toast (handled by UI)
       logWarning('Failed to toggle favorite: ${e.toString()}');
@@ -800,10 +861,12 @@ class DetailCubit extends BaseCubit<DetailState> {
     if (currentState is DetailLoaded &&
         currentState.content.id == updatedContent.id) {
       logInfo('Updating content in detail state');
-      emit(currentState.copyWith(
-        content: updatedContent,
-        lastUpdated: DateTime.now(),
-      ));
+      emit(
+        currentState.copyWith(
+          content: updatedContent,
+          lastUpdated: DateTime.now(),
+        ),
+      );
     }
   }
 
@@ -832,8 +895,10 @@ class DetailCubit extends BaseCubit<DetailState> {
   }
 
   // Remove content from favorites
-  Future<void> _removeFromFavorites(String contentId,
-      {String? sourceId}) async {
+  Future<void> _removeFromFavorites(
+    String contentId, {
+    String? sourceId,
+  }) async {
     try {
       final params = RemoveFromFavoritesParams.fromString(
         contentId,
@@ -867,32 +932,36 @@ class DetailCubit extends BaseCubit<DetailState> {
   // Generate image metadata for content
   // Returns null if generation fails (with timeout and error handling)
   Future<List<ImageMetadata>?> generateImageMetadata(
-      String contentId, List<String> imageUrls) async {
+    String contentId,
+    List<String> imageUrls,
+  ) async {
     try {
       logInfo(
-          'Generating image metadata for content: $contentId (${imageUrls.length} images)');
+        'Generating image metadata for content: $contentId (${imageUrls.length} images)',
+      );
 
       // Generate metadata with timeout to prevent blocking UI
       final metadata = await _imageMetadataService
-          .generateMetadataBatch(
-        imageUrls: imageUrls,
-        contentId: contentId,
-      )
+          .generateMetadataBatch(imageUrls: imageUrls, contentId: contentId)
           .timeout(
-        const Duration(seconds: 5),
-        onTimeout: () {
-          logWarning('Metadata generation timed out for content: $contentId');
-          return [];
-        },
-      );
+            const Duration(seconds: 5),
+            onTimeout: () {
+              logWarning(
+                'Metadata generation timed out for content: $contentId',
+              );
+              return [];
+            },
+          );
 
       logInfo(
-          'Successfully generated ${metadata.length} metadata entries for content: $contentId');
+        'Successfully generated ${metadata.length} metadata entries for content: $contentId',
+      );
       return metadata;
     } catch (e, stackTrace) {
       handleError(e, stackTrace, 'generate image metadata');
       logWarning(
-          'Failed to generate metadata for content: $contentId, error: ${e.toString()}');
+        'Failed to generate metadata for content: $contentId, error: ${e.toString()}',
+      );
       return null; // Return null on error to allow fallback to raw URLs
     }
   }
@@ -929,27 +998,31 @@ class DetailCubit extends BaseCubit<DetailState> {
 
     try {
       logInfo('Opening chapter: ${chapter.title} (${chapter.id})');
-      emit(DetailOpeningChapter(
-        content: currentState.content,
-        isFavorited: currentState.isFavorited,
-        lastUpdated: currentState.lastUpdated,
-        imageMetadata: currentState.imageMetadata,
-        chapterHistory: currentState.chapterHistory,
-      ));
+      emit(
+        DetailOpeningChapter(
+          content: currentState.content,
+          isFavorited: currentState.isFavorited,
+          lastUpdated: currentState.lastUpdated,
+          imageMetadata: currentState.imageMetadata,
+          chapterHistory: currentState.chapterHistory,
+        ),
+      );
 
-      final source =
-          _contentSourceRegistry.getSource(currentState.content.sourceId);
+      final source = _contentSourceRegistry.getSource(
+        currentState.content.sourceId,
+      );
 
       List<String> images = [];
       ChapterData? chapterData;
 
       // 🚀 OFFLINE-FIRST: Check if chapter is available offline
-      final isOfflineAvailable =
-          await _offlineContentManager.isContentAvailableOffline(chapter.id);
+      final isOfflineAvailable = await _offlineContentManager
+          .isContentAvailableOffline(chapter.id);
 
       if (isOfflineAvailable) {
         logInfo(
-            'Chapter ${chapter.id} found offline, loading from local storage');
+          'Chapter ${chapter.id} found offline, loading from local storage',
+        );
         images = await _offlineContentManager.getOfflineImageUrls(chapter.id);
 
         if (images.isNotEmpty) {
@@ -969,7 +1042,8 @@ class DetailCubit extends BaseCubit<DetailState> {
             images = chapterData.images;
           } else {
             logWarning(
-                'Source ${source.displayName} returned null chapter data or does not support getChapterImages');
+              'Source ${source.displayName} returned null chapter data or does not support getChapterImages',
+            );
           }
         } else {
           logWarning('Source is null, cannot fetch chapter images directly');
@@ -995,15 +1069,17 @@ class DetailCubit extends BaseCubit<DetailState> {
           message = 'This chapter requires login or is unavailable.';
           needsLogin = true;
         }
-        emit(DetailActionFailure(
-          message: message,
-          content: currentState.content,
-          isFavorited: currentState.isFavorited,
-          lastUpdated: currentState.lastUpdated,
-          imageMetadata: currentState.imageMetadata,
-          chapterHistory: currentState.chapterHistory,
-          needsLogin: needsLogin,
-        ));
+        emit(
+          DetailActionFailure(
+            message: message,
+            content: currentState.content,
+            isFavorited: currentState.isFavorited,
+            lastUpdated: currentState.lastUpdated,
+            imageMetadata: currentState.imageMetadata,
+            chapterHistory: currentState.chapterHistory,
+            needsLogin: needsLogin,
+          ),
+        );
 
         // Return to clean state so subsequent clicks work even if error repeats
         emit(currentState);
@@ -1021,31 +1097,35 @@ class DetailCubit extends BaseCubit<DetailState> {
         chapters: null,
       );
 
-      emit(DetailReaderReady(
-        chapterContent: chapterContent,
-        content: currentState.content,
-        isFavorited: currentState.isFavorited,
-        lastUpdated: currentState.lastUpdated,
-        imageMetadata: currentState.imageMetadata,
-        chapterHistory: currentState.chapterHistory,
+      emit(
+        DetailReaderReady(
+          chapterContent: chapterContent,
+          content: currentState.content,
+          isFavorited: currentState.isFavorited,
+          lastUpdated: currentState.lastUpdated,
+          imageMetadata: currentState.imageMetadata,
+          chapterHistory: currentState.chapterHistory,
 
-        chapterData: chapterData,
-        currentChapter: chapter, // Add this field to DetailReaderReady state
-        initialPage: initialPage,
-      ));
+          chapterData: chapterData,
+          currentChapter: chapter, // Add this field to DetailReaderReady state
+          initialPage: initialPage,
+        ),
+      );
     } catch (e) {
       logger.e('Failed to open chapter: $e');
       ErrorMessageUtils.getFriendlyErrorMessage(e);
 
-      emit(DetailActionFailure(
-        message: 'failedOpenChapter',
-        content: currentState.content,
-        isFavorited: currentState.isFavorited,
-        lastUpdated: currentState.lastUpdated,
-        imageMetadata: currentState.imageMetadata,
-        chapterHistory: currentState.chapterHistory,
-        error: e,
-      ));
+      emit(
+        DetailActionFailure(
+          message: 'failedOpenChapter',
+          content: currentState.content,
+          isFavorited: currentState.isFavorited,
+          lastUpdated: currentState.lastUpdated,
+          imageMetadata: currentState.imageMetadata,
+          chapterHistory: currentState.chapterHistory,
+          error: e,
+        ),
+      );
     }
   }
 
@@ -1053,25 +1133,29 @@ class DetailCubit extends BaseCubit<DetailState> {
   void resetToLoaded() {
     final currentState = state;
     if (currentState is DetailReaderReady) {
-      emit(DetailLoaded(
-        content: currentState.content,
-        isFavorited: currentState.isFavorited,
-        lastUpdated: currentState.lastUpdated,
-        imageMetadata: currentState.imageMetadata,
-        chapterHistory: currentState.chapterHistory,
-        relatedContent: currentState.relatedContent,
-        comments: currentState.comments,
-      ));
+      emit(
+        DetailLoaded(
+          content: currentState.content,
+          isFavorited: currentState.isFavorited,
+          lastUpdated: currentState.lastUpdated,
+          imageMetadata: currentState.imageMetadata,
+          chapterHistory: currentState.chapterHistory,
+          relatedContent: currentState.relatedContent,
+          comments: currentState.comments,
+        ),
+      );
     } else if (currentState is DetailActionFailure) {
-      emit(DetailLoaded(
-        content: currentState.content,
-        isFavorited: currentState.isFavorited,
-        lastUpdated: currentState.lastUpdated,
-        imageMetadata: currentState.imageMetadata,
-        chapterHistory: currentState.chapterHistory,
-        relatedContent: currentState.relatedContent,
-        comments: currentState.comments,
-      ));
+      emit(
+        DetailLoaded(
+          content: currentState.content,
+          isFavorited: currentState.isFavorited,
+          lastUpdated: currentState.lastUpdated,
+          imageMetadata: currentState.imageMetadata,
+          chapterHistory: currentState.chapterHistory,
+          relatedContent: currentState.relatedContent,
+          comments: currentState.comments,
+        ),
+      );
     }
   }
 
@@ -1094,18 +1178,21 @@ class DetailCubit extends BaseCubit<DetailState> {
     try {
       logInfo('Refreshing chapter history for: ${currentState.content.id}');
 
-      final chapterHistoryList = await _userDataRepository
-          .getAllChapterHistory(currentState.content.id);
+      final chapterHistoryList = await _userDataRepository.getAllChapterHistory(
+        currentState.content.id,
+      );
       final chapterHistory = {
-        for (var history in chapterHistoryList) history.chapterId!: history
+        for (var history in chapterHistoryList) history.chapterId!: history,
       };
 
       if (isClosed) return;
 
-      emit(currentState.copyWith(
-        chapterHistory: chapterHistory,
-        lastUpdated: DateTime.now(),
-      ));
+      emit(
+        currentState.copyWith(
+          chapterHistory: chapterHistory,
+          lastUpdated: DateTime.now(),
+        ),
+      );
 
       logInfo('Chapter history refreshed: ${chapterHistory.length} entries');
     } catch (e) {

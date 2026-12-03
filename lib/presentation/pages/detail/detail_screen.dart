@@ -1576,8 +1576,12 @@ class _DetailScreenState extends State<DetailScreen> {
               formatLanguageLabel: _formatChapterLanguageLabel,
               onChapterTap: _detailCubit.openChapter,
               onViewAll: (selectedLanguageKey) {
+                final scanGroup = content.sourceId == 'mangafire'
+                    ? _mangaFireCoordinator.selectedType
+                    : null;
                 final chapters = _detailCubit.chaptersByLang(
                   selectedLanguageKey,
+                  scanGroup: scanGroup,
                 );
                 showModalBottomSheet(
                   context: context,
@@ -1588,9 +1592,7 @@ class _DetailScreenState extends State<DetailScreen> {
                     detailCubit: _detailCubit,
                     initialLanguageKey: selectedLanguageKey,
                     allChapters: chapters,
-                    initialScanGroup: content.sourceId == 'mangafire'
-                        ? _mangaFireCoordinator.selectedType
-                        : null,
+                    initialScanGroup: scanGroup,
                   ),
                 );
               },

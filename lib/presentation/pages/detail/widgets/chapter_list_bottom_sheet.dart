@@ -52,6 +52,12 @@ class _ChapterListBottomSheetState extends State<ChapterListBottomSheet> {
           .where((c) => c.scanGroup != 'Volume')
           .toList();
     }
+    if (widget.content.sourceId == 'mangafire' &&
+        widget.initialScanGroup == 'Volume' &&
+        _chapters.length < 30 &&
+        _selectedLanguageKey != null) {
+      _fullyLoadedLanguages.add(_selectedLanguageKey!);
+    }
   }
 
   @override
@@ -129,7 +135,9 @@ class _ChapterListBottomSheetState extends State<ChapterListBottomSheet> {
                           crossAxisAlignment: CrossAxisAlignment.start,
                           children: [
                             Text(
-                              l10n.chaptersTitle,
+                              widget.initialScanGroup == 'Volume'
+                                  ? 'Volumes'
+                                  : l10n.chaptersTitle,
                               style: TextStyleConst.headingMedium.copyWith(
                                 color: Theme.of(context).colorScheme.onSurface,
                                 fontWeight: FontWeight.bold,
@@ -625,8 +633,11 @@ class _ChapterListBottomSheetState extends State<ChapterListBottomSheet> {
 
   bool _canLoadMore(String? key) {
     if (key == null || _fullyLoadedLanguages.contains(key)) return false;
-    // Volumes API returns all at once — no pagination to load.
-    if (widget.initialScanGroup == 'Volume') return false;
+    // Only MangaFire paginates volumes (30/page); other sources return all at once.
+    if (widget.initialScanGroup == 'Volume' &&
+        widget.content.sourceId != 'mangafire') {
+      return false;
+    }
     return widget.content.sourceId == 'mangadex' ||
         widget.content.sourceId == 'mangafire';
   }
@@ -698,7 +709,9 @@ class _ChapterListBottomSheetState extends State<ChapterListBottomSheet> {
         scanGroup: widget.initialScanGroup,
       );
     } catch (_) {
-      setState(() => _loadMoreError = 'Retry load more');
+      if (mounted) {
+        setState(() => _loadMoreError = 'Retry load more');
+      }
     } finally {
       if (mounted) {
         setState(() => _isLoadingMore = false);

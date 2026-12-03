@@ -1307,6 +1307,9 @@ class ComixAdapter implements GenericAdapter {
       throw const FormatException('Could not capture mangafire detail');
     }
     final genreMap = _resolveGenreMapping(rawConfig);
+    final detailLanguages = detail.languages.isNotEmpty
+        ? detail.languages
+        : const <String>['en'];
     final tags = <Tag>[
       for (final g in detail.genresWithIds)
         Tag(
@@ -1317,7 +1320,7 @@ class ComixAdapter implements GenericAdapter {
           type: 'tag',
           count: 0,
         ),
-      for (final lang in detail.languages)
+      for (final lang in detailLanguages)
         Tag(id: 0, name: lang, type: '__mangafire_chapter_language', count: 0),
       const Tag(
         id: 0,
@@ -1528,7 +1531,12 @@ class ComixAdapter implements GenericAdapter {
             ?.toString() ??
         'Volume';
     final isVolume = scanGroup == volumeGroup;
-    final targetPage = isVolume ? null : (page != null && page > 1 ? page : 1);
+    final targetPage = page != null && page > 1 ? page : 1;
+    final isV2 =
+        (rawConfig['api'] as Map?)?['endpoints']?['detail']
+            ?.toString()
+            .startsWith('/api/v2/titles/') ==
+        true;
     final docResponse = await _dio.getUri(
       Uri.parse(pageUrl),
       cancelToken: cancelToken,
@@ -1545,22 +1553,21 @@ class ComixAdapter implements GenericAdapter {
       extraAllowedHosts: _resolveAllowedHosts(rawConfig),
       buildScript: (pass, _) => buildApiCaptureScript(
         payloadKey: isVolume
-            ? '__mfVolumesPayload'
-            : (targetPage != null && targetPage > 1
+            ? (targetPage > 1
+                  ? '__mfVolumesPayload_p$targetPage'
+                  : '__mfVolumesPayload')
+            : (targetPage > 1
                   ? '__mfChaptersPayload_p$targetPage'
                   : '__mfChaptersPayload'),
         passPayloadName: pass,
         captureTestJs: 'parsed && ((Array.isArray(parsed.items) && (parsed.items.length === 0 || typeof parsed.items[0].number === "number")) || (Array.isArray(parsed.data) && (parsed.data.length === 0 || typeof parsed.data[0].number === "number")))',
         apiPathMarker: isVolume ? '/volumes' : '/chapters',
         targetPage: targetPage,
-        renderedPayloadJs:
-            !isVolume &&
-                (rawConfig['api'] as Map?)?['endpoints']?['detail']
-                        ?.toString()
-                        .startsWith('/api/v2/titles/') ==
-                    true &&
-                (language == null || language == 'en')
-            ? mangaFireRenderedChaptersJs
+        targetLanguage: language,
+        renderedPayloadJs: isV2
+            ? (isVolume
+                  ? mangaFireRenderedVolumesJs
+                  : mangaFireRenderedChaptersJs)
             : '',
       ),
       extendDeadlineOnApiTraffic: true,
@@ -1575,7 +1582,7 @@ class ComixAdapter implements GenericAdapter {
       return (id: map['id']?.toString() ?? '${chapter.id}', chapter: chapter);
     }).toList();
     final lang = (language ?? 'en').toLowerCase();
-    final filtered = items
+    final filteredByLang = items
         .where(
           (c) =>
               c.chapter.language == null ||
@@ -1583,6 +1590,9 @@ class ComixAdapter implements GenericAdapter {
               c.chapter.language!.toLowerCase() == lang,
         )
         .toList();
+    final filtered = (isVolume && filteredByLang.isEmpty && items.isNotEmpty)
+        ? items
+        : filteredByLang;
     filtered.sort((a, b) => b.chapter.number.compareTo(a.chapter.number));
     final itemGroup = isVolume ? volumeGroup : chapterGroup;
     final urlSegment = isVolume ? 'volume' : 'chapter';
@@ -1861,11 +1871,14 @@ class ComixAdapter implements GenericAdapter {
     final endpoints =
         (rawConfig['api'] as Map<String, dynamic>?)?['endpoints']
             as Map<String, dynamic>?;
+    final isV2 =
+        endpoints?['images']?.toString().startsWith('/api/v2/') == true ||
+        endpoints?['detail']?.toString().startsWith('/api/v2/') == true;
     final imagesEndpoint = isVolume
         ? null
         : endpoints?['images']?.toString().split('{').first;
     final apiMarker = isVolume
-        ? '/api/volumes/'
+        ? (isV2 ? '/api/v2/volumes/' : '/api/volumes/')
         : (imagesEndpoint != null && imagesEndpoint.isNotEmpty
               ? imagesEndpoint
               : '/api/chapters/');
@@ -1889,13 +1902,25 @@ class ComixAdapter implements GenericAdapter {
         passPayloadName: pass,
         captureTestJs: 'parsed && ((parsed.data && parsed.data.pages) || (parsed.result && parsed.result.pages) || (Array.isArray(parsed.items) && parsed.items.length > 0 && typeof parsed.items[0].url === "string"))',
         apiPathMarker: apiMarker,
-        renderedPayloadJs: apiMarker == '/api/v2/chapters/'
+        renderedPayloadJs:
+            (apiMarker == '/api/v2/chapters/' ||
+                apiMarker == '/api/v2/volumes/')
             ? mangaFireRenderedReaderJs
             : '',
       ),
       cancelToken: cancelToken,
     );
     final decoded = jsonDecode(payload) as Map<String, dynamic>;
+    final partial = decoded['_mfPagedPartial'];
+    if (partial is Map<String, dynamic>) {
+      final missing = (partial['missing'] as List?)?.join(', ') ?? '?';
+      throw FormatException(
+        'MangaFire v2 paged reader incomplete: got ${partial['have']} of '
+        '${partial['expected'] ?? 'unknown'} pages (missing: $missing; '
+        '${partial['unnumbered'] ?? 0} without page numbers) after '
+        '${partial['clicks']} page turns across ${partial['slides']} slides',
+      );
+    }
     final data = decoded['data'];
     if (data is Map<String, dynamic> && data.containsKey('pages')) {
       final rawPages = data['pages'];

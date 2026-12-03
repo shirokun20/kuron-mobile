@@ -26,17 +26,11 @@ void main() {
   }
 
   test('reuses embedded related for mangafire even when list is empty', () {
-    expect(
-      shouldReuseEmbeddedRelated(content(sourceId: 'mangafire')),
-      isTrue,
-    );
+    expect(shouldReuseEmbeddedRelated(content(sourceId: 'mangafire')), isTrue);
   });
 
   test('reuses embedded related for other sources only when populated', () {
-    expect(
-      shouldReuseEmbeddedRelated(content(sourceId: 'nhentai')),
-      isFalse,
-    );
+    expect(shouldReuseEmbeddedRelated(content(sourceId: 'nhentai')), isFalse);
     expect(
       shouldReuseEmbeddedRelated(
         content(
@@ -67,31 +61,18 @@ void main() {
   test('mergeChaptersById appends only missing chapter ids', () {
     final merged = mergeChaptersById(
       const [
-        Chapter(
-          id: 'en-1',
-          title: 'English 1',
-          url: '/en-1',
-          language: 'en',
-        ),
+        Chapter(id: 'en-1', title: 'English 1', url: '/en-1', language: 'en'),
       ],
       const [
-        Chapter(
-          id: 'en-1',
-          title: 'English 1',
-          url: '/en-1',
-          language: 'en',
-        ),
-        Chapter(
-          id: 'es-1',
-          title: 'Spanish 1',
-          url: '/es-1',
-          language: 'es',
-        ),
+        Chapter(id: 'en-1', title: 'English 1', url: '/en-1', language: 'en'),
+        Chapter(id: 'es-1', title: 'Spanish 1', url: '/es-1', language: 'es'),
       ],
     );
 
-    expect(
-        merged.map((chapter) => chapter.id).toList(), const ['en-1', 'es-1']);
+    expect(merged.map((chapter) => chapter.id).toList(), const [
+      'en-1',
+      'es-1',
+    ]);
   });
 
   // Issue #68: a video chapter resolves to 0 images + N streams. Gating on
@@ -105,14 +86,23 @@ void main() {
     expect(isChapterReadable(images: const [], streamCount: 0), isFalse);
     expect(
       isChapterReadable(
-          images: const ['https://cdn.example/1.jpg'], streamCount: 0),
+        images: const ['https://cdn.example/1.jpg'],
+        streamCount: 0,
+      ),
       isTrue,
     );
     expect(
       isChapterReadable(
-          images: const ['https://cdn.example/1.jpg'], streamCount: 3),
+        images: const ['https://cdn.example/1.jpg'],
+        streamCount: 3,
+      ),
       isTrue,
       reason: 'mixed chapter keeps both',
     );
+  });
+
+  test('mangafire page limit uses 20 for chapters and 30 for volumes', () {
+    expect(DetailCubit.resolveMangaFirePageLimitForTesting('Chapter'), 20);
+    expect(DetailCubit.resolveMangaFirePageLimitForTesting('Volume'), 30);
   });
 }

@@ -221,7 +221,13 @@ String buildBrowseScript({
                 return [{id, title, url: url.pathname, poster: cover ? {large: cover} : null}];
             });
             const next = document.querySelector('main button[aria-label="Next page"]');
-            if (data.length && capture({data, meta: {page, hasNext: !!next && !next.disabled}})) {
+            const pageNums = Array.from(document.querySelectorAll('main .pagination__page'))
+                .map(el => Number(el.textContent?.trim()))
+                .filter(n => Number.isFinite(n) && n > 0);
+            const maxVisiblePage = pageNums.length ? Math.max(...pageNums) : page;
+            const hasNext = !!next && !next.disabled;
+            const lastPage = hasNext ? Math.max(maxVisiblePage, page + 1) : Math.max(maxVisiblePage, page);
+            if (data.length && capture({data, meta: {page, last_page: lastPage, hasNext}})) {
                 return window[payloadKey];
             }
         }
@@ -338,12 +344,18 @@ String buildApiCaptureScript({
   required String captureTestJs,
   String apiPathMarker = '',
   int? targetPage,
+  String? targetLanguage,
   String renderedPayloadJs = '',
 }) {
   final targetPageNum = targetPage ?? 1;
-  final paginationTriggerJs = (targetPageNum > 1)
+  final targetLang = (targetLanguage ?? '').trim().toLowerCase();
+  final isVolumesMarker = apiPathMarker.contains('volumes');
+  final needsTimer =
+      targetPageNum > 1 || isVolumesMarker || targetLang.isNotEmpty;
+  final paginationTriggerJs = needsTimer
       ? '''
     let pageAttempts = 0;
+    let langAttempts = 0;
     const pageTimer = setInterval(() => {
         pageAttempts++;
         if (window[payloadKey] || pageAttempts > 200) {
@@ -351,11 +363,69 @@ String buildApiCaptureScript({
             return;
         }
         try {
-            const chapterButtons = document.querySelectorAll('.chapters button.pagination__page');
+            if (apiPathMarker.includes('volumes')) {
+                const volTab = Array.from(document.querySelectorAll('.section-tabs__item'))
+                    .find(el => el.textContent.trim().toLowerCase() === 'volumes');
+                const isVolActive = volTab && (volTab.classList.contains('section-tabs__item--active') || volTab.getAttribute('aria-selected') === 'true');
+                if (volTab && !isVolActive) {
+                    volTab.click();
+                    return;
+                }
+            }
+            if (!apiPathMarker.includes('volumes') && targetLanguage && targetLanguage !== 'all' && langAttempts < 12) {
+                const langBtn = document.querySelector('button[aria-label^="Language:"]');
+                if (langBtn) {
+                    const langNames = {
+                        en: 'english', ja: 'japanese', ko: 'korean', zh: 'chinese',
+                        es: 'spanish', 'es-la': 'spanish (la)', fr: 'french',
+                        id: 'indonesian', 'pt-br': 'portuguese (br)', pt: 'portuguese',
+                        de: 'german', it: 'italian', ru: 'russian', vi: 'vietnamese',
+                        uk: 'ukrainian', ar: 'arabic', th: 'thai', pl: 'polish', tr: 'turkish'
+                    };
+                    const wantedName = langNames[targetLanguage] || targetLanguage;
+                    const currentLabel = (langBtn.getAttribute('aria-label') || '').toLowerCase();
+                    if (!currentLabel.includes(wantedName)) {
+                        langAttempts++;
+                        const dropdownRoot = langBtn.closest('.dropdown');
+                        const options = Array.from(document.querySelectorAll(
+                            '[role="listbox"] [role="option"], [role="listbox"] button, [role="listbox"] li, .dropdown__menu button, .dropdown__menu a, .dropdown__menu li, .dropdown__item'
+                        )).concat(
+                            dropdownRoot
+                                ? Array.from(dropdownRoot.querySelectorAll('button:not(.dropdown__toggle), a, li, [role="option"]'))
+                                : []
+                        );
+                        if (options.length) {
+                            const match = options.find(opt => {
+                                const txt = opt.textContent.trim().toLowerCase();
+                                const flag = opt.querySelector('img.flag')?.getAttribute('src')?.match(/\\/([a-z]{2})\\.png/)?.[1];
+                                const flagMap = {gb: 'en', us: 'en', jp: 'ja', kr: 'ko', cn: 'zh', br: 'pt-br', vn: 'vi', ua: 'uk'};
+                                const code = flag ? (flagMap[flag] || flag) : '';
+                                return code === targetLanguage || txt === wantedName || txt.startsWith(wantedName);
+                            });
+                            if (match) {
+                                match.click();
+                                return;
+                            }
+                        } else if (langBtn.getAttribute('aria-expanded') !== 'true') {
+                            langBtn.click();
+                            return;
+                        }
+                        return;
+                    }
+                }
+            }
+            if (targetPage <= 1) {
+                if (!apiPathMarker.includes('volumes') && (!targetLanguage || targetLanguage === 'all' || langAttempts >= 6)) {
+                    clearInterval(pageTimer);
+                }
+                return;
+            }
+            const chapterButtons = document.querySelectorAll('.chapters button.pagination__page, .volumes button.pagination__page, button.pagination__page');
             if (chapterButtons.length) {
                 const current = Array.from(chapterButtons).find(
                     button => button.classList.contains('control--primary'));
-                if (Number(current?.textContent) === targetPage) {
+                const curNum = Number(current?.textContent) || 1;
+                if (curNum === targetPage) {
                     clearInterval(pageTimer);
                     return;
                 }
@@ -364,7 +434,29 @@ String buildApiCaptureScript({
                 if (next && !next.disabled) {
                     clearInterval(pageTimer);
                     next.click();
+                    return;
                 }
+                const arrowSel = curNum < targetPage
+                    ? 'button[aria-label="Next page"]'
+                    : 'button[aria-label="Previous page"]';
+                const arrowBtn = document.querySelector('.chapters ' + arrowSel) ||
+                    document.querySelector(arrowSel);
+                if (arrowBtn && !arrowBtn.disabled) {
+                    arrowBtn.click();
+                    return;
+                }
+                if (curNum < targetPage && (!arrowBtn || arrowBtn.disabled)) {
+                    clearInterval(pageTimer);
+                    window[payloadKey] = JSON.stringify({data: []});
+                    window.$passPayloadName(window[payloadKey]);
+                }
+                return;
+            }
+            const hasList = Boolean(document.querySelector('.chapters__list a.chapter__num[href], a.volume-card[href*="/volume/"], a[href*="/volume/"]'));
+            if (hasList && pageAttempts >= 6) {
+                clearInterval(pageTimer);
+                window[payloadKey] = JSON.stringify({data: []});
+                window.$passPayloadName(window[payloadKey]);
                 return;
             }
 
@@ -409,21 +501,29 @@ String buildApiCaptureScript({
     const payloadKey = '$payloadKey';
     const apiPathMarker = '$apiPathMarker';
     const targetPage = $targetPageNum;
+    const targetLanguage = '$targetLang';
 
-    const isPageMatch = parsed => {
+    const isPageMatch = (parsed, rawUrl) => {
         if (!targetPage || targetPage <= 1) return true;
+        if (rawUrl) {
+            try {
+                const u = new URL(rawUrl, window.location.origin);
+                const p = u.searchParams.get('page');
+                if (p !== null && Number(p) !== targetPage) return false;
+            } catch (e) {}
+        }
         if (parsed && parsed.meta && typeof parsed.meta.page === 'number') {
             return parsed.meta.page === targetPage;
         }
         return true;
     };
 
-    const capture = parsed => {
+    const capture = (parsed, rawUrl) => {
         try {
             if (window[payloadKey]) return true;
             let ok = false;
             try { ok = ($captureTestJs); } catch (e) { ok = false; }
-            if (ok && isPageMatch(parsed)) {
+            if (ok && isPageMatch(parsed, rawUrl)) {
                 window[payloadKey] = JSON.stringify(parsed);
                 window.$passPayloadName(window[payloadKey]);
                 return true;
@@ -451,9 +551,9 @@ String buildApiCaptureScript({
 
     $paginationTriggerJs
 
-    const captureText = text => {
+    const captureText = (text, rawUrl) => {
         try {
-            if (text) capture(JSON.parse(text));
+            if (text) capture(JSON.parse(text), rawUrl);
         } catch (e) {}
     };
 
@@ -464,7 +564,7 @@ String buildApiCaptureScript({
                 try {
                     const url = response && response.url || '';
                     if (shouldCaptureUrl(url)) {
-                        response.clone().text().then(captureText).catch(() => {});
+                        response.clone().text().then(t => captureText(t, url)).catch(() => {});
                     }
                 } catch (e) {}
                 return response;
@@ -482,7 +582,7 @@ String buildApiCaptureScript({
         this.addEventListener('load', function () {
             try {
                 if (shouldCaptureUrl(this.__comixApiUrl)) {
-                    captureText(this.responseText);
+                    captureText(this.responseText, this.__comixApiUrl);
                 }
             } catch (e) {}
         });
@@ -494,20 +594,87 @@ String buildApiCaptureScript({
 }
 
 const mangaFireRenderedDetailJs = r'''
+(() => {
     const hero = document.querySelector('main .hero, .hero');
     const title = hero?.querySelector('h1.hero__title')?.textContent?.trim();
     const id = location.pathname.split('/')[2]?.split('-')[0];
     if (title && id) {
+        window.__mfDetailTicks = (window.__mfDetailTicks || 0) + 1;
+        const hasChaptersDom = Boolean(document.querySelector('.chapters__list, .section-tabs__item'));
+        if (!hasChaptersDom && window.__mfDetailTicks < 16) return;
+
+        const langBtn = document.querySelector('button[aria-label^="Language:"]');
+        const existingOpts = document.querySelectorAll('[role="listbox"] [role="option"]');
+        if (langBtn && !existingOpts.length && !window.__mfDetailLangOpened && window.__mfDetailTicks < 18) {
+            window.__mfDetailLangOpened = true;
+            langBtn.click();
+            return;
+        }
+
         const cover = hero.querySelector('img.hero__img')?.getAttribute('src');
         const synopsis = document.querySelector('.synopsis__text')?.innerHTML;
         const authors = Array.from(hero.querySelectorAll('a[href*="authors_in"]'),
             link => link.textContent.trim()).filter(Boolean);
-        capture({data: {id, title, synopsis_html: synopsis, authors,
+        const seenGenres = new Set();
+        const genres = Array.from(document.querySelectorAll('a[href*="genres_in"]'), link => {
+            const name = link.textContent.trim();
+            const href = link.getAttribute('href') || '';
+            const match = href.match(/genres_in(?:\[\]|%5B%5D)?=([0-9]+)/);
+            const gid = match ? Number(match[1]) : 0;
+            const key = gid + ':' + name.toLowerCase();
+            if (!name || seenGenres.has(key)) return null;
+            seenGenres.add(key);
+            return {id: gid, name};
+        }).filter(Boolean);
+        const hasVolumes = Array.from(document.querySelectorAll('.section-tabs__item'))
+            .some(el => el.textContent.trim().toLowerCase() === 'volumes');
+        const langMap = {gb: 'en', us: 'en', jp: 'ja', kr: 'ko',
+            cn: 'zh', br: 'pt-br', vn: 'vi', ua: 'uk'};
+        const textToLang = {
+            english: 'en', japanese: 'ja', korean: 'ko', chinese: 'zh',
+            spanish: 'es', 'spanish (la)': 'es-la', french: 'fr',
+            indonesian: 'id', 'portuguese (br)': 'pt-br', portuguese: 'pt',
+            german: 'de', it: 'italian', italian: 'it', russian: 'ru', vietnamese: 'vi',
+            ukrainian: 'uk', arabic: 'ar', thai: 'th', polish: 'pl', turkish: 'tr'
+        };
+        const langSet = new Set();
+        for (const opt of document.querySelectorAll('[role="listbox"] [role="option"]')) {
+            const flag = opt.querySelector('img.flag')?.getAttribute('src')?.match(/\/([a-z]{2})\.png/)?.[1];
+            if (flag) {
+                langSet.add(langMap[flag] || flag);
+                continue;
+            }
+            const txt = opt.textContent.trim().toLowerCase();
+            if (textToLang[txt]) langSet.add(textToLang[txt]);
+        }
+        for (const img of document.querySelectorAll('.chapters__list img.flag[src], [aria-label^="Language:"] img.flag[src]')) {
+            const flag = img.getAttribute('src')?.match(/\/([a-z]{2})\.png/)?.[1];
+            if (flag) langSet.add(langMap[flag] || flag);
+        }
+        const languages = Array.from(langSet);
+        capture({data: {id, title, synopsis_html: synopsis, authors, genres,
+            languages, has_volumes: hasVolumes,
             poster: cover ? {large: cover} : null}});
     }
+})();
 ''';
 
 const mangaFireRenderedChaptersJs = r'''
+(() => {
+    const langBtn = document.querySelector('button[aria-label^="Language:"]');
+    if (typeof targetLanguage === 'string' && targetLanguage && targetLanguage !== 'all' && langBtn) {
+        const langNames = {
+            en: 'english', ja: 'japanese', ko: 'korean', zh: 'chinese',
+            es: 'spanish', 'es-la': 'spanish (la)', fr: 'french',
+            id: 'indonesian', 'pt-br': 'portuguese (br)', pt: 'portuguese',
+            de: 'german', it: 'italian', ru: 'russian', vi: 'vietnamese',
+            uk: 'ukrainian', ar: 'arabic', th: 'thai', pl: 'polish', tr: 'turkish'
+        };
+        const wanted = langNames[targetLanguage] || targetLanguage;
+        const label = (langBtn.getAttribute('aria-label') || '').toLowerCase();
+        window.__mfChapLangTicks = (window.__mfChapLangTicks || 0) + 1;
+        if (!label.includes(wanted) && window.__mfChapLangTicks < 24) return;
+    }
     const list = document.querySelector('.chapters__list');
     const selected = document.querySelector('.chapters .pagination__page.control--primary');
     if (list && (selected ? Number(selected.textContent) === targetPage : targetPage === 1)) {
@@ -525,6 +692,33 @@ const mangaFireRenderedChaptersJs = r'''
         });
         if (data.length) capture({data});
     }
+})();
+''';
+
+const mangaFireRenderedVolumesJs = r'''
+(() => {
+    const volTab = Array.from(document.querySelectorAll('.section-tabs__item'))
+        .find(el => el.textContent.trim().toLowerCase() === 'volumes');
+    const isVolActive = !volTab || volTab.classList.contains('section-tabs__item--active') || volTab.getAttribute('aria-selected') === 'true';
+    if (!isVolActive) return;
+    const cards = Array.from(document.querySelectorAll('.chapters__panel a[href*="/volume/"], a.volume-card[href*="/volume/"]'));
+    const selected = document.querySelector('.chapters .pagination__page.control--primary, .volumes .pagination__page.control--primary, .pagination__page.control--primary');
+    if (cards.length && (selected ? Number(selected.textContent) === targetPage : targetPage === 1)) {
+        const languages = {gb: 'en', us: 'en', jp: 'ja', kr: 'ko',
+            cn: 'zh', br: 'pt-br', vn: 'vi', ua: 'uk'};
+        const data = cards.flatMap(link => {
+            const url = new URL(link.href, location.origin);
+            const parts = url.pathname.split('/');
+            const number = Number(link.textContent?.match(/[0-9]+(?:\.[0-9]+)?/)?.[0]);
+            if (url.origin !== location.origin || parts[3] !== 'volume' ||
+                !parts[4] || !Number.isFinite(number)) return [];
+            const flag = link.querySelector('img.flag')?.getAttribute('src')?.match(/\/([a-z]{2})\.png/)?.[1];
+            const language = flag ? (languages[flag] || flag) : null;
+            return [{id: parts[4], number, language, name: ''}];
+        });
+        if (data.length) capture({data});
+    }
+})();
 ''';
 
 const mangaFireRenderedReaderJs = r'''
@@ -548,6 +742,152 @@ const mangaFireRenderedReaderJs = r'''
             next.scrollIntoView({block: 'center'});
             reader.cursor = Number(next.dataset.index) + 1;
             reader.nextScroll = Date.now() + 350;
+        }
+    }
+    // MangaFire v2 paged reader (live mf24 bundle): `.reader--paged` holds a
+    // `.reader-swiper` whose `.swiper-slide` elements each carry up to two
+    // numbered `img.reader-page__image` (alt="Page N"). Slides outside the
+    // overscan window start empty and render on normal navigation; the
+    // trailing `.reader-swiper__end` slide is chapter end UI, never a page.
+    const pagedRoot = document.querySelector('.reader--paged');
+    if (pagedRoot) {
+        const now = Date.now();
+        const state = window.__mfPagedReader ??= {
+            byUrl: {}, byPage: {}, order: [], slideHad: {},
+            lastNew: now, lastNav: 0, clicks: 0, gaveUp: false, total: 0,
+        };
+        const slides = Array.from(pagedRoot.querySelectorAll('.swiper-slide')).filter(
+            slide => !(slide.classList && slide.classList.contains('reader-swiper__end')));
+        if (!slides.length) state.lastNew = now;
+        const slideImages = slide => slide.querySelectorAll
+            ? Array.from(slide.querySelectorAll('img.reader-page__image')) : [];
+        const httpSrc = img => {
+            const src = img.getAttribute ? img.getAttribute('src') : null;
+            return src && /^https?:/.test(src) ? src : null;
+        };
+        const pageNum = img => Number(
+            /page\s+(\d+)/i.exec((img.getAttribute && img.getAttribute('alt')) || '')?.[1] || 0);
+        for (let i = 0; i < slides.length; i++) {
+            let contributed = state.slideHad[i] === true;
+            for (const img of slideImages(slides[i])) {
+                const url = httpSrc(img);
+                if (!url) continue;
+                contributed = true;
+                // Index by page number first: distinct numbered pages may
+                // share one URL (blank/credit art), so a repeated URL must
+                // not drop its page. Unnumbered images dedupe by URL.
+                const num = pageNum(img);
+                if (num > 0) {
+                    if (state.byPage[num]) continue;
+                    state.byPage[num] = url;
+                } else {
+                    if (state.byUrl[url]) continue;
+                    state.byUrl[url] = true;
+                }
+                state.order.push({num, url});
+                state.lastNew = now;
+            }
+            // Overscan unmounts images outside the active window, so record
+            // per-slide contribution instead of requiring all slides to
+            // hold images simultaneously.
+            if (contributed) state.slideHad[i] = true;
+        }
+        // Progress segments tile the chapter in order; prefer the reader's
+        // own controls and fall back to document-wide lookup.
+        let segs = [];
+        for (const scope of [pagedRoot, document]) {
+            if (!scope || !scope.querySelectorAll) continue;
+            segs = Array.from(scope.querySelectorAll('.reader-progress__segment'));
+            if (segs.length) break;
+        }
+        let total = 0;
+        for (const seg of segs) {
+            const label = seg.getAttribute ? (seg.getAttribute('aria-label') || '') : '';
+            const match = /of\s+(\d+)\s*$/.exec(label);
+            if (match) total = Math.max(total, Number(match[1]));
+        }
+        if (total) state.total = total;
+        const expected = state.total || 0;
+        const missing = [];
+        if (expected) {
+            for (let n = 1; n <= expected; n++) {
+                if (!state.byPage[n]) missing.push(n);
+            }
+        }
+        const collected = state.order.map(entry => ({url: entry.url}));
+        if (expected && !missing.length) {
+            const items = [];
+            for (let n = 1; n <= expected; n++) items.push({url: state.byPage[n]});
+            capture({data: {pages: {items}}});
+        } else if (!expected && slides.length && state.clicks >= slides.length &&
+            slides.every((_, i) => state.slideHad[i])) {
+            // No page-count label: every slide contributed at least one
+            // image after a full navigation pass. Per-slide memory survives
+            // overscan unmounts, unlike simultaneous-DOM checks.
+            capture({data: {pages: {items: collected}}});
+        } else if (!state.gaveUp && now - state.lastNew > 25000) {
+            // Stalled with pages missing: settle an actionable diagnostic so
+            // Dart reports what was observed instead of a bare timeout.
+            state.gaveUp = true;
+            capture({data: {pages: {items: collected}},
+                _mfPagedPartial: {expected, have: state.order.length,
+                    unnumbered: state.order.filter(entry => !entry.num).length,
+                    missing, slides: slides.length, clicks: state.clicks}});
+        } else if (now - state.lastNav >= 350) {
+            state.lastNav = now;
+            // Normal paged navigation: the progress segments tile the chapter
+            // in order (data-label "1–2" / aria-label "Pages 1–2 of N"), so
+            // jump to the segment holding the next missing page. A generic
+            // Next-page button is NOT used: it belongs to other pagers on
+            // the page (chapter list, comments), not the reader. When the
+            // target is the already-active segment (aria-current), clicking
+            // would not move Swiper, so step one view forward instead.
+            // RTL readers step with ArrowLeft.
+            const rtl = !!(pagedRoot.querySelector &&
+                pagedRoot.querySelector('.reader-swiper[dir="rtl"]'));
+            const arrowKey = rtl ? 'ArrowLeft' : 'ArrowRight';
+            const stepOnce = () => {
+                try {
+                    document.dispatchEvent(new KeyboardEvent('keydown',
+                        {key: arrowKey, bubbles: true}));
+                    state.clicks++;
+                } catch (e) {
+                    const pending = slides.find(slide => !slideImages(slide).some(httpSrc));
+                    if (pending && pending.scrollIntoView) {
+                        state.clicks++;
+                        pending.scrollIntoView({block: 'center'});
+                    }
+                }
+            };
+            let need = 1;
+            while (state.byPage[need]) need++;
+            let jumpSeg = null;
+            let jumpStart = 0;
+            let firstSeg = null;
+            let firstStart = 0;
+            let activeSeg = null;
+            for (const seg of segs) {
+                if (!seg.getAttribute) continue;
+                const text = (seg.getAttribute('data-label') || '') + ' ' +
+                    (seg.getAttribute('aria-label') || '');
+                const range = /(\d+)\s*(?:[–-]\s*(\d+))?/.exec(text);
+                if (!range) continue;
+                const start = Number(range[1]);
+                const end = range[2] ? Number(range[2]) : start;
+                if (seg.getAttribute('aria-current') === 'page') activeSeg = seg;
+                if (!firstSeg || start < firstStart) { firstSeg = seg; firstStart = start; }
+                if (start <= need && need <= end) { jumpSeg = seg; break; }
+                if (start > need && (!jumpSeg || start < jumpStart)) {
+                    jumpSeg = seg; jumpStart = start;
+                }
+            }
+            const target = jumpSeg || (firstSeg && firstStart >= need ? firstSeg : null);
+            if (target && target !== activeSeg && target.click) {
+                state.clicks++;
+                target.click();
+            } else {
+                stepOnce();
+            }
         }
     }
 ''';
