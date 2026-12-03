@@ -37,6 +37,18 @@ void main() {
     chapters: chapters,
   );
 
+  test('detail synopsis survives the JSON cache round-trip', () {
+    const synopsis = 'A short synopsis.';
+    final model = ContentModel.fromEntity(content.copyWith(subTitle: synopsis));
+    final restored = ContentModel.fromJson(model.toJson()).toEntity();
+
+    expect(restored.subTitle, synopsis);
+    expect(
+      ContentModel.fromJson(model.toJson()..remove('sub_title')).subTitle,
+      isNull,
+    );
+  });
+
   group('ContentModel chapter serialization', () {
     test('fromEntity preserves chapters', () {
       final model = ContentModel.fromEntity(content);

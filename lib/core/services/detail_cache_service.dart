@@ -62,7 +62,7 @@ class DetailCacheService {
 
       // Convert to ContentModel for serialization
       final contentModel = ContentModel.fromEntity(content);
-      final contentMap = contentModel.toMap();
+      final contentMap = contentModel.toJson();
 
       // Add tags to the map for caching
       contentMap['tags'] = _tagsToCacheFormat(content.tags);

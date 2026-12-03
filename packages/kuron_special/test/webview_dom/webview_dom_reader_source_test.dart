@@ -45,6 +45,7 @@ class _FakeExtractor extends WebViewChapterExtractor {
     Future<bool?> Function({required String url, required String cookies})?
     cookieSync,
     String? cookies,
+    WebViewReaderPagination? pagination,
   }) => _fetch();
 }
 

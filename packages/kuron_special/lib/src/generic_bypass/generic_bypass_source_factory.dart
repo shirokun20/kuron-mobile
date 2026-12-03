@@ -76,6 +76,9 @@ class GenericBypassSourceFactory implements SourceFactory {
         ? selectorValue.whereType<String>().toList()
         : <String>[selectorValue?.toString() ?? 'img'];
     final attribute = images?['attribute']?.toString();
+    final paging = reader?['pagination'] as Map?;
+    final next = paging?['next'];
+    final pagePathSuffix = paging?['pagePathSuffix'];
     _logger.i(
       '$_sourceId: webview-dom reader enabled (selectors: $selectors_)',
     );
@@ -84,6 +87,14 @@ class GenericBypassSourceFactory implements SourceFactory {
       extractor: WebViewChapterExtractor(),
       baseUrl: (config['baseUrl'] ?? inner.baseUrl).toString(),
       imageSelectors: selectors_,
+      pagination: next is String && pagePathSuffix is String
+          ? (
+              next: next,
+              last: paging?['last'] as String?,
+              pagePathSuffix: pagePathSuffix,
+              maxPages: paging?['maxPages'] as int? ?? 200,
+            )
+          : null,
       imageAttributes: [
         if (attribute != null && attribute.isNotEmpty) attribute,
         'src',

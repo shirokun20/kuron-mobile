@@ -50,6 +50,7 @@ class ContentModel extends Content {
       favorites: content.favorites,
       englishTitle: content.englishTitle,
       japaneseTitle: content.japaneseTitle,
+      subTitle: content.subTitle,
       relatedContent: content.relatedContent,
       chapters: content.chapters,
       cachedAt: DateTime.now(),
@@ -253,6 +254,7 @@ class ContentModel extends Content {
       favorites: favorites,
       englishTitle: englishTitle,
       japaneseTitle: japaneseTitle,
+      subTitle: subTitle,
       relatedContent: relatedContent,
       chapters: chapters,
     );
@@ -265,6 +267,7 @@ class ContentModel extends Content {
       title: map['title'],
       englishTitle: map['english_title'],
       japaneseTitle: map['japanese_title'],
+      subTitle: map['sub_title'] as String?,
       coverUrl: map['cover_url'],
       artists: _decodeStringList(map['artists']),
       characters: _decodeStringList(map['characters']),
@@ -347,7 +350,10 @@ class ContentModel extends Content {
   }
 
   // Convert to JSON map (alias for toMap for jsonEncode support)
-  Map<String, dynamic> toJson() => toMap();
+  Map<String, dynamic> toJson() => {
+        ...toMap(),
+        if (subTitle != null) 'sub_title': subTitle,
+      };
 
   // Create from JSON map (includes tags parsing)
   factory ContentModel.fromJson(Map<String, dynamic> json) {

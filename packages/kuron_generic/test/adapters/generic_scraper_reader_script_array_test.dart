@@ -235,4 +235,145 @@ void main() {
       '/read-manga/i_just_went_for_a_health_checkup/uu/nml_chapter-20/pg-1/',
     );
   });
+
+  test('mangago config parses genreSearch and genreSearchPage with data-src covers and pagination', () async {
+    final configFile = File(
+      '/Users/asix/Documents/ektensi/kuron-extensions/config/en/mangago-config.json',
+    );
+    if (!configFile.existsSync()) return;
+    final rawConfig =
+        json.decode(configFile.readAsStringSync()) as Map<String, dynamic>;
+    const mgBase = 'https://www.mangago.me';
+    final dio = Dio(BaseOptions(baseUrl: mgBase));
+    final adapter = DioAdapter(dio: dio, matcher: const UrlRequestMatcher());
+    final logger = Logger(level: Level.off);
+    final scraper = GenericScraperAdapter(
+      dio: dio,
+      urlBuilder: const GenericUrlBuilder(baseUrl: mgBase),
+      parser: GenericHtmlParser(logger: logger),
+      logger: logger,
+      sourceId: 'mangago',
+    );
+
+    const genrePage1Html = '''
+<!DOCTYPE html><html><body>
+  <div class="genre_page multi_genre" id="left_side">
+    <div class="pic_list">
+      <div class="flex1 listitem">
+        <div class="updatesli">
+          <div class="left">
+            <a class="thm-effect lazy" href="https://www.mangago.me/read-manga/annarasumanara/" title="Annarasumanara Manhwa">
+              <img class="showdesc" data-src="https://i4.mangapicgallery.com/r/coverlink/cover1.jpg" src="data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7"/>
+            </a>
+          </div>
+          <span class="title">
+            <a href="https://www.mangago.me/read-manga/annarasumanara/" title="Annarasumanara Manhwa">Annarasumanara Manhwa</a>
+          </span>
+        </div>
+      </div>
+      <div class="flex1 listitem">
+        <div class="updatesli">
+          <div class="left">
+            <a class="thm-effect lazy" href="https://www.mangago.me/read-manga/bastard_hwang_youngchan/" title="Bastard">
+              <img class="showdesc" data-src="https://i1.mangapicgallery.com/r/coverlink/cover2.jpg" src="data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7"/>
+            </a>
+          </div>
+          <span class="title">
+            <a href="https://www.mangago.me/read-manga/bastard_hwang_youngchan/" title="Bastard">Bastard</a>
+          </span>
+        </div>
+      </div>
+    </div>
+    <div class="pagination" total="417">
+      <div><ol>
+        <li class="current"><a class="transform" href="https://www.mangago.me/genre/Webtoons/1/?f=1&amp;o=1&amp;e="><span>1</span></a></li>
+        <li><a class="transform" href="https://www.mangago.me/genre/Webtoons/2/?f=1&amp;o=1&amp;e="><span>2</span></a></li>
+        <li class="gap"><span>..</span></li>
+        <li><a href="https://www.mangago.me/genre/Webtoons/417/?f=1&amp;o=1&amp;e="><span>417</span></a></li>
+      </ol></div>
+    </div>
+  </div>
+</body></html>
+''';
+    const genrePage2Html = '''
+<!DOCTYPE html><html><body>
+  <div class="genre_page multi_genre" id="left_side">
+    <div class="pic_list">
+      <div class="flex1 listitem">
+        <div class="updatesli">
+          <div class="left">
+            <a class="thm-effect lazy" href="https://www.mangago.me/read-manga/feng_shen_ji/" title="Feng Shen Ji">
+              <img class="showdesc" data-src="https://i1.mangapicgallery.com/r/coverlink/cover3.jpg" src="data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7"/>
+            </a>
+          </div>
+          <span class="title">
+            <a href="https://www.mangago.me/read-manga/feng_shen_ji/" title="Feng Shen Ji">Feng Shen Ji</a>
+          </span>
+        </div>
+      </div>
+    </div>
+    <div class="pagination" total="417">
+      <div><ol>
+        <li><a class="transform" href="https://www.mangago.me/genre/Webtoons/1/?f=1&amp;o=1&amp;e="><span>1</span></a></li>
+        <li class="current"><a class="transform" href="https://www.mangago.me/genre/Webtoons/2/?f=1&amp;o=1&amp;e="><span>2</span></a></li>
+        <li><a class="transform" href="https://www.mangago.me/genre/Webtoons/3/?f=1&amp;o=1&amp;e="><span>3</span></a></li>
+        <li class="gap"><span>..</span></li>
+        <li><a href="https://www.mangago.me/genre/Webtoons/417/?f=1&amp;o=1&amp;e="><span>417</span></a></li>
+      </ol></div>
+    </div>
+  </div>
+</body></html>
+''';
+    const htmlHeaders = {
+      Headers.contentTypeHeader: ['text/html; charset=utf-8'],
+    };
+    adapter.onGet(
+      '$mgBase/genre/webtoons/1/',
+      (server) => server.reply(200, genrePage1Html, headers: htmlHeaders),
+    );
+    adapter.onGet(
+      '$mgBase/genre/Webtoons/2/?f=1&o=1&e=',
+      (server) => server.reply(200, genrePage2Html, headers: htmlHeaders),
+    );
+    adapter.onGet(
+      '$mgBase/genre/webtoons/2/',
+      (server) => server.reply(200, genrePage2Html, headers: htmlHeaders),
+    );
+
+    final page1 = await scraper.search(
+      const SearchFilter(
+        query: '',
+        page: 1,
+        includeTags: [FilterItem(id: 0, name: 'webtoons', type: 'tag')],
+      ),
+      rawConfig,
+    );
+    expect(page1.items, hasLength(2));
+    expect(page1.items.first.id, 'annarasumanara');
+    expect(page1.items.first.title, 'Annarasumanara Manhwa');
+    expect(
+      page1.items.first.coverUrl,
+      'https://i4.mangapicgallery.com/r/coverlink/cover1.jpg',
+    );
+    expect(page1.hasNextPage, isTrue);
+    expect(page1.totalPages, 417);
+
+    final page2 = await scraper.search(
+      const SearchFilter(
+        query: '',
+        page: 2,
+        includeTags: [FilterItem(id: 0, name: 'webtoons', type: 'tag')],
+      ),
+      rawConfig,
+    );
+    expect(page2.items, hasLength(1));
+    expect(page2.items.first.id, 'feng_shen_ji');
+    expect(page2.items.first.title, 'Feng Shen Ji');
+    expect(
+      page2.items.first.coverUrl,
+      'https://i1.mangapicgallery.com/r/coverlink/cover3.jpg',
+    );
+    expect(page2.hasNextPage, isTrue);
+    expect(page2.totalPages, 417);
+  });
 }

@@ -26,6 +26,7 @@ class WebViewDomReaderSource implements ContentSource {
     required String baseUrl,
     required this._imageSelectors,
     required this._imageAttributes,
+    this._pagination,
     InteractivePageCollector? interactiveCollect,
     Logger? logger,
   }) : _baseUrl = baseUrl.endsWith('/')
@@ -33,7 +34,8 @@ class WebViewDomReaderSource implements ContentSource {
            : baseUrl,
        // `interactiveCollect` is public API used cross-library; an
        // initializing formal would rename it to `_interactiveCollect`.
-       _interactiveCollect = interactiveCollect, // ignore: prefer_initializing_formals
+       // ignore: prefer_initializing_formals
+       _interactiveCollect = interactiveCollect,
        _logger = logger ?? Logger();
 
   final ContentSource _inner;
@@ -41,6 +43,7 @@ class WebViewDomReaderSource implements ContentSource {
   final String _baseUrl;
   final List<String> _imageSelectors;
   final List<String> _imageAttributes;
+  final WebViewReaderPagination? _pagination;
   final InteractivePageCollector? _interactiveCollect;
   final Logger _logger;
   // ponytails: in-memory chapter cache (capped at 20) + host latch so
@@ -85,9 +88,12 @@ class WebViewDomReaderSource implements ContentSource {
             pageUrl: pageUrl,
             imageSelectors: _imageSelectors,
             imageAttributes: _imageAttributes,
-            timeout: _interactiveCollect != null
+            timeout: _pagination != null
+                ? const Duration(minutes: 2)
+                : _interactiveCollect != null
                 ? const Duration(seconds: 10)
                 : const Duration(seconds: 20),
+            pagination: _pagination,
             cookies: cookies,
           );
         } on ReaderChallengeException {
@@ -103,6 +109,7 @@ class WebViewDomReaderSource implements ContentSource {
           selectors: _imageSelectors,
           attributes: _imageAttributes,
           detectChallenge: false,
+          pagination: _pagination,
         );
         final raw = await _interactiveCollect(pageUrl, script);
         final collected = WebViewChapterExtractor.parseCollected(raw);

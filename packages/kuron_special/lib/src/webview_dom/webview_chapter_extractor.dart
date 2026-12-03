@@ -39,6 +39,14 @@ typedef HeadlessEval = Future<String?> Function({
   required int timeoutMs,
 });
 
+/// Options for following links between pages of the same chapter.
+typedef WebViewReaderPagination = ({
+  String next,
+  String? last,
+  String pagePathSuffix,
+  int maxPages,
+});
+
 /// Extracts chapter images from JS-rendered pages (e.g. voratoon
 /// Next.js Server Action chapters) via a headless WebView.
 class WebViewChapterExtractor {
@@ -60,6 +68,7 @@ class WebViewChapterExtractor {
     required List<String> selectors,
     required List<String> attributes,
     bool detectChallenge = true,
+    WebViewReaderPagination? pagination,
   }) {
     final selJson = jsonEncode(selectors);
     final attrJson = jsonEncode(attributes);
@@ -73,6 +82,51 @@ class WebViewChapterExtractor {
       hay.indexOf('verifikasi keamanan gagal') !== -1 ||
       !!document.querySelector('.cf-turnstile,#challenge-running,#cf-challenge-running');'''
         : '  var challenge = false;';
+    final paginationJson = jsonEncode({
+      if (pagination != null) ...{
+        'next': pagination.next,
+        'last': pagination.last,
+        'pagePathSuffix': pagination.pagePathSuffix,
+        'maxPages': pagination.maxPages,
+      },
+    });
+    final paginationScript = pagination == null
+        ? ''
+        : '''
+  if (!challenge) {
+    if (window.__kuronDomNavigating) return '';
+    var pagination = $paginationJson;
+    var key = 'kuron.reader.pages';
+    var state = JSON.parse(sessionStorage.getItem(key)) || {visited: [], images: []};
+    var current = new URL(location.href);
+    var link = document.querySelector(pagination.next);
+    var next = link ? new URL(link.href, current) : null;
+    var suffix = new RegExp(pagination.pagePathSuffix);
+    var currentPage = Number(suffix.exec(current.pathname)?.[1]);
+    var lastLink = pagination.last && document.querySelector(pagination.last);
+    var lastPage = lastLink ? Number(suffix.exec(new URL(lastLink.href, current).pathname)?.[1]) : NaN;
+    var complete = currentPage + out.length - 1 >= lastPage;
+    state.visited.push(current.href);
+    state.images = Array.from(new Set(state.images.concat(out)));
+    if (!complete && next && next.origin === current.origin &&
+        suffix.test(current.pathname) && suffix.test(next.pathname) &&
+        current.pathname.replace(suffix, '') === next.pathname.replace(suffix, '') &&
+        state.visited.indexOf(next.href) === -1 &&
+        state.visited.length < pagination.maxPages) {
+      var nextPage = Number(suffix.exec(next.pathname)?.[1]);
+      if (nextPage - currentPage > out.length) {
+        sessionStorage.removeItem(key);
+        return JSON.stringify({images: [], challenge: false});
+      }
+      sessionStorage.setItem(key, JSON.stringify(state));
+      window.__kuronDomNavigating = true;
+      location.replace(next.href);
+      return '';
+    }
+    sessionStorage.removeItem(key);
+    out = state.images;
+  }
+''';
     return '''
 (() => {
   var sels = $selJson;
@@ -86,22 +140,41 @@ class WebViewChapterExtractor {
       if (!seen[u]) { seen[u] = 1; out.push(u); }
     } catch (e) {}
   }
+  var firstUnloaded = null;
   for (var si = 0; si < sels.length; si++) {
     try {
       var nodes = document.querySelectorAll(sels[si]);
       for (var ni = 0; ni < nodes.length; ni++) {
         var el = nodes[ni];
+        var found = false;
         for (var ai = 0; ai < attrs.length; ai++) {
           var v = (el.getAttribute(attrs[ai]) || '').trim();
-          if (v) { push(v); break; }
+          if (v && v.indexOf('data:') !== 0) { push(v); found = true; break; }
         }
-        var src = (el.getAttribute('src') || '').trim();
-        if (src) push(src);
+        if (!found) {
+          var src = (el.getAttribute('src') || '').trim();
+          if (src && src.indexOf('data:') !== 0) { push(src); found = true; }
+        }
+        if (!found && !firstUnloaded) firstUnloaded = el;
       }
     } catch (e) {}
   }
 $challengeExpr
+  if (!challenge && firstUnloaded) {
+    window.__kuronDomTicks = (window.__kuronDomTicks || 0) + 1;
+    if (window.__kuronDomLastCount === out.length) {
+      window.__kuronDomStable = (window.__kuronDomStable || 0) + 1;
+    } else {
+      window.__kuronDomLastCount = out.length;
+      window.__kuronDomStable = 0;
+    }
+    try {
+      firstUnloaded.scrollIntoView({block: 'center'});
+    } catch (e) {}
+    if (window.__kuronDomTicks < 120 && window.__kuronDomStable < 10) return '';
+  }
   if (out.length === 0 && !challenge) return '';
+$paginationScript
   return JSON.stringify({images: out, challenge: !!challenge});
 })()
 ''';
@@ -164,6 +237,7 @@ $challengeExpr
     Future<bool?> Function({required String url, required String cookies})?
     cookieSync,
     String? cookies,
+    WebViewReaderPagination? pagination,
   }) async {
     final eval =
         headlessEval ??
@@ -192,6 +266,7 @@ $challengeExpr
     final script = buildCollectorScript(
       selectors: imageSelectors,
       attributes: imageAttributes,
+      pagination: pagination,
     );
     final raw = await eval(
       url: pageUrl,
