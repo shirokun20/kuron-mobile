@@ -2468,6 +2468,27 @@ class GenericScraperAdapter implements GenericAdapter {
         }
       }
 
+      if (imageUrls.isEmpty) {
+        final arrayRegexStr = readerConfig['scriptArrayRegex'] as String?;
+        if (arrayRegexStr != null && arrayRegexStr.isNotEmpty) {
+          final arrayMatch = RegExp(
+            arrayRegexStr,
+            dotAll: true,
+          ).firstMatch(workingHtmlContent);
+          if (arrayMatch != null) {
+            final body = arrayMatch.groupCount > 0
+                ? (arrayMatch.group(1) ?? '')
+                : (arrayMatch.group(0) ?? '');
+            final urlMatches = RegExp(r'''['"]((?:https?:)?//[^'"]+)['"]''')
+                .allMatches(body);
+            imageUrls = urlMatches
+                .map((m) => m.group(1) ?? '')
+                .where((u) => u.isNotEmpty)
+                .toList();
+          }
+        }
+      }
+
       if (imageUrls.isEmpty &&
           (readerConfig['mode'] as String?) == 'ajaxHtmlImages') {
         imageUrls = await _fetchAjaxHtmlImages(
@@ -3402,7 +3423,8 @@ class GenericScraperAdapter implements GenericAdapter {
           // when it holds zero items (a genuinely empty search result).
           if (secondaryItems.isNotEmpty || pagination.containsKey('total')) {
             final page = pagination['page'] ?? currentPage;
-            final totalPages = pagination['lastPage'] ?? pagination['totalPages'];
+            final totalPages =
+                pagination['lastPage'] ?? pagination['totalPages'];
             final hasNext = totalPages != null
                 ? page < totalPages
                 : secondaryItems.isNotEmpty;
@@ -3640,7 +3662,9 @@ class GenericScraperAdapter implements GenericAdapter {
         decodeKey: spec.decodeKey,
       );
       if (payload == null) {
-        _logger.d('$_sourceId secondaryFetch: undecodable payload from $target');
+        _logger.d(
+          '$_sourceId secondaryFetch: undecodable payload from $target',
+        );
       }
       return payload;
     } catch (e) {
