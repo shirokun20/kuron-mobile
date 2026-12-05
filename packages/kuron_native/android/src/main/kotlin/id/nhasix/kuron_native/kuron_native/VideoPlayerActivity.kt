@@ -335,7 +335,7 @@ class VideoPlayerActivity : AppCompatActivity() {
               </style>
             </head>
             <body>
-              <video id="v" controls autoplay playsinline crossorigin="anonymous"></video>
+              <video id="v" controls autoplay playsinline></video>
               $scriptBody
               <script>
                 (function () {
@@ -367,7 +367,9 @@ class VideoPlayerActivity : AppCompatActivity() {
                       if (si < 0 || ei < 0 || ti < 0 || parts.length <= ti) continue;
                       var start = assTimeToVtt(parts[si]);
                       var end = assTimeToVtt(parts[ei]);
-                      var body = parts.slice(ti).join(',')
+                      var rawBody = parts.slice(ti).join(',');
+                      if (/\\p[1-9]/.test(rawBody)) continue;
+                      var body = rawBody
                         .replace(/\{[^}]*\}/g, '')
                         .replace(/\\N/g, '\n')
                         .replace(/\\n/g, '\n')
@@ -395,11 +397,18 @@ class VideoPlayerActivity : AppCompatActivity() {
                       track.label = 'Subtitle ' + (idx + 1);
                       track.srclang = 'en';
                       track.src = URL.createObjectURL(blob);
-                      if (idx === 0) track.default = true;
-                      v.appendChild(track);
-                      if (idx === 0 && v.textTracks && v.textTracks[0]) {
-                        v.textTracks[0].mode = 'showing';
+                      if (idx === 0) {
+                        track.default = true;
+                        var show = function () {
+                          if (v.textTracks && v.textTracks[0]) {
+                            v.textTracks[0].mode = 'showing';
+                          }
+                        };
+                        track.addEventListener('load', show);
+                        v.addEventListener('loadedmetadata', show);
+                        show();
                       }
+                      v.appendChild(track);
                     }).catch(function () {});
                   });
                 })();

@@ -385,6 +385,7 @@ Future<int> cmdBuild(List<String> raw) async {
   final flavorEnv = Platform.environment['FLAVOR'];
   final defaultFlavor = type == 'release' ? 'prod' : 'dev';
   final flavor = (a['flavor'] ?? flavorEnv ?? defaultFlavor).toLowerCase();
+  final noClean = a.has('no-clean') || a.has('noClean');
   final splitAbi =
       a.has('split-abi') ||
       a.has('splitAbi') ||
@@ -412,15 +413,20 @@ Future<int> cmdBuild(List<String> raw) async {
   );
   stdout.writeln('  ${dim('Flutter:')} ${flutterPrefix.join(' ')}\n');
 
-  const totalSteps = 4;
+  final totalSteps = noClean ? 3 : 4;
   var stepNo = 0;
 
-  var code = await runWithCat(
-    '[${++stepNo}/$totalSteps] Cleaning project',
-    () => spawnCmd([...flutterPrefix, 'clean']),
-    verbose: verbose,
-  );
-  if (code != 0) return code;
+  var code = 0;
+  if (noClean) {
+    info('Skipping flutter clean (--no-clean)');
+  } else {
+    code = await runWithCat(
+      '[${++stepNo}/$totalSteps] Cleaning project',
+      () => spawnCmd([...flutterPrefix, 'clean']),
+      verbose: verbose,
+    );
+    if (code != 0) return code;
+  }
 
   code = await runWithCat(
     '[${++stepNo}/$totalSteps] Resolving Flutter dependencies',
@@ -901,7 +907,7 @@ void printHelp() {
   printBanner();
   stdout.writeln('${_bold}Usage:$_reset  kuron <command> [options]\n');
   stdout.writeln(
-    '  ${green('build')} [release|debug] [--flavor prod|dev] [--split-abi] [--verbose]',
+    '  ${green('build')} [release|debug] [--flavor prod|dev] [--split-abi] [--no-clean] [--verbose]',
   );
   stdout.writeln(
     '      Optimized APK (cronetHttpNoPlay, keystore, apk-output/) — with 🐈‍⬛ run animation',

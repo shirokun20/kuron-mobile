@@ -522,7 +522,7 @@ class ProxyWebViewHandler(
     companion object {
         private const val TAG = "MFPROXY"
         private const val TIMEOUT_SECONDS = 120L
-        private const val M3U8_SETTLE_DELAY_MS = 800L
+        private const val M3U8_SETTLE_DELAY_MS = 2500L
         private const val MEDIA_SETTLE_DELAY_MS = 1500L
         private val STREAM_URL_REGEX = Regex("""\.(m3u8|mpd|mp4|webm)(\?|$)""", RegexOption.IGNORE_CASE)
         private val SUBTITLE_URL_REGEX = Regex("""\.(ass|vtt|srt)(\?|$)""", RegexOption.IGNORE_CASE)

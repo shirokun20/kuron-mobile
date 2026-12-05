@@ -8,6 +8,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ## [Unreleased]
 
+ - 🔧 (reader/video,cli): extend `ProxyWebViewHandler.sniffVideoStreams` settle delay to 2500ms so late `.ass` subtitles are captured, skip ASS vector drawings and `crossorigin` blocking in `VideoPlayerActivity`, and add `--no-clean` to `./kuron build`.
  - 🆕 (reader/video): sniff `.ass`, `.vtt`, and `.srt` subtitle URLs in `ProxyWebViewHandler.sniffVideoStreams`, convert external subtitles to WebVTT `<track>` elements in `VideoPlayerActivity`, and use `chapters.defaultTitle` or detail `fields['title']` instead of `'1'` for sole-chapter `addCurrentPageAsChapter` entries.
  - 🐛 (reader/video): forward `videoStreamSniffer` through `GenericBypassSourceFactory` so `requiresBypass` video sources (such as MissAV) run `webviewSniff`, and let `addCurrentPageAsChapter` populate the current page as chapter `1` when a single-episode detail page yields zero chapters.
  - 🆕 (reader/torrent): extract `magnet:?` URIs in `ReaderImageResolver`, declare the `magnet` `ACTION_VIEW` `<queries>` intent in `AndroidManifest.xml`, and show `Open in torrent app` plus `Copy magnet` actions in `ReaderVideoChapter` and `ReaderVideoStrip`.
