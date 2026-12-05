@@ -201,7 +201,7 @@ echo ""
 
 echo ""
 echo "🎯 RECOMMENDATIONS:"
-echo "📱 Universal APK works on all devices (ARM64/ARM32/x86_64) — no variant picking"
+echo "📱 Universal APK supports armeabi-v7a + arm64-v8a (android-arm,android-arm64) — no variant picking"
 echo "🚀 Upload to Google Play as App Bundle for automatic optimization"
 echo "⚡ Set SPLIT_ABI=true only if you need per-ABI files"
 echo ""

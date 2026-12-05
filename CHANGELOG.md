@@ -8,6 +8,11 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ## [Unreleased]
 
+ - 🐛 (security/app-lock): make `AppLockGate` fail closed on `AppLockError` with a recovery screen, wrap all router destinations globally, recheck session expiry on `AppLifecycleState.resumed` and cold-start active sessions, and enforce a 5-attempt / 30s PIN verification cooldown.
+ - 🐛 (security/webview): fail closed on `WebViewActivity.onReceivedSslError` without remembering host SSL consent, redact raw `evaluateJavascript` polling output from logs, and reject untrusted SSL-fallback captures in `WebViewSessionAdapter`.
+ - ⚙️ (ci/build): restore `.github/workflows/verify.yml` for push/PR analysis and package/root tests, and align the `scripts/build_optimized.sh` ABI summary with `android-arm,android-arm64`.
+ - 🆕 (kuron_native/ai): offload `FallbackImageHandler.compressPageFile`, `MosaicBuilder.buildMosaicFromFile`, and `ImageCacheService` static preview decoding on Android to native `ImageOpsHandler` (`BitmapFactory`/`BitmapRegionDecoder`) via file paths with pure-Dart fallback.
+ - ⚙️ (architecture/di): split `generic_scraper_adapter`, `generic_rest_adapter`, `DownloadBloc`, and `ReaderCubit` into cohesive `part` files under 1,500 lines, and inject `TagDetailCubit`, `HomeBloc`, and `DownloadBloc` dependencies via `service_locator.dart`.
  - 🐛 (reader/avif): recognize `msf1` sequence brand and `moov`/`mvex` boxes in `inspectAvifBytesForRouting`, expand header inspection reads to 32 KB, and inspect extensionless image URLs before decode so animated AVIFs route to WebP conversion reliably.
  - 🐛 (downloads): pass each item's resolved `dirPath` in `DownloadBloc._onBulkDelete` (matching single delete), cancel per-item notifications, and refresh the group notification after bulk deletion.
  - 🆕 (downloads/notifications): show Kuron mascot task notifications (progress, completion, and error) for single and bulk download deletion, and propagate storage delete failures from `DownloadContentUseCase.deleteCall`.
