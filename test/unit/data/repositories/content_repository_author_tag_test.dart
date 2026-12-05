@@ -17,7 +17,6 @@ import 'package:nhasixapp/core/services/cache/cache_manager.dart'
 import 'package:nhasixapp/core/services/detail_cache_service.dart';
 import 'package:nhasixapp/core/services/request_deduplication_service.dart';
 import 'package:nhasixapp/data/datasources/remote/remote_data_source.dart';
-import 'package:nhasixapp/data/models/content_model.dart';
 import 'package:nhasixapp/data/repositories/content_repository_impl.dart';
 import 'package:nhasixapp/domain/entities/entities.dart';
 
@@ -166,93 +165,5 @@ void main() {
     final item = captured().includeTags.single;
     expect(item.type, 'tag');
     expect(item.name, 'Action');
-  });
-
-  test('same-label cross-kind tags preserve distinct targetFilterKind and targetValue',
-      () async {
-    await repository.getContentByTag(
-      tag: const Tag(
-        id: 0,
-        name: 'Action',
-        type: 'genre',
-        count: 0,
-        sourceKey: 'aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee',
-        targetFilterKind: 'genre',
-        targetValue: 'aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee',
-      ),
-    );
-    final genreItem = captured().includeTags.single;
-    expect(genreItem.type, 'genre');
-    expect(genreItem.name, 'genre:aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee');
-
-    await repository.getContentByTag(
-      tag: const Tag(
-        id: 0,
-        name: 'Action',
-        type: 'tag',
-        count: 0,
-        sourceKey: 'ffffffff-1111-2222-3333-444444444444',
-        targetFilterKind: 'tag_theme',
-        targetValue: 'theme-action',
-      ),
-    );
-    final tagItem = captured().includeTags.single;
-    expect(tagItem.type, 'tag_theme');
-    expect(tagItem.name, 'tag_theme:theme-action');
-  });
-
-  test('ContentModel JSON round-trip preserves lossless taxonomy and absent metadata',
-      () {
-    final original = Content(
-      id: 'm1',
-      sourceId: 'mangadex',
-      title: 'Test',
-      coverUrl: 'https://example.com/c.jpg',
-      tags: const [
-        Tag(
-          id: 0,
-          name: 'Action',
-          type: 'genre',
-          count: 0,
-          slug: 'aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee',
-          sourceKey: 'aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee',
-          targetFilterKind: 'genre',
-          targetValue: 'aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee',
-        ),
-        Tag(
-          id: 0,
-          name: 'Action',
-          type: 'tag',
-          count: 0,
-          slug: 'ffffffff-1111-2222-3333-444444444444',
-          sourceKey: 'ffffffff-1111-2222-3333-444444444444',
-          targetFilterKind: 'tag_theme',
-          targetValue: 'theme-action',
-        ),
-      ],
-      artists: const ['Jungeon'],
-      characters: const [],
-      parodies: const [],
-      groups: const [],
-      language: '',
-      pageCount: 0,
-      imageUrls: const [],
-      uploadDate: DateTime.fromMillisecondsSinceEpoch(1700000000000),
-      preserveAbsentMetadata: true,
-    );
-
-    final json = ContentModel.fromEntity(original).toJson();
-    final decoded = ContentModel.fromJson(json).toEntity();
-
-    expect(decoded.tags, hasLength(2));
-    expect(decoded.tags[0].type, 'genre');
-    expect(decoded.tags[0].sourceKey, 'aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee');
-    expect(decoded.tags[0].targetFilterKind, 'genre');
-    expect(decoded.tags[0].targetValue, 'aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee');
-    expect(decoded.tags[1].type, 'tag');
-    expect(decoded.tags[1].targetFilterKind, 'tag_theme');
-    expect(decoded.tags[1].targetValue, 'theme-action');
-    expect(decoded.category, isEmpty);
-    expect(decoded.language, isEmpty);
   });
 }

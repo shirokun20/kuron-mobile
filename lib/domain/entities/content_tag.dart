@@ -14,7 +14,6 @@ abstract class ContentTag with _$ContentTag {
     required String name,
     required String type,
     required String origin,
-    @Default('') String sourceKey,
   }) = _ContentTag;
 
   const ContentTag._();
@@ -35,29 +34,20 @@ abstract class ContentTag with _$ContentTag {
     final seen = <String>{};
     final seeds = <ContentTag>[];
 
-    void add(String rawName, String type, {String sourceKey = ''}) {
+    void add(String rawName, String type) {
       final name = rawName.trim().toLowerCase();
-      final normalizedType = type.trim().toLowerCase();
-      final key = sourceKey.trim();
-      if (name.isEmpty) return;
-      final dedupKey = '$normalizedType|$name|$key';
-      if (!seen.add(dedupKey)) return;
+      if (name.isEmpty || !seen.add(name)) return;
       seeds.add(ContentTag(
         contentId: contentId,
         sourceId: sourceId,
         name: name,
-        type: normalizedType,
+        type: type,
         origin: origin,
-        sourceKey: key,
       ));
     }
 
     for (final tag in content.tags) {
-      add(
-        tag.name,
-        tag.type.trim().isEmpty ? TagType.tag : tag.type,
-        sourceKey: tag.sourceKey ?? tag.slug ?? '',
-      );
+      add(tag.name, tag.type.trim().toLowerCase().isEmpty ? TagType.tag : tag.type.trim().toLowerCase());
     }
     for (final v in content.artists) {
       add(v, TagType.artist);

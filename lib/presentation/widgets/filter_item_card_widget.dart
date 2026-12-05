@@ -1,7 +1,6 @@
 import 'package:material_ui/material_ui.dart';
 
 import '../../core/constants/text_style_const.dart';
-import '../../core/utils/tag_color_palette.dart';
 import '../../domain/entities/entities.dart';
 import '../../l10n/app_localizations.dart';
 
@@ -250,13 +249,37 @@ class FilterItemCard extends StatelessWidget {
   }
 
   Color _getTagTypeColor(BuildContext context) {
-    // Route through the shared palette used by content cards and Detail so
-    // every taxonomy kind (genre, category, tag, unclassified) shares one
-    // theme-aware mapping. Unknown types fall back to the palette neutral.
-    return TagColorPalette.resolve(
-      tag.type,
-      brightness: Theme.of(context).brightness,
-    );
+    // Use theme-adaptive colors that work in both light and dark modes
+    final isDark = Theme.of(context).brightness == Brightness.dark;
+
+    switch (tag.type.toLowerCase()) {
+      case 'artist':
+        return isDark
+            ? const Color(0xFFFF6B6B)
+            : const Color(0xFFE53E3E); // Red
+      case 'character':
+        return isDark
+            ? const Color(0xFF4ECDC4)
+            : const Color(0xFF319795); // Teal
+      case 'parody':
+        return isDark
+            ? const Color(0xFF45B7D1)
+            : const Color(0xFF3182CE); // Blue
+      case 'group':
+        return isDark
+            ? const Color(0xFF96CEB4)
+            : const Color(0xFF38A169); // Green
+      case 'language':
+        return isDark
+            ? const Color(0xFFFFA726)
+            : const Color(0xFFD69E2E); // Orange
+      case 'category':
+        return isDark
+            ? const Color(0xFFBA68C8)
+            : const Color(0xFF9F7AEA); // Purple
+      default:
+        return Theme.of(context).colorScheme.primary; // Default theme primary
+    }
   }
 }
 

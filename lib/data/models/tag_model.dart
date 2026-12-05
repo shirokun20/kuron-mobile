@@ -9,9 +9,6 @@ class TagModel extends Tag {
     required super.count,
     required super.url,
     super.slug,
-    super.sourceKey,
-    super.targetFilterKind,
-    super.targetValue,
   });
 
   // Create TagModel from Tag entity
@@ -23,9 +20,6 @@ class TagModel extends Tag {
       count: tag.count,
       url: tag.url,
       slug: tag.slug,
-      sourceKey: tag.sourceKey,
-      targetFilterKind: tag.targetFilterKind,
-      targetValue: tag.targetValue,
     );
   }
 
@@ -38,9 +32,6 @@ class TagModel extends Tag {
       count: count,
       url: url,
       slug: slug,
-      sourceKey: sourceKey,
-      targetFilterKind: targetFilterKind,
-      targetValue: targetValue,
     );
   }
 
@@ -53,9 +44,6 @@ class TagModel extends Tag {
       count: map['count'] ?? 0,
       url: map['url'] ?? '',
       slug: map['slug'],
-      sourceKey: map['source_key'] as String?,
-      targetFilterKind: map['target_filter_kind'] as String?,
-      targetValue: map['target_value'] as String?,
     );
   }
 
@@ -68,9 +56,6 @@ class TagModel extends Tag {
       'count': count,
       'url': url,
       'slug': slug,
-      if (sourceKey != null) 'source_key': sourceKey,
-      if (targetFilterKind != null) 'target_filter_kind': targetFilterKind,
-      if (targetValue != null) 'target_value': targetValue,
     };
   }
 
@@ -83,9 +68,6 @@ class TagModel extends Tag {
     int? count,
     String? url,
     String? slug,
-    String? sourceKey,
-    String? targetFilterKind,
-    String? targetValue,
   }) {
     return TagModel(
       id: id ?? this.id,
@@ -94,9 +76,6 @@ class TagModel extends Tag {
       count: count ?? this.count,
       url: url ?? this.url,
       slug: slug ?? this.slug,
-      sourceKey: sourceKey ?? this.sourceKey,
-      targetFilterKind: targetFilterKind ?? this.targetFilterKind,
-      targetValue: targetValue ?? this.targetValue,
     );
   }
 }

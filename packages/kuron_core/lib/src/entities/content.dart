@@ -36,7 +36,6 @@ class Content extends Equatable {
     this.status = ContentStatus.unknown,
     this.sourceUrl,
     this.totalChapters,
-    this.preserveAbsentMetadata = false,
   });
 
   // Content ID (format varies by source)
@@ -116,10 +115,6 @@ class Content extends Equatable {
   // Total number of chapters (for chapter-based sources)
   final int? totalChapters;
 
-  // True on migrated native content: absent category/language stay empty
-  // rather than falling back to fabricated 'doujinshi'/'unknown' values.
-  final bool preserveAbsentMetadata;
-
   @override
   List<Object?> get props => [
         id,
@@ -147,7 +142,6 @@ class Content extends Equatable {
         status,
         sourceUrl,
         totalChapters,
-        preserveAbsentMetadata,
       ];
 
   Content copyWith({
@@ -176,7 +170,6 @@ class Content extends Equatable {
     ContentStatus? status,
     String? sourceUrl,
     int? totalChapters,
-    bool? preserveAbsentMetadata,
   }) {
     return Content(
       id: id ?? this.id,
@@ -204,8 +197,6 @@ class Content extends Equatable {
       status: status ?? this.status,
       sourceUrl: sourceUrl ?? this.sourceUrl,
       totalChapters: totalChapters ?? this.totalChapters,
-      preserveAbsentMetadata:
-          preserveAbsentMetadata ?? this.preserveAbsentMetadata,
     );
   }
 
@@ -243,7 +234,6 @@ class Content extends Equatable {
   // Get content category
   String get category {
     final categoryTags = getTagsByType('category');
-    if (categoryTags.isNotEmpty) return categoryTags.first.name;
-    return preserveAbsentMetadata ? '' : 'doujinshi';
+    return categoryTags.isNotEmpty ? categoryTags.first.name : 'doujinshi';
   }
 }

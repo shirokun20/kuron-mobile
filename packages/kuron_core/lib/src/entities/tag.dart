@@ -11,9 +11,6 @@ class Tag extends Equatable {
     required this.count,
     this.url = '',
     this.slug,
-    this.sourceKey,
-    this.targetFilterKind,
-    this.targetValue,
   });
 
   // Tag ID
@@ -34,25 +31,8 @@ class Tag extends Equatable {
   // URL-safe slug
   final String? slug;
 
-  // Original valid source identifier (including UUIDs, case, punctuation)
-  final String? sourceKey;
-
-  // Optional native filter kind and opaque value for tap navigation
-  final String? targetFilterKind;
-  final String? targetValue;
-
   @override
-  List<Object?> get props => [
-        id,
-        name,
-        type,
-        count,
-        url,
-        slug,
-        sourceKey,
-        targetFilterKind,
-        targetValue,
-      ];
+  List<Object?> get props => [id, name, type, count, url, slug];
 
   Tag copyWith({
     int? id,
@@ -61,9 +41,6 @@ class Tag extends Equatable {
     int? count,
     String? url,
     String? slug,
-    String? sourceKey,
-    String? targetFilterKind,
-    String? targetValue,
   }) {
     return Tag(
       id: id ?? this.id,
@@ -72,9 +49,6 @@ class Tag extends Equatable {
       count: count ?? this.count,
       url: url ?? this.url,
       slug: slug ?? this.slug,
-      sourceKey: sourceKey ?? this.sourceKey,
-      targetFilterKind: targetFilterKind ?? this.targetFilterKind,
-      targetValue: targetValue ?? this.targetValue,
     );
   }
 
@@ -111,30 +85,22 @@ class Tag extends Equatable {
 
 // Tag type constants
 class TagType {
-  static const String genre = 'genre';
   static const String tag = 'tag';
-  static const String author = 'author';
   static const String artist = 'artist';
-  static const String publisher = 'publisher';
   static const String character = 'character';
   static const String parody = 'parody';
   static const String group = 'group';
   static const String language = 'language';
   static const String category = 'category';
-  static const String unclassified = 'unclassified';
 
   static const List<String> all = [
-    genre,
     tag,
-    author,
     artist,
-    publisher,
     character,
     parody,
     group,
     language,
     category,
-    unclassified,
   ];
 
   static String getDisplayName(String type) {

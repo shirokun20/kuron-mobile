@@ -91,7 +91,6 @@ android {
         implementation 'androidx.work:work-runtime-ktx:2.12.0'
         implementation 'com.squareup.okhttp3:okhttp:5.5.1'
         implementation 'com.squareup.okhttp3:okhttp-dnsoverhttps:5.5.1'
-        implementation 'org.jsoup:jsoup:1.18.3'
         implementation 'org.json:json:20231013'
         // ONNX Runtime for on-device bubble detection
         implementation 'com.microsoft.onnxruntime:onnxruntime-android:1.23.0'

@@ -1,7 +1,6 @@
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:go_router/go_router.dart';
-import 'package:kuron_core/kuron_core.dart' show OnCancelRegister;
 import 'package:kuron_generic/kuron_generic.dart'
     show DynamicSearchFormContract;
 import 'package:logger/logger.dart';
@@ -59,32 +58,6 @@ class DynamicFormSearchUI extends StatefulWidget {
   static bool emitsQueryParam(String? queryParam) =>
       queryParam != null && queryParam.trim().isNotEmpty;
 
-  /// Converts encoded `queryParam=value` parts into a native submitForm
-  /// values map, or null when the submission must stay on the legacy Dart
-  /// path. The engine substitutes single `{key}` placeholders, so a repeated
-  /// param (multi-value field) cannot round-trip: null keeps legacy routing
-  /// for those submissions. Empty input yields an empty map so the engine
-  /// still reports required-field errors.
-  @visibleForTesting
-  static Map<String, Object?>? nativeSubmitValues(List<String> encodedParts) {
-    final grouped = <String, List<String>>{};
-    for (final part in encodedParts) {
-      final idx = part.indexOf('=');
-      if (idx < 0) continue;
-      final key = Uri.decodeComponent(part.substring(0, idx));
-      final value = Uri.decodeComponent(part.substring(idx + 1));
-      (grouped[key] ??= <String>[]).add(value);
-    }
-    if (grouped.values.any((values) => values.length > 1)) return null;
-    return {for (final entry in grouped.entries) entry.key: entry.value.single};
-  }
-
-  /// Joins engine field errors for the localized `failedToApplySearch`
-  /// wrapper. Engine messages stay verbatim; localization covers the frame.
-  @visibleForTesting
-  static String formatNativeFieldErrors(Map<String, String> fieldErrors) =>
-      fieldErrors.entries.map((e) => '${e.key}: ${e.value}').join('; ');
-
   @override
   State<DynamicFormSearchUI> createState() => _DynamicFormSearchUIState();
 }
@@ -105,12 +78,6 @@ class _DynamicFormSearchUIState extends State<DynamicFormSearchUI> {
   DynamicFormSearchCubit? _cubit;
   bool _ownsCubit = false;
   bool _initializedCubit = false;
-
-  /// Stale-submit guard: only the latest `_onSearch` may pop or snack.
-  int _submitGeneration = 0;
-
-  /// Cancellation hooks registered by the in-flight native submit call.
-  final List<void Function()> _nativeCancelHooks = [];
 
   DynamicFormSearchCubit _resolveCubit() {
     if (widget.cubit != null) return widget.cubit!;
@@ -351,19 +318,11 @@ class _DynamicFormSearchUIState extends State<DynamicFormSearchUI> {
     }
   }
 
-  void _cancelPendingNativeSubmits() {
-    for (final cancel in _nativeCancelHooks) {
-      cancel();
-    }
-    _nativeCancelHooks.clear();
-  }
-
   @override
   void dispose() {
     for (final c in _textControllers.values) {
       c.dispose();
     }
-    _cancelPendingNativeSubmits();
     if (_ownsCubit) {
       _cubit?.close();
     }
@@ -388,46 +347,6 @@ class _DynamicFormSearchUIState extends State<DynamicFormSearchUI> {
       cubitState,
       selectedTagItems: selectedTagItems,
     );
-
-    // Verification-only native submit (OpenSpec `native-source-engine`
-    // task 2.1). Null outcome = unenrolled source: fall through to the
-    // legacy raw: path below, unchanged.
-    final generation = ++_submitGeneration;
-    _cancelPendingNativeSubmits();
-    final nativeValues = DynamicFormSearchUI.nativeSubmitValues(parts);
-    if (nativeValues != null) {
-      void registerNativeCancel(void Function() hook) =>
-          _nativeCancelHooks.add(hook);
-      final OnCancelRegister onCancel = registerNativeCancel;
-      final outcome = await cubit.submitNativeFormForSource(
-        sourceId: widget.sourceId,
-        values: nativeValues,
-        onCancel: onCancel,
-      );
-      if (!mounted || generation != _submitGeneration) return;
-      if (outcome != null) {
-        if (!outcome.valid) {
-          _nativeCancelHooks.clear();
-          if (mounted) {
-            final joined = DynamicFormSearchUI.formatNativeFieldErrors(
-              outcome.fieldErrors,
-            );
-            ScaffoldMessenger.of(context).showSnackBar(
-              SnackBar(
-                content: Text(
-                  AppLocalizations.of(context)!.failedToApplySearch(joined),
-                ),
-              ),
-            );
-          }
-          return;
-        }
-        // Valid: the engine already executed page 1 and staged it in
-        // NativeSourceHomeClient so popping to results consumes it without a
-        // duplicate page-one fetch.
-      }
-    }
-
     final rawQuery = parts.isNotEmpty ? 'raw:${parts.join('&')}' : '';
     final filter = SearchFilter(query: rawQuery, tags: selectedTagItems);
 
@@ -435,9 +354,7 @@ class _DynamicFormSearchUIState extends State<DynamicFormSearchUI> {
       sourceId: widget.sourceId,
       filter: filter,
     );
-    if (!mounted || generation != _submitGeneration) return;
     if (!ok) {
-      _cancelPendingNativeSubmits();
       if (mounted) {
         final err = cubit.state.saveFilterError ?? 'Unknown error';
         ScaffoldMessenger.of(context).showSnackBar(
@@ -451,15 +368,12 @@ class _DynamicFormSearchUIState extends State<DynamicFormSearchUI> {
       return;
     }
 
+    if (!mounted) return;
     if (context.canPop()) {
-      // Search is committed and popping to results; clear hooks so dispose()
-      // does not discard the staged page-1 result.
-      _nativeCancelHooks.clear();
       context.pop(true);
       return;
     }
 
-    _cancelPendingNativeSubmits();
     _logger.w('DynamicFormSearchUI: search filter saved but route cannot pop');
   }
 

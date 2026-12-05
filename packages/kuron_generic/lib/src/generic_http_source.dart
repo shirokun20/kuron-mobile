@@ -9,11 +9,8 @@ import 'package:dio/dio.dart';
 import 'package:kuron_core/kuron_core.dart';
 import 'package:logger/logger.dart';
 
-import 'cancel_token_bridge.dart';
 import 'adapters/generic_adapter.dart';
-import 'routing/native_home_route.dart';
-import 'routing/native_detail_route.dart';
-import 'routing/native_reader_route.dart';
+import 'cancel_token_bridge.dart';
 import 'adapters/generic_rest_adapter.dart';
 import 'adapters/generic_scraper_adapter.dart';
 import 'filters/generic_filter_transformer.dart';
@@ -42,22 +39,6 @@ class GenericHttpSource implements ContentSource {
   final BypassCookieProvider? _bypassCookieProvider;
   final BypassUaProvider? _bypassUaProvider;
 
-  /// Verification-only native Home route (OpenSpec `native-source-engine`
-  /// task 1.4). Null by default: existing Dart behavior is unchanged.
-  /// [nativeConfigRevision] overrides the `version` key of [rawConfig].
-  final NativeHomeExecutor? _nativeHomeExecutor;
-  final NativeSearchExecutor? _nativeSearchExecutor;
-  final NativeHomeRoutePolicy? _nativeHomePolicy;
-  final String? _nativeConfigRevision;
-
-  /// Verification-only native Detail/Chapters route (OpenSpec
-  /// `native-source-engine` task 2.2). Null by default: existing Dart
-  /// behavior is unchanged. Revision key is shared with [nativeConfigRevision].
-  final NativeDetailExecutor? _nativeDetailExecutor;
-  final NativeDetailRoutePolicy? _nativeDetailPolicy;
-  final NativeReaderExecutor? _nativeReaderExecutor;
-  final NativeReaderRoutePolicy? _nativeReaderPolicy;
-
   // Cached values from config
   final String _id;
   final String _displayName;
@@ -77,14 +58,6 @@ class GenericHttpSource implements ContentSource {
     GenericAdapter? adapterOverride,
     this._bypassCookieProvider,
     this._bypassUaProvider,
-    this._nativeHomeExecutor,
-    this._nativeSearchExecutor,
-    this._nativeHomePolicy,
-    this._nativeConfigRevision,
-    this._nativeDetailExecutor,
-    this._nativeDetailPolicy,
-    this._nativeReaderExecutor,
-    this._nativeReaderPolicy,
   }) : _rawConfig = rawConfig,
        _dio = dio,
        _headersGenerator = headersGenerator,
@@ -171,18 +144,11 @@ class GenericHttpSource implements ContentSource {
     SearchFilter filter, {
     OnCancelRegister? onCancel,
   }) async {
-    // Verification-only native Home route (task 1.4). A dispatched native
-    // call never falls back: engine errors propagate to the caller.
-    final nativeResult =
-        await _nativeHomeResult(filter, onCancel) ??
-        await _nativeSearchOrTagResult(filter, onCancel);
-    final result =
-        nativeResult ??
-        await _adapter.search(
-          filter,
-          _rawConfig,
-          cancelToken: bridgeOnCancel(onCancel),
-        );
+    final result = await _adapter.search(
+      filter,
+      _rawConfig,
+      cancelToken: bridgeOnCancel(onCancel),
+    );
     return ContentListResult(
       contents: result.items,
       currentPage: filter.page,
@@ -195,180 +161,17 @@ class GenericHttpSource implements ContentSource {
     );
   }
 
-  /// Native Home fetch for enrolled plain-Home requests, or null when the
-  /// verification route does not apply (route off, unenrolled, or a
-  /// filtered/search request). Pre-dispatch only: after dispatch the
-  /// executor owns the outcome and Dart never retries it.
-  Future<AdapterSearchResult?> _nativeHomeResult(
-    SearchFilter filter,
-    OnCancelRegister? onCancel,
-  ) {
-    final executor = _nativeHomeExecutor;
-    final policy = _nativeHomePolicy;
-    if (executor == null || policy == null || !_isHomeRequest(filter)) {
-      return Future.value();
-    }
-    final revision =
-        _nativeConfigRevision ?? _rawConfig['version']?.toString() ?? '';
-    if (!policy.isHomeEnrolled(_id, revision)) {
-      return Future.value();
-    }
-    return executor.fetchHome(
-      sourceId: _id,
-      configRevision: revision,
-      config: _rawConfig,
-      page: filter.page,
-      onCancel: onCancel,
-    );
-  }
-
-  /// Plain Home request: numeric page with default sort and no query or
-  /// filters. Anything else (search text, tags, sort, form selections)
-  /// stays on the Dart adapter.
-  static bool _isHomeRequest(SearchFilter filter) =>
-      filter.query.isEmpty &&
-      filter.sort == SortOption.newest &&
-      filter.includeTags.isEmpty &&
-      filter.excludeTags.isEmpty &&
-      filter.language == null &&
-      filter.category == null &&
-      filter.radioGroupSelections.isEmpty;
-
-  Future<AdapterSearchResult?> _nativeSearchOrTagResult(
-    SearchFilter filter,
-    OnCancelRegister? onCancel,
-  ) {
-    final executor = _nativeSearchExecutor;
-    final policy = _nativeHomePolicy;
-    if (executor == null || policy == null || !policy.verificationEnabled) {
-      return Future.value();
-    }
-    final revision =
-        _nativeConfigRevision ?? _rawConfig['version']?.toString() ?? '';
-
-    if (filter.includeTags.length == 1 &&
-        filter.excludeTags.isEmpty &&
-        filter.language == null &&
-        filter.category == null &&
-        filter.radioGroupSelections.isEmpty &&
-        policy.isTagFeedEnrolled(_id, revision)) {
-      final item = filter.includeTags.first;
-      final colonIdx = item.name.indexOf(':');
-      final hasPrefix = colonIdx > 0;
-      final tagType = hasPrefix ? item.name.substring(0, colonIdx) : item.type;
-      final tagVal = hasPrefix ? item.name.substring(colonIdx + 1) : item.name;
-      if (_isUnambiguousTagQuery(
-        filter.query,
-        tagType: tagType,
-        tagVal: tagVal,
-      )) {
-        return executor.fetchTagFeed(
-          sourceId: _id,
-          configRevision: revision,
-          config: _rawConfig,
-          tag: Tag(
-            id: item.id,
-            name: tagVal,
-            type: tagType,
-            count: 0,
-            sourceKey: tagVal,
-            targetFilterKind: tagType,
-            targetValue: tagVal,
-          ),
-          page: filter.page,
-          onCancel: onCancel,
-        );
-      }
-    }
-
-    if ((filter.query.isNotEmpty || filter.sort != SortOption.newest) &&
-        filter.includeTags.isEmpty &&
-        filter.excludeTags.isEmpty &&
-        filter.language == null &&
-        filter.category == null &&
-        filter.radioGroupSelections.isEmpty &&
-        policy.isSearchEnrolled(_id, revision)) {
-      return executor.fetchSearch(
-        sourceId: _id,
-        configRevision: revision,
-        config: _rawConfig,
-        filter: filter,
-        onCancel: onCancel,
-      );
-    }
-
-    return Future.value();
-  }
-
-  static bool _isUnambiguousTagQuery(
-    String query, {
-    required String tagType,
-    required String tagVal,
-  }) {
-    final trimmed = query.trim();
-    if (trimmed.isEmpty) return true;
-    if (trimmed.startsWith('raw:')) return false;
-
-    final normalizedTarget = tagVal.trim().toLowerCase();
-    if (normalizedTarget.isEmpty) return false;
-
-    final colon = trimmed.indexOf(':');
-    if (colon > 0) {
-      final qPrefix = trimmed.substring(0, colon).trim().toLowerCase();
-      final qSlug = _normalizeTagSlug(trimmed.substring(colon + 1));
-      return qPrefix == tagType.trim().toLowerCase() &&
-          qSlug == normalizedTarget;
-    }
-    return _normalizeTagSlug(trimmed) == normalizedTarget;
-  }
-
-  static String _normalizeTagSlug(String value) => value
-      .trim()
-      .toLowerCase()
-      .replaceAll(RegExp(r'\s+'), '-')
-      .replaceAll(RegExp(r'^-|-$'), '');
-
   @override
   Future<Content> getDetail(
     String contentId, {
     OnCancelRegister? onCancel,
   }) async {
-    // Verification-only native Detail route (task 2.2). Pre-dispatch only:
-    // a dispatched native call never falls back to the Dart adapter.
-    final native = await _nativeDetailResult(contentId, onCancel);
-    final result =
-        native ??
-        await _adapter.fetchDetail(
-          contentId,
-          _rawConfig,
-          cancelToken: bridgeOnCancel(onCancel),
-        );
-    return result.content.copyWith(imageUrls: result.imageUrls);
-  }
-
-  /// Native Detail fetch for enrolled sources, or null when the
-  /// verification route does not apply (route off or unenrolled).
-  Future<AdapterDetailResult?> _nativeDetailResult(
-    String contentId,
-    OnCancelRegister? onCancel,
-  ) {
-    final executor = _nativeDetailExecutor;
-    final policy = _nativeDetailPolicy;
-    if (executor == null || policy == null) {
-      return Future.value();
-    }
-    final revision =
-        _nativeConfigRevision ?? _rawConfig['version']?.toString() ?? '';
-    if (!policy.isDetailEnrolled(_id, revision)) {
-      return Future.value();
-    }
-    return executor.fetchDetail(
-      sourceId: _id,
-      configRevision: revision,
-      config: _rawConfig,
-      contentId: contentId,
-      onCancel: onCancel,
+    final result = await _adapter.fetchDetail(
+      contentId,
+      _rawConfig,
+      cancelToken: bridgeOnCancel(onCancel),
     );
+    return result.content.copyWith(imageUrls: result.imageUrls);
   }
 
   /// Detail wall-clock budget requested by the underlying adapter
@@ -607,17 +410,11 @@ class GenericHttpSource implements ContentSource {
     String chapterId, {
     OnCancelRegister? onCancel,
   }) async {
-    final native = await _nativeReaderResult(chapterId, onCancel);
-    if (native != null && native.isUnavailableOrExternal) {
-      return null;
-    }
-    final data =
-        native?.chapterData ??
-        await _adapter.fetchChapterImages(
-          chapterId,
-          _rawConfig,
-          cancelToken: bridgeOnCancel(onCancel),
-        );
+    final data = await _adapter.fetchChapterImages(
+      chapterId,
+      _rawConfig,
+      cancelToken: bridgeOnCancel(onCancel),
+    );
     if (data == null) return null;
     // Plugin seam (conformance-loop 4.2): a registered
     // ImageUrlTransformPlugin for this source post-processes raw image
@@ -643,31 +440,6 @@ class GenericHttpSource implements ContentSource {
     );
   }
 
-  /// Native Reader resolution for enrolled sources, or null when the
-  /// verification route does not apply (route off or unenrolled).
-  Future<NativeReaderResult?> _nativeReaderResult(
-    String chapterId,
-    OnCancelRegister? onCancel,
-  ) {
-    final executor = _nativeReaderExecutor;
-    final policy = _nativeReaderPolicy;
-    if (executor == null || policy == null) {
-      return Future.value();
-    }
-    final revision =
-        _nativeConfigRevision ?? _rawConfig['version']?.toString() ?? '';
-    if (!policy.isReaderEnrolled(_id, revision)) {
-      return Future.value();
-    }
-    return executor.fetchReader(
-      sourceId: _id,
-      configRevision: revision,
-      config: _rawConfig,
-      chapterId: chapterId,
-      onCancel: onCancel,
-    );
-  }
-
   @override
   Future<List<Chapter>> getChapters(
     String contentId, {
@@ -677,53 +449,9 @@ class GenericHttpSource implements ContentSource {
     int? offset,
     int? limit,
   }) async {
-    final native = await _nativeChaptersResult(
-      contentId,
-      language: language,
-      scanGroup: scanGroup,
-      page: page,
-      offset: offset,
-      limit: limit,
-    );
-    if (native != null) {
-      return native.chapters;
-    }
     return _adapter.fetchChapters(
       contentId,
       _rawConfig,
-      language: language,
-      scanGroup: scanGroup,
-      page: page,
-      offset: offset,
-      limit: limit,
-    );
-  }
-
-  /// Native Chapters lane for enrolled sources, or null when the
-  /// verification route does not apply (route off or unenrolled).
-  Future<NativeChaptersResult?> _nativeChaptersResult(
-    String contentId, {
-    String? language,
-    String? scanGroup,
-    int? page,
-    int? offset,
-    int? limit,
-  }) {
-    final executor = _nativeDetailExecutor;
-    final policy = _nativeDetailPolicy;
-    if (executor == null || policy == null) {
-      return Future.value();
-    }
-    final revision =
-        _nativeConfigRevision ?? _rawConfig['version']?.toString() ?? '';
-    if (!policy.isChaptersEnrolled(_id, revision)) {
-      return Future.value();
-    }
-    return executor.fetchChapters(
-      sourceId: _id,
-      configRevision: revision,
-      config: _rawConfig,
-      contentId: contentId,
       language: language,
       scanGroup: scanGroup,
       page: page,
