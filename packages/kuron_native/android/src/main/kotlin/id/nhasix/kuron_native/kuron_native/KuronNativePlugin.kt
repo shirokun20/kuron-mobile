@@ -1653,6 +1653,17 @@ class KuronNativePlugin :
                 } else {
                     val resultMap = HashMap<String, Any?>()
                     resultMap["success"] = false
+                    // Forward fail-closed errors (e.g. SSL_UNTRUSTED from
+                    // WebViewActivity.onReceivedSslError) so Dart can surface
+                    // a recoverable error instead of a bare cancellation.
+                    if (data != null) {
+                        data.getStringExtra(WebViewActivity.RESULT_ERROR_CODE)?.let {
+                            resultMap["errorCode"] = it
+                        }
+                        data.getStringExtra(WebViewActivity.RESULT_ERROR_MESSAGE)?.let {
+                            resultMap["errorMessage"] = it
+                        }
+                    }
                     pendingResult?.success(resultMap)
                     pendingResult = null
                 }

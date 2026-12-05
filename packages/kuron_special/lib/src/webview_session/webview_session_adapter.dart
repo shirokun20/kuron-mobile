@@ -487,8 +487,19 @@ class WebViewSessionAdapter {
         final usedSslFallback = result['usedSslFallback'] as bool? ?? false;
 
         if (usedSslFallback) {
+          // Fail closed: the WebView proceeded past an untrusted
+          // certificate, so nothing it captured (cookies, UA, HTML, image
+          // URLs) may be trusted. Surface a recoverable source error
+          // instead of persisting or serving any of it.
           _logger.w(
-            '⚠️ WebView SSL fallback used — server certificate was not trusted.',
+            '🛡️ SSL fallback — rejecting untrusted WebView session for '
+            '$targetUrl (no cookies persisted, no captured content served)',
+          );
+          throw DioException(
+            requestOptions: RequestOptions(path: targetUrl),
+            type: DioExceptionType.badCertificate,
+            error: 'Untrusted certificate for $targetUrl — '
+                'WebView session rejected, nothing persisted.',
           );
         }
 
@@ -516,22 +527,6 @@ class WebViewSessionAdapter {
           }
         }
 
-        if (usedSslFallback && _hasCapturedHtml(pageHtml)) {
-          // WebView proceeded past a bad cert (komiktap ERR_SSL_PROTOCOL_ERROR,
-          // openspec komiktap-ssl-websocket-bypass). Dio's shared client has
-          // no badCertificateCallback — it would 3× retry and die on the same
-          // bad cert. The WebView just proved the page loads; trust its
-          // captured HTML directly.
-          final htmlContent = await _readCapturedHtml(pageHtml!);
-          if (htmlContent != null) {
-            _logger.w(
-              '⚠️ SSL fallback — skipping Dio re-verify, serving captured '
-              'HTML (${htmlContent.length} chars)',
-            );
-            return _htmlResponse<T>(htmlContent, targetUrl);
-          }
-        }
-
         // 4. If WebView saved HTML to file and this source asked for it,
         // use it directly instead of re-verifying with Dio.
         if (bypassOptions.preferCapturedHtml && _hasCapturedHtml(pageHtml)) {
@@ -555,6 +550,11 @@ class WebViewSessionAdapter {
       return null;
     } catch (e) {
       if (e is DioException && e.type == DioExceptionType.cancel) rethrow;
+      // The explicit SSL fail-closed rejection above must surface, not be
+      // downgraded to a generic bypass-miss (which would discard the cause).
+      if (e is DioException && e.type == DioExceptionType.badCertificate) {
+        rethrow;
+      }
       _logger.e('Native Bypass Error: $e');
       return null;
     } finally {
@@ -579,6 +579,18 @@ class WebViewSessionAdapter {
     String targetUrl, {
     bool usedSslFallback = false,
   }) async {
+    if (usedSslFallback) {
+      // Fail closed: nothing from a session that proceeded past an
+      // untrusted certificate may be trusted — drop cookies AND the UA
+      // without persisting either.
+      final cookiesRaw =
+          (result['cookies'] as List<dynamic>?)?.cast<String>() ?? [];
+      _logger.w(
+        '🛡️ SSL fallback — dropping ${cookiesRaw.length} WebView cookie(s) '
+        'for $targetUrl (untrusted session, nothing persisted)',
+      );
+      return null;
+    }
     final cookiesRaw =
         (result['cookies'] as List<dynamic>?)?.cast<String>() ?? [];
     final userAgent = result['userAgent'] as String?;
@@ -598,17 +610,12 @@ class WebViewSessionAdapter {
       _logger.i('🔄 Synced User-Agent: $userAgent');
     }
 
-    // Untrusted-session cookies ride only this verify chain, then drop
-    // (no jar write, no secure storage). Local var, never instance state —
-    // no cross-chain races on concurrent bypasses.
+    // Cookies ride only this verify chain via the returned header, then
+    // drop (no jar write, no secure storage). Local var, never instance
+    // state — no cross-chain races on concurrent bypasses.
     String? untrustedHeader;
     if (cookiesRaw.isNotEmpty) {
-      if (usedSslFallback) {
-        untrustedHeader = cookiesRaw.join('; ');
-        _logger.w(
-          '⚠️ SSL fallback — using ${cookiesRaw.length} untrusted cookie(s) for this request chain only (not persisted)',
-        );
-      } else if (!_isTrustedHarvest(result, targetUrl)) {
+      if (!_isTrustedHarvest(result, targetUrl)) {
         // F1: the WebView may have navigated/redirected to a foreign origin
         // before finishing — never rebind another origin's cookies under the
         // session target's domain. Drop them so the flow fails closed.
@@ -649,6 +656,15 @@ class WebViewSessionAdapter {
     );
     if (result == null || result['success'] != true) return null;
     final usedSslFallback = result['usedSslFallback'] as bool? ?? false;
+    if (usedSslFallback) {
+      // Fail closed: reject the captured result without persisting cookies
+      // or UA, and without returning the script output.
+      _logger.w(
+        '🛡️ SSL fallback — rejecting interactive page script result for '
+        '$url (untrusted session, nothing persisted)',
+      );
+      return null;
+    }
     await _persistBypassSession(result, url, usedSslFallback: usedSslFallback);
     return result['pageFinishedScriptResult'] as String?;
   }

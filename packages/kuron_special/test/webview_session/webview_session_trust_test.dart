@@ -174,4 +174,142 @@ void main() {
       expect(saved, isEmpty);
     });
   });
+
+  group('SSL fallback fail-closed', () {
+    late Directory tempDir;
+
+    setUp(() {
+      tempDir = Directory.systemTemp.createTempSync('webview_ssl_test_');
+    });
+
+    tearDown(() {
+      if (tempDir.existsSync()) tempDir.deleteSync(recursive: true);
+    });
+
+    WebViewSessionAdapter buildAdapter(
+      _FakeKuronNative native,
+      PersistCookieJar jar,
+    ) {
+      return WebViewSessionAdapter(
+        dio: Dio(),
+        cookieJar: jar,
+        native: native,
+        config: const WebViewSessionConfig(bypassEnabled: true),
+        baseUrl: 'https://komiktap.info',
+      );
+    }
+
+    PersistCookieJar isolatedJar(String name) =>
+        PersistCookieJar(storage: FileStorage('${tempDir.path}/$name'));
+
+    test(
+        'runInteractivePageScript rejects SSL fallback: returns null and '
+        'persists no cookies', () async {
+      final native = _FakeKuronNative();
+      native.result = {
+        'success': true,
+        'usedSslFallback': true,
+        'cookies': <String>['cf_clearance=untrusted-value'],
+        'userAgent': 'ua',
+        'currentUrl': 'https://komiktap.info/',
+        'pageFinishedScriptResult': 'token',
+      };
+      final jar = isolatedJar('ssl-interactive');
+      final adapter = buildAdapter(native, jar);
+
+      final token = await adapter.runInteractivePageScript(
+        url: 'https://komiktap.info/',
+        pageFinishedScript: 'script',
+      );
+
+      // The captured script result is untrusted — never returned.
+      expect(token, isNull);
+      final saved =
+          await jar.loadForRequest(Uri.parse('https://komiktap.info/'));
+      expect(saved, isEmpty);
+    });
+
+    test(
+        'runInteractivePageScript drops cancelled SSL sessions without '
+        'persisting cookies', () async {
+      final native = _FakeKuronNative();
+      // Fail-closed Kotlin result: RESULT_CANCELED forwarded as success=false
+      // with the SSL error code.
+      native.result = {
+        'success': false,
+        'errorCode': 'SSL_UNTRUSTED',
+        'errorMessage': 'Untrusted certificate. Connection closed.',
+      };
+      final jar = isolatedJar('ssl-cancelled');
+      final adapter = buildAdapter(native, jar);
+
+      final token = await adapter.runInteractivePageScript(
+        url: 'https://komiktap.info/',
+        pageFinishedScript: 'script',
+      );
+
+      expect(token, isNull);
+      final saved =
+          await jar.loadForRequest(Uri.parse('https://komiktap.info/'));
+      expect(saved, isEmpty);
+    });
+
+    test(
+        'requestWithBypass surfaces a recoverable error on SSL fallback and '
+        'persists no cookies', () async {
+      final native = _FakeKuronNative();
+      native.result = {
+        'success': true,
+        'usedSslFallback': true,
+        'cookies': <String>['cf_clearance=untrusted-value'],
+        'userAgent': 'ua',
+        'currentUrl': 'https://komiktap.info/page',
+      };
+
+      var dioCalls = 0;
+      final dio = Dio();
+      dio.interceptors.add(
+        InterceptorsWrapper(
+          onRequest: (options, handler) {
+            dioCalls++;
+            handler.resolve(
+              Response<String>(
+                requestOptions: options,
+                statusCode: 403,
+                data: 'challenge',
+                headers: Headers.fromMap({
+                  'cf-mitigated': ['challenge'],
+                }),
+              ),
+            );
+          },
+        ),
+      );
+
+      final jar = isolatedJar('ssl-bypass');
+      final adapter = WebViewSessionAdapter(
+        dio: dio,
+        cookieJar: jar,
+        native: native,
+        config: const WebViewSessionConfig(bypassEnabled: true),
+        baseUrl: 'https://komiktap.info',
+      );
+
+      await expectLater(
+        adapter.requestWithBypass<String>('https://komiktap.info/page'),
+        throwsA(
+          isA<DioException>().having(
+            (e) => e.type,
+            'type',
+            DioExceptionType.badCertificate,
+          ),
+        ),
+      );
+      // Only the initial challenge probe ran — no verify with untrusted creds.
+      expect(dioCalls, 1);
+      final saved =
+          await jar.loadForRequest(Uri.parse('https://komiktap.info/page'));
+      expect(saved, isEmpty);
+    });
+  });
 }

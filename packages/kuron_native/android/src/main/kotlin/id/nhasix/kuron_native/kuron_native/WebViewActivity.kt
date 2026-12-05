@@ -51,6 +51,9 @@ class WebViewActivity : AppCompatActivity() {
         const val RESULT_CAPTURED_REQUEST_URL = "result_captured_request_url"
         const val RESULT_PAGE_HTML = "result_page_html"
         const val RESULT_CAPTURED_IMAGE_URLS = "result_captured_image_urls"
+        const val RESULT_ERROR_CODE = "result_error_code"
+        const val RESULT_ERROR_MESSAGE = "result_error_message"
+        const val ERROR_SSL_UNTRUSTED = "SSL_UNTRUSTED"
 
         // Last two labels of a host, e.g. sub.komiktap.info -> komiktap.info.
         // ponytail: naive last-two-labels; co.uk-type multi-label TLDs out of
@@ -152,15 +155,7 @@ class WebViewActivity : AppCompatActivity() {
     private var pageFinishedScriptResult: String? = null
     private var capturedPageHtmlPath: String? = null
     private val capturedImageUrls = mutableListOf<String>()
-    private val sslConsentHosts = mutableSetOf<String>()
     private var sessionTargetHost: String? = null
-    private val isAuthOrClearanceSession: Boolean
-        get() = autoCloseOnCookie != null ||
-            ssoRedirectUrl != null ||
-            successFilters.isNotEmpty() ||
-            intent.getStringExtra(EXTRA_INITIAL_COOKIE) != null ||
-            captureRequestPatterns.isNotEmpty() ||
-            allowRequestPatterns.isNotEmpty()
 
 
     @SuppressLint("SetJavaScriptEnabled")
@@ -357,8 +352,12 @@ class WebViewActivity : AppCompatActivity() {
                         override fun run() {
                             if (isDestroyed || isFinishing) return
                             view?.evaluateJavascript(script) { result ->
-                                android.util.Log.d("KuronNative", "evaluateJavascript result: $result")
-                                if (result != null && result != "null" && result != "\"\"" && result.isNotBlank()) {
+                                // Never log the raw script result: it may carry
+                                // clearance tokens or session cookies. Presence
+                                // and length are enough for diagnostics.
+                                val hasResult = result != null && result != "null" && result != "\"\"" && result.isNotBlank()
+                                android.util.Log.d("KuronNative", "evaluateJavascript polled (present=$hasResult, chars=${result?.length ?: 0})")
+                                if (hasResult) {
                                     android.util.Log.d("KuronNative", "Clearance found! Closing WebView.")
                                     // Route through finishWithSuccess so the real page's
                                     // HTML is captured to file (RESULT_PAGE_HTML) and
@@ -458,53 +457,23 @@ class WebViewActivity : AppCompatActivity() {
 
             override fun onReceivedSslError(view: WebView?, handler: SslErrorHandler?, error: SslError?) {
                 val primaryError = error?.primaryError ?: "unknown"
-                val failingHost = error?.url?.let { getDomainFromUrl(it) }
                 android.util.Log.w("KuronNative", "SSL error: type=$primaryError url=${error?.url}")
-                if (failingHost == null) {
-                    handler?.cancel()
-                    return
-                }
-                val pageHost = view?.url?.let { getDomainFromUrl(it) }
-                val allowed = failingHost == sessionTargetHost ||
-                    (pageHost != null && registrableDomain(failingHost) == registrableDomain(pageHost))
-                if (!allowed) {
-                    android.util.Log.w("KuronNative", "SSL error rejected for host $failingHost")
-                    handler?.cancel()
-                    return
-                }
-                if (isAuthOrClearanceSession) {
-                    android.util.Log.e("KuronNative", "SSL proceed blocked for auth/clearance session: host=$failingHost")
-                    handler?.cancel()
-                    runOnUiThread {
-                        androidx.appcompat.app.AlertDialog.Builder(this@WebViewActivity)
-                            .setTitle("Untrusted Certificate")
-                            .setMessage("The site $failingHost presented an untrusted certificate. Proceeding is disabled during login and verification sessions to prevent credential theft.")
-                            .setPositiveButton("Close") { _, _ ->
-                                finish()
-                            }
-                            .setCancelable(false)
-                            .show()
-                    }
-                    return
-                }
-
-                if (sslConsentHosts.contains(failingHost)) {
-                    usedSslFallback = true
-                    handler?.proceed()
-                    return
-                }
-                runOnUiThread {
-                    androidx.appcompat.app.AlertDialog.Builder(this@WebViewActivity)
-                        .setTitle("Untrusted certificate")
-                        .setMessage("The site $failingHost presented an untrusted certificate. Continue anyway? (session only)")
-                        .setPositiveButton("Continue") { _, _ ->
-                            sslConsentHosts.add(failingHost)
-                            usedSslFallback = true
-                            handler?.proceed()
-                        }
-                        .setNegativeButton("Cancel") { _, _ -> handler?.cancel() }
-                        .setCancelable(false)
-                        .show()
+                // Fail closed: an untrusted certificate must never be
+                // bypassed. Cancel the load and finish with a recoverable SSL
+                // error so the Dart side surfaces it instead of trusting any
+                // cookies or HTML captured from the session.
+                handler?.cancel()
+                if (!hasFinishedResult) {
+                    hasFinishedResult = true
+                    val resultIntent = Intent()
+                    resultIntent.putExtra(RESULT_ERROR_CODE, ERROR_SSL_UNTRUSTED)
+                    resultIntent.putExtra(
+                        RESULT_ERROR_MESSAGE,
+                        "Untrusted certificate (type=$primaryError). " +
+                            "Connection closed without loading the page.",
+                    )
+                    setResult(Activity.RESULT_CANCELED, resultIntent)
+                    finish()
                 }
             }
 

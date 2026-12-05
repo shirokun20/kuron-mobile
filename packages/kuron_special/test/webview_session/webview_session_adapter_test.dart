@@ -157,8 +157,8 @@ void main() {
     }
 
     test(
-        'usedSslFallback cookies ride the verify chain only and never persist '
-        'to the jar (task 1.5 untrusted session tagging)', () async {
+        'usedSslFallback rejects the session: recoverable error, nothing '
+        'persisted, untrusted cookies never sent', () async {
       var calls = 0;
       String? seenCookie;
       final native = _FakeKuronNative();
@@ -209,21 +209,28 @@ void main() {
         baseUrl: 'https://komiktap.info',
       );
 
-      final response = await adapter.requestWithBypass<String>(
-        'https://komiktap.info/page',
+      // Fail closed: a recoverable bad-certificate error surfaces instead of
+      // a response minted from the untrusted session.
+      await expectLater(
+        adapter.requestWithBypass<String>('https://komiktap.info/page'),
+        throwsA(
+          isA<DioException>().having(
+            (e) => e.type,
+            'type',
+            DioExceptionType.badCertificate,
+          ),
+        ),
       );
-
-      expect(response.statusCode, 200);
-      expect(seenCookie, contains('cf_clearance=untrusted-value'));
+      // No re-verify attempt ran, so the untrusted cookie was never sent.
+      expect(calls, 1);
+      expect(seenCookie, isNull);
       // Untrusted cookies never reach the persistent jar.
       final saved =
           await jar.loadForRequest(Uri.parse('https://komiktap.info/page'));
       expect(saved, isEmpty);
     });
 
-    test(
-        'ssl fallback serves captured html without Dio re-verify (komiktap '
-        'bad-cert path)', () async {
+    test('ssl fallback never serves captured html (fail closed)', () async {
       var calls = 0;
       final native = _FakeKuronNative();
       final htmlFile = await writeCapturedHtml('<html>ssl-ok</html>');
@@ -235,24 +242,31 @@ void main() {
         'userAgent': 'ua',
       };
 
+      final jar = PersistCookieJar();
       final dio = buildChallengeDio(callCount: () => ++calls);
       final adapter = WebViewSessionAdapter(
         dio: dio,
-        cookieJar: PersistCookieJar(),
+        cookieJar: jar,
         config: const WebViewSessionConfig(bypassEnabled: true),
         baseUrl: 'https://komiktap.info',
         native: native,
       );
 
-      final response = await adapter.requestWithBypass<String>(
-        'https://komiktap.info/you-wont-break-me-chapter-37/',
+      // The WebView may have rendered past a bad cert, but its captured HTML
+      // is untrusted: reject it and surface a recoverable error instead of
+      // serving it. No Dio re-verify runs either (it would die on the same
+      // bad cert), and nothing is persisted.
+      await expectLater(
+        adapter.requestWithBypass<String>(
+          'https://komiktap.info/you-wont-break-me-chapter-37/',
+        ),
+        throwsA(isA<DioException>()),
       );
-
-      // SSL path skips Dio re-verify (shared Dio has no badCertificateCallback
-      // — it would 3x retry and die on the same bad cert). WebView already
-      // proved the page loads, so captured HTML is the source of truth.
-      expect(response.data, '<html>ssl-ok</html>');
       expect(calls, 1); // HTTP probe only, no re-verify attempt
+      final saved = await jar.loadForRequest(
+        Uri.parse('https://komiktap.info/you-wont-break-me-chapter-37/'),
+      );
+      expect(saved, isEmpty);
     });
 
     test('generic adapter ignores captured html and re-verifies with Dio',
