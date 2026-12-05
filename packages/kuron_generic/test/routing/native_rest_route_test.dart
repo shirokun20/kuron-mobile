@@ -101,6 +101,9 @@ class _FakeRestHomeExecutor
 
 class _FakeRestDetailExecutor implements NativeDetailExecutor {
   int detailCalls = 0;
+  String? lastVolume;
+  String? lastLanguage;
+  String? lastScanGroup;
 
   @override
   Future<AdapterDetailResult> fetchDetail({
@@ -153,12 +156,16 @@ class _FakeRestDetailExecutor implements NativeDetailExecutor {
     required String contentId,
     String? language,
     String? scanGroup,
+    String? volume,
     int? page,
     int? offset,
     int? limit,
     String? pageToken,
     OnCancelRegister? onCancel,
   }) async {
+    lastLanguage = language;
+    lastScanGroup = scanGroup;
+    lastVolume = volume;
     if (pageToken == 'cross-lane-invalid') {
       throw StateError('invalidContinuation');
     }
@@ -255,8 +262,14 @@ void main() {
 
     final chapters = await devSource.getChapters(
       '32d76d19-8a05-4db0-9fc2-e0b0648fe9d0',
+      language: 'en',
+      scanGroup: 'Group Alpha',
+      volume: '2',
       page: 1,
     );
+    expect(detailExec.lastLanguage, 'en');
+    expect(detailExec.lastScanGroup, 'Group Alpha');
+    expect(detailExec.lastVolume, '2');
     expect(chapters, hasLength(2));
     expect(chapters[0].id, 'uuid-ch10-en');
     expect(chapters[0].language, 'en');

@@ -1,0 +1,108 @@
+{
+  "_doc": "Expected normalized result for komiktap_list_p1.json under the current Dart config contract (GenericRestAdapter new-schema list path + GenericContentMapper.toListItem). Synthetic sample: 3 of the 20 page-1 rows. No Reader coverage (out of scope for this fixture).",
+  "source": "komiktap",
+  "configRevision": "1.1.11",
+  "configUrl": "config/id/komiktap-config.json",
+  "operation": "list",
+  "enrollmentKey": "komiktap@1.1.11:list",
+  "request": {
+    "baseUrl": "https://ktapk.org",
+    "endpoint": "allGalleries",
+    "path": "/api/v2/catalog/comics",
+    "params": {
+      "page": "1",
+      "perPage": "20",
+      "orderBy": "lastUpdated",
+      "order": "desc"
+    }
+  },
+  "configFields": {
+    "items": "$.data.items[*]",
+    "pagination": {
+      "currentPage": {"path": "$.data.pagination.page"},
+      "totalPages": {"path": "$.data.pagination.totalPages"},
+      "total": {"path": "$.data.pagination.total"},
+      "limit": {"path": "$.data.pagination.perPage"}
+    },
+    "fields": {
+      "id": {"selector": "$.id"},
+      "title": {"transform": "cleanText", "selector": "$.title"},
+      "coverUrl": {"selector": "$.coverUrl"},
+      "tags": {"selector": "$.genres[*]", "multi": true},
+      "status": {"selector": "$.status", "optional": true},
+      "uploadDate": {"selector": "$.lastUpdated", "optional": true}
+    }
+  },
+  "items": [
+    {
+      "id": "solo-leveling",
+      "sourceId": "komiktap",
+      "title": "Solo Leveling",
+      "coverUrl": "https://cdn.ktapk.org/covers/solo-leveling.jpg",
+      "tags": [
+        {"id": 0, "name": "Action", "type": "tag", "count": 0},
+        {"id": 0, "name": "Adventure", "type": "tag", "count": 0},
+        {"id": 0, "name": "Fantasy", "type": "tag", "count": 0}
+      ],
+      "artists": [],
+      "language": "indonesian",
+      "status": "ongoing",
+      "uploadDate": "2026-11-20T10:00:00.000Z"
+    },
+    {
+      "id": "doctors-rebirth",
+      "sourceId": "komiktap",
+      "title": "Doctor's Rebirth",
+      "coverUrl": "https://cdn.ktapk.org/covers/doctors-rebirth.jpg",
+      "tags": [{"id": 0, "name": "Drama", "type": "tag", "count": 0}],
+      "artists": [],
+      "language": "indonesian",
+      "status": "completed",
+      "uploadDate": "2026-10-01T08:30:00.000Z"
+    },
+    {
+      "id": "tales-of-demons-and-gods",
+      "sourceId": "komiktap",
+      "title": "Tales of Demons and Gods",
+      "coverUrl": "https://cdn.ktapk.org/covers/tales-of-demons-and-gods.jpg",
+      "tags": [],
+      "artists": [],
+      "language": "indonesian",
+      "status": "onHiatus",
+      "uploadDate": "1970-01-01T00:00:00.000Z"
+    }
+  ],
+  "pagination": {
+    "currentPage": 1,
+    "totalPages": 3,
+    "totalItems": 60,
+    "perPage": 20,
+    "hasNextPage": true,
+    "rule": "hasNext = current < totalPages (page-number branch: currentPage + totalPages both present)"
+  },
+  "nextPage": {
+    "request": {
+      "path": "/api/v2/catalog/comics",
+      "params": {
+        "page": "2",
+        "perPage": "20",
+        "orderBy": "lastUpdated",
+        "order": "desc"
+      },
+      "continuationBinding": "same source, configRevision 1.1.11, operation list, and query; page+1"
+    },
+    "expectedPagination": {
+      "currentPage": 2,
+      "totalPages": 3,
+      "hasNextPage": true
+    },
+    "lastPageRule": "page 3 of 3 yields hasNextPage false; a page beyond totalPages restarts at page 1"
+  },
+  "mappingNotes": [
+    "title passes through cleanText (whitespace-normalized; '  Solo   Leveling ' becomes 'Solo Leveling')",
+    "genres[*] strings become Tag(id 0, type tag, count 0); no source key is carried on list cards",
+    "status maps Ongoing/Completed/Hiatus to ongoing/completed/onHiatus; unknown strings fall back to unknown",
+    "list payloads carry no language field, so _resolveLanguage yields unknown and _applyDefaultLanguageIfMissing stamps defaultLanguage 'indonesian'",
+    "absent optional lastUpdated resolves uploadDate to the epoch"
+  ]
+}

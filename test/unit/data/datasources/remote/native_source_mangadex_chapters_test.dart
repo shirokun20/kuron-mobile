@@ -160,4 +160,59 @@ void main() {
       throwsStateError,
     );
   });
+
+  test('MangaDex getChapters and fetchChapters forward selected volume on initial and continued requests while omitting absent volume', () async {
+    final channel = _RecordingMangaDexChannel();
+    final client = NativeSourceHomeClient(channel: channel);
+    final factory = GenericSourceFactory(
+      dio: Dio(),
+      logger: Logger(),
+      nativeDetailExecutor: client,
+      nativeDetailPolicy: const NativeDetailRoutePolicy(
+        verificationEnabled: true,
+        enrolledDetailKeys: {'mangadex@1.1.14:detail'},
+        enrolledChaptersKeys: {'mangadex@1.1.14:chapters'},
+      ),
+    );
+
+    final source = factory.create(mangadexConfig);
+
+    // 1. Initial getChapters with volume + language + scanGroup forwards all lane params.
+    await source.getChapters(
+      '32d76d19-8a05-4db0-9fc2-e0b0648fe9d0',
+      language: 'en',
+      scanGroup: 'Group Alpha',
+      volume: ' 2 ',
+      page: 1,
+      limit: 100,
+    );
+    expect(channel.lastParams?['language'], 'en');
+    expect(channel.lastParams?['scanGroup'], 'Group Alpha');
+    expect(channel.lastParams?['volume'], '2');
+
+    // 2. Continued fetchChapters with pageToken keeps volume + language + scanGroup scoped.
+    await client.fetchChapters(
+      sourceId: 'mangadex',
+      configRevision: '1.1.14',
+      config: mangadexConfig,
+      contentId: '32d76d19-8a05-4db0-9fc2-e0b0648fe9d0',
+      language: 'en',
+      scanGroup: 'Group Alpha',
+      volume: '2',
+      pageToken: 'tok-p2',
+    );
+    expect(channel.lastParams?['volume'], '2');
+    expect(channel.lastParams?['pageToken'], 'tok-p2');
+    expect(channel.lastParams?['language'], 'en');
+    expect(channel.lastParams?['scanGroup'], 'Group Alpha');
+
+    // 3. Absent or whitespace-only volume omits volume from channel params.
+    await source.getChapters(
+      '32d76d19-8a05-4db0-9fc2-e0b0648fe9d0',
+      language: 'en',
+      volume: '   ',
+      page: 1,
+    );
+    expect(channel.lastParams?.containsKey('volume'), isFalse);
+  });
 }

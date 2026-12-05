@@ -30,11 +30,25 @@ class KomiktapSourceFactory implements SourceFactory {
     required this._dio,
     required this._sessionAdapter,
     required this._logger,
+    this.nativeHomeExecutor,
+    this.nativeSearchExecutor,
+    this.nativeHomePolicy,
+    this.nativeDetailExecutor,
+    this.nativeDetailPolicy,
+    this.nativeReaderExecutor,
+    this.nativeReaderPolicy,
   });
 
   final Dio _dio;
   final WebViewSessionAdapter _sessionAdapter;
   final Logger _logger;
+  final NativeHomeExecutor? nativeHomeExecutor;
+  final NativeSearchExecutor? nativeSearchExecutor;
+  final NativeHomeRoutePolicy? nativeHomePolicy;
+  final NativeDetailExecutor? nativeDetailExecutor;
+  final NativeDetailRoutePolicy? nativeDetailPolicy;
+  final NativeReaderExecutor? nativeReaderExecutor;
+  final NativeReaderRoutePolicy? nativeReaderPolicy;
 
   @override
   String get sourceId => 'komiktap';
@@ -59,6 +73,13 @@ class KomiktapSourceFactory implements SourceFactory {
       rawConfig: _withKomiktapBypassDefaults(config),
       dio: interceptingDio,
       logger: _logger,
+      nativeHomeExecutor: nativeHomeExecutor,
+      nativeSearchExecutor: nativeSearchExecutor,
+      nativeHomePolicy: nativeHomePolicy,
+      nativeDetailExecutor: nativeDetailExecutor,
+      nativeDetailPolicy: nativeDetailPolicy,
+      nativeReaderExecutor: nativeReaderExecutor,
+      nativeReaderPolicy: nativeReaderPolicy,
     );
   }
 }

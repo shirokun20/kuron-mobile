@@ -53,7 +53,6 @@ class DownloadWorker(
         const val KEY_DESTINATION_PATH = "destination_path"
         const val KEY_COOKIES = "cookies"  // Cookies as JSON string
         const val KEY_HEADERS = "headers"  // Source-specific HTTP headers as JSON string
-        const val KEY_PER_PAGE_PAYLOAD = "per_page_payload" // v2: JSON array of page objects
         // Metadata fields for v2.1
         const val KEY_TITLE = "title"
         const val KEY_URL = "url"
@@ -64,6 +63,14 @@ class DownloadWorker(
         const val KEY_TOTAL_PAGES = "total_pages"
         const val KEY_BACKUP_FOLDER = "backup_folder" // ✅ NEW: Configurable folder name
         const val KEY_PROGRESS = "progress"
+        // In-flight image signal: 1-based page currently streaming plus its
+        // transferred/expected bytes. Completed counts never derive from
+        // these — a page counts only after it is fully written + validated.
+        const val KEY_ACTIVE_PAGE = "activePage"
+        const val KEY_ACTIVE_BYTES = "activeBytes"
+        const val KEY_ACTIVE_TOTAL = "activeTotal"
+        const val ACTIVE_PAGE_IDLE = -1
+        const val ACTIVE_TOTAL_UNKNOWN = -1L
         // Feature C: Parallel download config
         const val KEY_MAX_PARALLEL_IMAGES = "max_parallel_images"   // default 3
         const val KEY_IMAGE_TIMEOUT_MS = "image_timeout_ms"         // default 60_000 ms
@@ -136,14 +143,39 @@ class DownloadWorker(
 
     // 2.1: throttle setProgress at the source — at most one emission per
     // second per run. Terminal Result.success/failure always passes through.
-    private var lastProgressEmitMs = 0L
+    // Atomic: completion and in-flight byte pings emit from parallel slots.
+    private val lastProgressEmitMs = AtomicLong(0L)
 
-    private suspend fun emitProgressThrottled(data: androidx.work.Data) {
+    private suspend fun emitProgressThrottled(data: androidx.work.Data): Boolean {
         val now = android.os.SystemClock.elapsedRealtime()
-        if (now - lastProgressEmitMs >= 1_000L) {
-            lastProgressEmitMs = now
-            setProgress(data)
-        }
+        val last = lastProgressEmitMs.get()
+        if (now - last < 1_000L) return false
+        if (!lastProgressEmitMs.compareAndSet(last, now)) return false
+        setProgress(data)
+        return true
+    }
+
+    // In-flight byte ping for the page currently streaming. The completed
+    // count below is a live snapshot of validated pages only — partial
+    // bytes never inflate it.
+    private suspend fun emitInFlightProgress(
+        contentId: String,
+        completedCount: AtomicInteger,
+        totalPages: Int,
+        pageNumber: Int,
+        streamedBytes: Long,
+        contentLength: Long,
+    ) {
+        emitProgressThrottled(workDataOf(
+            KEY_PROGRESS to calculateProgressPercent(completedCount.get(), totalPages),
+            "downloadedCount" to completedCount.get(),
+            "totalCount" to totalPages,
+            "downloadedBytes" to totalBytesDownloaded.get(),
+            KEY_ACTIVE_PAGE to pageNumber,
+            KEY_ACTIVE_BYTES to streamedBytes,
+            KEY_ACTIVE_TOTAL to contentLength,
+            KEY_CONTENT_ID to contentId
+        ))
     }
 
     override suspend fun doWork(): ListenableWorker.Result = withContext(Dispatchers.IO) {
@@ -151,31 +183,21 @@ class DownloadWorker(
         val sourceId = inputData.getString(KEY_SOURCE_ID) ?: "unknown"
         val destinationPath = inputData.getString(KEY_DESTINATION_PATH)
         
-        // RESOLVE IMAGE URLs: Check file first (large lists), then Data (small lists/legacy)
         val imageUrlsFile = inputData.getString(KEY_IMAGE_URLS_FILE)
-        val imageUrls: List<String> = if (!imageUrlsFile.isNullOrEmpty()) {
-            try {
-                val file = File(imageUrlsFile)
-                if (file.exists()) {
-                    val json = file.readText()
-                    // Parse simple JSON array of strings
-                    org.json.JSONArray(json).let { jsonArray ->
-                        List(jsonArray.length()) { i -> jsonArray.getString(i) }
-                    }
-                } else {
-                    Log.e(TAG, "Image URLs file not found at: $imageUrlsFile")
-                    return@withContext Result.failure()
-                }
-            } catch (e: Exception) {
-                Log.e(TAG, "Failed to read image URLs from file", e)
-                return@withContext Result.failure()
+        val pages = try {
+            if (imageUrlsFile.isNullOrEmpty()) {
+                inputData.getStringArray(KEY_IMAGE_URLS)?.map { DownloadPage(it) }
+                    ?: return@withContext Result.failure()
+            } else {
+                parseDownloadPages(File(imageUrlsFile).readText())
             }
-        } else {
-            inputData.getStringArray(KEY_IMAGE_URLS)?.toList() ?: return@withContext Result.failure()
+        } catch (e: Exception) {
+            Log.e(TAG, "Failed to read download pages", e)
+            return@withContext Result.failure()
         }
 
         val startPage = inputData.getInt(KEY_START_PAGE, 1).coerceAtLeast(1)
-        val fallbackEndPage = startPage + imageUrls.size - 1
+        val fallbackEndPage = startPage + pages.size - 1
         val requestedEndPage = inputData.getInt(KEY_END_PAGE, fallbackEndPage)
         val endPage = if (requestedEndPage >= startPage) requestedEndPage else fallbackEndPage
         val requestedTotalPages = inputData.getInt(KEY_TOTAL_PAGES, 0)
@@ -185,14 +207,14 @@ class DownloadWorker(
             maxOf(endPage, fallbackEndPage)
         }
         
-        Log.d(TAG, "Starting download for $contentId from $sourceId with ${imageUrls.size} images (Native Notifications Disabled)")
+        Log.d(TAG, "Starting download for $contentId from $sourceId with ${pages.size} images (Native Notifications Disabled)")
         
         try {
             val downloadDir = getDownloadDirectory(sourceId, contentId, destinationPath)
             val result = downloadImages(
                 contentId = contentId,
                 sourceId = sourceId,
-                imageUrls = imageUrls,
+                pages = pages,
                 destinationPath = destinationPath,
                 startPage = startPage,
                 endPage = endPage,
@@ -236,7 +258,7 @@ class DownloadWorker(
                 return@withContext Result.failure(workDataOf(
                     "content_id" to contentId,
                     "downloadedCount" to 0,
-                    "totalCount" to imageUrls.size,
+                    "totalCount" to pages.size,
                     "error" to "No valid image files downloaded"
                 ))
             }
@@ -249,7 +271,7 @@ class DownloadWorker(
             Result.success(workDataOf(
                 "content_id" to contentId,
                 "downloadedCount" to result.downloadedFiles.size,
-                "totalCount" to imageUrls.size,
+                "totalCount" to pages.size,
                 "failedPages" to result.failedPages.joinToString(",") { it.first.toString() }
             ))
         } catch (e: Exception) {
@@ -271,7 +293,7 @@ class DownloadWorker(
     private suspend fun downloadImages(
         contentId: String, 
         sourceId: String, 
-        imageUrls: List<String>, 
+        pages: List<DownloadPage>,
         destinationPath: String?,
         startPage: Int,
         endPage: Int,
@@ -302,9 +324,9 @@ class DownloadWorker(
 
         if (completedCount.get() > 0) {
             emitProgressThrottled(workDataOf(
-                KEY_PROGRESS to calculateProgressPercent(completedCount.get(), imageUrls.size),
+                KEY_PROGRESS to calculateProgressPercent(completedCount.get(), pages.size),
                 "downloadedCount" to completedCount.get(),
-                "totalCount" to imageUrls.size,
+                "totalCount" to pages.size,
                 "downloadedBytes" to totalBytesDownloaded.get(),
                 KEY_CONTENT_ID to contentId
             ))
@@ -318,7 +340,7 @@ class DownloadWorker(
         Log.d(TAG, "Parallel download: maxParallel=$maxParallel, timeoutMs=$imageTimeoutMs")
 
         // Thread-safe map for results (pageNumber -> filename)
-        val resultFileNames = Array<String?>(imageUrls.size) { null }
+        val resultFileNames = Array<String?>(pages.size) { null }
         // Track failed pages in original gallery numbering.
         val failedPageNumbers = java.util.concurrent.ConcurrentHashMap<Int, String>()
 
@@ -331,9 +353,11 @@ class DownloadWorker(
         }
 
         val semaphore = Semaphore(maxParallel)
+        val scope = InFlightScope(contentId, completedCount, pages.size)
 
         coroutineScope {
-            val jobs = imageUrls.mapIndexed { index, url ->
+            val jobs = pages.mapIndexed { index, page ->
+                val url = page.url
                 async(Dispatchers.IO) {
                     if (isStopped) {
                         cancelActiveCalls()
@@ -372,9 +396,7 @@ class DownloadWorker(
                             // Feature C: Per-image timeout — skip slow images instead of blocking
                             val downloadResult = withTimeoutOrNull(imageTimeoutMs) {
                                 try {
-                                    // v2: merge per-page headers (per-page wins over global)
-                                    val pageOverrides = perPageHeaders?.get(pageNumber)
-                                    downloadImage(url, destFile, pageOverrides)
+                                    downloadImage(url, destFile, page.headers, pageNumber, scope)
                                     true
                                 } catch (e: Exception) {
                                     if (e is CancellationException) throw e
@@ -413,9 +435,9 @@ class DownloadWorker(
                             totalBytesDownloaded.addAndGet(normalizedFile.length())
 
                             emitProgressThrottled(workDataOf(
-                                KEY_PROGRESS to calculateProgressPercent(newCount, imageUrls.size),
+                                KEY_PROGRESS to calculateProgressPercent(newCount, pages.size),
                                 "downloadedCount" to newCount,
-                                "totalCount" to imageUrls.size,
+                                "totalCount" to pages.size,
                                 "downloadedBytes" to totalBytesDownloaded.get(),
                                 KEY_CONTENT_ID to contentId
                             ))
@@ -442,7 +464,7 @@ class DownloadWorker(
         return DownloadImagesResult(
             downloadedFiles = resultFileNames.filterNotNull(),
             failedPages = failedPages,
-            totalPages = imageUrls.size,
+            totalPages = pages.size,
         )
     }
     
@@ -462,12 +484,6 @@ class DownloadWorker(
     
     private val customHeaders: Map<String, String> by lazy {
         parseHeaders(inputData.getString(KEY_HEADERS))
-    }
-
-    // v2: per-page headers (1-based page index → merged headers).
-    // Null when the worker was invoked with v1 payload (no perPagePayload key).
-    private val perPageHeaders: Map<Int, Map<String, String>>? by lazy {
-        parsePerPagePayload(inputData.getString(KEY_PER_PAGE_PAYLOAD))
     }
 
     private fun parseHeaders(headersJson: String?): Map<String, String> {
@@ -491,54 +507,32 @@ class DownloadWorker(
         }
     }
 
-    // ── v2 per-page payload parsing ──────────────────────────────────────────
+    // Progress scope for in-flight byte pings: completed counts below are
+    // live snapshots of validated pages; partial bytes never inflate them.
+    private data class InFlightScope(
+        val contentId: String,
+        val completedCount: AtomicInteger,
+        val totalPages: Int,
+    )
 
-    /**
-     * Parse the v2 per-page payload (JSON array of page objects produced by
-     * NativeDownloadPayload.toChannelMap()).
-     *
-     * Returns a map of 1-based page index → per-page headers, or null if
-     * the key is absent (v1 fallback).
-     */
-    private fun parsePerPagePayload(payloadJson: String?): Map<Int, Map<String, String>>? {
-        if (payloadJson.isNullOrBlank()) return null
-        return try {
-            val array = org.json.JSONArray(payloadJson)
-            val result = mutableMapOf<Int, Map<String, String>>()
-            for (i in 0 until array.length()) {
-                val obj = array.getJSONObject(i)
-                val pageNumber = obj.optInt("pageNumber", i + 1)
-                val headersObj = obj.optJSONObject("headers")
-                val pageHeaders = mutableMapOf<String, String>()
-                if (headersObj != null) {
-                    val keys = headersObj.keys()
-                    while (keys.hasNext()) {
-                        val k = keys.next()
-                        val v = headersObj.optString(k)
-                        if (k.isNotBlank() && v.isNotBlank()) pageHeaders[k] = v
-                    }
-                }
-                val referer = obj.optString("referer", "")
-                if (referer.isNotBlank()) pageHeaders["Referer"] = referer
-                result[pageNumber] = pageHeaders
-            }
-            Log.d(TAG, "Parsed v2 per-page payload: ${result.size} pages")
-            result
-        } catch (e: Exception) {
-            Log.e(TAG, "Failed to parse per-page payload JSON", e)
-            null
-        }
-    }
-
-    private fun downloadImage(url: String, destFile: File, pageHeaderOverrides: Map<String, String>? = null) {
+    private suspend fun downloadImage(
+        url: String,
+        destFile: File,
+        pageHeaderOverrides: Map<String, String>? = null,
+        pageNumber: Int,
+        scope: InFlightScope,
+    ) {
         if (isEhentaiReaderPageUrl(url)) {
-            downloadEhentaiReaderPage(url, destFile)
+            downloadEhentaiReaderPage(url, destFile, pageNumber, scope)
             return
         }
 
         // Merge: global headers ← per-page overrides (per-page wins)
         val initialHeaders = customHeaders.toMutableMap()
-        pageHeaderOverrides?.forEach { (k, v) -> initialHeaders[k] = v }
+        pageHeaderOverrides?.forEach { (key, value) ->
+            initialHeaders.keys.removeAll { it.equals(key, ignoreCase = true) }
+            initialHeaders[key] = value
+        }
         val attempts = buildHeaderAttempts(url, initialHeaders)
 
         var lastCode = -1
@@ -549,7 +543,7 @@ class DownloadWorker(
                     "Downloading image: url=${shortUrl(url)}, target=${destFile.name}, headerKeys=${headers.keys.sorted()}"
                 )
             }
-            val code = executeDownloadRequest(url, headers, destFile)
+            val code = executeDownloadRequest(url, headers, destFile, pageNumber, scope)
             if (code in 200..299) {
                 if (index > 0) {
                     Log.i(TAG, "Image download succeeded on retry attempt=${index + 1} code=$code")
@@ -578,7 +572,12 @@ class DownloadWorker(
         }
     }
 
-    private fun downloadEhentaiReaderPage(readerPageUrl: String, destFile: File) {
+    private suspend fun downloadEhentaiReaderPage(
+        readerPageUrl: String,
+        destFile: File,
+        pageNumber: Int,
+        scope: InFlightScope,
+    ) {
         val baseHeaders = customHeaders.toMutableMap()
         val readerHtml = fetchEhentaiReaderHtml(readerPageUrl, baseHeaders)
         val resolvedImageUrl = extractEhentaiImageUrl(readerHtml)
@@ -602,7 +601,7 @@ class DownloadWorker(
         var lastCode = -1
 
         for ((index, headers) in attempts.withIndex()) {
-            val code = executeDownloadRequest(resolvedImageUrl, headers, destFile)
+            val code = executeDownloadRequest(resolvedImageUrl, headers, destFile, pageNumber, scope)
             if (code in 200..299) {
                 if (index > 0) {
                     Log.i(TAG, "EHentai image download succeeded on retry attempt=${index + 1} code=$code")
@@ -764,10 +763,12 @@ class DownloadWorker(
         return attempts
     }
 
-    private fun executeDownloadRequest(
+    private suspend fun executeDownloadRequest(
         url: String,
         headers: Map<String, String>,
-        destFile: File
+        destFile: File,
+        pageNumber: Int,
+        scope: InFlightScope,
     ): Int {
         val requestBuilder = Request.Builder().url(url)
         headers.forEach { (name, value) -> requestBuilder.header(name, value) }
@@ -785,11 +786,18 @@ class DownloadWorker(
                     return response.code
                 }
 
+                // Content length drives the determinate ping; -1 keeps the
+                // consumer on the indeterminate "still downloading" state.
+                val contentLength = response.body?.contentLength() ?: ACTIVE_TOTAL_UNKNOWN
                 val tempFile = File(destFile.parentFile, "${destFile.name}.part")
                 try {
                     response.body?.byteStream()?.use { input ->
                         tempFile.outputStream().use { output ->
                             val buffer = ByteArray(8 * 1024)
+                            var streamedBytes = 0L
+                            var lastPingBytes = 0L
+                            // Ping at most every 64 KiB; the 1/sec global
+                            // throttle in emitProgressThrottled decides.
                             while (true) {
                                 if (isStopped || call.isCanceled()) {
                                     call.cancel()
@@ -797,7 +805,35 @@ class DownloadWorker(
                                 }
                                 val bytesRead = input.read(buffer)
                                 if (bytesRead < 0) break
-                                if (bytesRead > 0) output.write(buffer, 0, bytesRead)
+                                if (bytesRead > 0) {
+                                    output.write(buffer, 0, bytesRead)
+                                    streamedBytes += bytesRead
+                                    if (streamedBytes - lastPingBytes >= 64 * 1024L) {
+                                        lastPingBytes = streamedBytes
+                                        emitInFlightProgress(
+                                            scope.contentId,
+                                            scope.completedCount,
+                                            scope.totalPages,
+                                            pageNumber,
+                                            streamedBytes,
+                                            contentLength
+                                        )
+                                    }
+                                }
+                            }
+                            // Closing ping so a slow tail below the 64 KiB
+                            // quantum still shows forward movement. Skipped
+                            // when this call was cancelled: the page is gone
+                            // (timeout/pause) and must not look alive.
+                            if (!isStopped && !call.isCanceled() && streamedBytes != lastPingBytes) {
+                                emitInFlightProgress(
+                                    scope.contentId,
+                                    scope.completedCount,
+                                    scope.totalPages,
+                                    pageNumber,
+                                    streamedBytes,
+                                    contentLength
+                                )
                             }
                         }
                     } ?: run {
@@ -1186,6 +1222,31 @@ class DownloadWorker(
         } catch (e: Exception) {
             Log.w(TAG, "Failed to create .nomedia file", e)
             // Non-critical, don't fail download
+        }
+    }
+}
+
+internal data class DownloadPage(val url: String, val headers: Map<String, String> = emptyMap())
+
+internal fun parseDownloadPages(json: String): List<DownloadPage> {
+    val pages = org.json.JSONArray(json)
+    return List(pages.length()) { index ->
+        when (val page = pages.get(index)) {
+            is String -> DownloadPage(page)
+            is JSONObject -> {
+                val headers = mutableMapOf<String, String>()
+                val pageHeaders = page.optJSONObject("headers")
+                pageHeaders?.keys()?.forEach { key ->
+                    val value = pageHeaders.optString(key)
+                    if (key.isNotBlank() && value.isNotBlank()) headers[key] = value
+                }
+                val referer = page.optString("referer")
+                if (referer.isNotBlank() && headers.keys.none { it.equals("Referer", ignoreCase = true) }) {
+                    headers["Referer"] = referer
+                }
+                DownloadPage(page.getString("url"), headers)
+            }
+            else -> error("Invalid download page at index $index")
         }
     }
 }

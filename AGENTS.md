@@ -10,14 +10,6 @@
 
 ## 🤖 AI Tool Compatibility
 
-### 🚀 RTK - Rust Token Killer (Core Rule)
-
-**Goal**: Maximize token efficiency (60-90% savings) by filtering terminal noise.
-
-1. **Always use `rtk` prefix**: For all terminal commands that generate significant output (git, flutter, npm, ls, etc).
-2. **Meta Commands**: Use `rtk gain` to check savings, `rtk proxy <cmd>` for raw output.
-3. **Integration**: Follows `~/.gemini/GEMINI.md` global rules.
-
 ### Claude Code
 - **Instruction file: this `AGENTS.md`** — Claude Code membacanya sebagai project memory. Repo ini sengaja **tidak** punya `CLAUDE.md` lagi (dihapus 2026-09-26) supaya tidak ada dua sumber aturan. Kalau versi Claude Code bos tak membaca `AGENTS.md`, buat symlink, bukan file terpisah: `ln -s AGENTS.md CLAUDE.md`.
 

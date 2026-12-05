@@ -11,7 +11,7 @@ import org.jsoup.nodes.Document
 /**
  * Extracts normalized Reader pages, request context, and chapter navigation
  * (`prevChapterId` / `nextChapterId`) from `secondaryFetch` (`chaotic_payload`),
- * inline `chaoticPayload`, or static HTML selectors.
+ * inline `chaoticPayload`, `scriptArrayRegex`, or static HTML selectors.
  */
 object HtmlReaderExtractor {
 
@@ -19,11 +19,7 @@ object HtmlReaderExtractor {
     private val CHAOTIC_STRING_REGEX = Regex("""self\.__next_f\.push\(\[1,"((?:[^"\\]|\\.)*)"\]\)""")
     private val NON_HEX_WHITESPACE = Regex("""\s+""")
 
-    fun resolveChapterUrl(
-        config: Map<String, Any?>,
-        chapterId: String,
-        baseUrl: String,
-    ): String? {
+    fun resolveChapterTemplate(config: Map<String, Any?>): String? {
         val scraper = config["scraper"] as? Map<*, *> ?: return null
         val urlPatterns = scraper["urlPatterns"] as? Map<*, *> ?: return null
         val rawPattern = urlPatterns["chapter"] ?: urlPatterns["reader"]
@@ -32,7 +28,15 @@ object HtmlReaderExtractor {
             is Map<*, *> -> (rawPattern["url"] as? String)?.trim().orEmpty()
             else -> ""
         }
-        if (template.isEmpty()) return null
+        return template.takeIf { it.isNotEmpty() }
+    }
+
+    fun resolveChapterUrl(
+        config: Map<String, Any?>,
+        chapterId: String,
+        baseUrl: String,
+    ): String? {
+        val template = resolveChapterTemplate(config) ?: return null
 
         val cleanId = chapterId.trimStart('/')
         val resolved = if (chapterId.startsWith("http://") || chapterId.startsWith("https://")) {
@@ -57,9 +61,15 @@ object HtmlReaderExtractor {
         readerConfig: Map<String, Any?>,
         transport: SourceHttpTransport,
         cancellationSignal: EngineCancellationSignal,
+        chapterUrlTemplate: String? = null,
     ): SourceEngineReply {
         val doc = Jsoup.parse(pageBody, pageUrl)
-        val (navPrev, navNext) = extractNav(doc, readerConfig["nav"] as? Map<*, *>, effectiveBaseUrl)
+        val (navPrev, navNext) = extractNav(
+            doc = doc,
+            navCfg = readerConfig["nav"] as? Map<*, *>,
+            baseUrl = effectiveBaseUrl,
+            chapterUrlTemplate = chapterUrlTemplate,
+        )
 
         val secondary = tryExtractSecondary(
             requestId = requestId,
@@ -96,16 +106,61 @@ object HtmlReaderExtractor {
         }
 
         if (rawUrls.isEmpty()) {
+            when (val scriptResult = extractScriptArrayUrls(pageBody, readerConfig)) {
+                is ScriptArrayResult.InvalidPattern -> {
+                    return SourceEngineReply.error(
+                        requestId = requestId,
+                        code = SourceEngineErrorCode.PARSE_FAILURE,
+                        retryable = false,
+                        diagnostics = SourceEngineCodec.safeDiagnostics(scriptResult.message),
+                    )
+                }
+                is ScriptArrayResult.Matched -> rawUrls.addAll(scriptResult.rawUrls)
+                ScriptArrayResult.NoMatch, ScriptArrayResult.NotConfigured -> Unit
+            }
+        }
+
+        if (cancellationSignal.isCancelled) {
+            return SourceEngineReply.error(
+                requestId = requestId,
+                code = SourceEngineErrorCode.CANCELLED,
+                retryable = false,
+                diagnostics = "Request cancelled",
+            )
+        }
+
+        if (rawUrls.isEmpty()) {
             collectDomImages(doc, readerConfig, rawUrls)
         }
 
         val pages = buildPageEntries(rawUrls, effectiveBaseUrl)
-        if (pages.isEmpty()) {
+        val resolvedCount = pages.count { it["kind"] == "directImage" }
+        if (pages.isEmpty() || resolvedCount == 0) {
             return SourceEngineReply.error(
                 requestId = requestId,
                 code = SourceEngineErrorCode.PARSE_FAILURE,
                 retryable = false,
                 diagnostics = "No reader images extracted for chapter '$chapterId'",
+            )
+        }
+
+        val unresolvedCount = pages.size - resolvedCount
+        if (unresolvedCount > 0) {
+            return SourceEngineReply.partial(
+                requestId = requestId,
+                data = buildReplyData(
+                    chapterId = chapterId,
+                    referer = pageUrl,
+                    globalHeaders = baseHeaders,
+                    pages = pages,
+                    prevChapterId = navPrev,
+                    nextChapterId = navNext,
+                ),
+                error = SourceEngineError(
+                    code = SourceEngineErrorCode.PARSE_FAILURE,
+                    retryable = false,
+                    diagnostics = "Reader chapter '$chapterId' has $unresolvedCount unresolved page(s)",
+                ),
             )
         }
 
@@ -289,10 +344,102 @@ object HtmlReaderExtractor {
             val candidate = el.attr(attr).trim()
                 .ifEmpty { el.attr("data-src").trim() }
                 .ifEmpty { el.attr("src").trim() }
-            if (candidate.isNotEmpty()) {
+            if (candidate.isNotEmpty() && !isPlaceholderImageValue(candidate)) {
                 out.add(candidate)
             }
         }
+    }
+
+    private sealed class ScriptArrayResult {
+        object NotConfigured : ScriptArrayResult()
+        object NoMatch : ScriptArrayResult()
+        data class InvalidPattern(val message: String) : ScriptArrayResult()
+        data class Matched(val rawUrls: List<String>) : ScriptArrayResult()
+    }
+
+    private fun extractScriptArrayUrls(
+        pageBody: String,
+        readerConfig: Map<String, Any?>,
+    ): ScriptArrayResult {
+        val arrayRegexStr = (readerConfig["scriptArrayRegex"] as? String)?.trim().orEmpty()
+        if (arrayRegexStr.isEmpty()) return ScriptArrayResult.NotConfigured
+
+        val regex = try {
+            Regex(arrayRegexStr, setOf(RegexOption.DOT_MATCHES_ALL))
+        } catch (e: Exception) {
+            return ScriptArrayResult.InvalidPattern("Invalid scriptArrayRegex pattern: ${e.message}")
+        }
+
+        val match = regex.find(pageBody) ?: return ScriptArrayResult.NoMatch
+        val body = if (match.groupValues.size > 1) match.groupValues[1] else match.value
+        return ScriptArrayResult.Matched(parseJsArrayElements(body))
+    }
+
+    private fun parseJsArrayElements(body: String): List<String> {
+        val tokens = ArrayList<String>()
+        val current = StringBuilder()
+        var quote: Char? = null
+        var escaped = false
+
+        for (ch in body) {
+            if (quote != null) {
+                current.append(ch)
+                if (escaped) {
+                    escaped = false
+                } else if (ch == '\\') {
+                    escaped = true
+                } else if (ch == quote) {
+                    quote = null
+                }
+            } else {
+                when (ch) {
+                    '\'', '"' -> {
+                        quote = ch
+                        current.append(ch)
+                    }
+                    ',' -> {
+                        val normalized = normalizeJsArrayToken(current.toString())
+                        if (normalized != null) tokens.add(normalized)
+                        current.setLength(0)
+                    }
+                    else -> current.append(ch)
+                }
+            }
+        }
+        val tail = normalizeJsArrayToken(current.toString())
+        if (tail != null) tokens.add(tail)
+        return tokens
+    }
+
+    private fun normalizeJsArrayToken(rawToken: String): String? {
+        val trimmed = rawToken.trim()
+        if (trimmed.isEmpty()) return null
+        if (trimmed.length >= 2 &&
+            ((trimmed.startsWith('\'') && trimmed.endsWith('\'')) ||
+                (trimmed.startsWith('"') && trimmed.endsWith('"')))
+        ) {
+            val unquoted = trimmed.substring(1, trimmed.length - 1)
+                .replace("\\/", "/")
+                .replace("\\'", "'")
+                .replace("\\\"", "\"")
+                .replace("\\\\", "\\")
+                .trim()
+            return if (isPlaceholderImageValue(unquoted)) "" else unquoted
+        }
+        if (trimmed == "null" || trimmed == "undefined") {
+            return ""
+        }
+        return if (isPlaceholderImageValue(trimmed)) "" else trimmed
+    }
+
+    private fun isPlaceholderImageValue(raw: String): Boolean {
+        val trimmed = raw.trim()
+        return trimmed.isEmpty() ||
+            trimmed == "#" ||
+            trimmed.startsWith("#") ||
+            trimmed.startsWith("javascript:", ignoreCase = true) ||
+            trimmed.startsWith("about:", ignoreCase = true) ||
+            trimmed.startsWith("data:", ignoreCase = true)
     }
 
     private fun buildPageEntries(
@@ -301,7 +448,7 @@ object HtmlReaderExtractor {
     ): List<Map<String, Any?>> {
         val pages = ArrayList<Map<String, Any?>>(rawUrls.size)
         for ((index, raw) in rawUrls.withIndex()) {
-            val sanitized = if (raw.isNotEmpty()) {
+            val sanitized = if (raw.isNotEmpty() && !isPlaceholderImageValue(raw)) {
                 HtmlHomeExtractor.sanitizeImageUrl(raw, baseUrl)
             } else {
                 ""
@@ -322,24 +469,37 @@ object HtmlReaderExtractor {
         doc: Document,
         navCfg: Map<*, *>?,
         baseUrl: String,
+        chapterUrlTemplate: String? = null,
     ): Pair<String?, String?> {
         if (navCfg == null) return null to null
         val prevSelector = (navCfg["prev"] as? String)?.trim().orEmpty()
         val nextSelector = (navCfg["next"] as? String)?.trim().orEmpty()
         val prev = if (prevSelector.isNotEmpty()) {
-            normalizeChapterHref(doc.selectFirst(prevSelector)?.attr("href"), baseUrl)
+            normalizeChapterHref(
+                doc.selectFirst(prevSelector)?.attr("href"),
+                baseUrl,
+                chapterUrlTemplate,
+            )
         } else {
             null
         }
         val next = if (nextSelector.isNotEmpty()) {
-            normalizeChapterHref(doc.selectFirst(nextSelector)?.attr("href"), baseUrl)
+            normalizeChapterHref(
+                doc.selectFirst(nextSelector)?.attr("href"),
+                baseUrl,
+                chapterUrlTemplate,
+            )
         } else {
             null
         }
         return prev to next
     }
 
-    private fun normalizeChapterHref(rawHref: String?, baseUrl: String): String? {
+    private fun normalizeChapterHref(
+        rawHref: String?,
+        baseUrl: String,
+        chapterUrlTemplate: String? = null,
+    ): String? {
         val href = rawHref?.trim().orEmpty()
         if (href.isEmpty() || href == "#" || href.startsWith("javascript:", ignoreCase = true)) {
             return null
@@ -351,6 +511,27 @@ object HtmlReaderExtractor {
                 runCatching { URI(href).path }.getOrNull().orEmpty()
             }
             else -> href
+        }
+        if (chapterUrlTemplate != null) {
+            val templatePath = if (chapterUrlTemplate.startsWith("http://") || chapterUrlTemplate.startsWith("https://")) {
+                runCatching { URI(chapterUrlTemplate).path }.getOrNull().orEmpty()
+            } else {
+                chapterUrlTemplate
+            }
+            val markerIdx = templatePath.indexOf("{id}")
+            if (markerIdx >= 0) {
+                val prefix = templatePath.substring(0, markerIdx)
+                val suffix = templatePath.substring(markerIdx + "{id}".length)
+                val normalizedPath = if (prefix.startsWith("/") && !path.startsWith("/")) "/$path" else path
+                if (normalizedPath.startsWith(prefix) &&
+                    (suffix.isEmpty() || normalizedPath.endsWith(suffix)) &&
+                    normalizedPath.length >= prefix.length + suffix.length
+                ) {
+                    val extracted = normalizedPath.substring(prefix.length, normalizedPath.length - suffix.length)
+                    val trimmed = extracted.trimStart('/')
+                    if (trimmed.isNotEmpty()) return trimmed
+                }
+            }
         }
         return path.trimStart('/').takeIf { it.isNotEmpty() }
     }
@@ -387,6 +568,22 @@ object HtmlReaderExtractor {
         return current
     }
 
+    private fun buildReplyData(
+        chapterId: String,
+        referer: String,
+        globalHeaders: Map<String, String>,
+        pages: List<Map<String, Any?>>,
+        prevChapterId: String?,
+        nextChapterId: String?,
+    ): Map<String, Any?> = LinkedHashMap<String, Any?>(6).apply {
+        put("chapterId", chapterId)
+        put("referer", referer)
+        put("globalHeaders", globalHeaders)
+        put("pages", pages)
+        if (prevChapterId != null) put("prevChapterId", prevChapterId)
+        if (nextChapterId != null) put("nextChapterId", nextChapterId)
+    }
+
     private fun buildOkReply(
         requestId: String,
         chapterId: String,
@@ -395,15 +592,15 @@ object HtmlReaderExtractor {
         pages: List<Map<String, Any?>>,
         prevChapterId: String?,
         nextChapterId: String?,
-    ): SourceEngineReply {
-        val data = LinkedHashMap<String, Any?>(6).apply {
-            put("chapterId", chapterId)
-            put("referer", referer)
-            put("globalHeaders", globalHeaders)
-            put("pages", pages)
-            if (prevChapterId != null) put("prevChapterId", prevChapterId)
-            if (nextChapterId != null) put("nextChapterId", nextChapterId)
-        }
-        return SourceEngineReply.ok(requestId = requestId, data = data)
-    }
+    ): SourceEngineReply = SourceEngineReply.ok(
+        requestId = requestId,
+        data = buildReplyData(
+            chapterId = chapterId,
+            referer = referer,
+            globalHeaders = globalHeaders,
+            pages = pages,
+            prevChapterId = prevChapterId,
+            nextChapterId = nextChapterId,
+        ),
+    )
 }

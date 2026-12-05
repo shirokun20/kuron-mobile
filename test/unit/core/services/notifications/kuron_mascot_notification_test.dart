@@ -12,9 +12,9 @@ void main() {
     methodCalls.clear();
     TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
         .setMockMethodCallHandler(channel, (call) async {
-      methodCalls.add(call);
-      return null;
-    });
+          methodCalls.add(call);
+          return null;
+        });
   });
 
   tearDown(() {
@@ -23,30 +23,32 @@ void main() {
   });
 
   group('KuronMascotNotificationHandler', () {
-    test('updateSingleDownload invokes channel with formatted speech and meta',
-        () async {
-      final handler = KuronMascotNotificationHandler();
+    test(
+      'updateSingleDownload invokes channel with formatted speech and meta',
+      () async {
+        final handler = KuronMascotNotificationHandler();
 
-      await handler.updateSingleDownload(
-        notificationId: 101,
-        title: 'Ch. 12',
-        progress: 42,
-        contentId: 'ch-123',
-        pagesPacked: 18,
-        totalPages: 42,
-        mbDownloaded: 14.2,
-        totalMb: 32.0,
-        etaSeconds: 12,
-      );
+        await handler.updateSingleDownload(
+          notificationId: 101,
+          title: 'Ch. 12',
+          progress: 42,
+          contentId: 'ch-123',
+          pagesPacked: 18,
+          totalPages: 42,
+          mbDownloaded: 14.2,
+          totalMb: 32.0,
+          etaSeconds: 12,
+        );
 
-      expect(methodCalls.length, 1);
-      final call = methodCalls.first;
-      expect(call.method, 'updateSingleDownload');
-      expect(call.arguments['notificationId'], 101);
-      expect(call.arguments['title'], 'Ch. 12');
-      expect(call.arguments['contentId'], 'ch-123');
-      expect(call.arguments['speech'], contains('Kuron:'));
-    });
+        expect(methodCalls.length, 1);
+        final call = methodCalls.first;
+        expect(call.method, 'updateSingleDownload');
+        expect(call.arguments['notificationId'], 101);
+        expect(call.arguments['title'], 'Ch. 12');
+        expect(call.arguments['contentId'], 'ch-123');
+        expect(call.arguments['speech'], contains('Kuron:'));
+      },
+    );
 
     test('updateBatchDownload invokes channel with batch metadata', () async {
       final handler = KuronMascotNotificationHandler();
@@ -68,33 +70,35 @@ void main() {
       final call = methodCalls.first;
       expect(call.method, 'updateBatchDownload');
       expect(call.arguments['notificationId'], 999);
-      expect(call.arguments['activeTitle'],
-          'Ch. 12 in progress (+2 in queue)');
+      expect(call.arguments['activeTitle'], 'Ch. 12 in progress (+2 in queue)');
       expect(call.arguments['meta'], contains('Queue: 48/136 pgs'));
       expect(call.arguments['meta'], contains('42.8/112.0 MB'));
       expect(call.arguments['upNext'], 'Up next: Ch. 13 • Ch. 14');
     });
 
-    test('showDownloadCompleted invokes channel with completion data', () async {
-      final handler = KuronMascotNotificationHandler();
+    test(
+      'showDownloadCompleted invokes channel with completion data',
+      () async {
+        final handler = KuronMascotNotificationHandler();
 
-      await handler.showDownloadCompleted(
-        notificationId: 555,
-        title: 'Ch. 18: Finale',
-        contentId: 'manga-123',
-        speechText: '🐾 Kuron: Delivery arrived! Ready to read~ 🎉',
-        metaText: 'All pages packed! • 100% Complete • Ready offline',
-      );
+        await handler.showDownloadCompleted(
+          notificationId: 555,
+          title: 'Ch. 18: Finale',
+          contentId: 'manga-123',
+          speechText: '🐾 Kuron: Delivery arrived! Ready to read~ 🎉',
+          metaText: 'All pages packed! • 100% Complete • Ready offline',
+        );
 
-      expect(methodCalls.length, 1);
-      final call = methodCalls.first;
-      expect(call.method, 'showCompleteNotification');
-      expect(call.arguments['notificationId'], 555);
-      expect(call.arguments['title'], 'Ch. 18: Finale');
-      expect(call.arguments['contentId'], 'manga-123');
-      expect(call.arguments['speech'], contains('Delivery arrived'));
-      expect(call.arguments['meta'], contains('100% Complete'));
-    });
+        expect(methodCalls.length, 1);
+        final call = methodCalls.first;
+        expect(call.method, 'showCompleteNotification');
+        expect(call.arguments['notificationId'], 555);
+        expect(call.arguments['title'], 'Ch. 18: Finale');
+        expect(call.arguments['contentId'], 'manga-123');
+        expect(call.arguments['speech'], contains('Delivery arrived'));
+        expect(call.arguments['meta'], contains('100% Complete'));
+      },
+    );
 
     test('cancel invokes cancel method with notification id', () async {
       final handler = KuronMascotNotificationHandler();
@@ -118,8 +122,8 @@ void main() {
         onDownloadPause: (id) => pausedId = id,
         onDownloadResume: (id) => resumedId = id,
         onDownloadCancel: (id) => cancelledId = id,
-        onPauseAll: () => pausedAll = true,
-        onCancelAll: () => cancelledAll = true,
+        onPauseAll: (_) => pausedAll = true,
+        onCancelAll: (_) => cancelledAll = true,
       );
 
       // Simulate native Android broadcast receiver forwarding ACTION_KURON_PAUSE
@@ -132,8 +136,11 @@ void main() {
           'contentId': 'ch-123',
         }),
       );
-      await messenger.handlePlatformMessage('id.nhasix.app/kuron_notification',
-          pauseData, (data) {});
+      await messenger.handlePlatformMessage(
+        'id.nhasix.app/kuron_notification',
+        pauseData,
+        (data) {},
+      );
       expect(pausedId, 'ch-123');
 
       // Simulate ACTION_KURON_RESUME
@@ -143,8 +150,11 @@ void main() {
           'contentId': 'ch-123',
         }),
       );
-      await messenger.handlePlatformMessage('id.nhasix.app/kuron_notification',
-          resumeData, (data) {});
+      await messenger.handlePlatformMessage(
+        'id.nhasix.app/kuron_notification',
+        resumeData,
+        (data) {},
+      );
       expect(resumedId, 'ch-123');
 
       // Simulate ACTION_KURON_CANCEL
@@ -154,8 +164,11 @@ void main() {
           'contentId': 'ch-123',
         }),
       );
-      await messenger.handlePlatformMessage('id.nhasix.app/kuron_notification',
-          cancelData, (data) {});
+      await messenger.handlePlatformMessage(
+        'id.nhasix.app/kuron_notification',
+        cancelData,
+        (data) {},
+      );
       expect(cancelledId, 'ch-123');
 
       // Simulate ACTION_KURON_PAUSE_ALL
@@ -164,8 +177,11 @@ void main() {
           'action': 'id.nhasix.app.ACTION_KURON_PAUSE_ALL',
         }),
       );
-      await messenger.handlePlatformMessage('id.nhasix.app/kuron_notification',
-          pauseAllData, (data) {});
+      await messenger.handlePlatformMessage(
+        'id.nhasix.app/kuron_notification',
+        pauseAllData,
+        (data) {},
+      );
       expect(pausedAll, isTrue);
 
       // Simulate ACTION_KURON_CANCEL_ALL
@@ -174,16 +190,20 @@ void main() {
           'action': 'id.nhasix.app.ACTION_KURON_CANCEL_ALL',
         }),
       );
-      await messenger.handlePlatformMessage('id.nhasix.app/kuron_notification',
-          cancelAllData, (data) {});
+      await messenger.handlePlatformMessage(
+        'id.nhasix.app/kuron_notification',
+        cancelAllData,
+        (data) {},
+      );
       expect(cancelledAll, isTrue);
     });
 
     test('ACTION_KURON_OPEN routes to onDownloadOpen', () async {
       String? openedId;
       // ignore: unused_local_variable
-      final handler =
-          KuronMascotNotificationHandler(onDownloadOpen: (id) => openedId = id);
+      final handler = KuronMascotNotificationHandler(
+        onDownloadOpen: (id) => openedId = id,
+      );
 
       final messenger =
           TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
@@ -194,15 +214,19 @@ void main() {
         }),
       );
       await messenger.handlePlatformMessage(
-          'id.nhasix.app/kuron_notification', data, (data) {});
+        'id.nhasix.app/kuron_notification',
+        data,
+        (data) {},
+      );
       expect(openedId, 'ch-456');
     });
 
     test('ACTION_KURON_VIEW_QUEUE routes to onViewQueue', () async {
       var triggered = false;
       // ignore: unused_local_variable
-      final handler =
-          KuronMascotNotificationHandler(onViewQueue: () => triggered = true);
+      final handler = KuronMascotNotificationHandler(
+        onViewQueue: () => triggered = true,
+      );
 
       final messenger =
           TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
@@ -212,7 +236,10 @@ void main() {
         }),
       );
       await messenger.handlePlatformMessage(
-          'id.nhasix.app/kuron_notification', data, (data) {});
+        'id.nhasix.app/kuron_notification',
+        data,
+        (data) {},
+      );
       expect(triggered, isTrue);
     });
   });

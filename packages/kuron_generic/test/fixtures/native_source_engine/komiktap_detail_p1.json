@@ -1,0 +1,24 @@
+{
+  "data": {
+    "id": "doctors-rebirth",
+    "title": "Doctor's Rebirth",
+    "synopsis": "A surgeon gets a second chance at life.",
+    "coverUrl": "https://cdn.ktapk.org/covers/doctors-rebirth.jpg",
+    "status": "Ongoing",
+    "genres": ["Drama", "Fantasy"],
+    "lastUpdated": "2026-11-20T10:00:00Z",
+    "totalChapters": 2,
+    "chapters": [
+      {
+        "number": "12",
+        "title": "The Second Operation",
+        "releasedAgo": "2026-11-20T10:00:00Z",
+        "pageCount": 48
+      },
+      {
+        "number": "11",
+        "title": "Recovery"
+      }
+    ]
+  }
+}

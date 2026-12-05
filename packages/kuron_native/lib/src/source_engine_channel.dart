@@ -14,6 +14,8 @@ import 'package:flutter/services.dart';
 ///   [PlatformException].
 /// * reply `{version: 1, requestId, status, data?, error?}` with status `ok`,
 ///   `partial` or `error`. Partial requires usable data and a reason.
+///   `error.recoveryUrl` is an optional transient same-source URL used only
+///   by app-owned WebView recovery; callers must never log or persist it.
 /// * raw payloads, credentials and session material never appear in reply
 ///   diagnostics ([SourceEngineError.diagnostics] is sanitized on decode).
 
@@ -113,6 +115,7 @@ class SourceEngineReply {
         retryable: _asBool(errorMap!['retryable']),
         diagnostics: _sanitizeDiagnostics(errorMap['diagnostics']),
         requestId: requestId,
+        recoveryUrl: _asOptionalString(errorMap['recoveryUrl']),
       );
     }
     Map<String, Object?>? decodedData;
@@ -188,6 +191,7 @@ class SourceEngineException implements Exception {
     required this.retryable,
     this.diagnostics,
     this.requestId,
+    this.recoveryUrl,
   });
 
   final String code;
@@ -195,11 +199,18 @@ class SourceEngineException implements Exception {
   final Map<String, String>? diagnostics;
   final String? requestId;
 
+  /// Transient same-origin target for an app-owned WebView recovery. Never
+  /// include this value in logs or diagnostics; it may contain search terms.
+  final String? recoveryUrl;
+
   @override
   String toString() =>
       'SourceEngineException($code, retryable: $retryable'
       '${requestId == null ? '' : ', requestId: $requestId'})';
 }
+
+String? _asOptionalString(Object? value) =>
+    value is String && value.isNotEmpty ? value : null;
 
 /// Malformed reply or contract violation on the channel (bad version,
 /// request identity, status, or status-specific shape).

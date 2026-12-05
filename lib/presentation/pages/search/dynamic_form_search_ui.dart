@@ -3,7 +3,7 @@ import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:go_router/go_router.dart';
 import 'package:kuron_core/kuron_core.dart' show OnCancelRegister;
 import 'package:kuron_generic/kuron_generic.dart'
-    show DynamicSearchFormContract;
+    show DynamicSearchFormContract, NativeSubmitOutcome;
 import 'package:logger/logger.dart';
 import 'package:nhasixapp/core/config/config_models.dart';
 import 'package:nhasixapp/core/constants/design_tokens.dart';
@@ -60,10 +60,8 @@ class DynamicFormSearchUI extends StatefulWidget {
       queryParam != null && queryParam.trim().isNotEmpty;
 
   /// Converts encoded `queryParam=value` parts into a native submitForm
-  /// values map, or null when the submission must stay on the legacy Dart
-  /// path. The engine substitutes single `{key}` placeholders, so a repeated
-  /// param (multi-value field) cannot round-trip: null keeps legacy routing
-  /// for those submissions. Empty input yields an empty map so the engine
+  /// values map, preserving ordered repeated values as `List<String>` and
+  /// single values as `String`. Empty input yields an empty map so the engine
   /// still reports required-field errors.
   @visibleForTesting
   static Map<String, Object?>? nativeSubmitValues(List<String> encodedParts) {
@@ -75,8 +73,12 @@ class DynamicFormSearchUI extends StatefulWidget {
       final value = Uri.decodeComponent(part.substring(idx + 1));
       (grouped[key] ??= <String>[]).add(value);
     }
-    if (grouped.values.any((values) => values.length > 1)) return null;
-    return {for (final entry in grouped.entries) entry.key: entry.value.single};
+    return {
+      for (final entry in grouped.entries)
+        entry.key: entry.value.length == 1
+            ? entry.value.single
+            : List<String>.unmodifiable(entry.value),
+    };
   }
 
   /// Joins engine field errors for the localized `failedToApplySearch`
@@ -399,11 +401,33 @@ class _DynamicFormSearchUIState extends State<DynamicFormSearchUI> {
       void registerNativeCancel(void Function() hook) =>
           _nativeCancelHooks.add(hook);
       final OnCancelRegister onCancel = registerNativeCancel;
-      final outcome = await cubit.submitNativeFormForSource(
-        sourceId: widget.sourceId,
-        values: nativeValues,
-        onCancel: onCancel,
-      );
+      final NativeSubmitOutcome? outcome;
+      try {
+        outcome = await cubit.submitNativeFormForSource(
+          sourceId: widget.sourceId,
+          values: nativeValues,
+          onCancel: onCancel,
+        );
+      } catch (error, stackTrace) {
+        _nativeCancelHooks.clear();
+        _logger.e(
+          'DynamicFormSearchUI: native submit failed '
+          'source=${widget.sourceId} error=${error.runtimeType}',
+          stackTrace: stackTrace,
+        );
+        if (mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(
+              content: Text(
+                AppLocalizations.of(context)!.failedToApplySearch(
+                  'Native search or Cloudflare recovery failed',
+                ),
+              ),
+            ),
+          );
+        }
+        return;
+      }
       if (!mounted || generation != _submitGeneration) return;
       if (outcome != null) {
         if (!outcome.valid) {

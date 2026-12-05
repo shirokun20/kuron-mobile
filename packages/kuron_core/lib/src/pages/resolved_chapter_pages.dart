@@ -23,9 +23,11 @@ class ResolvedChapterPages extends Equatable {
     this.prevChapterTitle,
     this.nextChapterTitle,
     this.diagnostics = const <ValidationDiagnostic>[],
-  })  : globalHeaders = Map<String, String>.unmodifiable(
-            globalHeaders ?? const <String, String>{}),
-        pages = List<ResolvedPageRequest>.unmodifiable(pages);
+    this.downloadReadyOverride,
+  }) : globalHeaders = Map<String, String>.unmodifiable(
+         globalHeaders ?? const <String, String>{},
+       ),
+       pages = List<ResolvedPageRequest>.unmodifiable(pages);
 
   final String sourceId;
   final String contentId;
@@ -47,12 +49,21 @@ class ResolvedChapterPages extends Equatable {
 
   final List<ValidationDiagnostic> diagnostics;
 
-  // True if every page is download-ready (final image URL known). When
-  // false, the download pipeline must reject the request and surface the
-  // missing-page diagnostics rather than attempting a partial download.
+  // Explicit download gate from the resolving source (e.g. the native
+  // engine `downloadReady` flag). Null preserves the legacy derived
+  // behavior for callers and payloads without the flag. A `false` value
+  // blocks download even when every page carries a direct URL, while a
+  // `true` value can never mark pages with unresolved images as ready.
+  final bool? downloadReadyOverride;
+
+  // True if every page is download-ready (final image URL known) and no
+  // explicit source gate blocks it. When false, the download pipeline must
+  // reject the request and surface the missing-page diagnostics rather
+  // than attempting a partial download.
   bool get isDownloadReady =>
       pages.isNotEmpty &&
-      pages.every((ResolvedPageRequest p) => p.isDownloadReady);
+      pages.every((ResolvedPageRequest p) => p.isDownloadReady) &&
+      (downloadReadyOverride ?? true);
 
   // Pages that still need further resolution (scrape or API hop) before
   // they can be handed to the native downloader.
@@ -88,6 +99,7 @@ class ResolvedChapterPages extends Equatable {
     String? prevChapterTitle,
     String? nextChapterTitle,
     List<ValidationDiagnostic>? diagnostics,
+    bool? downloadReadyOverride,
   }) {
     return ResolvedChapterPages(
       sourceId: sourceId ?? this.sourceId,
@@ -101,41 +113,44 @@ class ResolvedChapterPages extends Equatable {
       prevChapterTitle: prevChapterTitle ?? this.prevChapterTitle,
       nextChapterTitle: nextChapterTitle ?? this.nextChapterTitle,
       diagnostics: diagnostics ?? this.diagnostics,
+      downloadReadyOverride:
+          downloadReadyOverride ?? this.downloadReadyOverride,
     );
   }
 
   Map<String, Object?> toJson() => <String, Object?>{
-        'sourceId': sourceId,
-        'contentId': contentId,
-        if (chapterId != null) 'chapterId': chapterId,
-        if (globalHeaders.isNotEmpty) 'globalHeaders': globalHeaders,
-        if (referer != null) 'referer': referer,
-        'pages': pages.map((ResolvedPageRequest p) => p.toJson()).toList(
-              growable: false,
-            ),
-        if (prevChapterId != null) 'prevChapterId': prevChapterId,
-        if (nextChapterId != null) 'nextChapterId': nextChapterId,
-        if (prevChapterTitle != null) 'prevChapterTitle': prevChapterTitle,
-        if (nextChapterTitle != null) 'nextChapterTitle': nextChapterTitle,
-        if (diagnostics.isNotEmpty)
-          'diagnostics':
-              diagnostics.map((ValidationDiagnostic d) => d.toJson()).toList(
-                    growable: false,
-                  ),
-      };
+    'sourceId': sourceId,
+    'contentId': contentId,
+    if (chapterId != null) 'chapterId': chapterId,
+    if (globalHeaders.isNotEmpty) 'globalHeaders': globalHeaders,
+    if (referer != null) 'referer': referer,
+    'pages': pages
+        .map((ResolvedPageRequest p) => p.toJson())
+        .toList(growable: false),
+    if (prevChapterId != null) 'prevChapterId': prevChapterId,
+    if (nextChapterId != null) 'nextChapterId': nextChapterId,
+    if (prevChapterTitle != null) 'prevChapterTitle': prevChapterTitle,
+    if (nextChapterTitle != null) 'nextChapterTitle': nextChapterTitle,
+    if (diagnostics.isNotEmpty)
+      'diagnostics': diagnostics
+          .map((ValidationDiagnostic d) => d.toJson())
+          .toList(growable: false),
+    if (downloadReadyOverride != null) 'downloadReady': downloadReadyOverride,
+  };
 
   @override
   List<Object?> get props => <Object?>[
-        sourceId,
-        contentId,
-        chapterId,
-        globalHeaders,
-        referer,
-        pages,
-        prevChapterId,
-        nextChapterId,
-        prevChapterTitle,
-        nextChapterTitle,
-        diagnostics,
-      ];
+    sourceId,
+    contentId,
+    chapterId,
+    globalHeaders,
+    referer,
+    pages,
+    prevChapterId,
+    nextChapterId,
+    prevChapterTitle,
+    nextChapterTitle,
+    diagnostics,
+    downloadReadyOverride,
+  ];
 }
