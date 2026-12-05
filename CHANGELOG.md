@@ -8,6 +8,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ## [Unreleased]
 
+ - 🐛 (reader/avif): recognize `msf1` sequence brand and `moov`/`mvex` boxes in `inspectAvifBytesForRouting`, expand header inspection reads to 32 KB, and inspect extensionless image URLs before decode so animated AVIFs route to WebP conversion reliably.
+ - 🐛 (downloads): pass each item's resolved `dirPath` in `DownloadBloc._onBulkDelete` (matching single delete), cancel per-item notifications, and refresh the group notification after bulk deletion.
  - 🆕 (downloads/notifications): show Kuron mascot task notifications (progress, completion, and error) for single and bulk download deletion, and propagate storage delete failures from `DownloadContentUseCase.deleteCall`.
  - 🐛 (kuron_generic): fix `GenericContentMapper._resolveTags` dropping `category` keys and collapsing `genre` into `tag`, and add global JSON-LD plus main-content scoped `href` detail tag/genre fallback covering multi-theme prefixes and containers.
  - ⚙️ (kuron_special): split `webview_proxy_engine.dart` inline JS script builders into `webview_proxy_scripts_browse.dart` and `webview_proxy_scripts_reader.dart` `part` files.

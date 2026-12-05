@@ -13,8 +13,12 @@ Uint8List _buildMinimalAnimatedWebP() {
   final riff = Uint8List.fromList([0x52, 0x49, 0x46, 0x46]); // "RIFF"
   final webp = Uint8List.fromList([0x57, 0x45, 0x42, 0x50]); // "WEBP"
   // VP8X chunk — animation flag (bit 1) set
-  final vp8xFlags =
-      Uint8List.fromList([0x02, 0x00, 0x00, 0x00]); // flags + reserved
+  final vp8xFlags = Uint8List.fromList([
+    0x02,
+    0x00,
+    0x00,
+    0x00,
+  ]); // flags + reserved
   // 24-bit width-1 = 0 → width=1
   // 24-bit height-1 = 0 → height=1
   final width24 = [0x00, 0x00, 0x00];
@@ -324,6 +328,32 @@ void main() {
       expect(r.isAvisBrand, isTrue);
       expect(r.width, 1920);
       expect(r.height, 1080);
+    });
+
+    test('detects animation via msf1 sequence brand and moov/mvex boxes', () {
+      final msf1Bytes = Uint8List.fromList([
+        0x00, 0x00, 0x00, 0x14,
+        0x66, 0x74, 0x79, 0x70, // 'ftyp'
+        0x6d, 0x73, 0x66, 0x31, // 'msf1'
+        0x00, 0x00, 0x00, 0x00,
+        0x61, 0x76, 0x69, 0x66, // 'avif'
+      ]);
+      final r1 = inspectAvifBytesForRouting(msf1Bytes);
+      expect(r1.isAvif, isTrue);
+      expect(r1.isAvisBrand, isTrue);
+
+      final moovBytes = Uint8List.fromList([
+        0x00, 0x00, 0x00, 0x14,
+        0x66, 0x74, 0x79, 0x70, // 'ftyp'
+        0x61, 0x76, 0x69, 0x66, // 'avif'
+        0x00, 0x00, 0x00, 0x00,
+        0x6d, 0x69, 0x66, 0x31, // 'mif1'
+        0x00, 0x00, 0x00, 0x08,
+        0x6d, 0x6f, 0x6f, 0x76, // 'moov'
+      ]);
+      final r2 = inspectAvifBytesForRouting(moovBytes);
+      expect(r2.isAvif, isTrue);
+      expect(r2.isAvisBrand, isTrue);
     });
 
     test('returns empty for non-AVIF payloads', () {

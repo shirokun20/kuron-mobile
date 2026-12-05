@@ -38,9 +38,11 @@ FileHeaderResult inspectFileHeader(String path) {
       int? height;
       int offset = 12;
       while (offset + 8 <= bytes.length) {
-        final chunkType =
-            String.fromCharCodes(bytes.sublist(offset, offset + 4));
-        final chunkSize = bytes[offset + 4] |
+        final chunkType = String.fromCharCodes(
+          bytes.sublist(offset, offset + 4),
+        );
+        final chunkSize =
+            bytes[offset + 4] |
             (bytes[offset + 5] << 8) |
             (bytes[offset + 6] << 16) |
             (bytes[offset + 7] << 24);
@@ -48,11 +50,13 @@ FileHeaderResult inspectFileHeader(String path) {
         if (chunkType == 'VP8X' &&
             chunkSize >= 10 &&
             offset + 18 <= bytes.length) {
-          width = 1 +
+          width =
+              1 +
               (bytes[offset + 12] |
                   (bytes[offset + 13] << 8) |
                   (bytes[offset + 14] << 16));
-          height = 1 +
+          height =
+              1 +
               (bytes[offset + 15] |
                   (bytes[offset + 16] << 8) |
                   (bytes[offset + 17] << 16));
@@ -79,11 +83,13 @@ FileHeaderResult inspectFileHeader(String path) {
       const kIspe = <int>[0x69, 0x73, 0x70, 0x65];
       for (int i = 0; i <= bytes.length - 16; i++) {
         if (matchesBytes(bytes, i, kIspe)) {
-          final w = ((bytes[i + 8] & 0xFF) << 24) |
+          final w =
+              ((bytes[i + 8] & 0xFF) << 24) |
               ((bytes[i + 9] & 0xFF) << 16) |
               ((bytes[i + 10] & 0xFF) << 8) |
               (bytes[i + 11] & 0xFF);
-          final h = ((bytes[i + 12] & 0xFF) << 24) |
+          final h =
+              ((bytes[i + 12] & 0xFF) << 24) |
               ((bytes[i + 13] & 0xFF) << 16) |
               ((bytes[i + 14] & 0xFF) << 8) |
               (bytes[i + 15] & 0xFF);
@@ -91,7 +97,7 @@ FileHeaderResult inspectFileHeader(String path) {
           return (
             format: 'avif',
             width: w > 0 ? w : null,
-            height: h > 0 ? h : null
+            height: h > 0 ? h : null,
           );
         }
       }
@@ -149,13 +155,8 @@ bool containsBytes(Uint8List bytes, List<int> needle) {
 }
 
 ({bool isAvif, bool isAvisBrand, int? width, int? height})
-    inspectAvifHeaderForRouting(File file) {
-  const empty = (
-    isAvif: false,
-    isAvisBrand: false,
-    width: null,
-    height: null,
-  );
+inspectAvifHeaderForRouting(File file) {
+  const empty = (isAvif: false, isAvisBrand: false, width: null, height: null);
 
   RandomAccessFile? raf;
   try {
@@ -184,13 +185,8 @@ bool containsBytes(Uint8List bytes, List<int> needle) {
 /// `isAvif`, and `isAvisBrand` (needs WebP conversion) as true when `avis`
 /// appears in any brand position OR an `iref`/`moof` box is present.
 ({bool isAvif, bool isAvisBrand, int? width, int? height})
-    inspectAvifBytesForRouting(Uint8List bytes) {
-  const empty = (
-    isAvif: false,
-    isAvisBrand: false,
-    width: null,
-    height: null,
-  );
+inspectAvifBytesForRouting(Uint8List bytes) {
+  const empty = (isAvif: false, isAvisBrand: false, width: null, height: null);
   if (bytes.length < 12) return empty;
 
   // ISOBMFF `ftyp` box: [size:4]['ftyp'][major:4][minor:4][compat:4...]
@@ -198,39 +194,50 @@ bool containsBytes(Uint8List bytes, List<int> needle) {
   const kAvif = <int>[0x61, 0x76, 0x69, 0x66]; // 'avif'
   const kAvis = <int>[0x61, 0x76, 0x69, 0x73]; // 'avis'
   const kMif1 = <int>[0x6d, 0x69, 0x66, 0x31]; // 'mif1'
+  const kMsf1 = <int>[0x6d, 0x73, 0x66, 0x31]; // 'msf1' (image sequence)
   const kIref = <int>[0x69, 0x72, 0x65, 0x66]; // 'iref'
   const kMoof = <int>[0x6d, 0x6f, 0x6f, 0x66]; // 'moof'
+  const kMoov = <int>[0x6d, 0x6f, 0x6f, 0x76]; // 'moov'
+  const kMvex = <int>[0x6d, 0x76, 0x65, 0x78]; // 'mvex'
   const kIspe = <int>[0x69, 0x73, 0x70, 0x65]; // 'ispe'
 
   if (!matchesBytes(bytes, 4, kFtyp)) return empty;
-  final isAvifBrand = matchesBytes(bytes, 8, kAvif) ||
+  final isAvifBrand =
+      matchesBytes(bytes, 8, kAvif) ||
       matchesBytes(bytes, 8, kAvis) ||
-      matchesBytes(bytes, 8, kMif1);
+      matchesBytes(bytes, 8, kMif1) ||
+      matchesBytes(bytes, 8, kMsf1);
   if (!isAvifBrand) return empty;
 
-  var hasAvisBrand = matchesBytes(bytes, 8, kAvis);
-  if (!hasAvisBrand) {
+  var hasSequenceBrand =
+      matchesBytes(bytes, 8, kAvis) || matchesBytes(bytes, 8, kMsf1);
+  if (!hasSequenceBrand) {
     // Scan compatible brands (immediately after ftyp header, 4-byte aligned).
     for (var i = 16; i <= bytes.length - 4; i += 4) {
-      if (matchesBytes(bytes, i, kAvis)) {
-        hasAvisBrand = true;
+      if (matchesBytes(bytes, i, kAvis) || matchesBytes(bytes, i, kMsf1)) {
+        hasSequenceBrand = true;
         break;
       }
     }
   }
-  final animated = hasAvisBrand ||
+  final animated =
+      hasSequenceBrand ||
       containsBytes(bytes, kIref) ||
-      containsBytes(bytes, kMoof);
+      containsBytes(bytes, kMoof) ||
+      containsBytes(bytes, kMoov) ||
+      containsBytes(bytes, kMvex);
 
   int? width;
   int? height;
   for (var i = 0; i <= bytes.length - 16; i++) {
     if (matchesBytes(bytes, i, kIspe)) {
-      final w = ((bytes[i + 8] & 0xFF) << 24) |
+      final w =
+          ((bytes[i + 8] & 0xFF) << 24) |
           ((bytes[i + 9] & 0xFF) << 16) |
           ((bytes[i + 10] & 0xFF) << 8) |
           (bytes[i + 11] & 0xFF);
-      final h = ((bytes[i + 12] & 0xFF) << 24) |
+      final h =
+          ((bytes[i + 12] & 0xFF) << 24) |
           ((bytes[i + 13] & 0xFF) << 16) |
           ((bytes[i + 14] & 0xFF) << 8) |
           (bytes[i + 15] & 0xFF);
@@ -239,10 +246,5 @@ bool containsBytes(Uint8List bytes, List<int> needle) {
       break;
     }
   }
-  return (
-    isAvif: true,
-    isAvisBrand: animated,
-    width: width,
-    height: height,
-  );
+  return (isAvif: true, isAvisBrand: animated, width: width, height: height);
 }

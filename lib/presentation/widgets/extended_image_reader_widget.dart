@@ -361,8 +361,11 @@ class ExtendedImageReaderWidget extends StatefulWidget {
     required String sourceId,
   }) {
     final path = url.toLowerCase().split('?').first;
+    final lastSegment = path.split('/').last;
+    final hasNoExtension = !lastSegment.contains('.');
     return sourceId.toLowerCase() == 'ehentai' ||
         _looksLikeNativeAnimatedCapableUrl(url) ||
+        hasNoExtension ||
         path.endsWith('.avif') ||
         path.endsWith('.jpg') ||
         path.endsWith('.jpeg') ||

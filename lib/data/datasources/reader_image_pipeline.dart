@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:io';
 import 'dart:ui';
+
 import 'package:dio/dio.dart';
 import 'package:flutter/foundation.dart';
 import 'package:extended_image_library/extended_image_library.dart';
@@ -16,6 +17,7 @@ import 'package:nhasixapp/core/utils/offline_content_manager.dart';
 import 'package:nhasixapp/core/utils/reader_image_repair_utils.dart';
 import 'package:nhasixapp/domain/entities/page_image_result.dart';
 import 'package:nhasixapp/domain/repositories/reader_image_repository.dart';
+
 import 'remote/ehentai_reader_datasource.dart';
 
 /// Cancellation handle for reader page resolution without exposing Dio types to widgets.
@@ -94,7 +96,8 @@ class ImageRouteDecider {
         final uint8 = headerBytes is Uint8List
             ? headerBytes
             : Uint8List.fromList(headerBytes);
-        final isAnimated = (isConfirmedAnimatedWebP == true) ||
+        final isAnimated =
+            (isConfirmedAnimatedWebP == true) ||
             looksLikeAnimatedWebPHeader(uint8);
         if (isAnimated) {
           return nativeViewAvailable
@@ -109,7 +112,8 @@ class ImageRouteDecider {
             ? headerBytes
             : Uint8List.fromList(headerBytes);
         final avifInfo = inspectAvifBytesForRouting(uint8);
-        final effectiveIsAvis = avifInfo.isAvisBrand ||
+        final effectiveIsAvis =
+            avifInfo.isAvisBrand ||
             isAvisBrand == true ||
             avifBrand?.toLowerCase() == 'avis';
         final effectiveHeight = height ?? avifInfo.height;
@@ -200,9 +204,10 @@ class ReaderImagePipeline {
     this._headerInspector,
     this._offlineContentManager,
     Logger? logger,
-  })  : _ehentaiDataSource = ehentaiDataSource ?? EhentaiReaderDataSource(),
-        _logger = logger ??
-            (getIt.isRegistered<Logger>() ? getIt<Logger>() : Logger());
+  }) : _ehentaiDataSource = ehentaiDataSource ?? EhentaiReaderDataSource(),
+       _logger =
+           logger ??
+           (getIt.isRegistered<Logger>() ? getIt<Logger>() : Logger());
 
   static ReaderImagePipeline? _instance;
   static ReaderImagePipeline get instance =>
@@ -253,12 +258,11 @@ class ReaderImagePipeline {
     String readerPageUrl, {
     Map<String, String>? headers,
     Map<String, dynamic>? rawConfig,
-  }) =>
-      _ehentaiDataSource.resolveImageUrl(
-        readerPageUrl,
-        headers: headers,
-        rawConfig: rawConfig,
-      );
+  }) => _ehentaiDataSource.resolveImageUrl(
+    readerPageUrl,
+    headers: headers,
+    rawConfig: rawConfig,
+  );
 
   void invalidateEhentaiResolvedImageUrl(String readerPageUrl) =>
       _ehentaiDataSource.invalidate(readerPageUrl);
@@ -326,19 +330,18 @@ class ReaderImagePipeline {
     bool? isHeavy,
     String? url,
     bool nativeViewAvailable = true,
-  }) =>
-      ImageRouteDecider.decide(
-        headerBytes: headerBytes,
-        fileSize: fileSize,
-        height: height,
-        avifBrand: avifBrand,
-        isAvif: isAvif,
-        isAvisBrand: isAvisBrand,
-        isConfirmedAnimatedWebP: isConfirmedAnimatedWebP,
-        isHeavy: isHeavy,
-        url: url,
-        nativeViewAvailable: nativeViewAvailable,
-      );
+  }) => ImageRouteDecider.decide(
+    headerBytes: headerBytes,
+    fileSize: fileSize,
+    height: height,
+    avifBrand: avifBrand,
+    isAvif: isAvif,
+    isAvisBrand: isAvisBrand,
+    isConfirmedAnimatedWebP: isConfirmedAnimatedWebP,
+    isHeavy: isHeavy,
+    url: url,
+    nativeViewAvailable: nativeViewAvailable,
+  );
 
   static bool shouldConvertAvifToWebP(
     ({bool isAvif, bool isAvisBrand, int? width, int? height}) avifInfo,
@@ -381,11 +384,7 @@ class ReaderImagePipeline {
     if (!isAvif) {
       return false;
     }
-    return decide(
-          isAvif: isAvif,
-          isAvisBrand: isAvisBrand,
-          height: height,
-        ) ==
+    return decide(isAvif: isAvif, isAvisBrand: isAvisBrand, height: height) ==
         ImageRouteOutcome.nativeAnimated;
   }
 
@@ -406,7 +405,8 @@ class ReaderImagePipeline {
       return inferImageExtension(bytes: bytes) == null;
     } catch (e) {
       _logger.w(
-          '[ReaderPipeline] Failed to validate local payload $localPath: $e');
+        '[ReaderPipeline] Failed to validate local payload $localPath: $e',
+      );
       return true;
     } finally {
       try {
@@ -529,7 +529,10 @@ class ReaderImagePipeline {
       RandomAccessFile? raf;
       Uint8List? sampleBytes;
       try {
-        final sampleLength = fileSize < 4096 ? fileSize : 4096;
+        const maxSampleBytes = 32768;
+        final sampleLength = fileSize < maxSampleBytes
+            ? fileSize
+            : maxSampleBytes;
         raf = await file.open(mode: FileMode.read);
         sampleBytes = await raf.read(sampleLength);
       } finally {
@@ -538,10 +541,7 @@ class ReaderImagePipeline {
         } catch (_) {}
       }
 
-      final decision = decide(
-        headerBytes: sampleBytes,
-        fileSize: fileSize,
-      );
+      final decision = decide(headerBytes: sampleBytes, fileSize: fileSize);
 
       if (decision == ImageRouteOutcome.bypassError) {
         return ProcessedImageResult(
@@ -553,7 +553,7 @@ class ReaderImagePipeline {
       final avifInfo = inspectAvifBytesForRouting(sampleBytes);
       final shouldConvert =
           decision == ImageRouteOutcome.convertAvifThenDirect ||
-              (decision == ImageRouteOutcome.nativeAnimated && avifInfo.isAvif);
+          (decision == ImageRouteOutcome.nativeAnimated && avifInfo.isAvif);
       if (shouldConvert) {
         _logger.i(
           '[ReaderPipeline] Animated/tall AVIF detected. Converting to WebP '
@@ -590,14 +590,15 @@ class ReaderImagePipeline {
             final markHeavy = decision == ImageRouteOutcome.nativeAnimated;
 
             final webpHeader = inspectFileHeader(convertedPath);
-            final nativeSize = (webpHeader.width != null &&
-                    webpHeader.height != null)
+            final nativeSize =
+                (webpHeader.width != null && webpHeader.height != null)
                 ? Size(
-                    webpHeader.width!.toDouble(), webpHeader.height!.toDouble())
+                    webpHeader.width!.toDouble(),
+                    webpHeader.height!.toDouble(),
+                  )
                 : (avifInfo.width != null && avifInfo.height != null)
-                    ? Size(
-                        avifInfo.width!.toDouble(), avifInfo.height!.toDouble())
-                    : null;
+                ? Size(avifInfo.width!.toDouble(), avifInfo.height!.toDouble())
+                : null;
 
             final convertedLength = await convertedFile.length();
             _logger.i(
@@ -637,10 +638,7 @@ class ReaderImagePipeline {
         );
       }
 
-      return ProcessedImageResult(
-        renderPath: filePath,
-        imageBytes: fileSize,
-      );
+      return ProcessedImageResult(renderPath: filePath, imageBytes: fileSize);
     } catch (e) {
       _logger.w('[ReaderPipeline] Error processing $filePath: $e');
       return ProcessedImageResult(renderPath: filePath);
@@ -654,8 +652,10 @@ class ReaderImagePipeline {
     void Function(double progress)? onConvertProgress,
   }) async {
     try {
-      final localPath =
-          await LocalImagePreloader.getLocalImagePath(contentId, pageNumber);
+      final localPath = await LocalImagePreloader.getLocalImagePath(
+        contentId,
+        pageNumber,
+      );
       if (localPath != null) {
         final f = File(localPath);
         if (await f.exists() && await f.length() > 0) {
