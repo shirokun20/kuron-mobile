@@ -1,64 +1,152 @@
 import 'dart:convert';
+
 import 'package:logger/logger.dart';
 import 'package:nhasixapp/core/di/service_locator.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:kuron_core/kuron_core.dart';
+
 import '../../data/models/content_model.dart';
 
 // Service for caching content detail data to improve performance
 // Reduces loading times from ~3-4 seconds to target <1.5 seconds
 class DetailCacheService {
   static const String _cacheKeyPrefix = 'detail_cache_';
+  static const String _scopedKeyPrefix = 'detail_cache_v2:';
   static const String _metadataKey = 'detail_cache_metadata';
-  static const Duration _defaultCacheDuration =
-      Duration(hours: 24); // 24 hours cache
+  static const Duration _defaultCacheDuration = Duration(
+    hours: 24,
+  ); // 24 hours cache
   static const int _maxCacheEntries = 50; // Limit cache size
 
   final Logger _logger = getIt<Logger>();
 
-  // Get cached content detail by ID
-  Future<Content?> getCachedDetail(String contentId) async {
+  String? _normalizeSourceId(String? sourceId) {
+    final trimmed = sourceId?.trim();
+    if (trimmed == null || trimmed.isEmpty) return null;
+    return trimmed;
+  }
+
+  String _encodeKeyPart(String value) => Uri.encodeComponent(value);
+
+  String _getScopedCacheKey(String sourceId, String contentId) =>
+      '$_scopedKeyPrefix${_encodeKeyPart(sourceId)}:${_encodeKeyPart(contentId)}';
+
+  String _getLegacyCacheKey(String contentId) => '$_cacheKeyPrefix$contentId';
+
+  String _resolveMetadataCacheKey(String entry) =>
+      entry.startsWith(_scopedKeyPrefix) ? entry : _getLegacyCacheKey(entry);
+
+  // Get cached content detail by ID (and optional sourceId)
+  Future<Content?> getCachedDetail(String contentId, {String? sourceId}) async {
     try {
       final prefs = await SharedPreferences.getInstance();
-      final cacheKey = _getCacheKey(contentId);
+      final normalizedSourceId = _normalizeSourceId(sourceId);
 
-      final cachedJson = prefs.getString(cacheKey);
-      if (cachedJson == null) {
+      if (normalizedSourceId != null) {
+        final scopedKey = _getScopedCacheKey(normalizedSourceId, contentId);
+        final scopedJson = prefs.getString(scopedKey);
+        if (scopedJson != null) {
+          return await _readCachedEntry(
+            prefs: prefs,
+            cacheKey: scopedKey,
+            metadataEntry: scopedKey,
+            cachedJson: scopedJson,
+            contentId: contentId,
+            expectedSourceId: normalizedSourceId,
+            requireExplicitIdentity: false,
+          );
+        }
+      }
+
+      final legacyKey = _getLegacyCacheKey(contentId);
+      final legacyJson = prefs.getString(legacyKey);
+      if (legacyJson == null) {
         return null;
       }
 
-      final cachedData = json.decode(cachedJson) as Map<String, dynamic>;
-
-      // Check if cache is expired
-      final cachedAt = DateTime.parse(cachedData['cachedAt'] as String);
-      final isExpired =
-          DateTime.now().difference(cachedAt) > _defaultCacheDuration;
-
-      if (isExpired) {
-        _logger.d('Detail cache expired for content: $contentId');
-        await _removeFromCache(contentId);
-        return null;
-      }
-
-      // Parse content from cache using ContentModel
-      final contentMap = cachedData['content'] as Map<String, dynamic>;
-      final tags =
-          _parseTagsFromCache(contentMap['tags'] as List<dynamic>? ?? []);
-      final contentModel = ContentModel.fromMap(contentMap, tags);
-
-      _logger.d('Retrieved cached detail for content: $contentId');
-      return contentModel.toEntity();
+      return await _readCachedEntry(
+        prefs: prefs,
+        cacheKey: legacyKey,
+        metadataEntry: contentId,
+        cachedJson: legacyJson,
+        contentId: contentId,
+        expectedSourceId: normalizedSourceId,
+        requireExplicitIdentity: true,
+      );
     } catch (e) {
       _logger.w('Error retrieving cached detail for $contentId: $e');
       return null;
     }
   }
 
+  Future<Content?> _readCachedEntry({
+    required SharedPreferences prefs,
+    required String cacheKey,
+    required String metadataEntry,
+    required String cachedJson,
+    required String contentId,
+    required String? expectedSourceId,
+    required bool requireExplicitIdentity,
+  }) async {
+    final cachedData = json.decode(cachedJson) as Map<String, dynamic>;
+
+    // Check if cache is expired
+    final cachedAt = DateTime.parse(cachedData['cachedAt'] as String);
+    final isExpired =
+        DateTime.now().difference(cachedAt) > _defaultCacheDuration;
+
+    if (isExpired) {
+      _logger.d('Detail cache expired for content: $contentId');
+      await _removeByCacheKey(
+        cacheKey,
+        metadataEntry: metadataEntry,
+        prefs: prefs,
+      );
+      return null;
+    }
+
+    final rawContent = cachedData['content'];
+    if (rawContent is! Map<String, dynamic>) {
+      return null;
+    }
+
+    if (requireExplicitIdentity) {
+      final rawSourceId =
+          rawContent['source_id'] ??
+          rawContent['sourceId'] ??
+          cachedData['sourceId'];
+      final rawContentId = rawContent['id'] ?? cachedData['contentId'];
+
+      if (rawSourceId is! String || rawSourceId.trim().isEmpty) {
+        return null;
+      }
+      if (rawContentId == null || rawContentId.toString() != contentId) {
+        return null;
+      }
+      if (expectedSourceId != null && rawSourceId.trim() != expectedSourceId) {
+        return null;
+      }
+    }
+
+    // Parse content from cache using ContentModel
+    final tags = _parseTagsFromCache(
+      rawContent['tags'] as List<dynamic>? ?? [],
+    );
+    final contentModel = ContentModel.fromMap(rawContent, tags);
+
+    _logger.d('Retrieved cached detail for content: $contentId');
+    return contentModel.toEntity();
+  }
+
   // Cache content detail
   Future<void> cacheDetail(Content content) async {
     try {
       final prefs = await SharedPreferences.getInstance();
-      final cacheKey = _getCacheKey(content.id);
+      final normalizedSourceId = _normalizeSourceId(content.sourceId);
+      final cacheKey = normalizedSourceId != null
+          ? _getScopedCacheKey(normalizedSourceId, content.id)
+          : _getLegacyCacheKey(content.id);
+      final metadataEntry = normalizedSourceId != null ? cacheKey : content.id;
 
       // Convert to ContentModel for serialization
       final contentModel = ContentModel.fromEntity(content);
@@ -71,13 +159,14 @@ class DetailCacheService {
         'content': contentMap,
         'cachedAt': DateTime.now().toIso8601String(),
         'contentId': content.id,
+        'sourceId': content.sourceId,
       };
 
       final jsonData = json.encode(cacheData);
       await prefs.setString(cacheKey, jsonData);
 
       // Update metadata
-      await _updateCacheMetadata(content.id);
+      await _updateCacheMetadata(metadataEntry);
 
       // Clean up old entries if needed
       await _cleanupOldEntries();
@@ -107,22 +196,21 @@ class DetailCacheService {
   // Convert tags to cache format
   List<Map<String, dynamic>> _tagsToCacheFormat(List<Tag> tags) {
     return tags
-        .map((tag) => {
-              'id': tag.id,
-              'name': tag.name,
-              'type': tag.type,
-              'count': tag.count,
-              'url': tag.url,
-              'slug': tag.slug,
-            })
+        .map(
+          (tag) => {
+            'id': tag.id,
+            'name': tag.name,
+            'type': tag.type,
+            'count': tag.count,
+            'url': tag.url,
+            'slug': tag.slug,
+          },
+        )
         .toList();
   }
 
-  // Get cache key for content ID
-  String _getCacheKey(String contentId) => '$_cacheKeyPrefix$contentId';
-
   // Update cache metadata
-  Future<void> _updateCacheMetadata(String contentId) async {
+  Future<void> _updateCacheMetadata(String metadataEntry) async {
     final prefs = await SharedPreferences.getInstance();
     final metadata = prefs.getString(_metadataKey);
     final metadataList = metadata != null
@@ -130,8 +218,8 @@ class DetailCacheService {
         : <String>[];
 
     // Remove if already exists, then add to front (most recent)
-    metadataList.remove(contentId);
-    metadataList.insert(0, contentId);
+    metadataList.remove(metadataEntry);
+    metadataList.insert(0, metadataEntry);
 
     await prefs.setString(_metadataKey, json.encode(metadataList));
   }
@@ -143,15 +231,15 @@ class DetailCacheService {
 
     if (metadata == null) return;
 
-    final metadataList =
-        (json.decode(metadata) as List<dynamic>).cast<String>();
+    final metadataList = (json.decode(metadata) as List<dynamic>)
+        .cast<String>();
 
     // Remove entries beyond the limit
     if (metadataList.length > _maxCacheEntries) {
       final entriesToRemove = metadataList.sublist(_maxCacheEntries);
 
-      for (final contentId in entriesToRemove) {
-        await _removeFromCache(contentId);
+      for (final entry in entriesToRemove) {
+        await prefs.remove(_resolveMetadataCacheKey(entry));
       }
 
       // Update metadata
@@ -160,19 +248,22 @@ class DetailCacheService {
     }
   }
 
-  // Remove content from cache
-  Future<void> _removeFromCache(String contentId) async {
-    final prefs = await SharedPreferences.getInstance();
-    final cacheKey = _getCacheKey(contentId);
-    await prefs.remove(cacheKey);
+  // Remove entry from cache by key
+  Future<void> _removeByCacheKey(
+    String cacheKey, {
+    required String metadataEntry,
+    SharedPreferences? prefs,
+  }) async {
+    final resolvedPrefs = prefs ?? await SharedPreferences.getInstance();
+    await resolvedPrefs.remove(cacheKey);
 
     // Update metadata
-    final metadata = prefs.getString(_metadataKey);
+    final metadata = resolvedPrefs.getString(_metadataKey);
     if (metadata != null) {
-      final metadataList =
-          (json.decode(metadata) as List<dynamic>).cast<String>();
-      metadataList.remove(contentId);
-      await prefs.setString(_metadataKey, json.encode(metadataList));
+      final metadataList = (json.decode(metadata) as List<dynamic>)
+          .cast<String>();
+      metadataList.remove(metadataEntry);
+      await resolvedPrefs.setString(_metadataKey, json.encode(metadataList));
     }
   }
 
@@ -182,11 +273,18 @@ class DetailCacheService {
     final metadata = prefs.getString(_metadataKey);
 
     if (metadata != null) {
-      final metadataList =
-          (json.decode(metadata) as List<dynamic>).cast<String>();
-      for (final contentId in metadataList) {
-        final cacheKey = _getCacheKey(contentId);
-        await prefs.remove(cacheKey);
+      final metadataList = (json.decode(metadata) as List<dynamic>)
+          .cast<String>();
+      for (final entry in metadataList) {
+        await prefs.remove(_resolveMetadataCacheKey(entry));
+      }
+    }
+
+    for (final key in prefs.getKeys().toList()) {
+      if (key != _metadataKey &&
+          (key.startsWith(_cacheKeyPrefix) ||
+              key.startsWith(_scopedKeyPrefix))) {
+        await prefs.remove(key);
       }
     }
 
@@ -203,12 +301,12 @@ class DetailCacheService {
       return {'totalEntries': 0, 'cacheSize': 0};
     }
 
-    final metadataList =
-        (json.decode(metadata) as List<dynamic>).cast<String>();
+    final metadataList = (json.decode(metadata) as List<dynamic>)
+        .cast<String>();
     int totalSize = 0;
 
-    for (final contentId in metadataList) {
-      final cacheKey = _getCacheKey(contentId);
+    for (final entry in metadataList) {
+      final cacheKey = _resolveMetadataCacheKey(entry);
       final data = prefs.getString(cacheKey);
       if (data != null) {
         totalSize += data.length;

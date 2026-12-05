@@ -17,6 +17,7 @@ import '../../core/services/error_log/error_log.dart';
 import '../../core/services/detail_cache_service.dart';
 import '../datasources/remote/exceptions.dart';
 import '../../core/services/request_deduplication_service.dart';
+
 import 'package:kuron_core/kuron_core.dart' as core;
 import 'package:kuron_generic/kuron_generic.dart';
 
@@ -33,9 +34,9 @@ class ContentRepositoryImpl implements ContentRepository {
     Logger? logger,
     AnomalyStore? anomalyStore,
     SourceHealthTracker? healthTracker,
-  })  : _logger = logger ?? Logger(),
-        _anomalyStore = anomalyStore ?? AnomalyStore.instance,
-        _healthTracker = healthTracker ?? SourceHealthTracker.instance;
+  }) : _logger = logger ?? Logger(),
+       _anomalyStore = anomalyStore ?? AnomalyStore.instance,
+       _healthTracker = healthTracker ?? SourceHealthTracker.instance;
 
   final core.ContentSourceRegistry contentSourceRegistry;
   final RemoteConfigService remoteConfigService;
@@ -113,15 +114,20 @@ class ContentRepositoryImpl implements ContentRepository {
         // Cache individual content items
         final entities = coreResult.contents.map(_mapToAppContent).toList();
 
+        final activeSourceId = _activeSource.id;
         for (final content in entities) {
-          final cacheKey = 'content_${content.id}';
+          final itemSourceId = content.sourceId.isNotEmpty
+              ? content.sourceId
+              : activeSourceId;
+          final cacheKey = _homeCacheKey(itemSourceId, content.id);
           // Convert to ContentModel and then to JSON Map (including tags)
           final model = ContentModel.fromEntity(content);
           await contentCacheManager.set(cacheKey, model.toJson());
         }
 
         _logger.i(
-            'Fetched and cached ${entities.length} contents from ${_activeSource.id}');
+          'Fetched and cached ${entities.length} contents from ${_activeSource.id}',
+        );
 
         if (entities.isNotEmpty) {
           _markSourceHealthy(_activeSource.id, 'list');
@@ -148,6 +154,7 @@ class ContentRepositoryImpl implements ContentRepository {
       rethrow;
     }
   }
+
   /// Home page 1 came back empty. Recorded only when another feature
   /// already proved this source alive this session (detail/reader OK):
   /// an empty homepage on a live source is config drift, while empty
@@ -167,16 +174,46 @@ class ContentRepositoryImpl implements ContentRepository {
     }
   }
 
+  String _encodeCacheKeyPart(String value) => Uri.encodeComponent(value);
+
+  String _detailDedupKey(String sourceId, String contentId) =>
+      'content_detail:${_encodeCacheKeyPart(sourceId)}:${_encodeCacheKeyPart(contentId)}';
+
+  String _detailCacheKey(String sourceId, String contentId) =>
+      'detail:${_encodeCacheKeyPart(sourceId)}:${_encodeCacheKeyPart(contentId)}';
+
+  String _homeCacheKey(String sourceId, String contentId) =>
+      'home:${_encodeCacheKeyPart(sourceId)}:${_encodeCacheKeyPart(contentId)}';
+
   @override
   Future<Content> getContentDetail(
     ContentId contentId, {
     String? sourceId,
     core.OnCancelRegister? onCancel,
   }) async {
-    final requestKey = 'content_detail_${contentId.value}';
-    final requestedSource = sourceId != null
-        ? contentSourceRegistry.getSource(sourceId)
+    final normalizedSourceId = (sourceId != null && sourceId.trim().isNotEmpty)
+        ? sourceId.trim()
+        : null;
+    final requestedSource = normalizedSourceId != null
+        ? contentSourceRegistry.getSource(normalizedSourceId)
         : _activeSource;
+
+    if (requestedSource == null) {
+      final missingError = Exception(
+        'Source not found for ID: $normalizedSourceId',
+      );
+      _recordError(
+        sourceId: _sourceIdFor(normalizedSourceId),
+        feature: 'getContentDetail',
+        error: missingError,
+      );
+      _logger.w('Failed to fetch detail from source: $missingError');
+      throw NetworkException('Failed to fetch content detail: $missingError');
+    }
+
+    final effectiveSourceId = requestedSource.id;
+    final requestKey = _detailDedupKey(effectiveSourceId, contentId.value);
+    final cacheKey = _detailCacheKey(effectiveSourceId, contentId.value);
     final detailTimeout = requestedSource is GenericHttpSource
         ? requestedSource.detailTimeout
         : null;
@@ -187,16 +224,16 @@ class ContentRepositoryImpl implements ContentRepository {
         try {
           _logger.i('Getting content detail for ID: ${contentId.value}');
 
-          final cacheKey = 'content_${contentId.value}';
           final multiLayerCached = await contentCacheManager.get(cacheKey);
 
           if (multiLayerCached != null) {
             try {
               final cachedModel = ContentModel.fromJson(multiLayerCached);
-              if (cachedModel.imageUrls.isNotEmpty &&
+              if (cachedModel.sourceId == effectiveSourceId &&
+                  cachedModel.imageUrls.isNotEmpty &&
                   !_shouldBypassDetailCache(
                     cachedModel.toEntity(),
-                    requestedSourceId: sourceId,
+                    requestedSourceId: effectiveSourceId,
                   )) {
                 return cachedModel.toEntity();
               }
@@ -210,16 +247,21 @@ class ContentRepositoryImpl implements ContentRepository {
             }
           }
 
-          final legacyCached =
-              await detailCacheService.getCachedDetail(contentId.value);
+          final legacyCached = await detailCacheService.getCachedDetail(
+            contentId.value,
+            sourceId: effectiveSourceId,
+          );
           if (legacyCached != null) {
-            if (legacyCached.imageUrls.isNotEmpty &&
+            if (legacyCached.sourceId == effectiveSourceId &&
+                legacyCached.imageUrls.isNotEmpty &&
                 !_shouldBypassDetailCache(
                   legacyCached,
-                  requestedSourceId: sourceId,
+                  requestedSourceId: effectiveSourceId,
                 )) {
               await contentCacheManager.set(
-                  cacheKey, ContentModel.fromEntity(legacyCached).toJson());
+                cacheKey,
+                ContentModel.fromEntity(legacyCached).toJson(),
+              );
               return legacyCached;
             }
             _logger.i(
@@ -230,25 +272,24 @@ class ContentRepositoryImpl implements ContentRepository {
 
           _logger.d('Cache MISS for content detail: ${contentId.value}');
           try {
-            final source = requestedSource;
-
-            if (source == null) {
-              throw Exception('Source not found for ID: $sourceId');
-            }
-
             final coreContent = await _guardCancel(
-              () => source.getDetail(contentId.value, onCancel: onCancel),
+              () => requestedSource.getDetail(
+                contentId.value,
+                onCancel: onCancel,
+              ),
             );
             final entity = _mapToAppContent(coreContent);
 
             await _detectDetailParse(
-              sourceId: source.id,
+              sourceId: requestedSource.id,
               entity: entity,
             );
 
             await Future.wait([
               contentCacheManager.set(
-                  cacheKey, ContentModel.fromEntity(entity).toJson()),
+                cacheKey,
+                ContentModel.fromEntity(entity).toJson(),
+              ),
               detailCacheService.cacheDetail(entity),
             ]);
 
@@ -257,7 +298,7 @@ class ContentRepositoryImpl implements ContentRepository {
             rethrow;
           } catch (e) {
             _recordError(
-              sourceId: _sourceIdFor(sourceId),
+              sourceId: _sourceIdFor(effectiveSourceId),
               feature: 'getContentDetail',
               error: e,
             );
@@ -272,8 +313,11 @@ class ContentRepositoryImpl implements ContentRepository {
           rethrow;
         } catch (e, stackTrace) {
           // Already recorded by the inner catch — no duplicate row.
-          _logger.e('Failed to get content detail',
-              error: e, stackTrace: stackTrace);
+          _logger.e(
+            'Failed to get content detail',
+            error: e,
+            stackTrace: stackTrace,
+          );
           rethrow;
         }
       },
@@ -304,11 +348,7 @@ class ContentRepositoryImpl implements ContentRepository {
         rethrow;
       } catch (e) {
         _logger.w('Search failed: $e');
-        _recordError(
-          sourceId: _sourceIdFor(null),
-          feature: 'search',
-          error: e,
-        );
+        _recordError(sourceId: _sourceIdFor(null), feature: 'search', error: e);
         rethrow;
       }
     } catch (e, stackTrace) {
@@ -432,8 +472,11 @@ class ContentRepositoryImpl implements ContentRepository {
       rethrow;
     } catch (e, stackTrace) {
       // searchContent (called above) already recorded this error.
-      _logger.e('Failed to get content by tag',
-          error: e, stackTrace: stackTrace);
+      _logger.e(
+        'Failed to get content by tag',
+        error: e,
+        stackTrace: stackTrace,
+      );
       rethrow;
     }
   }
@@ -447,11 +490,13 @@ class ContentRepositoryImpl implements ContentRepository {
   }) async {
     try {
       _logger.i(
-          'Getting related content for: ${contentId.value} (source: $sourceId)');
+        'Getting related content for: ${contentId.value} (source: $sourceId)',
+      );
       // Route to the owning source when known — ids are meaningless on any
       // other source. Falls back to the active source for legacy callers.
-      final source =
-          sourceId != null ? contentSourceRegistry.getSource(sourceId) : null;
+      final source = sourceId != null
+          ? contentSourceRegistry.getSource(sourceId)
+          : null;
       final target = source ?? _activeSource;
       try {
         final coreRelated = await _guardCancel(
@@ -475,8 +520,11 @@ class ContentRepositoryImpl implements ContentRepository {
       rethrow;
     } catch (e, stackTrace) {
       // Same error as the inner catch above — recorded once there.
-      _logger.e('Failed to get related content',
-          error: e, stackTrace: stackTrace);
+      _logger.e(
+        'Failed to get related content',
+        error: e,
+        stackTrace: stackTrace,
+      );
       return [];
     }
   }
@@ -487,8 +535,9 @@ class ContentRepositoryImpl implements ContentRepository {
     int count = 1,
   }) async {
     try {
-      _logger
-          .i('Getting random galleries (sourceId: $sourceId, count: $count)');
+      _logger.i(
+        'Getting random galleries (sourceId: $sourceId, count: $count)',
+      );
       final source = sourceId != null
           ? contentSourceRegistry.getSource(sourceId)
           : _activeSource;
@@ -501,8 +550,11 @@ class ContentRepositoryImpl implements ContentRepository {
       final coreRandom = await source.getRandom(count: count);
       return coreRandom.map(_mapToAppContent).toList();
     } catch (e, stackTrace) {
-      _logger.e('Failed to get random galleries',
-          error: e, stackTrace: stackTrace);
+      _logger.e(
+        'Failed to get random galleries',
+        error: e,
+        stackTrace: stackTrace,
+      );
       _recordError(
         sourceId: _sourceIdFor(sourceId),
         feature: 'getRandomGalleries',
@@ -577,7 +629,8 @@ class ContentRepositoryImpl implements ContentRepository {
   }) async {
     try {
       _logger.d(
-          'Getting chapter images for: ${chapterId.value}, source: $sourceId');
+        'Getting chapter images for: ${chapterId.value}, source: $sourceId',
+      );
       final source = sourceId != null
           ? contentSourceRegistry.getSource(sourceId)
           : _activeSource;
@@ -593,8 +646,9 @@ class ContentRepositoryImpl implements ContentRepository {
       );
       if (result == null) {
         // Null = source does not support chapter images → NOT an anomaly.
-        _logger
-            .w('Source ${source.displayName} does not support chapter images');
+        _logger.w(
+          'Source ${source.displayName} does not support chapter images',
+        );
         return const ChapterData(images: []);
       }
 
@@ -698,8 +752,8 @@ class ContentRepositoryImpl implements ContentRepository {
       final parsed = int.tryParse(error.code ?? '');
       if (parsed != null) return parsed;
     }
-    final match =
-        RegExp(r'\b(?:HTTP\s*)?([45]\d{2})\b').firstMatch(error.toString());
+    final match = RegExp(r'\b(?:HTTP\s*)?([45]\d{2})\b')
+        .firstMatch(error.toString());
     return match == null ? null : int.tryParse(match.group(1)!);
   }
 
@@ -710,13 +764,15 @@ class ContentRepositoryImpl implements ContentRepository {
     String? urlPath,
   }) {
     try {
-      unawaited(ErrorLog.record(
-        sourceId: sourceId,
-        feature: feature,
-        statusCode: _statusCodeOf(error),
-        message: error.toString(),
-        urlPath: urlPath,
-      ));
+      unawaited(
+        ErrorLog.record(
+          sourceId: sourceId,
+          feature: feature,
+          statusCode: _statusCodeOf(error),
+          message: error.toString(),
+          urlPath: urlPath,
+        ),
+      );
     } catch (e) {
       _logger.d('Error-log hook failed: $e');
     }
@@ -807,7 +863,9 @@ class ContentRepositoryImpl implements ContentRepository {
         // is declared external/unavailable (Keputusan 10: legitimate).
         if (chapters == null ||
             !remoteConfigService.isFeatureEnabled(
-                sourceId, (f) => f.chapters) ||
+              sourceId,
+              (f) => f.chapters,
+            ) ||
             chapters.isNotEmpty) {
           await _markDetailHealthy(sourceId);
           return;
@@ -820,9 +878,7 @@ class ContentRepositoryImpl implements ContentRepository {
         sourceId: sourceId,
         feature: 'detail-parse',
         kind: 'parse-failed',
-        contextJson: {
-          'reason': titleBad ? 'empty-title' : 'empty-chapters',
-        },
+        contextJson: {'reason': titleBad ? 'empty-title' : 'empty-chapters'},
         configVersion: _configVersionOf(sourceId),
       );
     } catch (e) {
@@ -838,7 +894,8 @@ class ContentRepositoryImpl implements ContentRepository {
   // --- Mappers ---
 
   ContentListResult _mapToAppContentListResult(
-      core.ContentListResult coreResult) {
+    core.ContentListResult coreResult,
+  ) {
     return ContentListResult(
       contents: coreResult.contents,
       currentPage: coreResult.currentPage,
@@ -852,10 +909,7 @@ class ContentRepositoryImpl implements ContentRepository {
   // Return core Content directly (no mapping needed since types are unified)
   Content _mapToAppContent(core.Content coreContent) => coreContent;
 
-  bool _shouldBypassDetailCache(
-    Content content, {
-    String? requestedSourceId,
-  }) {
+  bool _shouldBypassDetailCache(Content content, {String? requestedSourceId}) {
     final source = (requestedSourceId ?? content.sourceId).toLowerCase();
     if (_isInvalidCachedTitle(content.title)) {
       return true;
@@ -886,8 +940,9 @@ class ContentRepositoryImpl implements ContentRepository {
       return true;
     }
 
-    return content.imageUrls
-        .any((url) => url.contains('gold-usergeneratedcontent.net'));
+    return content.imageUrls.any(
+      (url) => url.contains('gold-usergeneratedcontent.net'),
+    );
   }
 
   bool _isInvalidCachedTitle(String title) {
@@ -898,8 +953,10 @@ class ContentRepositoryImpl implements ContentRepository {
   }
 
   bool _isChapterCacheIncomplete(String source, Content content) {
-    final hasChapterFeature =
-        remoteConfigService.isFeatureEnabled(source, (f) => f.chapters);
+    final hasChapterFeature = remoteConfigService.isFeatureEnabled(
+      source,
+      (f) => f.chapters,
+    );
     if (!hasChapterFeature) {
       return false;
     }
@@ -985,12 +1042,14 @@ class ContentRepositoryImpl implements ContentRepository {
           .replaceAll(RegExp(r'^-|-$'), '');
 
       if (normalizedSlug.isNotEmpty) {
-        includeTags.add(core.FilterItem(
-          id: 0,
-          name: normalizedSlug,
-          type: genreTagType,
-          isExcluded: false,
-        ));
+        includeTags.add(
+          core.FilterItem(
+            id: 0,
+            name: normalizedSlug,
+            type: genreTagType,
+            isExcluded: false,
+          ),
+        );
         mappedQuery = '';
       }
     } else {
@@ -1008,12 +1067,14 @@ class ContentRepositoryImpl implements ContentRepository {
             .replaceAll(RegExp(r'^-|-$'), '');
 
         if (normalizedSlug.isNotEmpty) {
-          includeTags.add(core.FilterItem(
-            id: 0,
-            name: normalizedSlug,
-            type: 'tag',
-            isExcluded: false,
-          ));
+          includeTags.add(
+            core.FilterItem(
+              id: 0,
+              name: normalizedSlug,
+              type: 'tag',
+              isExcluded: false,
+            ),
+          );
           mappedQuery = '';
         }
       }

@@ -753,10 +753,34 @@ class _DetailScreenState extends State<DetailScreen> {
     Logger().i('Auto-scrolled to chapter ${chapterIndex + 1}');
   }
 
+  String? _resolveInitialSourceId() {
+    final routeSourceId = widget.sourceId?.trim();
+    if (routeSourceId != null && routeSourceId.isNotEmpty) {
+      return routeSourceId;
+    }
+
+    final preloaded = widget.preloadedContent;
+    if (preloaded != null &&
+        preloaded.id == widget.contentId &&
+        preloaded.sourceId.trim().isNotEmpty) {
+      return preloaded.sourceId.trim();
+    }
+
+    final activeSourceId = context.read<SourceCubit>().state.activeSource?.id;
+    if (activeSourceId != null && activeSourceId.trim().isNotEmpty) {
+      return activeSourceId.trim();
+    }
+
+    return null;
+  }
+
   // Load content detail and related content as separate API calls
   Future<void> _loadContentAndRelated() async {
     // First call: Load main content detail
-    await _detailCubit.loadContentDetail(widget.contentId);
+    await _detailCubit.loadContentDetail(
+      widget.contentId,
+      sourceId: _resolveInitialSourceId(),
+    );
 
     // Second call: Load related content independently
     if (mounted && _detailCubit.state is DetailLoaded) {
@@ -765,8 +789,7 @@ class _DetailScreenState extends State<DetailScreen> {
   }
 
   Future<void> _refreshOnlineBlacklistForDetail() async {
-    final sourceId =
-        widget.sourceId ?? context.read<SourceCubit>().state.activeSource?.id;
+    final sourceId = _resolveInitialSourceId();
     if (sourceId == null || sourceId.isEmpty) {
       return;
     }

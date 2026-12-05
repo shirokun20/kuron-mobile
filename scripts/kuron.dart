@@ -412,12 +412,26 @@ Future<int> cmdBuild(List<String> raw) async {
   );
   stdout.writeln('  ${dim('Flutter:')} ${flutterPrefix.join(' ')}\n');
 
-  const totalSteps = 2;
+  const totalSteps = 4;
   var stepNo = 0;
 
   var code = await runWithCat(
     '[${++stepNo}/$totalSteps] Cleaning project',
     () => spawnCmd([...flutterPrefix, 'clean']),
+    verbose: verbose,
+  );
+  if (code != 0) return code;
+
+  code = await runWithCat(
+    '[${++stepNo}/$totalSteps] Resolving Flutter dependencies',
+    () => spawnCmd([...flutterPrefix, 'pub', 'get']),
+    verbose: verbose,
+  );
+  if (code != 0) return code;
+
+  code = await runWithCat(
+    '[${++stepNo}/$totalSteps] Generating Dart models',
+    () => spawnCmd([...flutterPrefix, 'pub', 'run', 'build_runner', 'build']),
     verbose: verbose,
   );
   if (code != 0) return code;
@@ -439,6 +453,7 @@ Future<int> cmdBuild(List<String> raw) async {
     type == 'release' ? '--release' : '--debug',
     '--flavor',
     flavor,
+    '--no-pub',
     if (splitAbi) '--split-per-abi',
     '--dart-define=cronetHttpNoPlay=true',
     if (secret.isNotEmpty) '--dart-define=DOUJINDESU_APP_SECRET=$secret',

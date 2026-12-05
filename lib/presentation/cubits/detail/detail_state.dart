@@ -47,31 +47,34 @@ class DetailLoaded extends DetailState {
   final Map<String, History>? chapterHistory;
   final List<Content>? relatedContent;
   final List<Comment>? comments;
+
   /// Non-null when the last chapter load failed: user-visible message with
   /// a retry action (never a spinner forever).
   final String? chaptersError;
+
   /// Set when chapter loading hit a WAF/bot challenge: absolute URL the
   /// user must open to verify, then retry.
   final String? chaptersChallengeUrl;
+
   /// Request User-Agent to reuse for interactive verification: WAF cookies
   /// can be User-Agent bound, so the dialog must match the proxy request.
   final String? chaptersChallengeUserAgent;
 
   @override
   List<Object?> get props => [
-        content,
-        isFavorited,
-        isTogglingFavorite,
-        isChaptersLoading,
-        lastUpdated,
-        imageMetadata,
-        chapterHistory,
-        relatedContent,
-        comments,
-        chaptersError,
-        chaptersChallengeUrl,
-        chaptersChallengeUserAgent,
-      ];
+    content,
+    isFavorited,
+    isTogglingFavorite,
+    isChaptersLoading,
+    lastUpdated,
+    imageMetadata,
+    chapterHistory,
+    relatedContent,
+    comments,
+    chaptersError,
+    chaptersChallengeUrl,
+    chaptersChallengeUserAgent,
+  ];
 
   // Create a copy with updated properties
   DetailLoaded copyWith({
@@ -101,8 +104,9 @@ class DetailLoaded extends DetailState {
       chapterHistory: chapterHistory ?? this.chapterHistory,
       relatedContent: relatedContent ?? this.relatedContent,
       comments: comments ?? this.comments,
-      chaptersError:
-          clearChaptersError ? null : (chaptersError ?? this.chaptersError),
+      chaptersError: clearChaptersError
+          ? null
+          : (chaptersError ?? this.chaptersError),
       chaptersChallengeUrl: clearChaptersChallengeUrl
           ? null
           : (chaptersChallengeUrl ?? this.chaptersChallengeUrl),
@@ -172,7 +176,7 @@ class DetailLoaded extends DetailState {
       'parody',
       'group',
       'language',
-      'category'
+      'category',
     };
     return content.tags
         .where((tag) => !specialTypes.contains(tag.type))
@@ -187,6 +191,7 @@ class DetailError extends DetailState {
     required this.errorType,
     required this.canRetry,
     this.contentId,
+    this.sourceId,
     this.error,
   });
 
@@ -194,10 +199,18 @@ class DetailError extends DetailState {
   final String errorType;
   final bool canRetry;
   final String? contentId;
+  final String? sourceId;
   final dynamic error;
 
   @override
-  List<Object?> get props => [message, errorType, canRetry, contentId, error];
+  List<Object?> get props => [
+    message,
+    errorType,
+    canRetry,
+    contentId,
+    sourceId,
+    error,
+  ];
 
   // Get user-friendly error message
   String get userFriendlyMessage {
@@ -268,12 +281,12 @@ class DetailReaderReady extends DetailLoaded {
 
   @override
   List<Object?> get props => [
-        ...super.props,
-        chapterContent,
-        chapterData,
-        currentChapter,
-        initialPage,
-      ];
+    ...super.props,
+    chapterContent,
+    chapterData,
+    currentChapter,
+    initialPage,
+  ];
 }
 
 // State when login is required for an action

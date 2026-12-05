@@ -1,9 +1,12 @@
+import 'dart:async';
+
 import 'package:flutter_test/flutter_test.dart';
 import 'package:kuron_core/kuron_core.dart' as core;
 import 'package:logger/logger.dart';
 import 'package:mocktail/mocktail.dart';
 import 'package:nhasixapp/core/config/remote_config_service.dart';
 import 'package:nhasixapp/core/di/service_locator.dart' show getIt;
+import 'package:nhasixapp/data/datasources/remote/exceptions.dart';
 import 'package:nhasixapp/data/datasources/remote/remote_data_source.dart';
 import 'package:nhasixapp/data/models/content_model.dart';
 import 'package:nhasixapp/data/repositories/content_repository_impl.dart';
@@ -33,6 +36,24 @@ void main() {
     // RequestDeduplicationService resolves Logger via GetIt
     // (commit 5f34d29a moved Logger to DI without updating tests).
     getIt.registerSingleton<Logger>(Logger(level: Level.off));
+    registerFallbackValue(
+      Content(
+        id: 'fallback',
+        sourceId: 'fallback',
+        title: 'Fallback',
+        coverUrl: '',
+        tags: const [],
+        artists: const [],
+        characters: const [],
+        parodies: const [],
+        groups: const [],
+        language: 'en',
+        pageCount: 0,
+        imageUrls: const [],
+        uploadDate: DateTime(2026),
+      ),
+    );
+    registerFallbackValue(core.SortOption.newest);
   });
 
   tearDownAll(() {
@@ -133,100 +154,115 @@ void main() {
     );
   });
 
-  test(
-      'getContentDetail bypasses stale chapter cache when chapter feature is enabled',
-      () async {
+  test('getContentDetail bypasses stale chapter cache when chapter feature is enabled', () async {
     when(() => remoteConfigService.isFeatureEnabled(sourceId, any()))
         .thenReturn(true);
 
-    when(() => detailCacheService.getCachedDetail(contentId))
-        .thenAnswer((_) async => staleCachedContent);
+    when(
+      () => detailCacheService.getCachedDetail(
+        contentId,
+        sourceId: any(named: 'sourceId'),
+      ),
+    ).thenAnswer((_) async => staleCachedContent);
     when(() => source.getDetail(contentId))
         .thenAnswer((_) async => freshContent);
 
-    final result =
-        await repository.getContentDetail(ContentId.fromString(contentId));
+    final result = await repository.getContentDetail(
+      ContentId.fromString(contentId),
+    );
 
     expect(result.chapters, isNotNull);
     expect(result.chapters, hasLength(2));
     expect(result.chapters!.first.id, 'you-wont-break-me-chapter-37');
     verify(() => source.getDetail(contentId)).called(1);
-    verify(() => detailCacheService.getCachedDetail(contentId)).called(1);
-  });
-
-  test('getContentDetail bypasses empty chapter cache for chapter sources',
-      () async {
-    const shiroSourceId = 'shirodoujin';
-    final shiroSource = MockContentSource();
-    final freshShiroContent = freshContent.copyWith(sourceId: shiroSourceId);
-    final staleShiroContent = staleEmptyChapterContent.copyWith(
-      sourceId: shiroSourceId,
-    );
-
-    when(() => shiroSource.id).thenReturn(shiroSourceId);
-    when(() => shiroSource.displayName).thenReturn('ShiroDoujin');
-    when(() => remoteConfigService.isFeatureEnabled(shiroSourceId, any()))
-        .thenReturn(true);
-    when(() => shiroSource.getDetail(contentId))
-        .thenAnswer((_) async => freshShiroContent);
-    when(() => detailCacheService.cacheDetail(freshShiroContent))
-        .thenAnswer((_) async {});
-    when(() => detailCacheService.getCachedDetail(contentId))
-        .thenAnswer((_) async => staleShiroContent);
-    registry.register(shiroSource);
-
-    final result = await repository.getContentDetail(
-      ContentId.fromString(contentId),
-      sourceId: shiroSourceId,
-    );
-
-    expect(result.chapters, isNotEmpty);
-    verify(() => shiroSource.getDetail(contentId)).called(1);
-  });
-
-  test('getContentDetail bypasses invalid memory-cache title and refreshes',
-      () async {
-    const shiroSourceId = 'shirodoujin';
-    final shiroSource = MockContentSource();
-    final staleMemoryMap = {
-      ...ContentModel.fromEntity(
-        staleEmptyChapterContent.copyWith(
-          sourceId: shiroSourceId,
-          title: 'Unknown',
-        ),
-      ).toJson(),
-    };
-    final freshShiroContent = freshContent.copyWith(
-      sourceId: shiroSourceId,
-      title: 'My Body is Atop Her Tongue Bahasa Indonesia',
-    );
-
-    when(() => shiroSource.id).thenReturn(shiroSourceId);
-    when(() => shiroSource.displayName).thenReturn('ShiroDoujin');
-    when(() => remoteConfigService.isFeatureEnabled(shiroSourceId, any()))
-        .thenReturn(true);
-    when(() => contentCacheManager.get('content_$contentId'))
-        .thenAnswer((_) async => staleMemoryMap);
-    when(() => detailCacheService.getCachedDetail(contentId))
-        .thenAnswer((_) async => null);
-    when(() => shiroSource.getDetail(contentId))
-        .thenAnswer((_) async => freshShiroContent);
-    when(() => detailCacheService.cacheDetail(freshShiroContent))
-        .thenAnswer((_) async {});
-    registry.register(shiroSource);
-
-    final result = await repository.getContentDetail(
-      ContentId.fromString(contentId),
-      sourceId: shiroSourceId,
-    );
-
-    expect(result.title, 'My Body is Atop Her Tongue Bahasa Indonesia');
-    verify(() => shiroSource.getDetail(contentId)).called(1);
+    verify(
+      () => detailCacheService.getCachedDetail(contentId, sourceId: sourceId),
+    ).called(1);
   });
 
   test(
-      'getContentDetail bypasses stale nicomanga cache when tags only mirror language',
-      () async {
+    'getContentDetail bypasses empty chapter cache for chapter sources',
+    () async {
+      const shiroSourceId = 'shirodoujin';
+      final shiroSource = MockContentSource();
+      final freshShiroContent = freshContent.copyWith(sourceId: shiroSourceId);
+      final staleShiroContent = staleEmptyChapterContent.copyWith(
+        sourceId: shiroSourceId,
+      );
+
+      when(() => shiroSource.id).thenReturn(shiroSourceId);
+      when(() => shiroSource.displayName).thenReturn('ShiroDoujin');
+      when(() => remoteConfigService.isFeatureEnabled(shiroSourceId, any()))
+          .thenReturn(true);
+      when(() => shiroSource.getDetail(contentId))
+          .thenAnswer((_) async => freshShiroContent);
+      when(() => detailCacheService.cacheDetail(freshShiroContent))
+          .thenAnswer((_) async {});
+      when(
+        () => detailCacheService.getCachedDetail(
+          contentId,
+          sourceId: any(named: 'sourceId'),
+        ),
+      ).thenAnswer((_) async => staleShiroContent);
+      registry.register(shiroSource);
+
+      final result = await repository.getContentDetail(
+        ContentId.fromString(contentId),
+        sourceId: shiroSourceId,
+      );
+
+      expect(result.chapters, isNotEmpty);
+      verify(() => shiroSource.getDetail(contentId)).called(1);
+    },
+  );
+
+  test(
+    'getContentDetail bypasses invalid memory-cache title and refreshes',
+    () async {
+      const shiroSourceId = 'shirodoujin';
+      final shiroSource = MockContentSource();
+      final staleMemoryMap = {
+        ...ContentModel.fromEntity(
+          staleEmptyChapterContent.copyWith(
+            sourceId: shiroSourceId,
+            title: 'Unknown',
+          ),
+        ).toJson(),
+      };
+      final freshShiroContent = freshContent.copyWith(
+        sourceId: shiroSourceId,
+        title: 'My Body is Atop Her Tongue Bahasa Indonesia',
+      );
+
+      when(() => shiroSource.id).thenReturn(shiroSourceId);
+      when(() => shiroSource.displayName).thenReturn('ShiroDoujin');
+      when(() => remoteConfigService.isFeatureEnabled(shiroSourceId, any()))
+          .thenReturn(true);
+      when(() => contentCacheManager.get('detail:$shiroSourceId:$contentId'))
+          .thenAnswer((_) async => staleMemoryMap);
+      when(
+        () => detailCacheService.getCachedDetail(
+          contentId,
+          sourceId: any(named: 'sourceId'),
+        ),
+      ).thenAnswer((_) async => null);
+      when(() => shiroSource.getDetail(contentId))
+          .thenAnswer((_) async => freshShiroContent);
+      when(() => detailCacheService.cacheDetail(freshShiroContent))
+          .thenAnswer((_) async {});
+      registry.register(shiroSource);
+
+      final result = await repository.getContentDetail(
+        ContentId.fromString(contentId),
+        sourceId: shiroSourceId,
+      );
+
+      expect(result.title, 'My Body is Atop Her Tongue Bahasa Indonesia');
+      verify(() => shiroSource.getDetail(contentId)).called(1);
+    },
+  );
+
+  test('getContentDetail bypasses stale nicomanga cache when tags only mirror language', () async {
     const nicomangaSourceId = 'nicomanga';
     final nicomangaSource = MockContentSource();
     final staleNicomangaContent = Content(
@@ -266,8 +302,12 @@ void main() {
         .thenAnswer((_) async {});
     registry.register(nicomangaSource);
 
-    when(() => detailCacheService.getCachedDetail(contentId))
-        .thenAnswer((_) async => staleNicomangaContent);
+    when(
+      () => detailCacheService.getCachedDetail(
+        contentId,
+        sourceId: any(named: 'sourceId'),
+      ),
+    ).thenAnswer((_) async => staleNicomangaContent);
 
     final result = await repository.getContentDetail(
       ContentId.fromString(contentId),
@@ -275,8 +315,235 @@ void main() {
     );
 
     expect(
-        result.tags.map((tag) => tag.name), containsAll(['Comedy', 'Fantasy']));
+      result.tags.map((tag) => tag.name),
+      containsAll(['Comedy', 'Fantasy']),
+    );
     verify(() => nicomangaSource.getDetail(contentId)).called(1);
-    verify(() => detailCacheService.getCachedDetail(contentId)).called(1);
+    verify(
+      () => detailCacheService.getCachedDetail(
+        contentId,
+        sourceId: nicomangaSourceId,
+      ),
+    ).called(1);
+  });
+
+  group('source isolation and Home vs Detail cache namespace', () {
+    test('concurrent requests for A/123, B/123, and second A/123 isolate by source', () async {
+      final sourceA = MockContentSource();
+      final sourceB = MockContentSource();
+      when(() => sourceA.id).thenReturn('A');
+      when(() => sourceA.displayName).thenReturn('Source A');
+      when(() => sourceB.id).thenReturn('B');
+      when(() => sourceB.displayName).thenReturn('Source B');
+      registry.register(sourceA);
+      registry.register(sourceB);
+
+      final completerA = Completer<Content>();
+      final completerB = Completer<Content>();
+      final contentA = freshContent.copyWith(
+        id: '123',
+        sourceId: 'A',
+        title: 'Content A',
+        imageUrls: const ['https://cdn.example.com/a/1.jpg'],
+      );
+      final contentB = freshContent.copyWith(
+        id: '123',
+        sourceId: 'B',
+        title: 'Content B',
+        imageUrls: const ['https://cdn.example.com/b/1.jpg'],
+      );
+
+      when(() => sourceA.getDetail('123')).thenAnswer((_) => completerA.future);
+      when(() => sourceB.getDetail('123')).thenAnswer((_) => completerB.future);
+      when(
+        () => detailCacheService.getCachedDetail(
+          '123',
+          sourceId: any(named: 'sourceId'),
+        ),
+      ).thenAnswer((_) async => null);
+      when(() => detailCacheService.cacheDetail(any()))
+          .thenAnswer((_) async {});
+
+      final futureA1 = repository.getContentDetail(
+        ContentId.fromString('123'),
+        sourceId: 'A',
+      );
+      final futureB = repository.getContentDetail(
+        ContentId.fromString('123'),
+        sourceId: 'B',
+      );
+      final futureA2 = repository.getContentDetail(
+        ContentId.fromString('123'),
+        sourceId: 'A',
+      );
+
+      completerA.complete(contentA);
+      completerB.complete(contentB);
+
+      final results = await Future.wait([futureA1, futureB, futureA2]);
+      expect(results[0].sourceId, 'A');
+      expect(results[0].title, 'Content A');
+      expect(results[1].sourceId, 'B');
+      expect(results[1].title, 'Content B');
+      expect(results[2].sourceId, 'A');
+      expect(results[2].title, 'Content A');
+
+      verify(() => sourceA.getDetail('123')).called(1);
+      verify(() => sourceB.getDetail('123')).called(1);
+    });
+
+    test('Home summary cannot populate the Detail cache', () async {
+      final sourceA = MockContentSource();
+      when(() => sourceA.id).thenReturn('A');
+      when(() => sourceA.displayName).thenReturn('Source A');
+      registry.register(sourceA);
+      registry.switchSource('A');
+
+      final homeCard = Content(
+        id: '123',
+        sourceId: 'A',
+        title: 'Home Card 123',
+        coverUrl: 'https://cdn.example.com/a/cover.jpg',
+        tags: const [],
+        artists: const [],
+        characters: const [],
+        parodies: const [],
+        groups: const [],
+        language: 'en',
+        pageCount: 1,
+        imageUrls: const ['https://cdn.example.com/a/1.jpg'],
+        uploadDate: DateTime(2026),
+      );
+      final fullDetail = homeCard.copyWith(
+        title: 'Full Detail 123',
+        pageCount: 25,
+        chapters: const [
+          core.Chapter(id: 'ch-1', title: 'Chapter 1', url: '/ch-1'),
+        ],
+      );
+
+      final memoryCache = <String, Map<String, dynamic>>{};
+      when(() => contentCacheManager.get(any())).thenAnswer(
+        (invocation) async =>
+            memoryCache[invocation.positionalArguments.first as String],
+      );
+      when(() => contentCacheManager.set(any(), any(), ttl: any(named: 'ttl')))
+          .thenAnswer((invocation) async {
+            memoryCache[invocation.positionalArguments[0] as String] =
+                invocation.positionalArguments[1] as Map<String, dynamic>;
+          });
+      when(
+        () => detailCacheService.getCachedDetail(
+          '123',
+          sourceId: any(named: 'sourceId'),
+        ),
+      ).thenAnswer((_) async => null);
+      when(() => detailCacheService.cacheDetail(any()))
+          .thenAnswer((_) async {});
+      when(
+        () => sourceA.getList(
+          page: any(named: 'page'),
+          sort: any(named: 'sort'),
+          onCancel: any(named: 'onCancel'),
+        ),
+      ).thenAnswer(
+        (_) async => core.ContentListResult(
+          contents: [homeCard],
+          currentPage: 1,
+          totalPages: 1,
+          totalCount: 1,
+          hasNext: false,
+        ),
+      );
+      when(() => sourceA.getDetail('123')).thenAnswer((_) async => fullDetail);
+
+      await repository.getContentList();
+      final detailResult = await repository.getContentDetail(
+        ContentId.fromString('123'),
+        sourceId: 'A',
+      );
+
+      expect(detailResult.title, 'Full Detail 123');
+      expect(detailResult.pageCount, 25);
+      verify(() => sourceA.getDetail('123')).called(1);
+    });
+
+    test('cache isolates same contentId across sources A and B', () async {
+      final sourceA = MockContentSource();
+      final sourceB = MockContentSource();
+      when(() => sourceA.id).thenReturn('A');
+      when(() => sourceA.displayName).thenReturn('Source A');
+      when(() => sourceB.id).thenReturn('B');
+      when(() => sourceB.displayName).thenReturn('Source B');
+      registry.register(sourceA);
+      registry.register(sourceB);
+
+      final detailA = freshContent.copyWith(
+        id: '123',
+        sourceId: 'A',
+        title: 'Detail A',
+        imageUrls: const ['https://cdn.example.com/a/1.jpg'],
+      );
+      final detailB = freshContent.copyWith(
+        id: '123',
+        sourceId: 'B',
+        title: 'Detail B',
+        imageUrls: const ['https://cdn.example.com/b/1.jpg'],
+      );
+
+      final memoryCache = <String, Map<String, dynamic>>{};
+      when(() => contentCacheManager.get(any())).thenAnswer(
+        (invocation) async =>
+            memoryCache[invocation.positionalArguments.first as String],
+      );
+      when(() => contentCacheManager.set(any(), any(), ttl: any(named: 'ttl')))
+          .thenAnswer((invocation) async {
+            memoryCache[invocation.positionalArguments[0] as String] =
+                invocation.positionalArguments[1] as Map<String, dynamic>;
+          });
+      when(
+        () => detailCacheService.getCachedDetail(
+          '123',
+          sourceId: any(named: 'sourceId'),
+        ),
+      ).thenAnswer((_) async => null);
+      when(() => detailCacheService.cacheDetail(any()))
+          .thenAnswer((_) async {});
+      when(() => sourceA.getDetail('123')).thenAnswer((_) async => detailA);
+      when(() => sourceB.getDetail('123')).thenAnswer((_) async => detailB);
+
+      final firstA = await repository.getContentDetail(
+        ContentId.fromString('123'),
+        sourceId: 'A',
+      );
+      final firstB = await repository.getContentDetail(
+        ContentId.fromString('123'),
+        sourceId: 'B',
+      );
+      final secondA = await repository.getContentDetail(
+        ContentId.fromString('123'),
+        sourceId: 'A',
+      );
+
+      expect(firstA.title, 'Detail A');
+      expect(firstB.title, 'Detail B');
+      expect(secondA.title, 'Detail A');
+      verify(() => sourceA.getDetail('123')).called(1);
+      verify(() => sourceB.getDetail('123')).called(1);
+    });
+
+    test(
+      'unavailable explicit sourceId follows error path without fallback',
+      () async {
+        await expectLater(
+          () => repository.getContentDetail(
+            ContentId.fromString(contentId),
+            sourceId: 'missing-source',
+          ),
+          throwsA(isA<NetworkException>()),
+        );
+        verifyNever(() => source.getDetail(any()));
+      },
+    );
   });
 }

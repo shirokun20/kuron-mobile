@@ -89,6 +89,9 @@ class DetailCubit extends BaseCubit<DetailState> {
   final LanguageService? _languageService;
   final CommentsCubit Function()? _commentsCubitFactory;
 
+  String? _lastSourceId;
+  int _loadGeneration = 0;
+
   RemoteConfigService? get remoteConfigService => _remoteConfigService;
 
   CommentsCubit createCommentsCubit() {
@@ -314,6 +317,11 @@ class DetailCubit extends BaseCubit<DetailState> {
 
   // Load content detail by ID
   Future<void> loadContentDetail(String contentId, {String? sourceId}) async {
+    final generation = ++_loadGeneration;
+    final normalizedSourceId = (sourceId != null && sourceId.trim().isNotEmpty)
+        ? sourceId.trim()
+        : null;
+    _lastSourceId = normalizedSourceId;
     _allChaptersByLang.clear();
     try {
       logInfo('Loading content detail for ID: $contentId');
@@ -321,11 +329,11 @@ class DetailCubit extends BaseCubit<DetailState> {
 
       final params = GetContentDetailParams.fromString(
         contentId,
-        sourceId: sourceId,
+        sourceId: normalizedSourceId,
       );
       final content = await _getContentDetailUseCase(params);
 
-      if (isClosed) return;
+      if (isClosed || generation != _loadGeneration) return;
 
       // Check if content is favorited
       // For Crotpedia, we might need to check remote status if possible,
@@ -360,13 +368,15 @@ class DetailCubit extends BaseCubit<DetailState> {
         );
       }
 
+      if (isClosed || generation != _loadGeneration) return;
+
       // Generate image metadata for performance optimization
       final imageMetadata = await generateImageMetadata(
         contentId,
         content.imageUrls,
       );
 
-      if (isClosed) return;
+      if (isClosed || generation != _loadGeneration) return;
 
       // Load chapter history
       final chapterHistoryList = await _userDataRepository.getAllChapterHistory(
@@ -376,7 +386,7 @@ class DetailCubit extends BaseCubit<DetailState> {
         for (var history in chapterHistoryList) history.chapterId!: history,
       };
 
-      if (isClosed) return;
+      if (isClosed || generation != _loadGeneration) return;
 
       // Fetch related content and comments in parallel (non-blocking)
       List<Content>? relatedContent;
@@ -418,7 +428,7 @@ class DetailCubit extends BaseCubit<DetailState> {
         // Continue anyway - not critical
       }
 
-      if (isClosed) return;
+      if (isClosed || generation != _loadGeneration) return;
 
       final shouldLoadChaptersAsync = content.chapters?.isEmpty ?? true;
 
@@ -455,13 +465,14 @@ class DetailCubit extends BaseCubit<DetailState> {
             content.id,
             sourceId: content.sourceId,
             language: initialLanguage,
+            generation: generation,
           ),
         );
       }
 
       logInfo('Successfully loaded content detail: ${content.title}');
     } on LoginRequiredException catch (e) {
-      if (isClosed) return;
+      if (isClosed || generation != _loadGeneration) return;
 
       emit(
         DetailError(
@@ -469,11 +480,12 @@ class DetailCubit extends BaseCubit<DetailState> {
           errorType: 'login_required',
           canRetry: false,
           contentId: contentId,
+          sourceId: normalizedSourceId,
           error: e,
         ),
       );
     } catch (e, stackTrace) {
-      if (isClosed) return;
+      if (isClosed || generation != _loadGeneration) return;
       handleError(e, stackTrace, 'load content detail');
 
       final errorType = determineErrorType(e);
@@ -485,6 +497,7 @@ class DetailCubit extends BaseCubit<DetailState> {
           errorType: errorType,
           canRetry: isRetryableError(errorType),
           contentId: contentId,
+          sourceId: normalizedSourceId,
           error: e,
         ),
       );
@@ -652,6 +665,7 @@ class DetailCubit extends BaseCubit<DetailState> {
     String contentId, {
     required String sourceId,
     String? language,
+    int? generation,
   }) async {
     final currentState = state;
     if (currentState is! DetailLoaded) {
@@ -667,7 +681,7 @@ class DetailCubit extends BaseCubit<DetailState> {
         ),
       );
 
-      if (isClosed) {
+      if (isClosed || (generation != null && generation != _loadGeneration)) {
         return;
       }
 
@@ -691,7 +705,9 @@ class DetailCubit extends BaseCubit<DetailState> {
         ),
       );
     } catch (e, stackTrace) {
-      if (isClosed) return;
+      if (isClosed || (generation != null && generation != _loadGeneration)) {
+        return;
+      }
       handleError(e, stackTrace, 'load initial chapters');
       final latestState = state;
       if (latestState is! DetailLoaded) {
@@ -842,7 +858,10 @@ class DetailCubit extends BaseCubit<DetailState> {
     final currentState = state;
     if (currentState is DetailLoaded) {
       logInfo('Refreshing content detail');
-      await loadContentDetail(currentState.content.id);
+      final sourceId = currentState.content.sourceId.isNotEmpty
+          ? currentState.content.sourceId
+          : _lastSourceId;
+      await loadContentDetail(currentState.content.id, sourceId: sourceId);
     }
   }
 
@@ -851,7 +870,10 @@ class DetailCubit extends BaseCubit<DetailState> {
     final currentState = state;
     if (currentState is DetailError && currentState.contentId != null) {
       logInfo('Retrying content load');
-      await loadContentDetail(currentState.contentId!);
+      await loadContentDetail(
+        currentState.contentId!,
+        sourceId: currentState.sourceId ?? _lastSourceId,
+      );
     }
   }
 

@@ -34,23 +34,22 @@ Content _content({
   required String sourceId,
   String title = 'Some Title',
   List<core.Chapter>? chapters,
-}) =>
-    Content(
-      id: 'content-1',
-      sourceId: sourceId,
-      title: title,
-      coverUrl: 'https://cdn.example.com/cover.jpg',
-      tags: const [],
-      artists: const [],
-      characters: const [],
-      parodies: const [],
-      groups: const [],
-      language: 'id',
-      pageCount: 18,
-      imageUrls: const [],
-      uploadDate: DateTime(2026, 5, 19),
-      chapters: chapters,
-    );
+}) => Content(
+  id: 'content-1',
+  sourceId: sourceId,
+  title: title,
+  coverUrl: 'https://cdn.example.com/cover.jpg',
+  tags: const [],
+  artists: const [],
+  characters: const [],
+  parodies: const [],
+  groups: const [],
+  language: 'id',
+  pageCount: 18,
+  imageUrls: const [],
+  uploadDate: DateTime(2026, 5, 19),
+  chapters: chapters,
+);
 
 core.ContentListResult _listResult(List<Content> contents) =>
     core.ContentListResult(
@@ -67,21 +66,23 @@ void main() {
     }
     registerFallbackValue(const core.SearchFilter());
     registerFallbackValue(core.SortOption.newest);
-    registerFallbackValue(Content(
-      id: 'fallback',
-      sourceId: 'fallback',
-      title: 'fallback',
-      coverUrl: '',
-      tags: const [],
-      artists: const [],
-      characters: const [],
-      parodies: const [],
-      groups: const [],
-      language: 'id',
-      pageCount: 0,
-      imageUrls: const [],
-      uploadDate: DateTime(2026, 5, 19),
-    ));
+    registerFallbackValue(
+      Content(
+        id: 'fallback',
+        sourceId: 'fallback',
+        title: 'fallback',
+        coverUrl: '',
+        tags: const [],
+        artists: const [],
+        characters: const [],
+        parodies: const [],
+        groups: const [],
+        language: 'id',
+        pageCount: 0,
+        imageUrls: const [],
+        uploadDate: DateTime(2026, 5, 19),
+      ),
+    );
   });
 
   const sourceId = 'komiktap';
@@ -119,14 +120,16 @@ void main() {
     when(() => contentCacheManager.get(any())).thenAnswer((_) async => null);
     when(() => contentCacheManager.set(any(), any(), ttl: any(named: 'ttl')))
         .thenAnswer((_) async {});
-    when(() => anomalyStore.recordEvent(
-          sourceId: any(named: 'sourceId'),
-          feature: any(named: 'feature'),
-          kind: any(named: 'kind'),
-          contextJson: any(named: 'contextJson'),
-          configVersion: any(named: 'configVersion'),
-          sessionId: any(named: 'sessionId'),
-        )).thenAnswer((_) async {});
+    when(
+      () => anomalyStore.recordEvent(
+        sourceId: any(named: 'sourceId'),
+        feature: any(named: 'feature'),
+        kind: any(named: 'kind'),
+        contextJson: any(named: 'contextJson'),
+        configVersion: any(named: 'configVersion'),
+        sessionId: any(named: 'sessionId'),
+      ),
+    ).thenAnswer((_) async {});
     when(() => anomalyStore.resetFeature(any(), any()))
         .thenAnswer((_) async {});
 
@@ -145,23 +148,31 @@ void main() {
 
   group('reader-empty detector', () {
     test('empty images with healthy source records anomaly', () async {
-      when(() => source.getList(page: any(named: 'page'), sort: any(named: 'sort')))
-          .thenAnswer((_) async => _listResult([_content(sourceId: sourceId)]));
+      when(
+        () => source.getList(
+          page: any(named: 'page'),
+          sort: any(named: 'sort'),
+        ),
+      ).thenAnswer((_) async => _listResult([_content(sourceId: sourceId)]));
       when(() => source.getChapterImages(any()))
           .thenAnswer((_) async => const core.ChapterData(images: []));
 
       await repository.getContentList();
-      await repository.getChapterImages(ContentId.fromString('ch-1'),
-          sourceId: sourceId);
+      await repository.getChapterImages(
+        ContentId.fromString('ch-1'),
+        sourceId: sourceId,
+      );
 
-      verify(() => anomalyStore.recordEvent(
-            sourceId: sourceId,
-            feature: 'reader-empty',
-            kind: 'empty',
-            contextJson: any(named: 'contextJson'),
-            configVersion: '1.0.0',
-            sessionId: any(named: 'sessionId'),
-          )).called(1);
+      verify(
+        () => anomalyStore.recordEvent(
+          sourceId: sourceId,
+          feature: 'reader-empty',
+          kind: 'empty',
+          contextJson: any(named: 'contextJson'),
+          configVersion: '1.0.0',
+          sessionId: any(named: 'sessionId'),
+        ),
+      ).called(1);
     });
 
     test('empty images with all features failing records nothing', () async {
@@ -169,51 +180,60 @@ void main() {
           .thenAnswer((_) async => const core.ChapterData(images: []));
 
       final result = await repository.getChapterImages(
-          ContentId.fromString('ch-1'),
-          sourceId: sourceId);
+        ContentId.fromString('ch-1'),
+        sourceId: sourceId,
+      );
 
       expect(result.images, isEmpty);
-      verifyNever(() => anomalyStore.recordEvent(
-            sourceId: any(named: 'sourceId'),
-            feature: any(named: 'feature'),
-            kind: any(named: 'kind'),
-          ));
+      verifyNever(
+        () => anomalyStore.recordEvent(
+          sourceId: any(named: 'sourceId'),
+          feature: any(named: 'feature'),
+          kind: any(named: 'kind'),
+        ),
+      );
     });
 
     test('null result means unsupported source, not an anomaly', () async {
       healthTracker.markSuccess(sourceId, 'list');
-      when(() => source.getChapterImages(any()))
-          .thenAnswer((_) async => null);
+      when(() => source.getChapterImages(any())).thenAnswer((_) async => null);
 
       final result = await repository.getChapterImages(
-          ContentId.fromString('ch-1'),
-          sourceId: sourceId);
+        ContentId.fromString('ch-1'),
+        sourceId: sourceId,
+      );
 
       expect(result.images, isEmpty);
-      verifyNever(() => anomalyStore.recordEvent(
-            sourceId: any(named: 'sourceId'),
-            feature: any(named: 'feature'),
-            kind: any(named: 'kind'),
-          ));
+      verifyNever(
+        () => anomalyStore.recordEvent(
+          sourceId: any(named: 'sourceId'),
+          feature: any(named: 'feature'),
+          kind: any(named: 'kind'),
+        ),
+      );
     });
 
     test('non-empty images mark success and reset the counter', () async {
       when(() => source.getChapterImages(any())).thenAnswer(
-          (_) async => const core.ChapterData(images: ['https://x/1.jpg']));
+        (_) async => const core.ChapterData(images: ['https://x/1.jpg']),
+      );
 
       final result = await repository.getChapterImages(
-          ContentId.fromString('ch-1'),
-          sourceId: sourceId);
+        ContentId.fromString('ch-1'),
+        sourceId: sourceId,
+      );
 
       expect(result.images, hasLength(1));
       expect(healthTracker.isHealthy(sourceId), isTrue);
       verify(() => anomalyStore.resetFeature(sourceId, 'reader-empty'))
           .called(1);
-      verifyNever(() => anomalyStore.recordEvent(
-            sourceId: any(named: 'sourceId'),
-            feature: any(named: 'feature'),
-            kind: any(named: 'kind'),
-          ));
+      verifyNever(
+        () => anomalyStore.recordEvent(
+          sourceId: any(named: 'sourceId'),
+          feature: any(named: 'feature'),
+          kind: any(named: 'kind'),
+        ),
+      );
     });
   });
 
@@ -221,53 +241,64 @@ void main() {
     const tag = Tag(id: 1, name: 'sparkle', type: 'tag', count: 10);
 
     test('empty tag result with healthy source records anomaly', () async {
-      when(() => source.getList(page: any(named: 'page'), sort: any(named: 'sort')))
-          .thenAnswer((_) async => _listResult([_content(sourceId: sourceId)]));
+      when(
+        () => source.getList(
+          page: any(named: 'page'),
+          sort: any(named: 'sort'),
+        ),
+      ).thenAnswer((_) async => _listResult([_content(sourceId: sourceId)]));
       when(() => source.search(any()))
           .thenAnswer((_) async => _listResult(const []));
 
       await repository.getContentList();
       await repository.getContentByTag(tag: tag);
 
-      verify(() => anomalyStore.recordEvent(
-            sourceId: sourceId,
-            feature: 'tag-list-empty',
-            kind: 'empty',
-            contextJson: any(named: 'contextJson'),
-            configVersion: '1.0.0',
-            sessionId: any(named: 'sessionId'),
-          )).called(1);
+      verify(
+        () => anomalyStore.recordEvent(
+          sourceId: sourceId,
+          feature: 'tag-list-empty',
+          kind: 'empty',
+          contextJson: any(named: 'contextJson'),
+          configVersion: '1.0.0',
+          sessionId: any(named: 'sessionId'),
+        ),
+      ).called(1);
     });
 
-    test('empty tag result with all features failing records nothing',
-        () async {
-      when(() => source.search(any()))
-          .thenAnswer((_) async => _listResult(const []));
+    test(
+      'empty tag result with all features failing records nothing',
+      () async {
+        when(() => source.search(any()))
+            .thenAnswer((_) async => _listResult(const []));
 
-      await repository.getContentByTag(tag: tag);
+        await repository.getContentByTag(tag: tag);
 
-      verifyNever(() => anomalyStore.recordEvent(
+        verifyNever(
+          () => anomalyStore.recordEvent(
             sourceId: any(named: 'sourceId'),
             feature: any(named: 'feature'),
             kind: any(named: 'kind'),
-          ));
-    });
+          ),
+        );
+      },
+    );
 
-    test('non-empty tag result marks success and resets the counter',
-        () async {
-      when(() => source.search(any())).thenAnswer(
-          (_) async => _listResult([_content(sourceId: sourceId)]));
+    test('non-empty tag result marks success and resets the counter', () async {
+      when(() => source.search(any()))
+          .thenAnswer((_) async => _listResult([_content(sourceId: sourceId)]));
 
       final result = await repository.getContentByTag(tag: tag);
 
       expect(result.contents, hasLength(1));
       verify(() => anomalyStore.resetFeature(sourceId, 'tag-list-empty'))
           .called(1);
-      verifyNever(() => anomalyStore.recordEvent(
-            sourceId: any(named: 'sourceId'),
-            feature: any(named: 'feature'),
-            kind: any(named: 'kind'),
-          ));
+      verifyNever(
+        () => anomalyStore.recordEvent(
+          sourceId: any(named: 'sourceId'),
+          feature: any(named: 'feature'),
+          kind: any(named: 'kind'),
+        ),
+      );
     });
   });
 
@@ -276,90 +307,118 @@ void main() {
       healthTracker.markSuccess(sourceId, 'list');
       when(() => remoteConfigService.isFeatureEnabled(sourceId, any()))
           .thenReturn(true);
-      when(() => detailCacheService.getCachedDetail(any()))
-          .thenAnswer((_) async => null);
+      when(
+        () => detailCacheService.getCachedDetail(
+          any(),
+          sourceId: any(named: 'sourceId'),
+        ),
+      ).thenAnswer((_) async => null);
       when(() => detailCacheService.cacheDetail(any()))
           .thenAnswer((_) async {});
-      when(() => source.getDetail(any())).thenAnswer(
-          (_) async => _content(sourceId: sourceId, title: '  '));
+      when(() => source.getDetail(any()))
+          .thenAnswer((_) async => _content(sourceId: sourceId, title: '  '));
 
-      await repository.getContentDetail(ContentId.fromString('content-1'),
-          sourceId: sourceId);
+      await repository.getContentDetail(
+        ContentId.fromString('content-1'),
+        sourceId: sourceId,
+      );
 
-      verify(() => anomalyStore.recordEvent(
-            sourceId: sourceId,
-            feature: 'detail-parse',
-            kind: 'parse-failed',
-            contextJson: any(named: 'contextJson'),
-            configVersion: '1.0.0',
-            sessionId: any(named: 'sessionId'),
-          )).called(1);
+      verify(
+        () => anomalyStore.recordEvent(
+          sourceId: sourceId,
+          feature: 'detail-parse',
+          kind: 'parse-failed',
+          contextJson: any(named: 'contextJson'),
+          configVersion: '1.0.0',
+          sessionId: any(named: 'sessionId'),
+        ),
+      ).called(1);
     });
 
-    test('chapters that are all external do not count as parse failure',
-        () async {
-      healthTracker.markSuccess(sourceId, 'list');
+    test(
+      'chapters that are all external do not count as parse failure',
+      () async {
+        healthTracker.markSuccess(sourceId, 'list');
+        when(() => remoteConfigService.isFeatureEnabled(sourceId, any()))
+            .thenReturn(true);
+        when(
+          () => detailCacheService.getCachedDetail(
+            any(),
+            sourceId: any(named: 'sourceId'),
+          ),
+        ).thenAnswer((_) async => null);
+        when(() => detailCacheService.cacheDetail(any()))
+            .thenAnswer((_) async {});
+        when(() => source.getDetail(any())).thenAnswer(
+          (_) async => _content(
+            sourceId: sourceId,
+            chapters: const [
+              core.Chapter(
+                id: 'ch-1',
+                title: 'Chapter 1',
+                url: 'https://x/1',
+                externalUrl: 'https://comikey.com/x',
+              ),
+              core.Chapter(
+                id: 'ch-2',
+                title: 'Chapter 2',
+                url: 'https://x/2',
+                isUnavailable: true,
+              ),
+            ],
+          ),
+        );
+
+        await repository.getContentDetail(
+          ContentId.fromString('content-1'),
+          sourceId: sourceId,
+        );
+
+        verifyNever(
+          () => anomalyStore.recordEvent(
+            sourceId: any(named: 'sourceId'),
+            feature: 'detail-parse',
+            kind: any(named: 'kind'),
+          ),
+        );
+      },
+    );
+
+    test('valid detail marks success and resets the counter', () async {
       when(() => remoteConfigService.isFeatureEnabled(sourceId, any()))
           .thenReturn(true);
-      when(() => detailCacheService.getCachedDetail(any()))
-          .thenAnswer((_) async => null);
+      when(
+        () => detailCacheService.getCachedDetail(
+          any(),
+          sourceId: any(named: 'sourceId'),
+        ),
+      ).thenAnswer((_) async => null);
       when(() => detailCacheService.cacheDetail(any()))
           .thenAnswer((_) async {});
       when(() => source.getDetail(any())).thenAnswer(
         (_) async => _content(
           sourceId: sourceId,
           chapters: const [
-            core.Chapter(
-              id: 'ch-1',
-              title: 'Chapter 1',
-              url: 'https://x/1',
-              externalUrl: 'https://comikey.com/x',
-            ),
-            core.Chapter(
-              id: 'ch-2',
-              title: 'Chapter 2',
-              url: 'https://x/2',
-              isUnavailable: true,
-            ),
+            core.Chapter(id: 'ch-1', title: 'Chapter 1', url: 'https://x/1'),
           ],
         ),
       );
 
-      await repository.getContentDetail(ContentId.fromString('content-1'),
-          sourceId: sourceId);
-
-      verifyNever(() => anomalyStore.recordEvent(
-            sourceId: any(named: 'sourceId'),
-            feature: 'detail-parse',
-            kind: any(named: 'kind'),
-          ));
-    });
-
-    test('valid detail marks success and resets the counter', () async {
-      when(() => remoteConfigService.isFeatureEnabled(sourceId, any()))
-          .thenReturn(true);
-      when(() => detailCacheService.getCachedDetail(any()))
-          .thenAnswer((_) async => null);
-      when(() => detailCacheService.cacheDetail(any()))
-          .thenAnswer((_) async {});
-      when(() => source.getDetail(any())).thenAnswer((_) async => _content(
-            sourceId: sourceId,
-            chapters: const [
-              core.Chapter(id: 'ch-1', title: 'Chapter 1', url: 'https://x/1'),
-            ],
-          ));
-
-      await repository.getContentDetail(ContentId.fromString('content-1'),
-          sourceId: sourceId);
+      await repository.getContentDetail(
+        ContentId.fromString('content-1'),
+        sourceId: sourceId,
+      );
 
       expect(healthTracker.isHealthy(sourceId), isTrue);
       verify(() => anomalyStore.resetFeature(sourceId, 'detail-parse'))
           .called(1);
-      verifyNever(() => anomalyStore.recordEvent(
-            sourceId: any(named: 'sourceId'),
-            feature: any(named: 'feature'),
-            kind: any(named: 'kind'),
-          ));
+      verifyNever(
+        () => anomalyStore.recordEvent(
+          sourceId: any(named: 'sourceId'),
+          feature: any(named: 'feature'),
+          kind: any(named: 'kind'),
+        ),
+      );
     });
   });
 }
