@@ -1,12 +1,9 @@
 import 'package:equatable/equatable.dart';
 
-import '../pages/resolved_chapter_pages.dart';
-
 // Data class to hold chapter images and navigation info
 class ChapterData extends Equatable {
   const ChapterData({
     required this.images,
-    this.resolvedPages,
     this.videoUrls = const [],
     this.videoIndex,
     this.videoReferer,
@@ -17,9 +14,6 @@ class ChapterData extends Equatable {
   });
 
   final List<String> images;
-
-  /// Canonical requests and readiness returned by native resolution.
-  final ResolvedChapterPages? resolvedPages;
 
   /// Direct video/HLS streams (`.m3u8`, `.mp4`, `.webm`, `.mov`) referenced by
   /// the chapter page. Non-empty ⇒ this is a video chapter: the reader plays the
@@ -50,14 +44,13 @@ class ChapterData extends Equatable {
 
   @override
   List<Object?> get props => [
-    images,
-    resolvedPages,
-    videoUrls,
-    videoIndex,
-    videoReferer,
-    prevChapterId,
-    nextChapterId,
-    prevChapterTitle,
-    nextChapterTitle,
-  ];
+        images,
+        videoUrls,
+        videoIndex,
+        videoReferer,
+        prevChapterId,
+        nextChapterId,
+        prevChapterTitle,
+        nextChapterTitle,
+      ];
 }

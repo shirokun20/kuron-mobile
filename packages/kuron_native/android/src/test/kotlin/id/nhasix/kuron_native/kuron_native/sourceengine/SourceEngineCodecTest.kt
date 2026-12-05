@@ -227,15 +227,4 @@ internal class SourceEngineCodecTest {
         assertEquals(false, partialErr["retryable"])
         assertEquals("Skipped 1 malformed row", partialErr["diagnostics"])
     }
-
-    @Test
-    fun `safeDiagnostics redacts crt query parameters and Bearer tokens`() {
-        val raw = "HTTP 403 at https://api.schale.network/books/detail/1/a?crt=secret_tok_999&x=1 Authorization: Bearer my_bearer_secret"
-        val sanitized = SourceEngineCodec.safeDiagnostics(raw)
-        assertNotNull(sanitized)
-        assertFalse(sanitized.contains("secret_tok_999"))
-        assertFalse(sanitized.contains("my_bearer_secret"))
-        assertTrue(sanitized.contains("?crt=[REDACTED]&x=1"))
-        assertTrue(sanitized.contains("Bearer [REDACTED]"))
-    }
 }

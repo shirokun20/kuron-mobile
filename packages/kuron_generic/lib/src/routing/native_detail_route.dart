@@ -93,7 +93,6 @@ abstract class NativeDetailExecutor {
     required String contentId,
     String? language,
     String? scanGroup,
-    String? volume,
     int? page,
     int? offset,
     int? limit,
@@ -135,14 +134,6 @@ class NativeDetailResultMapper {
     final chapters = chaptersRaw == null
         ? null
         : _parseChapters(chaptersRaw, sourceId);
-    final rawPageCount = data['pageCount'];
-    final resolvedPageCount = rawPageCount is int && rawPageCount > 0
-        ? rawPageCount
-        : (chapters?.length ?? 0);
-    final rawUploadDate = _nullableString(data['uploadDate']);
-    final resolvedUploadDate =
-        (rawUploadDate != null ? DateTime.tryParse(rawUploadDate) : null) ??
-        DateTime.fromMillisecondsSinceEpoch(0);
     final base = Content(
       id: id,
       sourceId: sourceId,
@@ -154,9 +145,9 @@ class NativeDetailResultMapper {
       parodies: const [],
       groups: const [],
       language: '',
-      pageCount: resolvedPageCount,
+      pageCount: chapters?.length ?? 0,
       imageUrls: const [],
-      uploadDate: resolvedUploadDate,
+      uploadDate: DateTime.fromMillisecondsSinceEpoch(0),
       totalChapters: chapters?.length,
       subTitle: _nullableString(data['description']),
       status: _statusFromString(data['status']),

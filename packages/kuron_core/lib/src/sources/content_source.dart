@@ -93,7 +93,6 @@ abstract class ContentSource {
     String contentId, {
     String? language,
     String? scanGroup,
-    String? volume,
     int? page,
     int? offset,
     int? limit,

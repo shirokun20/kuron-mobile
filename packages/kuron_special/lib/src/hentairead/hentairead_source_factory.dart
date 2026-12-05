@@ -1,6 +1,5 @@
 import 'package:dio/dio.dart';
 import 'package:kuron_core/kuron_core.dart';
-import 'package:kuron_generic/kuron_generic.dart';
 import 'package:logger/logger.dart';
 
 import '../generic_bypass/generic_bypass_source_factory.dart';
@@ -14,24 +13,17 @@ import '../webview_session/webview_session_adapter.dart';
 /// (`preferCapturedImageUrls`), which is how the CDN's Cloudflare
 /// protection is sidestepped for the reader.
 class WebViewReaderSourceFactory implements SourceFactory {
-  /// Verification-only native search route (OpenSpec `native-source-engine`
-  /// task 2.1.3). Null by default: existing Dart behavior is unchanged, and
-  /// the [NativeHomeRoutePolicy] master switch keeps production on legacy.
   WebViewReaderSourceFactory({
     required String sourceId,
     required Dio dio,
     required WebViewSessionAdapter sessionAdapter,
     required Logger logger,
-    NativeSearchExecutor? nativeSearchExecutor,
-    NativeHomeRoutePolicy? nativeHomePolicy,
   }) : _delegate = GenericBypassSourceFactory(
-         sourceId: sourceId,
-         dio: dio,
-         sessionAdapter: sessionAdapter,
-         logger: logger,
-         nativeSearchExecutor: nativeSearchExecutor,
-         nativeHomePolicy: nativeHomePolicy,
-       );
+          sourceId: sourceId,
+          dio: dio,
+          sessionAdapter: sessionAdapter,
+          logger: logger,
+        );
 
   final GenericBypassSourceFactory _delegate;
 
@@ -103,9 +95,8 @@ class WebViewReaderSourceFactory implements SourceFactory {
         })()
       ''';
     return WebViewBypassOptions(
-      autoCloseOnCookie: config.autoCloseOnCookie.isEmpty
-          ? null
-          : config.autoCloseOnCookie,
+      autoCloseOnCookie:
+          config.autoCloseOnCookie.isEmpty ? null : config.autoCloseOnCookie,
       preferCapturedHtml: true,
       allowRequestPatterns: isReaderPage && registrable != null
           ? [

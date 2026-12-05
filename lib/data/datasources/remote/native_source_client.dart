@@ -16,12 +16,6 @@ import 'package:kuron_generic/kuron_generic.dart';
 import 'package:kuron_native/kuron_native.dart';
 import 'package:logger/logger.dart';
 
-typedef NativeSearchSessionRecovery = Future<Map<String, Object?>?> Function({
-  required String sourceId,
-  required Map<String, dynamic> config,
-  required String recoveryUrl,
-});
-
 /// Channel-backed [NativeHomeExecutor] for the verification route.
 ///
 /// Binds each fetch to its config revision (reconfigures on change),
@@ -34,15 +28,11 @@ class NativeSourceHomeClient
         NativeSearchExecutor,
         NativeDetailExecutor,
         NativeReaderExecutor {
-  NativeSourceHomeClient({
-    SourceEngineChannel? channel,
-    this.logger,
-    this._searchSessionRecovery,
-  }) : _channel = channel ?? SourceEngineChannel();
+  NativeSourceHomeClient({SourceEngineChannel? channel, this.logger})
+    : _channel = channel ?? SourceEngineChannel();
 
   final SourceEngineChannel _channel;
   final Logger? logger;
-  final NativeSearchSessionRecovery? _searchSessionRecovery;
 
   /// Last successfully configured revision per source.
   final Map<String, String> _configuredRevisions = {};
@@ -163,7 +153,6 @@ class NativeSourceHomeClient
     required String contentId,
     String? language,
     String? scanGroup,
-    String? volume,
     int? page,
     int? offset,
     int? limit,
@@ -180,7 +169,6 @@ class NativeSourceHomeClient
     onCancel?.call(() {
       unawaited(_channel.cancel(requestId: requestId));
     });
-    final trimmedVolume = volume?.trim();
     final reply = await _channel.execute(
       requestId: requestId,
       sourceId: sourceId,
@@ -190,8 +178,6 @@ class NativeSourceHomeClient
         'contentId': contentId,
         'language': ?language,
         'scanGroup': ?scanGroup,
-        if (trimmedVolume != null && trimmedVolume.isNotEmpty)
-          'volume': trimmedVolume,
         'page': ?page,
         'offset': ?offset,
         'limit': ?limit,
@@ -220,8 +206,6 @@ class NativeSourceHomeClient
     required String configRevision,
     required Map<String, dynamic> config,
     required String chapterId,
-    Map<String, Object?>? sessionContext,
-    Future<void> Function()? onAuthRequired,
     OnCancelRegister? onCancel,
   }) async {
     await _ensureConfigured(
@@ -234,30 +218,13 @@ class NativeSourceHomeClient
     onCancel?.call(() {
       unawaited(_channel.cancel(requestId: requestId));
     });
-    final engineChapterId = NativeReaderRoutePolicy.toNativeEhentaiChapterId(
-      sourceId,
-      chapterId,
+    final reply = await _channel.execute(
+      requestId: requestId,
+      sourceId: sourceId,
+      configRevision: configRevision,
+      operation: 'reader',
+      params: <String, Object?>{'chapterId': chapterId},
     );
-    final params = <String, Object?>{
-      'chapterId': engineChapterId,
-      if (sessionContext != null && sessionContext.isNotEmpty)
-        'sessionContext': sessionContext,
-    };
-    final SourceEngineReply reply;
-    try {
-      reply = await _channel.execute(
-        requestId: requestId,
-        sourceId: sourceId,
-        configRevision: configRevision,
-        operation: 'reader',
-        params: params,
-      );
-    } on SourceEngineException catch (e) {
-      if (e.code == 'authRequired' && onAuthRequired != null) {
-        await onAuthRequired();
-      }
-      rethrow;
-    }
     final data = reply.data;
     if (data == null) {
       throw const FormatException('native reader reply has no data');
@@ -283,7 +250,7 @@ class NativeSourceHomeClient
     required SearchFilter filter,
     OnCancelRegister? onCancel,
   }) async {
-    final rawParams = parseRawQueryValues(filter.query);
+    final rawParams = parseRawQueryParams(filter.query);
     if (rawParams != null) {
       final staged = _consumeStagedSubmitResult(
         sourceId: sourceId,
@@ -316,16 +283,13 @@ class NativeSourceHomeClient
       }
     }
 
-    final rawQueryVal = rawParams == null
-        ? null
-        : (rawParams['n'] ??
-              rawParams['query'] ??
-              rawParams['title'] ??
-              rawParams['q']);
     final effectiveQuery = rawParams != null
-        ? (rawQueryVal is List
-              ? (rawQueryVal.isEmpty ? '' : rawQueryVal.first.toString())
-              : (rawQueryVal ?? '').toString())
+        ? (rawParams['n'] ??
+                  rawParams['query'] ??
+                  rawParams['title'] ??
+                  rawParams['q'] ??
+                  '')
+              .toString()
         : filter.query;
 
     return _executeList(
@@ -338,7 +302,6 @@ class NativeSourceHomeClient
         'query': effectiveQuery,
         'sort': filter.sort.name,
         'page': filter.page,
-        if (rawParams != null && rawParams.isNotEmpty) 'values': rawParams,
       },
       onCancel: onCancel,
     );
@@ -417,9 +380,8 @@ class NativeSourceHomeClient
   }) async {
     final submitSeq = (_latestSubmitSequence[sourceId] ?? 0) + 1;
     _latestSubmitSequence[sourceId] = submitSeq;
-    String newRequestId() =>
+    final requestId =
         'nse-$sourceId-submitForm-${DateTime.now().microsecondsSinceEpoch}-${_sequence++}';
-    var activeRequestId = newRequestId();
     var cancelled = false;
     var dispatched = false;
     String? stagedKey;
@@ -427,12 +389,12 @@ class NativeSourceHomeClient
       cancelled = true;
       if (stagedKey != null) {
         final current = _stagedSubmitResults[stagedKey];
-        if (current != null && current.requestId == activeRequestId) {
+        if (current != null && current.requestId == requestId) {
           _stagedSubmitResults.remove(stagedKey);
         }
       }
       if (dispatched) {
-        unawaited(_channel.cancel(requestId: activeRequestId));
+        unawaited(_channel.cancel(requestId: requestId));
       }
     });
 
@@ -445,62 +407,13 @@ class NativeSourceHomeClient
       return const <String, Object?>{};
     }
     dispatched = true;
-    Future<SourceEngineReply> dispatch({Map<String, Object?>? sessionContext}) {
-      return _channel.execute(
-        requestId: activeRequestId,
-        sourceId: sourceId,
-        configRevision: configRevision,
-        operation: 'submitForm',
-        params: <String, Object?>{
-          'values': values,
-          'page': page,
-          if (sessionContext != null && sessionContext.isNotEmpty)
-            'sessionContext': sessionContext,
-        },
-      );
-    }
-
-    SourceEngineReply reply;
-    try {
-      reply = await dispatch();
-    } on SourceEngineException catch (error, stackTrace) {
-      final recovery = _searchSessionRecovery;
-      if (error.code != 'authRequired' ||
-          recovery == null ||
-          error.recoveryUrl == null ||
-          !_supportsCloudflareBypass(config)) {
-        rethrow;
-      }
-      final Map<String, Object?>? sessionContext;
-      try {
-        sessionContext = await recovery(
-          sourceId: sourceId,
-          config: config,
-          recoveryUrl: error.recoveryUrl!,
-        );
-      } catch (recoveryError) {
-        logger?.w(
-          'NativeSourceHomeClient: search session recovery failed '
-          'source=$sourceId error=${recoveryError.runtimeType}',
-        );
-        Error.throwWithStackTrace(error, stackTrace);
-      }
-      if (cancelled || _latestSubmitSequence[sourceId] != submitSeq) {
-        return const <String, Object?>{};
-      }
-      if (sessionContext == null || sessionContext.isEmpty) rethrow;
-      activeRequestId = newRequestId();
-      try {
-        reply = await dispatch(sessionContext: sessionContext);
-      } on SourceEngineException {
-        // Recovery is deliberately one-shot. Keep the native error visible;
-        // never loop or fall back to Dart scraping after native dispatch.
-        rethrow;
-      }
-    }
-    if (cancelled || _latestSubmitSequence[sourceId] != submitSeq) {
-      return const <String, Object?>{};
-    }
+    final reply = await _channel.execute(
+      requestId: requestId,
+      sourceId: sourceId,
+      configRevision: configRevision,
+      operation: 'submitForm',
+      params: <String, Object?>{'values': values, 'page': page},
+    );
     final data = reply.data ?? const <String, Object?>{};
     if (!cancelled &&
         _latestSubmitSequence[sourceId] == submitSeq &&
@@ -517,7 +430,7 @@ class NativeSourceHomeClient
       _stageSubmitResult(
         key: key,
         entry: _StagedSubmitEntry(
-          requestId: activeRequestId,
+          requestId: requestId,
           sourceId: sourceId,
           configRevision: configRevision,
           result: decoded,
@@ -534,37 +447,6 @@ class NativeSourceHomeClient
       );
     }
     return data;
-  }
-
-  static bool _supportsCloudflareBypass(Map<String, dynamic> config) {
-    final network = config['network'];
-    if (network is! Map) return false;
-    if (network['requiresBypass'] == true) return true;
-    final cloudflare = network['cloudflare'];
-    return cloudflare is Map && cloudflare['bypassEnabled'] == true;
-  }
-
-  /// Parses `raw:k=v&...` query strings into an ordered values map,
-  /// preserving repeated keys as `List<String>` and single keys as `String`.
-  /// Returns null for non-`raw:` queries.
-  static Map<String, Object?>? parseRawQueryValues(String query) {
-    if (!query.startsWith('raw:')) return null;
-    final body = query.substring(4);
-    if (body.isEmpty) return const <String, Object?>{};
-    final grouped = <String, List<String>>{};
-    for (final part in body.split('&')) {
-      final eq = part.indexOf('=');
-      if (eq <= 0) continue;
-      final key = Uri.decodeQueryComponent(part.substring(0, eq));
-      final val = Uri.decodeQueryComponent(part.substring(eq + 1));
-      (grouped[key] ??= <String>[]).add(val);
-    }
-    return {
-      for (final entry in grouped.entries)
-        entry.key: entry.value.length == 1
-            ? entry.value.single
-            : List<String>.unmodifiable(entry.value),
-    };
   }
 
   /// Parses single-value `raw:k=v&...` query strings into a parameter map,
@@ -626,22 +508,12 @@ class NativeSourceHomeClient
     final entries =
         values.entries
             .where((e) => e.key != 'p' && e.key != 'page')
-            .where((e) => e.value is! List || (e.value as List).isNotEmpty)
-            .map((e) {
-              final raw = e.value;
-              final List<Object> encodedValue;
-              if (raw is List) {
-                final items = raw.map((v) => (v ?? '').toString()).toList();
-                encodedValue = items.length == 1
-                    ? <Object>['scalar', items.single]
-                    : <Object>['list', items];
-              } else {
-                encodedValue = <Object>['scalar', (raw ?? '').toString()];
-              }
-              return <Object>[e.key, encodedValue];
-            })
+            .map((e) => <String>[e.key, (e.value ?? '').toString()])
             .toList()
-          ..sort((a, b) => (a[0] as String).compareTo(b[0] as String));
+          ..sort((a, b) {
+            final byKey = a[0].compareTo(b[0]);
+            return byKey != 0 ? byKey : a[1].compareTo(b[1]);
+          });
     return jsonEncode(<Object>[sourceId, configRevision, page, entries]);
   }
 
@@ -662,64 +534,18 @@ class NativeSourceHomeClient
       configRevision: configRevision,
       config: config,
     );
-    String newRequestId() =>
+    final requestId =
         'nse-$sourceId-$operation-${DateTime.now().microsecondsSinceEpoch}-${_sequence++}';
-    var activeRequestId = newRequestId();
-    var cancelled = false;
     onCancel?.call(() {
-      cancelled = true;
-      unawaited(_channel.cancel(requestId: activeRequestId));
+      unawaited(_channel.cancel(requestId: requestId));
     });
-    Future<SourceEngineReply> dispatch({Map<String, Object?>? sessionContext}) {
-      return _channel.execute(
-        requestId: activeRequestId,
-        sourceId: sourceId,
-        configRevision: configRevision,
-        operation: operation,
-        params: <String, Object?>{
-          ...params,
-          if (sessionContext != null && sessionContext.isNotEmpty)
-            'sessionContext': sessionContext,
-        },
-      );
-    }
-
-    SourceEngineReply reply;
-    try {
-      reply = await dispatch();
-    } on SourceEngineException catch (error, stackTrace) {
-      final recovery = _searchSessionRecovery;
-      if (operation != 'search' ||
-          error.code != 'authRequired' ||
-          error.recoveryUrl == null ||
-          recovery == null ||
-          !_supportsCloudflareBypass(config)) {
-        rethrow;
-      }
-      final Map<String, Object?>? sessionContext;
-      try {
-        sessionContext = await recovery(
-          sourceId: sourceId,
-          config: config,
-          recoveryUrl: error.recoveryUrl!,
-        );
-      } catch (recoveryError) {
-        logger?.w(
-          'NativeSourceHomeClient: search session recovery failed '
-          'source=$sourceId error=${recoveryError.runtimeType}',
-        );
-        Error.throwWithStackTrace(error, stackTrace);
-      }
-      if (cancelled) {
-        return const AdapterSearchResult(items: [], hasNextPage: false);
-      }
-      if (sessionContext == null || sessionContext.isEmpty) rethrow;
-      activeRequestId = newRequestId();
-      reply = await dispatch(sessionContext: sessionContext);
-    }
-    if (cancelled) {
-      return const AdapterSearchResult(items: [], hasNextPage: false);
-    }
+    final reply = await _channel.execute(
+      requestId: requestId,
+      sourceId: sourceId,
+      configRevision: configRevision,
+      operation: operation,
+      params: params,
+    );
     final data = reply.data;
     if (data == null) {
       throw FormatException('native $operation reply has no data');

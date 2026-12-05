@@ -6,13 +6,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:logger/logger.dart';
 import 'package:mocktail/mocktail.dart';
 import 'package:kuron_core/kuron_core.dart'
-    show
-        ChapterData,
-        Content,
-        ContentSourceRegistry,
-        PageRequestKind,
-        ResolvedChapterPages,
-        ResolvedPageRequest;
+    show ChapterData, Content, ContentSourceRegistry;
 import 'package:nhasixapp/domain/entities/entities.dart';
 import 'package:nhasixapp/domain/usecases/content/content_usecases.dart';
 import 'package:nhasixapp/domain/usecases/content/get_chapter_images_usecase.dart';
@@ -603,24 +597,6 @@ void main() {
       },
     );
 
-    final partPages = ResolvedChapterPages(
-      sourceId: 'ehentai',
-      contentId: '__ehpart__:123456:tokenabc:0',
-      pages: [
-        ResolvedPageRequest(
-          pageNumber: 1,
-          kind: PageRequestKind.directImage,
-          finalImageUrl: 'https://img.e-hentai.org/part-1-page-1.jpg',
-        ),
-        ResolvedPageRequest(
-          pageNumber: 2,
-          kind: PageRequestKind.directImage,
-          finalImageUrl: 'https://img.e-hentai.org/part-1-page-2.jpg',
-        ),
-      ],
-      downloadReadyOverride: false,
-    );
-
     blocTest<DownloadBloc, DownloadBlocState>(
       'downloads only the selected EHentai part instead of traversing next parts',
       build: () => downloadBloc,
@@ -666,8 +642,7 @@ void main() {
                   inv.positionalArguments.single as GetChapterImagesParams;
               final chapterId = params.chapterId.value;
               if (chapterId == '__ehpart__:123456:tokenabc:0') {
-                return ChapterData(
-                  resolvedPages: partPages,
+                return const ChapterData(
                   images: [
                     'https://img.e-hentai.org/part-1-page-1.jpg',
                     'https://img.e-hentai.org/part-1-page-2.jpg',
@@ -724,7 +699,6 @@ void main() {
                     .single
                 as DownloadContentParams;
 
-        expect(captured.resolvedPages, same(partPages));
         expect(captured.content.imageUrls, const [
           'https://img.e-hentai.org/part-1-page-1.jpg',
           'https://img.e-hentai.org/part-1-page-2.jpg',

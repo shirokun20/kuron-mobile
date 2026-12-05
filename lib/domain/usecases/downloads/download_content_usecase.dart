@@ -1,10 +1,7 @@
 import 'dart:async';
 
-import 'package:kuron_core/kuron_core.dart' show ResolvedChapterPages;
 import 'package:kuron_generic/kuron_generic.dart'
     show PageResolutionPipeline, PageResolutionInput;
-import 'package:kuron_native/kuron_native.dart'
-    show NativeDownloadPage, NativeDownloadPayload;
 import 'package:logger/logger.dart';
 
 import '../base_usecase.dart';
@@ -37,8 +34,7 @@ class DownloadContentUseCase
         throw const ValidationException('Content ID cannot be empty');
       }
 
-      final hasSuppliedPages = params.resolvedPages?.pages.isNotEmpty ?? false;
-      if (params.content.imageUrls.isEmpty && !hasSuppliedPages) {
+      if (params.content.imageUrls.isEmpty) {
         throw const ValidationException('Content has no images to download');
       }
 
@@ -116,7 +112,6 @@ class DownloadContentUseCase
           effectiveSavePath,
           false,
           dynamicParallel,
-          resolvedPages: params.resolvedPages,
         );
       }
 
@@ -126,111 +121,6 @@ class DownloadContentUseCase
     } catch (e) {
       throw CacheException('Failed to queue download: ${e.toString()}');
     }
-  }
-
-  /// Starts a download from supplied canonical resolved pages (OpenSpec 3.4).
-  ///
-  /// The caller guarantees [supplied] is download-ready. Range selection is
-  /// list-relative (1-based into the ordered supplied pages) and mirrors the
-  /// legacy clamp behavior; canonical URLs, positions, and per-page request
-  /// headers travel untouched in a v2 payload.
-  Future<DownloadStatus> _startSuppliedDownload({
-    required Content content,
-    required DownloadStatus currentStatus,
-    required int? startPage,
-    required int? endPage,
-    required Map<String, String>? cookies,
-    required Map<String, String>? headers,
-    required String? savePath,
-    required bool enableNotifications,
-    required int maxParallelImages,
-    required Duration? timeoutDuration,
-    required ResolvedChapterPages supplied,
-  }) async {
-    final ordered = supplied.pages;
-    final totalAvailablePages = ordered.length;
-    final effectiveStartPage = startPage ?? 1;
-    final effectiveEndPage = endPage ?? totalAvailablePages;
-    final clampedStart = effectiveStartPage.clamp(1, totalAvailablePages);
-    final clampedEnd = effectiveEndPage.clamp(
-      clampedStart,
-      totalAvailablePages,
-    );
-
-    _logger.i(
-      'Download range: pages $clampedStart-$clampedEnd '
-      '(${ordered.length} canonical pages)',
-    );
-
-    final String destination = savePath ?? '';
-
-    await DownloadStorageUtils.saveLocalMetadata(
-      contentId: content.id,
-      sourceId: content.sourceId,
-      title: content.title,
-      savePath: destination,
-      coverUrl: content.coverUrl,
-      url: content.url,
-      language: content.language,
-      totalImages: totalAvailablePages,
-      extraData: {
-        'tags': [
-          for (final tag in content.tags) {'name': tag.name, 'type': tag.type},
-        ],
-        'artists': content.artists,
-        'contentLanguage': content.language,
-      },
-    );
-
-    final selected = ordered.sublist(clampedStart - 1, clampedEnd);
-    final downloadPages = <NativeDownloadPage>[
-      for (final page in selected)
-        NativeDownloadPage(
-          pageNumber: page.pageNumber,
-          url: page.finalImageUrl ?? '',
-          headers: page.perPageHeaders,
-          referer: page.referer ?? supplied.referer,
-          filenameHint: page.filenameHint,
-          mimeHint: page.mimeHint,
-        ),
-    ];
-
-    final canonicalHeaderNames = supplied.globalHeaders.keys
-        .map((name) => name.toLowerCase())
-        .toSet();
-    await _nativeDownloadService.startDownloadV2(
-      NativeDownloadPayload(
-        contentId: content.id,
-        sourceId: content.sourceId,
-        destinationPath: destination,
-        pages: downloadPages,
-        globalHeaders: <String, String>{
-          for (final entry in (headers ?? const <String, String>{}).entries)
-            if (!canonicalHeaderNames.contains(entry.key.toLowerCase()))
-              entry.key: entry.value,
-          ...supplied.globalHeaders,
-        },
-        title: content.title,
-        url: content.url,
-        coverUrl: content.coverUrl,
-        language: content.language,
-        startPage: clampedStart,
-        endPage: clampedEnd,
-        totalPages: totalAvailablePages,
-        enableNotifications: enableNotifications,
-        backupFolderName: AppStorage.backupFolderName,
-        maxParallelImages: maxParallelImages,
-        imageTimeoutMs: (timeoutDuration?.inMilliseconds ?? 60000).clamp(
-          10000,
-          1800000,
-        ),
-        cookies: cookies ?? const <String, String>{},
-      ),
-    );
-
-    _logger.i('Native v2 download started for ${content.id}');
-
-    return currentStatus;
   }
 
   // make features for delete folder by content id
@@ -265,52 +155,17 @@ class DownloadContentUseCase
     Map<String, String>? headers,
     String? savePath,
     bool enableNotifications,
-    int maxParallelImages, { // 2.2: foreground-aware
-    ResolvedChapterPages? resolvedPages,
-  }) async {
+    int maxParallelImages, // 2.2: foreground-aware
+  ) async {
     var currentStatus = initialStatus;
 
     try {
-      // Authoritative canonical pages (OpenSpec 3.4): a supplied veto
-      // rejects before any scheduling or native start. Per the
-      // 'segment cannot be resolved completely' scenario, incomplete
-      // required pages must never be marked download-ready.
-      final supplied = resolvedPages;
-      if (supplied != null && !supplied.isDownloadReady) {
-        final missing = supplied.unresolvedPages
-            .map((p) => p.pageNumber)
-            .toList();
-        throw ValidationException(
-          missing.isEmpty
-              ? 'Download blocked: chapter pages are incomplete'
-              : 'Download blocked: pages ${missing.join(', ')} are not resolved',
-        );
-      }
-
       // Update status to downloading
       currentStatus = currentStatus.copyWith(
         state: DownloadState.downloading,
         startTime: DateTime.now(),
       );
       await _userDataRepository.saveDownloadStatus(currentStatus);
-
-      // Supplied canonical pages are authoritative: keep their URLs,
-      // positions, and per-page request headers for the selected range.
-      if (supplied != null) {
-        return await _startSuppliedDownload(
-          content: content,
-          currentStatus: currentStatus,
-          startPage: startPage,
-          endPage: endPage,
-          cookies: cookies,
-          headers: headers,
-          savePath: savePath,
-          enableNotifications: enableNotifications,
-          maxParallelImages: maxParallelImages,
-          timeoutDuration: timeoutDuration,
-          supplied: supplied,
-        );
-      }
 
       // Convert thumbnail URLs to full image URLs
       final allImageUrls = content.imageUrls.map((url) => url).toList();
@@ -471,7 +326,6 @@ class DownloadContentParams extends UseCaseParams {
     this.savePath,
     this.enableNotifications = true,
     this.maxParallelImages = 3,
-    this.resolvedPages,
   });
 
   final Content content;
@@ -487,11 +341,6 @@ class DownloadContentParams extends UseCaseParams {
   final Map<String, String>? headers; // NEW: Source-specific HTTP headers
   final String? savePath; // NEW: Custom save path
   final bool enableNotifications; // NEW
-
-  /// Canonical resolved pages from the reader path (OpenSpec 3.4). When
-  /// present they are authoritative for readiness, URLs, positions, and
-  /// per-page headers; when null the legacy string-URL pipeline applies.
-  final ResolvedChapterPages? resolvedPages;
 
   // Check if this is a range download
   bool get isRangeDownload => startPage != null || endPage != null;
@@ -518,7 +367,6 @@ class DownloadContentParams extends UseCaseParams {
     savePath,
     enableNotifications,
     maxParallelImages,
-    resolvedPages,
   ];
 
   DownloadContentParams copyWith({
@@ -536,7 +384,6 @@ class DownloadContentParams extends UseCaseParams {
     String? savePath,
     bool? enableNotifications,
     int? maxParallelImages,
-    ResolvedChapterPages? resolvedPages,
   }) {
     return DownloadContentParams(
       content: content ?? this.content,
@@ -553,7 +400,6 @@ class DownloadContentParams extends UseCaseParams {
       savePath: savePath ?? this.savePath,
       enableNotifications: enableNotifications ?? this.enableNotifications,
       maxParallelImages: maxParallelImages ?? this.maxParallelImages,
-      resolvedPages: resolvedPages ?? this.resolvedPages,
     );
   }
 
@@ -603,7 +449,6 @@ class DownloadContentParams extends UseCaseParams {
     String? savePath,
     bool enableNotifications = true,
     int maxParallelImages = 3,
-    ResolvedChapterPages? resolvedPages,
   }) {
     return DownloadContentParams(
       content: content,
@@ -618,7 +463,6 @@ class DownloadContentParams extends UseCaseParams {
       savePath: savePath,
       enableNotifications: enableNotifications,
       maxParallelImages: maxParallelImages,
-      resolvedPages: resolvedPages,
     );
   }
 }

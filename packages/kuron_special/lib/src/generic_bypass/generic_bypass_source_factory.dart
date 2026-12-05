@@ -20,19 +20,11 @@ class GenericBypassSourceFactory implements SourceFactory {
   final WebViewSessionAdapter _sessionAdapter;
   final Logger _logger;
 
-  /// Verification-only native search route (OpenSpec `native-source-engine`
-  /// task 2.1.3). Null by default: existing Dart behavior is unchanged, and
-  /// the [NativeHomeRoutePolicy] master switch keeps production on legacy.
-  final NativeSearchExecutor? _nativeSearchExecutor;
-  final NativeHomeRoutePolicy? _nativeHomePolicy;
-
   GenericBypassSourceFactory({
     required this._sourceId,
     required this._dio,
     required this._sessionAdapter,
     required this._logger,
-    this._nativeSearchExecutor,
-    this._nativeHomePolicy,
   });
 
   @override
@@ -62,8 +54,6 @@ class GenericBypassSourceFactory implements SourceFactory {
       logger: _logger,
       bypassCookieProvider: WebViewSessionAdapter.getCachedCookieHeaderForUrl,
       bypassUaProvider: WebViewSessionAdapter.getCachedUserAgentForUrl,
-      nativeSearchExecutor: _nativeSearchExecutor,
-      nativeHomePolicy: _nativeHomePolicy,
     );
     return _maybeWrapWebViewDom(inner, config);
   }

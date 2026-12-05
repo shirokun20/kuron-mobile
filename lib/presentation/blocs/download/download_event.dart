@@ -12,16 +12,11 @@ abstract class DownloadEvent extends Equatable {
 enum BulkAction { pauseAll, resumeAll, cancelAll, clearCompleted }
 
 // Parameterized bulk action event — replaces 4 separate events.
-//
-// [token] carries the durable native intent that triggered this event (group
-// notification taps). The bloc acknowledges it only after the bulk operation
-// and all DB writes succeed; a null token (in-app UI) needs no ack.
 class DownloadBulkActionEvent extends DownloadEvent {
-  const DownloadBulkActionEvent(this.action, {this.token});
+  const DownloadBulkActionEvent(this.action);
   final BulkAction action;
-  final String? token;
   @override
-  List<Object?> get props => [action, token];
+  List<Object?> get props => [action];
 }
 
 // Collapsed selection action types.
@@ -29,16 +24,13 @@ enum SelectionAction {
   selectItem,
   selectAll,
   clearSelection,
-  toggleSelectionMode,
+  toggleSelectionMode
 }
 
 // Parameterized selection action event — replaces 3 separate events.
 class DownloadSelectionActionEvent extends DownloadEvent {
-  const DownloadSelectionActionEvent(
-    this.action, {
-    this.contentId,
-    this.isSelected,
-  });
+  const DownloadSelectionActionEvent(this.action,
+      {this.contentId, this.isSelected});
   final SelectionAction action;
   final String? contentId;
   final bool? isSelected;
@@ -185,9 +177,6 @@ class DownloadProgressUpdateEvent extends DownloadEvent {
     required this.totalPages,
     this.downloadSpeed,
     this.estimatedTimeRemaining,
-    this.activePage = -1,
-    this.activeBytes = 0,
-    this.activeTotal = -1,
   });
 
   final String contentId;
@@ -196,30 +185,17 @@ class DownloadProgressUpdateEvent extends DownloadEvent {
   final double? downloadSpeed; // bytes per second
   final Duration? estimatedTimeRemaining;
 
-  /// In-flight image signal from the native worker: 1-based page currently
-  /// streaming (-1 when idle), with transferred/expected bytes. Never feeds
-  /// the completed page count; see [DownloadProgressUpdate].
-  final int activePage;
-  final int activeBytes;
-  final int activeTotal;
-
-  /// True when this update carries a live in-flight transfer signal.
-  bool get hasActiveTransfer => activePage >= 0;
-
   double get progressPercentage =>
       totalPages > 0 ? (downloadedPages / totalPages) * 100 : 0;
 
   @override
   List<Object?> get props => [
-    contentId,
-    downloadedPages,
-    totalPages,
-    downloadSpeed,
-    estimatedTimeRemaining,
-    activePage,
-    activeBytes,
-    activeTotal,
-  ];
+        contentId,
+        downloadedPages,
+        totalPages,
+        downloadSpeed,
+        estimatedTimeRemaining,
+      ];
 }
 
 // Event to update download settings
@@ -250,17 +226,17 @@ class DownloadSettingsUpdateEvent extends DownloadEvent {
 
   @override
   List<Object?> get props => [
-    maxConcurrentDownloads,
-    imageQuality,
-    autoRetry,
-    retryAttempts,
-    retryDelay,
-    timeoutDuration,
-    enableNotifications,
-    wifiOnly,
-    customStorageRoot,
-    pauseOnOnlineReaderOnly,
-  ];
+        maxConcurrentDownloads,
+        imageQuality,
+        autoRetry,
+        retryAttempts,
+        retryDelay,
+        timeoutDuration,
+        enableNotifications,
+        wifiOnly,
+        customStorageRoot,
+        pauseOnOnlineReaderOnly,
+      ];
 }
 
 // Event to mark a download as completed
@@ -268,7 +244,6 @@ class DownloadCompletedEvent extends DownloadEvent {
   const DownloadCompletedEvent(this.contentId, {this.failedPages = const []});
 
   final String contentId;
-
   /// 1-based page numbers the native worker could not download.
   /// Non-empty means partial success — handled as failed-with-retry.
   final List<int> failedPages;

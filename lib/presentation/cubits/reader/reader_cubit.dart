@@ -500,34 +500,23 @@ class ReaderCubit extends BaseCubit<ReaderState> {
             // keep fallback navigation so next/prev can still work.
             chapterData ??= fallbackChapterData;
 
-            // §8.2 — Emit download-readiness diagnostics, preferring canonical
-            // native ResolvedChapterPages when present.
-            final canonicalPages = fallbackChapterData.resolvedPages;
-            if (canonicalPages != null) {
-              if (!canonicalPages.isDownloadReady) {
-                final missing = canonicalPages.unresolvedPages
-                    .map((p) => p.pageNumber)
-                    .join(', ');
-                _logger.w(
-                  'Reader canonical pages: download not ready for $contentId '
-                  '(unresolved: ${missing.isEmpty ? 'override' : missing})',
-                );
-              }
-            } else {
-              final pipelineResult = const PageResolutionPipeline().resolve(
-                PageResolutionInput(
-                  sourceId: content.sourceId,
-                  contentId: contentId,
-                  chapterId: null,
-                  imageUrls: fallbackChapterData.images,
-                ),
+            // §8.2 — Run pipeline to emit download-readiness diagnostics.
+            // Non-blocking; only logs. Full pipeline-based resolution is a
+            // future enhancement once adapter outputs are wired through
+            // ResolvedChapterPages end-to-end.
+            final pipelineResult = const PageResolutionPipeline().resolve(
+              PageResolutionInput(
+                sourceId: content.sourceId,
+                contentId: contentId,
+                chapterId: null,
+                imageUrls: fallbackChapterData.images,
+              ),
+            );
+            if (!pipelineResult.pages.isDownloadReady) {
+              _logger.w(
+                'Reader pipeline: download not ready for $contentId — '
+                '${pipelineResult.diagnostics.map((d) => d.code).join(', ')}',
               );
-              if (!pipelineResult.pages.isDownloadReady) {
-                _logger.w(
-                  'Reader pipeline: download not ready for $contentId — '
-                  '${pipelineResult.diagnostics.map((d) => d.code).join(', ')}',
-                );
-              }
             }
 
             _logger.i(
@@ -837,89 +826,13 @@ class ReaderCubit extends BaseCubit<ReaderState> {
         return;
       }
 
-      final existingResolved = state.chapterData?.resolvedPages;
-      final incomingResolved = chunkData.resolvedPages;
-      final List<String> merged;
-      ChapterData nextChapterData = chunkData;
-
-      if (existingResolved != null && incomingResolved != null) {
-        merged = <String>[...state.content!.imageUrls, ...chunkData.images];
-
-        final hasCustomGlobalHeaders =
-            incomingResolved.globalHeaders.length !=
-                existingResolved.globalHeaders.length ||
-            incomingResolved.globalHeaders.entries.any(
-              (entry) => existingResolved.globalHeaders[entry.key] != entry.value,
-            );
-        final chunkReferer =
-            incomingResolved.referer != existingResolved.referer
-            ? incomingResolved.referer
-            : null;
-
-        final normalizedIncomingPages = <ResolvedPageRequest>[
-          for (final page in incomingResolved.pages)
-            page.copyWith(
-              perPageHeaders: hasCustomGlobalHeaders
-                  ? <String, String>{
-                      ...incomingResolved.globalHeaders,
-                      ...page.perPageHeaders,
-                    }
-                  : page.perPageHeaders,
-              referer: page.referer ?? chunkReferer,
-            ),
-        ];
-
-        final composedPages = <ResolvedPageRequest>[
-          ...existingResolved.pages,
-          ...normalizedIncomingPages,
-        ];
-
-        final bool? combinedDownloadReadyOverride;
-        if (existingResolved.downloadReadyOverride == false ||
-            incomingResolved.downloadReadyOverride == false) {
-          combinedDownloadReadyOverride = false;
-        } else if (existingResolved.downloadReadyOverride == true &&
-            incomingResolved.downloadReadyOverride == true) {
-          combinedDownloadReadyOverride = true;
-        } else {
-          combinedDownloadReadyOverride = null;
-        }
-
-        final combinedDiagnostics = <ValidationDiagnostic>[
-          ...existingResolved.diagnostics,
-          ...incomingResolved.diagnostics,
-        ];
-
-        nextChapterData = ChapterData(
-          images: merged,
-          nextChapterId: chunkData.nextChapterId,
-          nextChapterTitle: chunkData.nextChapterTitle,
-          prevChapterId: state.chapterData?.prevChapterId,
-          prevChapterTitle: state.chapterData?.prevChapterTitle,
-          resolvedPages: ResolvedChapterPages(
-            sourceId: existingResolved.sourceId,
-            contentId: existingResolved.contentId,
-            chapterId: existingResolved.chapterId,
-            globalHeaders: existingResolved.globalHeaders,
-            referer: existingResolved.referer,
-            pages: composedPages,
-            prevChapterId: existingResolved.prevChapterId,
-            nextChapterId: chunkData.nextChapterId,
-            prevChapterTitle: existingResolved.prevChapterTitle,
-            nextChapterTitle: chunkData.nextChapterTitle,
-            diagnostics: combinedDiagnostics,
-            downloadReadyOverride: combinedDownloadReadyOverride,
-          ),
-        );
-      } else {
-        merged = <String>[];
-        final seen = <String>{};
-        for (final url in state.content!.imageUrls) {
-          if (seen.add(url)) merged.add(url);
-        }
-        for (final url in chunkData.images) {
-          if (seen.add(url)) merged.add(url);
-        }
+      final merged = <String>[];
+      final seen = <String>{};
+      for (final url in state.content!.imageUrls) {
+        if (seen.add(url)) merged.add(url);
+      }
+      for (final url in chunkData.images) {
+        if (seen.add(url)) merged.add(url);
       }
 
       final newContent = state.content!.copyWith(
@@ -936,7 +849,7 @@ class ReaderCubit extends BaseCubit<ReaderState> {
 
       emit(
         _withStatus(ReaderStatus.loaded)
-            .copyWithContent(content: newContent, chapterData: nextChapterData)
+            .copyWithContent(content: newContent, chapterData: chunkData)
             .copyWithPage(targetPage),
       );
 
@@ -2162,16 +2075,12 @@ class ReaderCubit extends BaseCubit<ReaderState> {
   }) async {
     String? nextChapterId = chapterId;
     final seenUrls = <String>{};
-    final visitedChunkIds = <String>{};
     var mergedIndex = 0;
     var chunkCount = 0;
 
     while (nextChapterId != null &&
         nextChapterId.isNotEmpty &&
         chunkCount < _maxEhentaiRepairChunks) {
-      if (!visitedChunkIds.add(nextChapterId)) {
-        break;
-      }
       final chunkData = await getChapterImagesUseCase(
         GetChapterImagesParams.fromString(nextChapterId, sourceId: sourceId),
       );

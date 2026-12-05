@@ -13,19 +13,11 @@ class EHentaiSourceFactory implements SourceFactory {
   final Dio _dio;
   final PersistCookieJar _cookieJar;
   final Logger _logger;
-  final NativeDetailExecutor? nativeDetailExecutor;
-  final NativeDetailRoutePolicy? nativeDetailPolicy;
-  final NativeReaderExecutor? nativeReaderExecutor;
-  final NativeReaderRoutePolicy? nativeReaderPolicy;
 
   EHentaiSourceFactory({
     required this._dio,
     required this._cookieJar,
     required this._logger,
-    this.nativeDetailExecutor,
-    this.nativeDetailPolicy,
-    this.nativeReaderExecutor,
-    this.nativeReaderPolicy,
   });
 
   @override
@@ -82,20 +74,11 @@ class EHentaiSourceFactory implements SourceFactory {
       sessionAdapter.setContentWarningBypass();
     }
 
-    // Preserve Dart EHentaiSessionAdapter + PersistCookieJar for ExHentai and
-    // content-warning bypass sessions; fall back before native dispatch when active.
-    final preserveDartSession =
-        useExhentai || auth['contentWarningBypass'] == true;
-
     return GenericHttpSource(
       rawConfig: config,
       dio: bypassDio,
       logger: _logger,
       adapterOverride: adapter,
-      nativeDetailExecutor: preserveDartSession ? null : nativeDetailExecutor,
-      nativeDetailPolicy: preserveDartSession ? null : nativeDetailPolicy,
-      nativeReaderExecutor: preserveDartSession ? null : nativeReaderExecutor,
-      nativeReaderPolicy: preserveDartSession ? null : nativeReaderPolicy,
     );
   }
 }
@@ -104,8 +87,10 @@ class _EHentaiDioInterceptor with DioMixin implements Dio {
   final Dio _baseDio;
   final EHentaiSessionAdapter _sessionAdapter;
 
-  _EHentaiDioInterceptor({required Dio baseDio, required this._sessionAdapter})
-    : _baseDio = baseDio {
+  _EHentaiDioInterceptor({
+    required Dio baseDio,
+    required this._sessionAdapter,
+  })  : _baseDio = baseDio {
     options = baseDio.options;
     interceptors.addAll(baseDio.interceptors);
     httpClientAdapter = baseDio.httpClientAdapter;

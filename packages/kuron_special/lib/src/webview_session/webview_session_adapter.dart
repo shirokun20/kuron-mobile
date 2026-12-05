@@ -211,14 +211,6 @@ class WebViewSessionAdapter {
     }
   }
 
-  static String _safeUrlForLog(String url) {
-    final uri = Uri.tryParse(url);
-    if (uri == null || uri.host.isEmpty) return '<invalid-url>';
-    final port = uri.hasPort ? ':${uri.port}' : '';
-    final path = uri.path.isEmpty ? '/' : uri.path;
-    return '${uri.scheme}://${uri.host}$port$path';
-  }
-
   // Secure storage keys
   static const _keyPrefix = 'kuron_special_auth_';
   String get _keyEmail => '$_keyPrefix${_baseUrl.hashCode}_email';
@@ -303,12 +295,7 @@ class WebViewSessionAdapter {
     if (response == null) return false;
 
     final statusCode = response.statusCode ?? 0;
-    if (statusCode == 200 &&
-        response.data is String &&
-        isCloudflareChallenge(response.data as String)) {
-      return true;
-    }
-    if (statusCode == 403 || statusCode == 503) {
+    if (statusCode == 403) {
       return response.headers.value('cf-mitigated') != null ||
           (response.data is String &&
               isCloudflareChallenge(response.data as String));
@@ -400,8 +387,7 @@ class WebViewSessionAdapter {
       }
 
       _logger.w(
-        '🔒 Site protection challenge detected for: '
-        '${_safeUrlForLog(url)} (${response.statusCode})',
+        '🔒 Site protection challenge detected for: $url (${response.statusCode})',
       );
 
       final bypassResponse = await _attemptNativeBypassAndVerify<T>(
@@ -429,16 +415,14 @@ class WebViewSessionAdapter {
       }
 
       _logger.w(
-        '🔒 Site protection challenge detected for: '
-        '${_safeUrlForLog(url)} (${e.response?.statusCode})',
+        '🔒 Site protection challenge detected for: $url (${e.response?.statusCode})',
       );
       // An in-flight bypass for the same URL is already solving: wait for it
       // (Turnstile takes ~10-20s; a fixed 5s retry would 403 and spam a new
       // WebView per concurrent caller) then do a single jar-scoped attempt.
       if (_bypassingUrls.contains(url)) {
         _logger.w(
-          'Already bypassing ${_safeUrlForLog(url)}, '
-          'waiting for the in-flight bypass...',
+          'Already bypassing $url, waiting for the in-flight bypass...',
         );
         for (var i = 0; i < 15 && _bypassingUrls.contains(url); i++) {
           await Future.delayed(const Duration(seconds: 2));
@@ -478,23 +462,9 @@ class WebViewSessionAdapter {
     try {
       _logger.i('🚀 Launching Native WebView for CF Bypass...');
 
+      // 1. Clear old cookies to ensure fresh start
       final uri = Uri.parse(targetUrl);
-      // Reuse the source's persisted session in the WebView. A native HTTP
-      // probe can be challenged even when cf_clearance is still valid for a
-      // browser session (different TLS/client fingerprint); deleting the jar
-      // and clearing WebView cookies here made every recovery start from zero.
-      final persistedCookies = await _cookieJar.loadForRequest(uri);
-      final persistedCookieHeader = persistedCookies.isEmpty
-          ? null
-          : persistedCookies
-                .map((cookie) => '${cookie.name}=${cookie.value}')
-                .join('; ');
-      var persistedUserAgent = _cachedUserAgents[_baseUrl];
-      if (persistedUserAgent == null || persistedUserAgent.isEmpty) {
-        persistedUserAgent = await _secureStorage
-            .read(key: _uaKey)
-            .catchError((_) => null);
-      }
+      await _cookieJar.delete(uri);
 
       bypassOptions ??= _bypassOptionsBuilder(targetUrl, _config);
 
@@ -502,17 +472,14 @@ class WebViewSessionAdapter {
       final result = await _native.showLoginWebView(
         url: targetUrl,
         successUrlFilters: [],
-        initialCookie: persistedCookieHeader,
-        userAgent: persistedUserAgent,
+        initialCookie: null,
+        userAgent: null,
         autoCloseOnCookie: bypassOptions.autoCloseOnCookie,
         captureRequestPatterns: bypassOptions.captureRequestPatterns,
         allowRequestPatterns: bypassOptions.allowRequestPatterns,
         pageFinishedScript: bypassOptions.pageFinishedScript,
         blockNetworkImages: bypassOptions.blockNetworkImages,
-        // Clearing WebView's global cookie store invalidates persisted
-        // Cloudflare sessions. Keep it only for a truly empty source jar.
-        clearCookies:
-            persistedCookieHeader == null && bypassOptions.clearCookies,
+        clearCookies: bypassOptions.clearCookies,
       );
 
       if (result != null && result['success'] == true) {
@@ -588,10 +555,7 @@ class WebViewSessionAdapter {
       return null;
     } catch (e) {
       if (e is DioException && e.type == DioExceptionType.cancel) rethrow;
-      _logger.e(
-        'Native Bypass Error for ${_safeUrlForLog(targetUrl)}: '
-        '${e.runtimeType}',
-      );
+      _logger.e('Native Bypass Error: $e');
       return null;
     } finally {
       _bypassingUrls.remove(targetUrl);

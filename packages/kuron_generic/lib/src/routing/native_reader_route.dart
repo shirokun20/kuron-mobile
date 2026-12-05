@@ -18,45 +18,12 @@ class NativeReaderRoutePolicy {
     this.enrolledReaderKeys = const <String>{},
   });
 
-  static final RegExp _ehentaiPartIdPattern = RegExp(
-    r'^__ehpart__:\d+:[A-Za-z0-9_-]+:\d+$',
-  );
-  static final RegExp _ehentaiChunkIdPattern = RegExp(
-    r'^__ehchunk__:\d+:[A-Za-z0-9_-]+:\d+$',
-  );
-
-  static bool isEhentaiPartId(String chapterId) =>
-      _ehentaiPartIdPattern.hasMatch(chapterId);
-
-  static bool isEhentaiChunkId(String chapterId) =>
-      _ehentaiChunkIdPattern.hasMatch(chapterId);
-
-  /// Translates internal whole-gallery `__ehchunk__` IDs to the canonical
-  /// `__ehpart__` wire ID understood by the native Kotlin `SourceEngine`.
-  static String toNativeEhentaiChapterId(String sourceId, String chapterId) {
-    if (sourceId == 'ehentai' && isEhentaiChunkId(chapterId)) {
-      return chapterId.replaceFirst('__ehchunk__:', '__ehpart__:');
-    }
-    return chapterId;
-  }
-
   final bool verificationEnabled;
   final Set<String> enrolledReaderKeys;
 
-  bool isReaderEnrolled(
-    String sourceId,
-    String configRevision, {
-    String? chapterId,
-  }) {
-    if (!verificationEnabled ||
-        !enrolledReaderKeys.contains('$sourceId@$configRevision:reader')) {
-      return false;
-    }
-    if (sourceId == 'ehentai' && chapterId != null) {
-      return isEhentaiPartId(chapterId) || isEhentaiChunkId(chapterId);
-    }
-    return true;
-  }
+  bool isReaderEnrolled(String sourceId, String configRevision) =>
+      verificationEnabled &&
+      enrolledReaderKeys.contains('$sourceId@$configRevision:reader');
 }
 
 /// Decoded native Reader result carrying both legacy [ChapterData] and
@@ -84,8 +51,6 @@ abstract class NativeReaderExecutor {
     required String configRevision,
     required Map<String, dynamic> config,
     required String chapterId,
-    Map<String, Object?>? sessionContext,
-    Future<void> Function()? onAuthRequired,
     OnCancelRegister? onCancel,
   });
 }
@@ -99,15 +64,10 @@ class NativeReaderResultMapper {
     required String sourceId,
     required String chapterId,
   }) {
-    final isEhentaiChunkMode =
-        sourceId == 'ehentai' &&
-        NativeReaderRoutePolicy.isEhentaiChunkId(chapterId);
     final rawChapterId = data['chapterId'];
-    final effectiveChapterId = isEhentaiChunkMode
-        ? chapterId
-        : (rawChapterId is String && rawChapterId.isNotEmpty
-              ? rawChapterId
-              : chapterId);
+    final effectiveChapterId = rawChapterId is String && rawChapterId.isNotEmpty
+        ? rawChapterId
+        : chapterId;
     final referer = _nonEmptyString(data['referer']);
     final globalHeaders = _parseStringMap(data['globalHeaders']);
     final isExternalOrEmpty =
@@ -131,14 +91,8 @@ class NativeReaderResultMapper {
     if (rawPages is! List || rawPages.isEmpty) {
       throw const FormatException('native reader reply has no pages');
     }
-    final prevChapterId = _normalizeChunkNavId(
-      _nonEmptyString(data['prevChapterId']),
-      preserveChunkMode: isEhentaiChunkMode,
-    );
-    final nextChapterId = _normalizeChunkNavId(
-      _nonEmptyString(data['nextChapterId']),
-      preserveChunkMode: isEhentaiChunkMode,
-    );
+    final prevChapterId = _nonEmptyString(data['prevChapterId']);
+    final nextChapterId = _nonEmptyString(data['nextChapterId']);
     final prevChapterTitle = _nonEmptyString(data['prevChapterTitle']);
     final nextChapterTitle = _nonEmptyString(data['nextChapterTitle']);
 
@@ -172,11 +126,13 @@ class NativeReaderResultMapper {
       );
     }
 
-    // Explicit engine download gate. Absent or non-bool values preserve the
-    // legacy derived behavior; `false` blocks download even when every
-    // emitted page carries a direct URL, while `true` can never override
-    // unresolved pages (enforced by ResolvedChapterPages.isDownloadReady).
-    final wireDownloadReady = data['downloadReady'];
+    final chapterData = ChapterData(
+      images: readyImages,
+      prevChapterId: prevChapterId,
+      nextChapterId: nextChapterId,
+      prevChapterTitle: prevChapterTitle,
+      nextChapterTitle: nextChapterTitle,
+    );
     final resolvedPages = ResolvedChapterPages(
       sourceId: sourceId,
       contentId: effectiveChapterId,
@@ -188,32 +144,11 @@ class NativeReaderResultMapper {
       nextChapterId: nextChapterId,
       prevChapterTitle: prevChapterTitle,
       nextChapterTitle: nextChapterTitle,
-      downloadReadyOverride: wireDownloadReady is bool
-          ? wireDownloadReady
-          : null,
     );
     return NativeReaderResult(
-      chapterData: ChapterData(
-        images: readyImages,
-        resolvedPages: resolvedPages,
-        prevChapterId: prevChapterId,
-        nextChapterId: nextChapterId,
-        prevChapterTitle: prevChapterTitle,
-        nextChapterTitle: nextChapterTitle,
-      ),
+      chapterData: chapterData,
       resolvedPages: resolvedPages,
     );
-  }
-
-  static String? _normalizeChunkNavId(
-    String? value, {
-    required bool preserveChunkMode,
-  }) {
-    if (value == null) return null;
-    if (preserveChunkMode && value.startsWith('__ehpart__:')) {
-      return value.replaceFirst('__ehpart__:', '__ehchunk__:');
-    }
-    return value;
   }
 
   static String? _nonEmptyString(Object? value) {

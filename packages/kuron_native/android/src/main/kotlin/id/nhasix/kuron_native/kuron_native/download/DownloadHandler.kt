@@ -37,34 +37,6 @@ class DownloadHandler(
 
     companion object {
         private const val TAG = "DownloadHandler"
-
-        // Dedup fingerprint for progress emissions: 5% tiers on completed
-        // counts plus, while a page streams, buckets on its byte movement
-        // (10% tiers with known length, 256 KiB tiers when unknown). Same
-        // frozen state re-emits nothing; any forward byte movement emits.
-        // Pure for unit testing pause/resume sequences without WorkManager.
-        internal fun progressFingerprint(
-            state: String,
-            downloaded: Int,
-            total: Int,
-            activePage: Int = DownloadWorker.ACTIVE_PAGE_IDLE,
-            activeBytes: Long = 0L,
-            activeTotal: Long = DownloadWorker.ACTIVE_TOTAL_UNKNOWN,
-        ): String {
-            val progressPercent = if (total > 0) (downloaded * 100 / total) else 0
-            val progressTier = (progressPercent / 5) * 5
-            val inFlight = if (activePage >= 0) {
-                val bucket = if (activeTotal > 0) {
-                    ((activeBytes.coerceAtLeast(0L) * 100 / activeTotal).toInt() / 10)
-                } else {
-                    (activeBytes.coerceAtLeast(0L) / 262144L).toInt()
-                }
-                ":a${activePage}b$bucket"
-            } else {
-                ""
-            }
-            return "$state:tier_$progressTier:$total$inFlight"
-        }
     }
 
     init {
@@ -152,22 +124,14 @@ class DownloadHandler(
                                 lastSpeedData[contentId] = Pair(currentBytes, currentTime)
                             }
                             
-                            // In-flight image signal from the worker: the page
-                            // currently streaming plus its byte progress.
-                            // Absent on completion-only emissions (= idle).
-                            val activePage = src.getInt(DownloadWorker.KEY_ACTIVE_PAGE, DownloadWorker.ACTIVE_PAGE_IDLE)
-                            val activeBytes = src.getLong(DownloadWorker.KEY_ACTIVE_BYTES, 0L)
-                            val activeTotal = src.getLong(DownloadWorker.KEY_ACTIVE_TOTAL, DownloadWorker.ACTIVE_TOTAL_UNKNOWN)
-
                             if (total > 0 || state == "COMPLETED" || state == "FAILED") {
-                                // Fingerprint tiers count progress (5%) and, when a
-                                // page is streaming, its byte movement — so a long
-                                // final image keeps emitting while 19/20 is frozen,
-                                // without flooding on identical repeats.
-                                val stateFingerprint = progressFingerprint(
-                                    state, downloaded, total,
-                                    activePage, activeBytes, activeTotal
-                                )
+                                // Calculate progress percentage for smarter deduplication
+                                val progressPercent = if (total > 0) (downloaded * 100 / total) else 0
+                                
+                                // Create fingerprint using percentage tiers (5% intervals) for better deduplication
+                                // This prevents flooding with events but ensures progress updates visible to user
+                                val progressTier = (progressPercent / 5) * 5
+                                val stateFingerprint = "$state:tier_$progressTier:$total"
                                 val lastFingerprint = lastEmittedStates[contentId]
 
                                 // FIX: Only emit terminal states ONCE per contentId to prevent spam
@@ -187,14 +151,7 @@ class DownloadHandler(
                                     "totalPages" to total,
                                     "status" to state,
                                     "downloadSpeed" to downloadSpeed,
-                                    "failedPages" to (src.getString("failedPages") ?: ""),
-                                    // In-flight transfer signal; idle (-1) on
-                                    // completion-only emissions. The completed
-                                    // page count above stays authoritative.
-                                    "activePage" to activePage,
-                                    "activeBytes" to activeBytes,
-                                    "activeTotal" to activeTotal,
-                                    "activeIndeterminate" to (activePage >= 0 && activeTotal <= 0)
+                                    "failedPages" to (src.getString("failedPages") ?: "")
                                 )
                                     
                                     if (eventSink != null) {
@@ -205,16 +162,15 @@ class DownloadHandler(
                                             terminalStatesEmitted.add(contentId)
                                             Log.i(TAG, "✅ TERMINAL STATE emitted for $contentId: $state ($downloaded/$total) - tracking to prevent spam")
                                         } else {
-                                            Log.d(TAG, "Progress update for $contentId: ($downloaded/$total) activePage=$activePage activeBytes=$activeBytes")
+                                            Log.d(TAG, "Progress update for $contentId: $progressPercent% ($downloaded/$total)")
                                         }
                                     } else {
                                         Log.w(TAG, "EventSink is null, cannot emit for $contentId")
                                     }
                                 } else {
                                     // Log skipped updates only occasionally to avoid log spam
-                                    val skippedPercent = if (total > 0) (downloaded * 100 / total) else 0
-                                    if (skippedPercent % 20 == 0) {
-                                        Log.v(TAG, "Skipped duplicate for $contentId at $skippedPercent%")
+                                    if (progressPercent % 20 == 0) {
+                                        Log.v(TAG, "Skipped duplicate for $contentId at $progressPercent%")
                                     }
                                 }
                             }
@@ -258,9 +214,11 @@ class DownloadHandler(
             val destinationPath = call.argument<String>("destinationPath")
                 ?: throw IllegalArgumentException("destinationPath is required")
             
-            val cookies = readRequestHeaders(call.argument<Any>("cookies"))
-            val headers = readRequestHeaders(call.argument<Any>("headers"))
-            val perPagePayload = call.argument<String>("perPagePayload")
+            @Suppress("UNCHECKED_CAST")
+            val cookies = call.argument<Map<String, String>>("cookies")
+
+            @Suppress("UNCHECKED_CAST")
+            val headers = call.argument<Map<String, String>>("headers")
             
             // Extract metadata for v2.1
             val title = call.argument<String>("title") ?: "Unknown"
@@ -293,24 +251,12 @@ class DownloadHandler(
                 backupFolderName,  // ✅ NEW: Pass to download manager
                 maxParallelImages,
                 imageTimeoutMs,
-                perPagePayload = perPagePayload,
             )
             result.success(workId)
         } catch (e: Exception) {
             result.error("DOWNLOAD_ERROR", e.message, e.stackTraceToString())
         }
     }
-    private fun readRequestHeaders(value: Any?): Map<String, String>? =
-        when (value) {
-            is Map<*, *> -> value.entries.associate { (key, header) ->
-                (key as String) to (header as String)
-            }
-            is String -> org.json.JSONObject(value).let { json ->
-                json.keys().asSequence().associateWith { json.getString(it) }
-            }
-            else -> null
-        }
-
     private fun trimTrackingMaps() {
         if (lastEmittedStates.size > 100) {
             val toRemove = lastEmittedStates.keys().toList().take(lastEmittedStates.size - 100)

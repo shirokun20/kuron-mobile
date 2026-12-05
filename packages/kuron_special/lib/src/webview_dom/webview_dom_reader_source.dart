@@ -285,7 +285,6 @@ class WebViewDomReaderSource implements ContentSource {
     String contentId, {
     String? language,
     String? scanGroup,
-    String? volume,
     int? page,
     int? offset,
     int? limit,
@@ -293,7 +292,6 @@ class WebViewDomReaderSource implements ContentSource {
     contentId,
     language: language,
     scanGroup: scanGroup,
-    volume: volume,
     page: page,
     offset: offset,
     limit: limit,

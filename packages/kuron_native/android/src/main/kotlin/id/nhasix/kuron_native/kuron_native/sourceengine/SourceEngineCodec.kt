@@ -22,8 +22,6 @@ sealed class ExecuteParseResult {
 object SourceEngineCodec {
 
     private const val MAX_DIAGNOSTICS_LENGTH = 200
-    private val CRT_QUERY_REGEX = Regex("""([?&]crt=)[^&\s]+""", RegexOption.IGNORE_CASE)
-    private val BEARER_TOKEN_REGEX = Regex("""\bBearer\s+\S+""", RegexOption.IGNORE_CASE)
 
     fun parseConfigureArgs(arguments: Any?): SourceConfigSnapshot {
         val map = requireTopLevelMap(arguments, "configureSource")
@@ -107,12 +105,7 @@ object SourceEngineCodec {
 
     fun safeDiagnostics(raw: String?): String? {
         if (raw.isNullOrBlank()) return null
-        val singleLine = raw
-            .replace('\n', ' ')
-            .replace('\r', ' ')
-            .replace(CRT_QUERY_REGEX, "$1[REDACTED]")
-            .replace(BEARER_TOKEN_REGEX, "Bearer [REDACTED]")
-            .trim()
+        val singleLine = raw.replace('\n', ' ').replace('\r', ' ').trim()
         return if (singleLine.length <= MAX_DIAGNOSTICS_LENGTH) {
             singleLine
         } else {

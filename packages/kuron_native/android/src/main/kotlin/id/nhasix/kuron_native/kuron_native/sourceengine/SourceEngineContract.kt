@@ -29,17 +29,15 @@ data class SourceEngineError(
     val code: String,
     val retryable: Boolean,
     val diagnostics: String? = null,
-    val recoveryUrl: String? = null,
 ) {
     fun toWireMap(): Map<String, Any?> {
-        val map = LinkedHashMap<String, Any?>(4)
+        val map = LinkedHashMap<String, Any?>(3)
         map["code"] = code
         map["retryable"] = retryable
         val safeDiag = diagnostics?.takeIf { it.isNotBlank() }
         if (safeDiag != null) {
             map["diagnostics"] = safeDiag
         }
-        recoveryUrl?.takeIf { it.isNotBlank() }?.let { map["recoveryUrl"] = it }
         return map
     }
 }
@@ -125,7 +123,6 @@ data class SourceEngineReply(
             code: String,
             retryable: Boolean,
             diagnostics: String? = null,
-            recoveryUrl: String? = null,
         ): SourceEngineReply = SourceEngineReply(
             version = SourceEngineConstants.PROTOCOL_VERSION,
             requestId = requestId,
@@ -135,7 +132,6 @@ data class SourceEngineReply(
                 code = code,
                 retryable = retryable,
                 diagnostics = diagnostics,
-                recoveryUrl = recoveryUrl,
             ),
         )
     }

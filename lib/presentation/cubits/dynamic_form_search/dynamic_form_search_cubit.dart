@@ -67,75 +67,6 @@ class DynamicFormSearchCubit extends BaseCubit<DynamicFormSearchState> {
     return NativeSearchFormMapper.fromSearchFormData(data);
   }
 
-  /// Returns true when [config] and [values] use a confirmed native-supported
-  /// HTML GET `searchForm` shape. Unsupported or ambiguous semantics (REST
-  /// `api` configs, POST patterns, field-level `urlPattern` overrides, or
-  /// repeated values on scalar/joinMode fields) return false before dispatch
-  /// so the caller stays on the legacy Dart path with zero native calls.
-  static bool isSupportedNativeSubmitConfig(
-    Map<String, dynamic> config,
-    Map<String, Object?> values,
-  ) {
-    if (config['api'] is Map) return false;
-    final searchForm = resolveSearchFormConfig(config);
-    if (searchForm == null) return false;
-
-    final scraper = config['scraper'];
-    if (scraper is Map) {
-      final rawUrlPattern = (searchForm['urlPattern'] as String?)?.trim();
-      final patternKey = (rawUrlPattern != null && rawUrlPattern.isNotEmpty)
-          ? rawUrlPattern
-          : 'search';
-      final urlPatterns = scraper['urlPatterns'];
-      if (urlPatterns is Map) {
-        final pattern = urlPatterns[patternKey];
-        if (pattern is Map) {
-          final method = pattern['method']?.toString().trim().toUpperCase();
-          if (method == 'POST') return false;
-        }
-      }
-    }
-
-    final params = searchForm['params'];
-    if (params is Map) {
-      for (final entry in params.entries) {
-        final fieldId = entry.key.toString();
-        final def = entry.value;
-        if (def is! Map) continue;
-        final qp = def['queryParam']?.toString().trim();
-        final hasFieldKey = values.containsKey(fieldId);
-        final hasParamKey =
-            qp != null && qp.isNotEmpty && values.containsKey(qp);
-        if (!hasFieldKey && !hasParamKey) continue;
-
-        final fieldPattern = def['urlPattern']?.toString().trim();
-        if (fieldPattern != null && fieldPattern.isNotEmpty) {
-          return false;
-        }
-
-        final rawVal = hasFieldKey ? values[fieldId] : values[qp];
-        if (rawVal is List && rawVal.length > 1) {
-          final joinMode = def['joinMode']?.toString().trim();
-          if (joinMode != null && joinMode.isNotEmpty) return false;
-          final type = def['type']?.toString().trim().toLowerCase() ?? 'text';
-          final ui = def['ui'];
-          final isMultiUi = ui is Map && ui['multi'] == true;
-          final isMultiInput = def['multiInput'] == true;
-          final isBracketParam = qp != null && qp.endsWith('[]');
-          if (type != 'checkbox' &&
-              type != 'tag' &&
-              !isBracketParam &&
-              !isMultiUi &&
-              !isMultiInput) {
-            return false;
-          }
-        }
-      }
-    }
-
-    return true;
-  }
-
   /// Native `submitForm` for enrolled verification sources, or null when the
   /// verification route does not apply. Invalid submissions decode to
   /// [NativeSubmitOutcome.invalid] with per-field messages; the caller
@@ -152,7 +83,6 @@ class DynamicFormSearchCubit extends BaseCubit<DynamicFormSearchState> {
     final policy = _nativeSearchPolicy;
     if (executor == null || policy == null) return null;
     if (!policy.isSearchFormEnrolled(sourceId, configRevision)) return null;
-    if (!isSupportedNativeSubmitConfig(config, values)) return null;
     final data = await executor.submitForm(
       sourceId: sourceId,
       configRevision: configRevision,

@@ -16,7 +16,6 @@ import 'routing/native_detail_route.dart';
 import 'routing/native_reader_route.dart';
 import 'adapters/generic_rest_adapter.dart';
 import 'adapters/generic_scraper_adapter.dart';
-import 'clearance/clearance_service.dart';
 import 'filters/generic_filter_transformer.dart';
 import 'parsers/generic_html_parser.dart';
 import 'parsers/generic_json_parser.dart';
@@ -58,7 +57,6 @@ class GenericHttpSource implements ContentSource {
   final NativeDetailRoutePolicy? _nativeDetailPolicy;
   final NativeReaderExecutor? _nativeReaderExecutor;
   final NativeReaderRoutePolicy? _nativeReaderPolicy;
-  final ClearanceService? _clearanceService;
 
   // Cached values from config
   final String _id;
@@ -87,7 +85,6 @@ class GenericHttpSource implements ContentSource {
     this._nativeDetailPolicy,
     this._nativeReaderExecutor,
     this._nativeReaderPolicy,
-    this._clearanceService,
   }) : _rawConfig = rawConfig,
        _dio = dio,
        _headersGenerator = headersGenerator,
@@ -651,60 +648,22 @@ class GenericHttpSource implements ContentSource {
   Future<NativeReaderResult?> _nativeReaderResult(
     String chapterId,
     OnCancelRegister? onCancel,
-  ) async {
+  ) {
     final executor = _nativeReaderExecutor;
     final policy = _nativeReaderPolicy;
     if (executor == null || policy == null) {
-      return null;
-    }
-    // Sources with a registered ImageUrlTransformPlugin (e.g. hentainexus
-    // XOR/RC4 decryption) require Dart-side post-processing that Kotlin
-    // SourceEngine does not execute and that would desynchronize
-    // ResolvedChapterPages. Keep legacy fallback with zero native dispatch.
-    if (SourcePluginRegistry.instance.getAs<ImageUrlTransformPlugin>(
-          'plugin.$_id.imageTransform',
-        ) !=
-        null) {
-      return null;
+      return Future.value();
     }
     final revision =
         _nativeConfigRevision ?? _rawConfig['version']?.toString() ?? '';
-    if (!policy.isReaderEnrolled(_id, revision, chapterId: chapterId)) {
-      return null;
+    if (!policy.isReaderEnrolled(_id, revision)) {
+      return Future.value();
     }
-
-    Map<String, Object?>? sessionContext;
-    final clearance = _clearanceService;
-    if (clearance != null) {
-      var cancelledBeforeDispatch = false;
-      onCancel?.call(() {
-        cancelledBeforeDispatch = true;
-      });
-      final crt = await clearance.acquire();
-      if (cancelledBeforeDispatch) {
-        throw DioException.requestCancelled(
-          requestOptions: RequestOptions(path: chapterId),
-          reason: 'Cancelled before native reader dispatch',
-        );
-      }
-      final ua = clearance.cachedUserAgent;
-      if ((crt != null && crt.isNotEmpty) || (ua != null && ua.isNotEmpty)) {
-        // Ephemeral per-request context only (never persisted in config or
-        // forwarded as cookies; Android cookies flow via CookieManager).
-        sessionContext = <String, Object?>{
-          if (crt != null && crt.isNotEmpty) 'clearanceToken': crt,
-          if (ua != null && ua.isNotEmpty) 'userAgent': ua,
-        };
-      }
-    }
-
     return executor.fetchReader(
       sourceId: _id,
       configRevision: revision,
       config: _rawConfig,
       chapterId: chapterId,
-      sessionContext: sessionContext,
-      onAuthRequired: clearance?.clearToken,
       onCancel: onCancel,
     );
   }
@@ -714,7 +673,6 @@ class GenericHttpSource implements ContentSource {
     String contentId, {
     String? language,
     String? scanGroup,
-    String? volume,
     int? page,
     int? offset,
     int? limit,
@@ -723,7 +681,6 @@ class GenericHttpSource implements ContentSource {
       contentId,
       language: language,
       scanGroup: scanGroup,
-      volume: volume,
       page: page,
       offset: offset,
       limit: limit,
@@ -748,7 +705,6 @@ class GenericHttpSource implements ContentSource {
     String contentId, {
     String? language,
     String? scanGroup,
-    String? volume,
     int? page,
     int? offset,
     int? limit,
@@ -770,7 +726,6 @@ class GenericHttpSource implements ContentSource {
       contentId: contentId,
       language: language,
       scanGroup: scanGroup,
-      volume: volume,
       page: page,
       offset: offset,
       limit: limit,
@@ -1068,10 +1023,6 @@ class GenericHttpSource implements ContentSource {
       final referer = _defaultHeaders['Referer'];
       if (origin != null) headers['Origin'] = origin;
       if (referer != null) headers['Referer'] = referer;
-      final clearanceUa = _clearanceService?.cachedUserAgent;
-      if (clearanceUa != null && clearanceUa.isNotEmpty) {
-        headers['User-Agent'] = clearanceUa;
-      }
       //  fallback omitted intentionally — if config lacks these headers
       // the CDN request would fail, which is safer than silently sending wrong domain.
     }

@@ -12,16 +12,12 @@ class SchaleSourceFactory implements SourceFactory {
   final Logger _logger;
   final SecureValueStore _secureStorage;
   final String _sourceId;
-  final NativeReaderExecutor? nativeReaderExecutor;
-  final NativeReaderRoutePolicy? nativeReaderPolicy;
 
   SchaleSourceFactory({
     required this._dio,
     required this._logger,
     required this._secureStorage,
     this._sourceId = 'schale-network',
-    this.nativeReaderExecutor,
-    this.nativeReaderPolicy,
   });
 
   @override
@@ -52,12 +48,6 @@ class SchaleSourceFactory implements SourceFactory {
     schaleDio.interceptors.add(clearance.createInterceptor());
     unawaited(clearance.init());
     return GenericHttpSource(
-      rawConfig: config,
-      dio: schaleDio,
-      logger: _logger,
-      clearanceService: clearance,
-      nativeReaderExecutor: nativeReaderExecutor,
-      nativeReaderPolicy: nativeReaderPolicy,
-    );
+        rawConfig: config, dio: schaleDio, logger: _logger);
   }
 }

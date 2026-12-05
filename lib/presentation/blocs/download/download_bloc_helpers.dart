@@ -58,95 +58,6 @@ String? _extractEndpointPath(dynamic endpoint) {
 }
 
 // ============================================================
-// Cold-Start Bulk Intent Replay
-// ============================================================
-
-/// One drained bulk intent plus the DB rows replaying it must write.
-/// An empty [updates] still consumes its token: the intent was valid but
-/// matched no eligible rows (e.g. Pause All with nothing downloading).
-/// Resume replays to `queued` (not straight to `downloading`) so the normal
-/// queue gate re-starts workers; Cancel consumes paused rows too, matching
-/// the live group Cancel All contract.
-class BulkIntentEffect {
-  const BulkIntentEffect({required this.token, required this.updates});
-
-  final String token;
-  final List<DownloadStatus> updates;
-}
-
-/// Replays natively queued bulk intents (Pause All / Cancel All tapped while
-/// the MethodChannel was absent) in FIFO tap order against [downloads].
-///
-/// Rules, mirroring live [DownloadBulkActionEvent] targeting exactly:
-/// - `pause_all` touches `downloading` rows; `cancel_all` touches
-///   `downloading` + `queued` + `paused` rows; `resume_all` touches `paused`
-///   rows. Anything else is never consumed and stays queued for a future
-///   drain.
-/// - A token replays at most once per call, so fast-path + drain duplicates
-///   collapse to a single effect.
-/// - Later intents see earlier intents' results, so Pause All then Cancel
-///   All leaves rows cancelled (cancel consumes paused rows), identical to
-///   live.
-/// Pure: no I/O, safe to unit test.
-List<BulkIntentEffect> replayBulkIntents({
-  required List<DownloadStatus> downloads,
-  required List<Map<String, dynamic>> intents,
-}) {
-  final seenTokens = <String>{};
-  final effects = <BulkIntentEffect>[];
-  var current = List<DownloadStatus>.from(downloads);
-
-  for (final intent in intents) {
-    final token = intent['token']?.toString() ?? '';
-    if (token.isEmpty || !seenTokens.add(token)) continue;
-    final action = (intent['action']?.toString() ?? '')
-        .replaceFirst('id.nhasix.app.ACTION_KURON_', '')
-        .toLowerCase();
-
-    late final List<DownloadStatus> targets;
-    late final DownloadState newState;
-    late final DateTime? endTime;
-    switch (action) {
-      case 'pause_all':
-        targets = current
-            .where((d) => d.state == DownloadState.downloading)
-            .toList();
-        newState = DownloadState.paused;
-        endTime = DateTime.now();
-      case 'cancel_all':
-        targets = current
-            .where(
-              (d) =>
-                  d.state == DownloadState.downloading ||
-                  d.state == DownloadState.queued ||
-                  d.state == DownloadState.paused,
-            )
-            .toList();
-        newState = DownloadState.cancelled;
-        endTime = DateTime.now();
-      case 'resume_all':
-        targets = current
-            .where((d) => d.state == DownloadState.paused)
-            .toList();
-        newState = DownloadState.queued;
-        endTime = null;
-      default:
-        continue;
-    }
-
-    final updates = targets
-        .map((d) => d.copyWith(state: newState, endTime: endTime))
-        .toList();
-    if (updates.isNotEmpty) {
-      final byId = {for (final u in updates) u.contentId: u};
-      current = [for (final d in current) byId[d.contentId] ?? d];
-    }
-    effects.add(BulkIntentEffect(token: token, updates: updates));
-  }
-  return effects;
-}
-
-// ============================================================
 // Error Type Helper
 // ============================================================
 
@@ -201,9 +112,8 @@ Future<int> _countDownloadedImages({
     final baseDir = Directory(basePath);
     if (!await baseDir.exists()) return 0;
 
-    final imagesDir = Directory(
-      path.join(baseDir.path, AppStorage.imagesSubfolder),
-    );
+    final imagesDir =
+        Directory(path.join(baseDir.path, AppStorage.imagesSubfolder));
     final targetDir = await imagesDir.exists() ? imagesDir : baseDir;
 
     final entities = await targetDir.list().toList();
