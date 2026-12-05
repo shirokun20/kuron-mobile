@@ -431,6 +431,24 @@ class KuronNativePlugin :
                     result.success(cancelled)
                 }
             }
+            "sniffVideoStreams" -> {
+                val url = call.argument<String>("url")
+                if (url.isNullOrBlank()) {
+                    result.error("INVALID_ARGS", "url is required", null)
+                } else {
+                    @Suppress("UNCHECKED_CAST")
+                    val headers = call.argument<Map<String, String>>("headers") ?: emptyMap()
+                    val timeoutMs = call.argument<Number>("timeoutMs")?.toLong() ?: 15000L
+                    @Suppress("UNCHECKED_CAST")
+                    val allowedHosts = call.argument<List<String>>("allowedHosts") ?: emptyList()
+                    val handler = proxyWebViewHandler
+                        ?: ProxyWebViewHandler(context, activityBinding?.activity)
+                            .also { proxyWebViewHandler = it }
+                    handler.sniffVideoStreams(url, headers, timeoutMs, allowedHosts) { streams ->
+                        result.success(streams)
+                    }
+                }
+            }
             "setCookies" -> {
                 handleSetCookies(call, result)
             }

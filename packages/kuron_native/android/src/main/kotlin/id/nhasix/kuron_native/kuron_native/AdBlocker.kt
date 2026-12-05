@@ -1,6 +1,8 @@
 package id.nhasix.kuron_native.kuron_native
 
 import android.net.Uri
+import android.webkit.WebResourceResponse
+import java.io.ByteArrayInputStream
 
 object AdBlocker {
     // A small subset of common ad/tracking domains for demonstration.
@@ -52,5 +54,91 @@ object AdBlocker {
         }
 
         return false
+    }
+
+    private val STREAM_AD_HOSTS = setOf(
+        "doubleclick.net",
+        "googlesyndication.com",
+        "googleadservices.com",
+        "adservice.google.com",
+        "google-analytics.com",
+        "analytics.google.com",
+        "googletagmanager.com",
+        "connect.facebook.net",
+        "adnxs.com",
+        "criteo.com",
+        "rubiconproject.com",
+        "taboola.com",
+        "outbrain.com",
+        "popads.net",
+        "popcash.net",
+        "propellerads.com",
+        "exoclick.com",
+        "realsrv.com",
+        "juicyads.com",
+        "trafficjunky.net",
+        "adsterra.com",
+        "highperformanceformat.com",
+        "hilltopads.net",
+        "clickadu.com",
+        "monetag.com",
+        "acscdn.com",
+        "tsyndicate.com",
+        "betterbanner.com",
+        "pubfuture.com",
+        "a-ads.com",
+        "adroll.com",
+        "adcolony.com",
+        "applovin.com",
+        "vungle.com",
+        "chartboost.com",
+        "mopub.com",
+        "tapjoy.com",
+        "ironsrc.com",
+    )
+
+    fun isStreamAd(url: String?, allowedHosts: Set<String> = emptySet()): Boolean {
+        if (url.isNullOrBlank()) return false
+
+        val uri = runCatching { Uri.parse(url) }.getOrNull() ?: return false
+        val host = uri.host?.lowercase()?.takeIf { it.isNotEmpty() } ?: return false
+
+        // Honor allowedHosts bypass so the source's own domain/CDN is never blocked.
+        val isAllowed = allowedHosts.any { raw ->
+            val domain = raw.trim().lowercase().removePrefix(".")
+            domain.isNotEmpty() && (host == domain || host.endsWith(".$domain"))
+        }
+        if (isAllowed) return false
+
+        if (STREAM_AD_HOSTS.any { d -> host == d || host.endsWith(".$d") }) {
+            return true
+        }
+
+        val path = uri.path?.lowercase().orEmpty()
+        if (
+            path.contains("/vast") ||
+            path.contains("vast.xml") ||
+            path.contains("/vpaid") ||
+            path.contains("/popunder") ||
+            path == "ads.js" ||
+            path.endsWith("/ads.js") ||
+            path == "pop.js" ||
+            path.endsWith("/pop.js")
+        ) {
+            return true
+        }
+
+        return false
+    }
+
+    fun createEmptyResponse(): WebResourceResponse {
+        return WebResourceResponse(
+            "text/plain",
+            "utf-8",
+            200,
+            "OK",
+            emptyMap(),
+            ByteArrayInputStream(ByteArray(0)),
+        )
     }
 }

@@ -2,12 +2,15 @@ package id.nhasix.kuron_native.kuron_native
 
 import android.app.Activity
 import android.content.Context
+import android.net.http.SslError
 import android.os.Handler
 import android.os.Looper
+import android.os.Message
 import android.view.View
 import android.view.ViewGroup
 import android.webkit.JavascriptInterface
 import android.webkit.CookieManager
+import android.webkit.SslErrorHandler
 import android.webkit.WebResourceRequest
 import android.webkit.WebResourceResponse
 import android.webkit.WebView
@@ -177,31 +180,7 @@ class ProxyWebViewHandler(
         // (reader `.rpage-page` images) never materializes. Give the WebView
         // a real 1080x1920 viewport, and attach it off-screen and invisible
         // to the Activity window when one is available.
-        webView.measure(
-            View.MeasureSpec.makeMeasureSpec(1080, View.MeasureSpec.EXACTLY),
-            View.MeasureSpec.makeMeasureSpec(1920, View.MeasureSpec.EXACTLY),
-        )
-        webView.layout(0, 0, 1080, 1920)
-        val hostActivity = activity
-        if (hostActivity != null &&
-            !hostActivity.isFinishing &&
-            !hostActivity.isDestroyed
-        ) {
-            runCatching {
-                val decor = hostActivity.window?.decorView as? ViewGroup
-                if (webView.parent == null && decor != null) {
-                    val params = FrameLayout.LayoutParams(1080, 1920)
-                    webView.layoutParams = params
-                    webView.alpha = 0f
-                    webView.translationX = -99999f
-                    webView.isFocusable = false
-                    webView.isClickable = false
-                    webView.importantForAccessibility =
-                        View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS
-                    decor.addView(webView)
-                }
-            }
-        }
+        attachOffscreenWebView(webView)
 
         val emptyResponse: () -> WebResourceResponse = {
             WebResourceResponse("text/plain", "utf-8", ByteArrayInputStream(ByteArray(0)))
@@ -305,6 +284,218 @@ class ProxyWebViewHandler(
         main.postDelayed(poller, pollMs)
     }
 
+    @Suppress("SetJavaScriptEnabled")
+    fun sniffVideoStreams(
+        url: String,
+        headers: Map<String, String> = emptyMap(),
+        timeoutMs: Long = 15000L,
+        allowedHosts: List<String> = emptyList(),
+        onResult: (List<Map<String, Any?>>) -> Unit,
+    ) {
+        val main = Handler(Looper.getMainLooper())
+        main.post {
+            val settled = AtomicBoolean(false)
+            val collected = LinkedHashMap<String, Map<String, Any?>>()
+            val allowedSet = allowedHosts
+                .map { it.trim().lowercase() }
+                .filter { it.isNotEmpty() }
+                .toMutableSet()
+            runCatching { android.net.Uri.parse(url).host?.lowercase() }
+                .getOrNull()
+                ?.takeIf { it.isNotEmpty() }
+                ?.let { allowedSet.add(it) }
+
+            val webView = try {
+                WebView(context)
+            } catch (e: Exception) {
+                android.util.Log.e(TAG, "sniffVideoStreams WebView init failed for $url", e)
+                onResult(emptyList())
+                return@post
+            }
+
+            var settleRunnable: Runnable? = null
+            var m3u8Scheduled = false
+
+            fun destroyWebView() {
+                main.removeCallbacksAndMessages(null)
+                runCatching { webView.stopLoading() }
+                runCatching {
+                    (webView.parent as? ViewGroup)?.removeView(webView)
+                }
+                runCatching { webView.destroy() }
+            }
+
+            fun settle(streams: List<Map<String, Any?>>) {
+                if (!settled.compareAndSet(false, true)) return
+                main.post { destroyWebView() }
+                onResult(streams)
+            }
+
+            fun currentStreams(): List<Map<String, Any?>> =
+                synchronized(collected) { collected.values.toList() }
+
+            fun scheduleSettle(delayMs: Long) {
+                settleRunnable?.let { main.removeCallbacks(it) }
+                val runnable = Runnable { settle(currentStreams()) }
+                settleRunnable = runnable
+                main.postDelayed(runnable, delayMs)
+            }
+
+            val headerUserAgent = headers.entries
+                .firstOrNull { it.key.equals("User-Agent", ignoreCase = true) }
+                ?.value
+                .orEmpty()
+            val headerReferer = headers.entries
+                .firstOrNull { it.key.equals("Referer", ignoreCase = true) }
+                ?.value
+
+            with(webView.settings) {
+                javaScriptEnabled = true
+                domStorageEnabled = true
+                databaseEnabled = true
+                mediaPlaybackRequiresUserGesture = false
+                setSupportMultipleWindows(false)
+                javaScriptCanOpenWindowsAutomatically = false
+                if (headerUserAgent.isNotEmpty()) {
+                    userAgentString = headerUserAgent
+                }
+            }
+            val effectiveUserAgent = webView.settings.userAgentString.orEmpty()
+
+            CookieManager.getInstance().setAcceptCookie(true)
+            CookieManager.getInstance().setAcceptThirdPartyCookies(webView, true)
+            attachOffscreenWebView(webView)
+
+            webView.webChromeClient = object : android.webkit.WebChromeClient() {
+                override fun onCreateWindow(
+                    view: WebView?,
+                    isDialog: Boolean,
+                    isUserGesture: Boolean,
+                    resultMsg: Message?,
+                ): Boolean = false
+            }
+
+            webView.webViewClient = object : WebViewClient() {
+                override fun onReceivedSslError(
+                    view: WebView?,
+                    handler: SslErrorHandler?,
+                    error: SslError?,
+                ) {
+                    handler?.cancel()
+                    android.util.Log.w(TAG, "sniffVideoStreams SSL error for $url: ${error?.primaryError}")
+                    settle(emptyList())
+                }
+
+                override fun shouldOverrideUrlLoading(
+                    view: WebView?,
+                    request: WebResourceRequest?,
+                ): Boolean {
+                    val targetUri = request?.url ?: return true
+                    val scheme = targetUri.scheme?.lowercase()
+                    if (scheme != "http" && scheme != "https") {
+                        return true
+                    }
+                    return AdBlocker.isStreamAd(targetUri.toString(), allowedSet)
+                }
+
+                override fun shouldInterceptRequest(
+                    view: WebView?,
+                    request: WebResourceRequest?,
+                ): WebResourceResponse? {
+                    val reqUrl = request?.url?.toString() ?: return null
+                    if (AdBlocker.isStreamAd(reqUrl, allowedSet)) {
+                        return AdBlocker.createEmptyResponse()
+                    }
+                    val match = STREAM_URL_REGEX.find(reqUrl)
+                    if (match != null && !settled.get()) {
+                        val ext = match.groupValues[1].lowercase()
+                        val mimeHint = when (ext) {
+                            "m3u8" -> "application/vnd.apple.mpegurl"
+                            "mpd" -> "application/dash+xml"
+                            "mp4" -> "video/mp4"
+                            "webm" -> "video/webm"
+                            else -> "application/octet-stream"
+                        }
+                        val reqHeaders = request.requestHeaders
+                        val reqReferer = reqHeaders?.entries
+                            ?.firstOrNull { it.key.equals("Referer", ignoreCase = true) }
+                            ?.value
+                            ?: headerReferer
+                            ?: url
+                        val reqUa = reqHeaders?.entries
+                            ?.firstOrNull { it.key.equals("User-Agent", ignoreCase = true) }
+                            ?.value
+                            ?: effectiveUserAgent
+
+                        val isNew = synchronized(collected) {
+                            if (collected.containsKey(reqUrl)) {
+                                false
+                            } else {
+                                collected[reqUrl] = mapOf(
+                                    "url" to reqUrl,
+                                    "referer" to reqReferer,
+                                    "userAgent" to reqUa,
+                                    "mimeHint" to mimeHint,
+                                )
+                                true
+                            }
+                        }
+
+                        if (isNew) {
+                            main.post {
+                                if (settled.get()) return@post
+                                if (ext == "m3u8" || ext == "mpd") {
+                                    if (!m3u8Scheduled) {
+                                        m3u8Scheduled = true
+                                        scheduleSettle(M3U8_SETTLE_DELAY_MS)
+                                    }
+                                } else if (!m3u8Scheduled && settleRunnable == null) {
+                                    scheduleSettle(MEDIA_SETTLE_DELAY_MS)
+                                }
+                            }
+                        }
+                    }
+                    return null
+                }
+            }
+
+            main.postDelayed({ settle(currentStreams()) }, timeoutMs.coerceAtLeast(1000L))
+            if (headers.isEmpty()) {
+                webView.loadUrl(url)
+            } else {
+                webView.loadUrl(url, headers)
+            }
+        }
+    }
+
+    private fun attachOffscreenWebView(webView: WebView) {
+        webView.measure(
+            View.MeasureSpec.makeMeasureSpec(1080, View.MeasureSpec.EXACTLY),
+            View.MeasureSpec.makeMeasureSpec(1920, View.MeasureSpec.EXACTLY),
+        )
+        webView.layout(0, 0, 1080, 1920)
+        val hostActivity = activity
+        if (hostActivity != null &&
+            !hostActivity.isFinishing &&
+            !hostActivity.isDestroyed
+        ) {
+            runCatching {
+                val decor = hostActivity.window?.decorView as? ViewGroup
+                if (webView.parent == null && decor != null) {
+                    val params = FrameLayout.LayoutParams(1080, 1920)
+                    webView.layoutParams = params
+                    webView.alpha = 0f
+                    webView.translationX = -99999f
+                    webView.isFocusable = false
+                    webView.isClickable = false
+                    webView.importantForAccessibility =
+                        View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS
+                    decor.addView(webView)
+                }
+            }
+        }
+    }
+
     private fun injectBootstrap(html: String, bootstrap: String): String {
         if (bootstrap.isEmpty()) return html
         val tag = "<script>$bootstrap</script>"
@@ -321,5 +512,8 @@ class ProxyWebViewHandler(
     companion object {
         private const val TAG = "MFPROXY"
         private const val TIMEOUT_SECONDS = 120L
+        private const val M3U8_SETTLE_DELAY_MS = 800L
+        private const val MEDIA_SETTLE_DELAY_MS = 1500L
+        private val STREAM_URL_REGEX = Regex("""\.(m3u8|mpd|mp4|webm)(\?|$)""", RegexOption.IGNORE_CASE)
     }
 }

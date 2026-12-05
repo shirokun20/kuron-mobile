@@ -56,6 +56,7 @@ class GenericHttpSource implements ContentSource {
     DelayApplier? delayApplier,
     RateLimiter? rateLimiter,
     GenericAdapter? adapterOverride,
+    VideoStreamSniffer? videoStreamSniffer,
     this._bypassCookieProvider,
     this._bypassUaProvider,
   }) : _rawConfig = rawConfig,
@@ -87,6 +88,7 @@ class GenericHttpSource implements ContentSource {
              headersGenerator,
              delayApplier,
              rateLimiter,
+             videoStreamSniffer,
            );
 
   // ── ContentSource identity ─────────────────────────────────────────────────
@@ -826,6 +828,7 @@ class GenericHttpSource implements ContentSource {
     HeadersGenerator? headersGenerator,
     DelayApplier? delayApplier,
     RateLimiter? rateLimiter,
+    VideoStreamSniffer? videoStreamSniffer,
   ) {
     final sourceId = rawConfig['source'] as String? ?? 'unknown';
     final api = rawConfig['api'] as Map<String, dynamic>?;
@@ -850,6 +853,7 @@ class GenericHttpSource implements ContentSource {
         sourceId: sourceId,
         delayApplier: delayApplier,
         rateLimiter: rateLimiter,
+        videoStreamSniffer: videoStreamSniffer,
       );
     } else {
       // REST / JSON API path — uses JSONPath selectors from config's `api` block.

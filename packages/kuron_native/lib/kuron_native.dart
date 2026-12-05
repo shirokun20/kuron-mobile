@@ -349,6 +349,22 @@ class KuronNative {
     );
   }
 
+  /// Sniffs playable video stream URLs (`.m3u8`, `.mp4`, `.webm`) from [url]
+  /// using an offscreen native WebView with ad/popunder blocking.
+  Future<List<Map<String, dynamic>>> sniffVideoStreams({
+    required String url,
+    Map<String, String> headers = const {},
+    int timeoutMs = 15000,
+    List<String> allowedHosts = const [],
+  }) {
+    return KuronNativePlatform.instance.sniffVideoStreams(
+      url: url,
+      headers: headers,
+      timeoutMs: timeoutMs,
+      allowedHosts: allowedHosts,
+    );
+  }
+
   // Open a local AVIF image in an external gallery/photo app.
   Future<void> openAvif({required String filePath}) {
     return KuronNativePlatform.instance.openAvif(filePath: filePath);

@@ -130,6 +130,9 @@ Future<void> saveChapterVideo(
       title: title,
       mimeType: mimeTypeForFileName(fileName),
     );
+    if (context.mounted) {
+      CoreSnackbar.show(context, 'Downloading $fileName');
+    }
   } catch (e) {
     Logger().w('video chapter download failed: $e');
     if (context.mounted) {
@@ -170,7 +173,7 @@ String mimeTypeForFileName(String fileName) {
 /// Play surface for a video/HLS chapter with no pages at all.
 ///
 /// Playback goes through [openChapterStream], never an in-app web view.
-class ReaderVideoChapter extends StatelessWidget {
+class ReaderVideoChapter extends StatefulWidget {
   const ReaderVideoChapter({
     super.key,
     required this.chapterData,
@@ -181,35 +184,74 @@ class ReaderVideoChapter extends StatelessWidget {
   final ReaderCubit cubit;
 
   @override
+  State<ReaderVideoChapter> createState() => _ReaderVideoChapterState();
+}
+
+class _ReaderVideoChapterState extends State<ReaderVideoChapter> {
+  int _selected = 0;
+
+  @override
+  void didUpdateWidget(covariant ReaderVideoChapter oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (!identical(
+      oldWidget.chapterData.videoUrls,
+      widget.chapterData.videoUrls,
+    )) {
+      _selected = 0;
+    }
+  }
+
+  int get _selectedIndex {
+    final count = widget.chapterData.videoUrls.length;
+    if (count == 0) return 0;
+    return _selected.clamp(0, count - 1);
+  }
+
+  @override
   Widget build(BuildContext context) {
+    final urls = widget.chapterData.videoUrls;
+    if (urls.isEmpty) return const SizedBox.shrink();
+    final selected = _selectedIndex;
+    final stream = urls[selected];
+
     return Column(
       children: [
         Expanded(
           child: Center(
             child: VideoPosterCard(
-              title: cubit.state.content?.title,
-              streamCount: chapterData.videoUrls.length,
+              title: widget.cubit.state.content?.title,
+              streamCount: urls.length,
+              streamUrls: urls,
+              selectedIndex: selected,
+              onSelectStream: (index) => setState(() => _selected = index),
               onPlay: () => openChapterStream(
                 context,
-                chapterData.videoUrls.first,
-                title: cubit.state.content?.title,
-                referer: chapterData.videoReferer,
+                stream,
+                title: widget.cubit.state.content?.title,
+                referer: widget.chapterData.videoReferer,
               ),
-              onSave: isDirectFileStream(chapterData.videoUrls.first)
+              onSave: isDirectFileStream(stream)
                   ? () => saveChapterVideo(
                       context,
-                      chapterData.videoUrls.first,
-                      title: cubit.state.content?.title,
+                      stream,
+                      title: widget.cubit.state.content?.title,
                     )
                   : null,
             ),
           ),
         ),
-        _ChapterNavBar(cubit: cubit),
+        _ChapterNavBar(cubit: widget.cubit),
       ],
     );
   }
 }
+
+/// Label for one stream in the multi-stream server selector.
+///
+/// Numbered `Server 1…N` — stable no matter which hosts serve the streams —
+/// with the stream URL kept as the chip tooltip, since hosts and file names
+/// (`master.m3u8` on every CDN) rarely tell servers apart.
+String videoServerLabel(int index) => 'Server ${index + 1}';
 
 /// Play card for a chapter that has pages **and** a stream.
 ///
@@ -218,7 +260,11 @@ class ReaderVideoChapter extends StatelessWidget {
 /// one more item in the page flow rather than chrome pinned to a screen edge.
 /// One row, one focal accent, no gradient: the play tile already says what
 /// happens on tap, and the chevron says it opens something.
-class ReaderVideoStrip extends StatelessWidget {
+///
+/// With more than one stream the card grows a server selector: clean
+/// `Server 1…N` chips that pick which stream the play and save actions use,
+/// defaulting to the first stream.
+class ReaderVideoStrip extends StatefulWidget {
   const ReaderVideoStrip({super.key, required this.chapterData, this.title});
 
   final ChapterData chapterData;
@@ -227,73 +273,133 @@ class ReaderVideoStrip extends StatelessWidget {
   final String? title;
 
   @override
+  State<ReaderVideoStrip> createState() => _ReaderVideoStripState();
+}
+
+class _ReaderVideoStripState extends State<ReaderVideoStrip> {
+  int _selected = 0;
+
+  @override
+  void didUpdateWidget(covariant ReaderVideoStrip oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (!identical(
+      oldWidget.chapterData.videoUrls,
+      widget.chapterData.videoUrls,
+    )) {
+      _selected = 0;
+    }
+  }
+
+  int get _selectedIndex {
+    final count = widget.chapterData.videoUrls.length;
+    if (count == 0) return 0;
+    return _selected.clamp(0, count - 1);
+  }
+
+  @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final cs = theme.colorScheme;
     final l10n = AppLocalizations.of(context);
-    final streamCount = chapterData.videoUrls.length;
+    final urls = widget.chapterData.videoUrls;
+    if (urls.isEmpty) return const SizedBox.shrink();
+    final selected = _selectedIndex;
+    final stream = urls[selected];
+    final streamCount = urls.length;
+    final multi = streamCount > 1;
 
     return Card(
       clipBehavior: Clip.antiAlias,
-      child: InkWell(
-        onTap: () => openChapterStream(
-          context,
-          chapterData.videoUrls.first,
-          title: title,
-          referer: chapterData.videoReferer,
-        ),
-        child: Padding(
-          padding: const EdgeInsets.symmetric(
-            horizontal: DesignTokens.spaceLg,
-            vertical: DesignTokens.spaceMd,
-          ),
-          child: Row(
-            children: [
-              const _PlayTile(),
-              const SizedBox(width: DesignTokens.spaceMd),
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    Text(
-                      l10n?.readerVideoPlay ?? 'Play video',
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: TextStyleConst.contentTitle.copyWith(
-                        color: cs.onSurface,
-                      ),
-                    ),
-                    if (streamCount > 1) ...[
-                      const SizedBox(height: DesignTokens.spaceXs),
-                      Text(
-                        l10n?.readerVideoStreamCount(streamCount) ??
-                            '$streamCount streams available',
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: TextStyleConst.bodySmall.copyWith(
-                          color: cs.onSurfaceVariant,
-                        ),
-                      ),
-                    ],
-                  ],
-                ),
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          InkWell(
+            onTap: () => openChapterStream(
+              context,
+              stream,
+              title: widget.title,
+              referer: widget.chapterData.videoReferer,
+            ),
+            child: Padding(
+              padding: const EdgeInsets.symmetric(
+                horizontal: DesignTokens.spaceLg,
+                vertical: DesignTokens.spaceMd,
               ),
-              if (isDirectFileStream(chapterData.videoUrls.first))
-                IconButton(
-                  onPressed: () => saveChapterVideo(
-                    context,
-                    chapterData.videoUrls.first,
-                    title: title,
+              child: Row(
+                children: [
+                  const _PlayTile(),
+                  const SizedBox(width: DesignTokens.spaceMd),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Text(
+                          l10n?.readerVideoPlay ?? 'Play video',
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: TextStyleConst.contentTitle.copyWith(
+                            color: cs.onSurface,
+                          ),
+                        ),
+                        if (multi) ...[
+                          const SizedBox(height: DesignTokens.spaceXs),
+                          Text(
+                            l10n?.readerVideoStreamCount(streamCount) ??
+                                '$streamCount streams available',
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: TextStyleConst.bodySmall.copyWith(
+                              color: cs.onSurfaceVariant,
+                            ),
+                          ),
+                        ],
+                      ],
+                    ),
                   ),
-                  icon: const Icon(Icons.download_rounded, size: 20),
-                  color: cs.onSurfaceVariant,
-                  tooltip: l10n?.readerVideoSave ?? 'Save video',
-                ),
-              Icon(Icons.chevron_right, size: 20, color: cs.onSurfaceVariant),
-            ],
+                  if (isDirectFileStream(stream))
+                    IconButton(
+                      onPressed: () => saveChapterVideo(
+                        context,
+                        stream,
+                        title: widget.title,
+                      ),
+                      icon: const Icon(Icons.download_rounded, size: 20),
+                      color: cs.onSurfaceVariant,
+                      tooltip: l10n?.readerVideoSave ?? 'Save video',
+                    ),
+                  Icon(
+                    Icons.chevron_right,
+                    size: 20,
+                    color: cs.onSurfaceVariant,
+                  ),
+                ],
+              ),
+            ),
           ),
-        ),
+          if (multi)
+            Padding(
+              padding: const EdgeInsets.only(
+                left: DesignTokens.spaceLg,
+                right: DesignTokens.spaceLg,
+                bottom: DesignTokens.spaceMd,
+              ),
+              child: Wrap(
+                spacing: DesignTokens.spaceSm,
+                runSpacing: DesignTokens.spaceXs,
+                children: [
+                  for (var i = 0; i < streamCount; i++)
+                    ChoiceChip(
+                      label: Text(videoServerLabel(i)),
+                      selected: i == selected,
+                      onSelected: (_) => setState(() => _selected = i),
+                      tooltip: urls[i],
+                    ),
+                ],
+              ),
+            ),
+        ],
       ),
     );
   }
@@ -337,6 +443,9 @@ class VideoPosterCard extends StatelessWidget {
     required this.onPlay,
     this.title,
     this.onSave,
+    this.streamUrls = const [],
+    this.selectedIndex = 0,
+    this.onSelectStream,
   });
 
   final int streamCount;
@@ -350,6 +459,10 @@ class VideoPosterCard extends StatelessWidget {
   /// or an embed page has nothing to hand the downloader, so the caller passes
   /// null rather than the card pretending.
   final Future<void> Function()? onSave;
+
+  final List<String> streamUrls;
+  final int selectedIndex;
+  final ValueChanged<int>? onSelectStream;
 
   @override
   Widget build(BuildContext context) {
@@ -410,6 +523,24 @@ class VideoPosterCard extends StatelessWidget {
                     color: cs.onSurfaceVariant,
                   ),
                 ),
+                if (streamUrls.length > 1 && onSelectStream != null) ...[
+                  const SizedBox(height: DesignTokens.spaceMd),
+                  Wrap(
+                    spacing: DesignTokens.spaceSm,
+                    runSpacing: DesignTokens.spaceXs,
+                    alignment: WrapAlignment.center,
+                    children: [
+                      for (var i = 0; i < streamUrls.length; i++)
+                        ChoiceChip(
+                          label: Text(videoServerLabel(i)),
+                          tooltip: streamUrls[i],
+                          selected: i == selectedIndex,
+                          onSelected: (_) => onSelectStream!(i),
+                          visualDensity: VisualDensity.compact,
+                        ),
+                    ],
+                  ),
+                ],
               ],
             ],
           ),

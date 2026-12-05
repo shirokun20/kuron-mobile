@@ -588,6 +588,29 @@ class MethodChannelKuronNative extends KuronNativePlatform {
   }
 
   @override
+  Future<List<Map<String, dynamic>>> sniffVideoStreams({
+    required String url,
+    Map<String, String> headers = const {},
+    int timeoutMs = 15000,
+    List<String> allowedHosts = const [],
+  }) async {
+    final result = await methodChannel.invokeListMethod<dynamic>(
+      'sniffVideoStreams',
+      {
+        'url': url,
+        'headers': headers,
+        'timeoutMs': timeoutMs,
+        'allowedHosts': allowedHosts,
+      },
+    );
+    if (result == null) return const [];
+    return result
+        .whereType<Map<Object?, Object?>>()
+        .map((entry) => Map<String, dynamic>.from(entry))
+        .toList(growable: false);
+  }
+
+  @override
   Future<bool> setDohProvider(int provider) async {
     final result = await methodChannel.invokeMethod<bool>('setDohProvider', {
       'provider': provider,

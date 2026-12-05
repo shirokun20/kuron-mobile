@@ -101,11 +101,11 @@ class ReaderImageResolver {
   );
 
   static final _videoUrlPattern = RegExp(
-    r'''["'(]\s*((?:https?:)?//[^"' <>\s]+\.(?:m3u8|mp4|webm|mov)(?:\?[^"' <>\s]*)?)''',
+    r'''["'(]\s*((?:https?:)?//[^"' <>\s]+\.(?:m3u8|mpd|mp4|webm|mov)(?:\?[^"' <>\s]*)?)''',
     caseSensitive: false,
   );
 
-  static final _videoExtPattern = RegExp(r'\.(m3u8|mp4|webm|mov)$');
+  static final _videoExtPattern = RegExp(r'\.(m3u8|mpd|mp4|webm|mov)$');
 
   static final _imageExtPattern = RegExp(
     r'\.(jpg|jpeg|webp|png|gif)$|\d+t\.(jpg|jpeg|webp|png|gif)$',

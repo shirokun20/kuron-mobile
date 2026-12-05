@@ -15,8 +15,10 @@ import android.view.ViewGroup
 import android.webkit.CookieManager
 import android.webkit.WebChromeClient
 import android.webkit.WebResourceRequest
+import android.webkit.WebResourceResponse
 import android.webkit.WebView
 import android.webkit.WebViewClient
+import org.json.JSONObject
 import androidx.appcompat.app.AppCompatActivity
 import androidx.appcompat.widget.Toolbar
 import androidx.browser.customtabs.CustomTabsIntent
@@ -140,14 +142,33 @@ class VideoPlayerActivity : AppCompatActivity() {
         with(webView.settings) {
             javaScriptEnabled = true
             domStorageEnabled = true
+            mediaPlaybackRequiresUserGesture = false
             userAgentString = userAgentString.replace("; wv", "")
         }
+        val allowedHosts = buildSet {
+            Uri.parse(pageUrl).host?.lowercase()?.let { add(it) }
+            referer?.let { Uri.parse(it).host?.lowercase()?.let { host -> add(host) } }
+        }
         webView.webViewClient = object : WebViewClient() {
+            override fun shouldInterceptRequest(
+                view: WebView?,
+                request: WebResourceRequest?,
+            ): WebResourceResponse? {
+                val url = request?.url?.toString()
+                if (AdBlocker.isStreamAd(url, allowedHosts)) {
+                    return AdBlocker.createEmptyResponse()
+                }
+                return super.shouldInterceptRequest(view, request)
+            }
+
             override fun shouldOverrideUrlLoading(
                 view: WebView?,
                 request: WebResourceRequest?,
             ): Boolean {
                 val target = request?.url ?: return false
+                if (AdBlocker.isStreamAd(target.toString(), allowedHosts)) {
+                    return true
+                }
                 // Keep http(s) inside the player; hand anything else (tel:,
                 // mailto:, intent:) to the system.
                 if (target.scheme == "http" || target.scheme == "https") return false
@@ -211,11 +232,109 @@ class VideoPlayerActivity : AppCompatActivity() {
             }
         }
 
-        if (referer.isNullOrBlank()) {
+        if (isDirectStreamUrl(pageUrl)) {
+            val baseUrl = referer?.takeIf { it.isNotBlank() } ?: pageUrl
+            webView.loadDataWithBaseURL(
+                baseUrl,
+                buildStreamPlayerHtml(pageUrl),
+                "text/html",
+                "utf-8",
+                null,
+            )
+        } else if (referer.isNullOrBlank()) {
             webView.loadUrl(pageUrl)
         } else {
             webView.loadUrl(pageUrl, mapOf("Referer" to referer!!))
         }
+    }
+
+    private fun isDirectStreamUrl(url: String): Boolean {
+        val path = Uri.parse(url).path?.lowercase().orEmpty()
+        return listOf(".m3u8", ".mpd", ".mp4", ".webm", ".mov", ".m4v", ".mkv")
+            .any { path.endsWith(it) }
+    }
+
+    private fun buildStreamPlayerHtml(streamUrl: String): String {
+        val path = Uri.parse(streamUrl).path?.lowercase().orEmpty()
+        val quotedUrl = JSONObject.quote(streamUrl)
+        val scriptBody = when {
+            path.endsWith(".mpd") -> """
+                <script src="https://cdn.jsdelivr.net/npm/dashjs@4.7.4/dist/dash.all.min.js"></script>
+                <script>
+                  (function () {
+                    var v = document.getElementById('v');
+                    var url = $quotedUrl;
+                    if (window.dashjs) {
+                      var player = dashjs.MediaPlayer().create();
+                      player.initialize(v, url, true);
+                    } else {
+                      v.src = url;
+                    }
+                  })();
+                </script>
+            """.trimIndent()
+            path.endsWith(".m3u8") -> """
+                <script>
+                  (function () {
+                    var v = document.getElementById('v');
+                    var url = $quotedUrl;
+                    if (v.canPlayType('application/vnd.apple.mpegurl')) {
+                      v.src = url;
+                    } else {
+                      var s = document.createElement('script');
+                      s.src = 'https://cdn.jsdelivr.net/npm/hls.js@1.5.17/dist/hls.min.js';
+                      s.onload = function () {
+                        if (window.Hls && Hls.isSupported()) {
+                          var hls = new Hls();
+                          hls.loadSource(url);
+                          hls.attachMedia(v);
+                        } else {
+                          v.src = url;
+                        }
+                      };
+                      document.head.appendChild(s);
+                    }
+                  })();
+                </script>
+            """.trimIndent()
+            else -> """
+                <script>
+                  document.getElementById('v').src = $quotedUrl;
+                </script>
+            """.trimIndent()
+        }
+        return """
+            <!DOCTYPE html>
+            <html>
+            <head>
+              <meta charset="utf-8">
+              <meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no">
+              <style>
+                html, body {
+                  margin: 0;
+                  padding: 0;
+                  width: 100%;
+                  height: 100%;
+                  background: #000;
+                  display: flex;
+                  align-items: center;
+                  justify-content: center;
+                  overflow: hidden;
+                }
+                video {
+                  width: 100%;
+                  height: 100%;
+                  max-height: 100vh;
+                  background: #000;
+                }
+              </style>
+            </head>
+            <body>
+              <video id="v" controls autoplay playsinline></video>
+              $scriptBody
+            </body>
+            </html>
+        """.trimIndent()
     }
 
     override fun onCreateOptionsMenu(menu: android.view.Menu): Boolean {

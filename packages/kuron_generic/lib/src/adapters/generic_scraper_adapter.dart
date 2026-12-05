@@ -107,6 +107,21 @@ part 'generic_scraper_adapter_reader.dart';
 // - `routing/search_query_routing.dart` — URL pattern lookup, page params,
 //   query encoding, category routes, percent decoding.
 
+/// Offline WebView stream sniffer injected by the host app.
+///
+/// The adapter is pure Dart and never touches a WebView. When episode HTML
+/// carries no direct stream (JS-computed embed player), the host app may
+/// supply this callback to load the page off-adapter, sniff its network
+/// traffic for stream URLs, and return them. Each returned map carries the
+/// stream in `'url'` with an optional per-stream `'referer'` override.
+typedef VideoStreamSniffer =
+    Future<List<Map<String, dynamic>>> Function({
+      required String url,
+      Map<String, String>? headers,
+      int? timeoutMs,
+      List<String>? allowedHosts,
+    });
+
 class GenericScraperAdapter implements GenericAdapter {
   @override
   Duration get detailTimeout => const Duration(seconds: 30);
@@ -116,6 +131,7 @@ class GenericScraperAdapter implements GenericAdapter {
   final GenericHtmlParser _parser;
   final Logger _logger;
   final String _sourceId;
+  final VideoStreamSniffer? videoStreamSniffer;
   late final ReaderImageResolver _readerImages;
   late final ChapterProtectorDecoder _chapterProtector;
 
@@ -150,6 +166,7 @@ class GenericScraperAdapter implements GenericAdapter {
     required String sourceId,
     this._delayApplier,
     this._rateLimiter,
+    this.videoStreamSniffer,
   }) : _urlBuilder = urlBuilder,
        _parser = parser,
        _logger = logger,

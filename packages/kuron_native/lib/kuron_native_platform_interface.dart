@@ -187,6 +187,20 @@ abstract class KuronNativePlatform extends PlatformInterface {
     throw UnimplementedError('cancelProxyWebView() has not been implemented.');
   }
 
+  /// Sniffs playable video stream URLs (`.m3u8`, `.mp4`, `.webm`) from [url]
+  /// using an offscreen native WebView with ad/popunder blocking.
+  ///
+  /// Returns a list of stream maps containing `url`, `referer`, `userAgent`,
+  /// and `mimeHint`.
+  Future<List<Map<String, dynamic>>> sniffVideoStreams({
+    required String url,
+    Map<String, String> headers = const {},
+    int timeoutMs = 15000,
+    List<String> allowedHosts = const [],
+  }) {
+    throw UnimplementedError('sniffVideoStreams() has not been implemented.');
+  }
+
   Future<void> clearAnimatedWebPCache() {
     throw UnimplementedError(
       'clearAnimatedWebPCache() has not been implemented.',

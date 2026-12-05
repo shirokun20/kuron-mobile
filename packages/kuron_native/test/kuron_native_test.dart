@@ -31,6 +31,14 @@ class MockKuronNativePlatform
   }
 
   @override
+  Future<List<Map<String, dynamic>>> sniffVideoStreams({
+    required String url,
+    Map<String, String> headers = const {},
+    int timeoutMs = 15000,
+    List<String> allowedHosts = const [],
+  }) => Future.value(const []);
+
+  @override
   Future<bool> openInteractiveWebView({
     required String url,
     String? userAgent,

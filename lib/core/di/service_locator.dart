@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:convert';
+import 'dart:io';
 
 import 'package:flutter/foundation.dart';
 import 'package:get_it/get_it.dart';
@@ -894,6 +895,20 @@ void _setupDataSources() {
         dio: getIt<Dio>(),
         logger: getIt<Logger>(),
         scopedClientProvider: HttpClientManager.scopedClientForSource,
+        videoStreamSniffer: Platform.isAndroid
+            ? ({
+                required String url,
+                Map<String, String>? headers,
+                int? timeoutMs,
+                List<String>? allowedHosts,
+              }) =>
+                KuronNative.instance.sniffVideoStreams(
+                  url: url,
+                  headers: headers ?? const {},
+                  timeoutMs: timeoutMs ?? 20000,
+                  allowedHosts: allowedHosts ?? const [],
+                )
+            : null,
       ));
 
   // GenericHttpSource for nhentai — config-driven primary source.

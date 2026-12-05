@@ -15,6 +15,7 @@ import 'package:dio/dio.dart';
 import 'package:kuron_core/kuron_core.dart';
 import 'package:logger/logger.dart';
 
+import 'adapters/generic_scraper_adapter.dart';
 import 'generic_http_source.dart';
 
 /// Terminal adapter installed on a disposed scoped client so [Dio.close]
@@ -73,7 +74,10 @@ class GenericSourceFactory implements SourceFactory {
     required this._dio,
     required this._logger,
     this.scopedClientProvider,
+    this.videoStreamSniffer,
   });
+
+  final VideoStreamSniffer? videoStreamSniffer;
 
   // Returns true for any source that does NOT require a custom Dart adapter
   // (i.e., any source whose config is a plain JSON map).
@@ -99,6 +103,7 @@ class GenericSourceFactory implements SourceFactory {
       dio: _scopedDioFor(sourceId),
       logger: _logger,
       rateLimiter: rateLimiter,
+      videoStreamSniffer: videoStreamSniffer,
     );
   }
 

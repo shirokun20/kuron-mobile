@@ -936,6 +936,74 @@ extension _GenericScraperReader on GenericScraperAdapter {
         );
       }
 
+      // Follow-iframe fallback: the episode page carries no direct stream,
+      // only an embed `<iframe>` whose player computes the stream in JS.
+      // Fetch the framed page (Referer = episode URL) and re-run video
+      // extraction on it. Config: `reader.video.followIframe: true`,
+      // optional `reader.video.iframeSelector` (default `'iframe[src]'`).
+      final videoCfg = readerConfig['video'];
+      final videoMap = videoCfg is Map
+          ? videoCfg.cast<String, dynamic>()
+          : const <String, dynamic>{};
+      if (videoUrls.isEmpty && videoMap['followIframe'] == true) {
+        final iframeStreams = await _fetchIframeVideoStreams(
+          readerDocument: workingDoc,
+          episodeUrl: workingUrl,
+          readerConfig: readerConfig,
+          videoConfig: videoMap,
+          rawConfig: rawConfig,
+          cookieId: normalizedId,
+          cancelToken: cancelToken,
+        );
+        for (final raw in iframeStreams) {
+          final videoUrl = _readerImages.sanitizeImageUrl(raw);
+          if (videoUrl.isEmpty || !seenVideo.add(videoUrl)) continue;
+          videoUrls.add(videoUrl);
+        }
+        if (videoUrls.isNotEmpty) {
+          _logger.i(
+            '$_sourceId video chapter: ${videoUrls.length} stream(s) '
+            'via followIframe',
+          );
+        }
+      }
+
+      // WebView-sniff fallback: the stream only exists after the embed's JS
+      // runs, so the host app loads the page off-adapter and sniffs its
+      // traffic. Runs when nothing was found, or whenever the config opts
+      // into `reader.video.mode: webviewSniff` (sniffed streams merge with
+      // any static ones). Never throws: a failed sniff keeps static results.
+      String? sniffedReferer;
+      final sniffer = videoStreamSniffer;
+      final sniffMode = (videoMap['mode'] as String?)?.trim() == 'webviewSniff';
+      if ((videoUrls.isEmpty || sniffMode) && sniffer != null) {
+        final sniffed = await _sniffVideoStreams(
+          sniffer: sniffer,
+          pageUrl: workingUrl,
+          readerConfig: readerConfig,
+          videoConfig: videoMap,
+          rawConfig: rawConfig,
+          cookieId: normalizedId,
+          cancelToken: cancelToken,
+        );
+        for (final entry in sniffed) {
+          final raw = entry['url']?.toString() ?? '';
+          final videoUrl = _readerImages.sanitizeImageUrl(raw);
+          if (videoUrl.isEmpty || !seenVideo.add(videoUrl)) continue;
+          videoUrls.add(videoUrl);
+          final ref = entry['referer']?.toString().trim();
+          if (ref != null && ref.isNotEmpty && sniffedReferer == null) {
+            sniffedReferer = ref;
+          }
+        }
+        if (videoUrls.isNotEmpty) {
+          _logger.i(
+            '$_sourceId video chapter: ${videoUrls.length} stream(s) '
+            'after webviewSniff',
+          );
+        }
+      }
+
       // Where the player came from. Hotlink-protected hosts validate it against
       // the page that framed them, so the chapter URL is the truthful default;
       // `reader.video.referer` overrides it when the site expects another origin.
@@ -945,7 +1013,11 @@ extension _GenericScraperReader on GenericScraperAdapter {
         final declared = configured is Map
             ? (configured['referer'] as String?)?.trim()
             : null;
-        videoReferer = (declared == null || declared.isEmpty) ? url : declared;
+        if (declared != null && declared.isNotEmpty) {
+          videoReferer = declared;
+        } else {
+          videoReferer = sniffedReferer ?? url;
+        }
       }
 
       // madarascans-style configs declare dead→live image host rewrites in
@@ -1317,5 +1389,163 @@ extension _GenericScraperReader on GenericScraperAdapter {
     }
 
     return urls;
+  }
+
+  /// Follow-iframe video fallback (config `reader.video.followIframe`).
+  ///
+  /// Collects embed `<iframe>` URLs from the episode page (matching
+  /// `video.iframeSelector`, default `'iframe[src]'`), resolves each against
+  /// the episode URL, fetches it with `Referer` = episode URL, and re-runs
+  /// video extraction on the framed HTML. Returns raw stream values; the
+  /// caller sanitizes and dedupes. Never throws except on cancellation.
+  Future<List<String>> _fetchIframeVideoStreams({
+    required dom.Document readerDocument,
+    required String episodeUrl,
+    required Map<String, dynamic> readerConfig,
+    required Map<String, dynamic> videoConfig,
+    required Map<String, dynamic> rawConfig,
+    required String cookieId,
+    CancelToken? cancelToken,
+  }) async {
+    final selector =
+        (videoConfig['iframeSelector'] as String?)?.trim().isNotEmpty == true
+        ? (videoConfig['iframeSelector'] as String).trim()
+        : 'iframe[src]';
+    final attribute =
+        (videoConfig['attribute'] as String?)?.trim().isNotEmpty == true
+        ? (videoConfig['attribute'] as String).trim()
+        : 'src';
+
+    final def = _readerImages.fieldDefToSelector({
+      'selector': selector,
+      'attribute': attribute,
+    });
+    if (def == null) return const [];
+    final rawSrcs = _parser.extractList(readerDocument, def);
+
+    // Bound the fetch storm: a page with many embeds only needs its players.
+    const maxIframes = 5;
+    final iframeUrls = <String>[];
+    for (final src in rawSrcs) {
+      final trimmed = src.trim();
+      if (trimmed.isEmpty || trimmed.startsWith('data:')) continue;
+      String resolved;
+      try {
+        resolved = Uri.parse(episodeUrl).resolve(trimmed).toString();
+      } catch (_) {
+        resolved = _urlBuilder.resolve(trimmed, const {});
+      }
+      if (resolved.isEmpty) continue;
+      if (!iframeUrls.contains(resolved)) iframeUrls.add(resolved);
+      if (iframeUrls.length >= maxIframes) break;
+    }
+    if (iframeUrls.isEmpty) {
+      _logger.d('$_sourceId followIframe: no embed iframes on $episodeUrl');
+      return const [];
+    }
+
+    final streams = <String>[];
+    for (final iframeUrl in iframeUrls) {
+      _throwIfCancelled(cancelToken, iframeUrl);
+      try {
+        final headers = _resolveRequestHeaders(
+          rawConfig,
+          fallbackReferer: episodeUrl,
+          readerConfig: readerConfig,
+          cookieId: cookieId,
+        );
+        headers['Referer'] = episodeUrl;
+        final response = await _executeRequest<Response<String>>(
+          () => _dio.get<String>(
+            iframeUrl,
+            cancelToken: cancelToken,
+            options: Options(
+              responseType: ResponseType.plain,
+              headers: headers,
+            ),
+          ),
+        );
+        final iframeHtml = response.data ?? '';
+        if (iframeHtml.isEmpty) continue;
+        final placement = _readerImages.extractVideoPlacement(
+          iframeHtml,
+          readerConfig,
+        );
+        if (placement.urls.isNotEmpty) {
+          _logger.d(
+            '$_sourceId followIframe: ${placement.urls.length} stream(s) '
+            'in $iframeUrl',
+          );
+          streams.addAll(placement.urls);
+          break;
+        }
+      } catch (e) {
+        if (e is DioException && e.type == DioExceptionType.cancel) rethrow;
+        _logger.w('$_sourceId followIframe fetch failed for $iframeUrl: $e');
+      }
+    }
+    return streams;
+  }
+
+  /// WebView-sniff video fallback via the injected [VideoStreamSniffer].
+  ///
+  /// Returns the sniffer's raw `{'url', 'referer'?}` entries, or empty when
+  /// the sniff fails. Never throws except on cancellation.
+  Future<List<Map<String, dynamic>>> _sniffVideoStreams({
+    required VideoStreamSniffer sniffer,
+    required String pageUrl,
+    required Map<String, dynamic> readerConfig,
+    required Map<String, dynamic> videoConfig,
+    required Map<String, dynamic> rawConfig,
+    required String cookieId,
+    CancelToken? cancelToken,
+  }) async {
+    _throwIfCancelled(cancelToken, pageUrl);
+    final rawHeaders = _resolveRequestHeaders(
+      rawConfig,
+      fallbackReferer: pageUrl,
+      readerConfig: readerConfig,
+      cookieId: cookieId,
+    );
+    rawHeaders['Referer'] = pageUrl;
+    final headers = <String, String>{
+      for (final entry in rawHeaders.entries)
+        entry.key.toString(): entry.value.toString(),
+    };
+
+    final allowedHosts = <String>[];
+    final configured = videoConfig['allowedHosts'];
+    if (configured is List) {
+      for (final host in configured) {
+        final value = host.toString().trim().toLowerCase();
+        if (value.isNotEmpty && !allowedHosts.contains(value)) {
+          allowedHosts.add(value);
+        }
+      }
+    }
+    if (allowedHosts.isEmpty) {
+      final host = Uri.tryParse(pageUrl)?.host.trim().toLowerCase() ?? '';
+      if (host.isNotEmpty) allowedHosts.add(host);
+    }
+
+    final timeoutRaw = videoConfig['sniffTimeoutMs'];
+    final timeoutMs = timeoutRaw is int
+        ? timeoutRaw
+        : int.tryParse(timeoutRaw?.toString() ?? '') ?? 15000;
+
+    try {
+      final sniffed = await sniffer(
+        url: pageUrl,
+        headers: headers,
+        timeoutMs: timeoutMs,
+        allowedHosts: allowedHosts,
+      );
+      _throwIfCancelled(cancelToken, pageUrl);
+      return sniffed;
+    } catch (e) {
+      if (e is DioException && e.type == DioExceptionType.cancel) rethrow;
+      _logger.w('$_sourceId webviewSniff failed for $pageUrl: $e');
+      return const [];
+    }
   }
 }

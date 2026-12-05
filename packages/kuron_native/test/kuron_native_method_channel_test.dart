@@ -173,4 +173,58 @@ void main() {
       },
     );
   });
+
+  group('sniffVideoStreams', () {
+    test('forwards arguments and normalizes returned stream maps', () async {
+      MethodCall? capturedCall;
+      TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+          .setMockMethodCallHandler(channel, (MethodCall methodCall) async {
+            capturedCall = methodCall;
+            return <Object?>[
+              <Object?, Object?>{
+                'url': 'https://cdn.example.com/video/master.m3u8',
+                'referer': 'https://embed.example.com/',
+                'userAgent': 'CustomUA/1.0',
+                'mimeHint': 'application/vnd.apple.mpegurl',
+              },
+            ];
+          });
+
+      final streams = await platform.sniffVideoStreams(
+        url: 'https://embed.example.com/watch/1',
+        headers: {'Referer': 'https://example.com/'},
+        timeoutMs: 12000,
+        allowedHosts: ['cdn.example.com'],
+      );
+
+      expect(capturedCall?.method, 'sniffVideoStreams');
+      expect(capturedCall?.arguments, {
+        'url': 'https://embed.example.com/watch/1',
+        'headers': {'Referer': 'https://example.com/'},
+        'timeoutMs': 12000,
+        'allowedHosts': ['cdn.example.com'],
+      });
+      expect(streams, [
+        {
+          'url': 'https://cdn.example.com/video/master.m3u8',
+          'referer': 'https://embed.example.com/',
+          'userAgent': 'CustomUA/1.0',
+          'mimeHint': 'application/vnd.apple.mpegurl',
+        },
+      ]);
+    });
+
+    test('returns empty list when native channel returns null', () async {
+      TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+          .setMockMethodCallHandler(channel, (MethodCall methodCall) async {
+            return null;
+          });
+
+      final streams = await platform.sniffVideoStreams(
+        url: 'https://embed.example.com/watch/2',
+      );
+
+      expect(streams, isEmpty);
+    });
+  });
 }
