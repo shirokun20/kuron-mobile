@@ -1,0 +1,1321 @@
+part of 'generic_scraper_adapter.dart';
+
+/// Reader surface: chapter images, nav ids, ajax/html image fallbacks.
+extension _GenericScraperReader on GenericScraperAdapter {
+  // ── fetchChapterImages ─────────────────────────────────────────────────────
+
+  Future<ChapterData?> _fetchChapterImagesImpl(
+    String chapterId,
+    Map<String, dynamic> rawConfig, {
+    CancelToken? cancelToken,
+  }) async {
+    final scraper = rawConfig['scraper'] as Map<String, dynamic>?;
+    final urlPatternsCfg =
+        (scraper?['urlPatterns'] as Map?)?.cast<String, dynamic>() ?? {};
+    final chapterTemplate = _searchRouting.patternUrl(
+      urlPatternsCfg,
+      'chapter',
+    );
+    if (chapterTemplate.isEmpty) return null;
+
+    // Normalize: strip the chapter template's static prefix from chapterId.
+    // Some configs have a broad regex that produces IDs already containing the
+    // prefix (e.g. "/manhwa/queen-bee/side-story-3"), causing double prefix when
+    // buildDetailUrl prepends it again. Strip leading /baseUrl/path segments
+    // that match the template's static part.
+    final normalizedId = _normalizeChapterIdForTemplate(
+      chapterId,
+      chapterTemplate,
+    );
+    final url = _urlBuilder.buildDetailUrl(chapterTemplate, normalizedId);
+    final selectors = (scraper?['selectors'] as Map<String, dynamic>?) ?? {};
+    final readerConfig = selectors['reader'] as Map<String, dynamic>?;
+    final chapterRequestHeaders = _resolveRequestHeaders(
+      rawConfig,
+      fallbackReferer: url,
+      readerConfig: readerConfig,
+      cookieId: normalizedId,
+    );
+
+    try {
+      final response = await _executeRequest<Response<String>>(
+        () => _dio.get<String>(
+          url,
+          cancelToken: cancelToken,
+          options: Options(
+            responseType: ResponseType.plain,
+            headers: chapterRequestHeaders,
+          ),
+        ),
+      );
+      final htmlContent = response.data ?? '';
+
+      // Check for captured image URLs from WebView bypass (JSON format)
+      if (htmlContent.isNotEmpty && htmlContent.trimLeft().startsWith('{')) {
+        try {
+          final jsonData = json.decode(htmlContent);
+          if (jsonData is Map && jsonData['images'] is List) {
+            final imgList = (jsonData['images'] as List).cast<String>();
+            if (imgList.isNotEmpty) {
+              _logger.d(
+                '$_sourceId using WebView-captured image URLs: ${imgList.length}',
+              );
+              return ChapterData(images: imgList);
+            }
+          }
+        } catch (_) {}
+      }
+
+      if (readerConfig == null) return null;
+
+      // ── Two-step fetch (config-driven) ────────────────────────────────────
+      // The chapter shell carries zero `<img>`; images come from the
+      // secondary endpoint's payload (dot path `imagesPath`). Failure falls
+      // through to the inline `chaoticPayload` / DOM handlers below.
+      final readerSecondarySpec = SecondaryFetchSpec.tryParse(
+        readerConfig['secondaryFetch'],
+      );
+      if (readerSecondarySpec != null) {
+        final secondaryPayload = await _fetchSecondaryPayload(
+          spec: readerSecondarySpec,
+          pageUrl: url,
+          pageBody: htmlContent,
+          rawConfig: rawConfig,
+          cancelToken: cancelToken,
+        );
+        if (secondaryPayload != null) {
+          final images = readerSecondarySpec.extractImages(secondaryPayload);
+          if (images.isNotEmpty) {
+            _logger.d(
+              '$_sourceId secondaryFetch reader: ${images.length} images',
+            );
+            return ChapterData(
+              images: _readerImages.normalizeChapterImageUrls(images),
+            );
+          }
+        }
+        _logger.w(
+          '$_sourceId secondaryFetch reader: no images for $url '
+          '— falling back to static selectors',
+        );
+      }
+
+      // Next.js obfuscated JSON reader (nicomanga redesign): images live in
+      // the page's `chaotic_payload` (decoded with the configured key).
+      if (readerConfig['mode'] == 'chaoticPayload') {
+        final decoded = _readerImages.decodeChaoticPayload(
+          htmlContent,
+          key: readerConfig['chaoticKey'] as String?,
+        );
+        if (decoded != null) {
+          try {
+            final payload = json.decode(decoded) as Map<String, dynamic>;
+            final imagesRaw = (payload['images'] as List?) ?? const [];
+            final images = imagesRaw
+                .whereType<String>()
+                .map((u) => u.trim())
+                .where((u) => u.isNotEmpty)
+                .toList();
+            if (images.isNotEmpty) {
+              _logger.d(
+                '$_sourceId chaoticPayload reader: ${images.length} images',
+              );
+              return ChapterData(
+                images: _readerImages.normalizeChapterImageUrls(images),
+              );
+            }
+          } catch (e) {
+            if (e is DioException && e.type == DioExceptionType.cancel) rethrow;
+            _logger.w('$_sourceId chaoticPayload reader parse failed: $e');
+          }
+        }
+      }
+
+      // JSON API mode: reader images are not in static HTML (e.g. Next.js
+      // SPA), site exposes a POST endpoint returning the image URL list.
+      if (readerConfig['mode'] == 'parseChapterApi') {
+        final apiPath =
+            (readerConfig['parseChapterApiUrl'] as String?) ??
+            '/api/parse-chapter';
+        try {
+          final apiResponse = await _executeRequest<Response<String>>(
+            () => _dio.post<String>(
+              _urlBuilder.resolve(apiPath, const {}),
+              cancelToken: cancelToken,
+              data: json.encode({'chapterUrl': url}),
+              options: Options(
+                responseType: ResponseType.plain,
+                headers: {
+                  ...chapterRequestHeaders,
+                  Headers.contentTypeHeader: 'application/json',
+                },
+              ),
+            ),
+          );
+          final apiData =
+              json.decode(apiResponse.data ?? '') as Map<String, dynamic>;
+          final imagesRaw = apiData['images'];
+          if (imagesRaw is List && imagesRaw.isNotEmpty) {
+            final apiImages = imagesRaw
+                .whereType<String>()
+                .map((u) => u.trim())
+                .where((u) => u.isNotEmpty)
+                .toList();
+            if (apiImages.isNotEmpty) {
+              _logger.d(
+                '$_sourceId parseChapterApi returned ${apiImages.length} images',
+              );
+              return ChapterData(
+                images: _readerImages.normalizeChapterImageUrls(apiImages),
+              );
+            }
+          }
+          final apiError = apiData['error'];
+          if (apiError != null && apiError.toString().isNotEmpty) {
+            _logger.w('$_sourceId parseChapterApi error: $apiError');
+          }
+        } catch (e) {
+          if (e is DioException && e.type == DioExceptionType.cancel) rethrow;
+          _logger.w(
+            '$_sourceId parseChapterApi failed, falling back to DOM',
+            error: e,
+          );
+        }
+      }
+
+      var workingUrl = url;
+      // ponytail: mangareader themes stash chapter <img> inside
+      // <noscript> (JS swaps them in). The HTML parser treats noscript
+      // content as text, so unwrap the tags to expose the images.
+      var workingHtmlContent = htmlContent.replaceAll(
+        RegExp(r'</?noscript[^>]*>', caseSensitive: false),
+        '',
+      );
+      // ponytail: some mangareader hosts (scythescans) base64-encode the
+      // inline `ts_reader.run({...})` script
+      // (`<script src="data:text/javascript;base64,...">`). Decode those
+      // blocks so tsReaderRegex sees the JSON.
+      final b64Scripts = RegExp(
+        r'''src="data:text/javascript;base64,([A-Za-z0-9+/=]+)"''',
+      ).allMatches(workingHtmlContent);
+      if (b64Scripts.isNotEmpty) {
+        final decoded = StringBuffer();
+        for (final m in b64Scripts) {
+          try {
+            final text = utf8.decode(
+              base64.decode(m.group(1)!),
+              allowMalformed: true,
+            );
+            if (text.contains('ts_reader')) decoded.writeln(text);
+          } catch (_) {}
+        }
+        if (decoded.isNotEmpty) {
+          workingHtmlContent = '$workingHtmlContent\n${decoded.toString()}';
+        }
+      }
+      var workingDoc = _parser.parse(workingHtmlContent);
+
+      final readerPageLinkDef = _toDefMap(readerConfig['readerPageLink']);
+      if (readerPageLinkDef != null) {
+        final readerPageSelector = _readerImages.fieldDefToSelector(
+          readerPageLinkDef,
+        );
+        final extractedReaderPageUrl = readerPageSelector == null
+            ? null
+            : _parser.extractString(workingDoc, readerPageSelector)?.trim();
+        final resolvedReaderPageUrl =
+            extractedReaderPageUrl == null || extractedReaderPageUrl.isEmpty
+            ? null
+            : _urlBuilder.resolve(extractedReaderPageUrl, const {});
+
+        if (resolvedReaderPageUrl != null &&
+            resolvedReaderPageUrl.isNotEmpty &&
+            resolvedReaderPageUrl != workingUrl) {
+          final readerPageResponse = await _executeRequest<Response<String>>(
+            () => _dio.get<String>(
+              resolvedReaderPageUrl,
+              cancelToken: cancelToken,
+              options: Options(
+                responseType: ResponseType.plain,
+                headers: _resolveRequestHeaders(
+                  rawConfig,
+                  fallbackReferer: resolvedReaderPageUrl,
+                ),
+              ),
+            ),
+          );
+          workingUrl = resolvedReaderPageUrl;
+          workingHtmlContent = readerPageResponse.data ?? '';
+          workingDoc = _parser.parse(workingHtmlContent);
+        }
+      }
+
+      List<String> imageUrls = [];
+      String? nextId;
+      String? prevId;
+
+      // 1. Try ts_reader regex extraction first.
+      final regexStr = readerConfig['tsReaderRegex'] as String?;
+      if (regexStr != null && regexStr.isNotEmpty) {
+        final regex = RegExp(regexStr, dotAll: true);
+        final match = regex.firstMatch(workingHtmlContent);
+        if (match != null) {
+          final jsonStr = match.groupCount > 0
+              ? match.group(1)
+              : match.group(0);
+          if (jsonStr != null) {
+            final cleanJson = jsonStr
+                .replaceAll(r'\/', '/')
+                .replaceAll(r'\"', '"');
+            try {
+              final data = json.decode(cleanJson) as Map<String, dynamic>;
+              final sources = data['sources'] as List<dynamic>?;
+              if (sources != null && sources.isNotEmpty) {
+                final first = sources[0] as Map<String, dynamic>;
+                final images = first['images'] as List<dynamic>?;
+                if (images != null) {
+                  imageUrls = images
+                      .map((img) => img.toString())
+                      .where((u) => u.isNotEmpty)
+                      .toList();
+                }
+              }
+              final prevUrlRaw = data['prevUrl'] as String?;
+              final nextUrlRaw = data['nextUrl'] as String?;
+              if (prevUrlRaw != null && prevUrlRaw.isNotEmpty) {
+                prevId = _extractSlugFromUrl(prevUrlRaw.replaceAll(r'\/', '/'));
+              }
+              if (nextUrlRaw != null && nextUrlRaw.isNotEmpty) {
+                nextId = _extractSlugFromUrl(nextUrlRaw.replaceAll(r'\/', '/'));
+              }
+            } catch (e) {
+              if (e is DioException && e.type == DioExceptionType.cancel) {
+                rethrow;
+              }
+              _logger.w('$_sourceId tsReaderRegex JSON parse failed', error: e);
+            }
+          }
+        }
+      }
+
+      if (imageUrls.isEmpty) {
+        final arrayRegexStr = readerConfig['scriptArrayRegex'] as String?;
+        if (arrayRegexStr != null && arrayRegexStr.isNotEmpty) {
+          final arrayMatch = RegExp(
+            arrayRegexStr,
+            dotAll: true,
+          ).firstMatch(workingHtmlContent);
+          if (arrayMatch != null) {
+            final body = arrayMatch.groupCount > 0
+                ? (arrayMatch.group(1) ?? '')
+                : (arrayMatch.group(0) ?? '');
+            final urlMatches = RegExp(r'''['"]((?:https?:)?//[^'"]+)['"]''')
+                .allMatches(body);
+            imageUrls = urlMatches
+                .map((m) => m.group(1) ?? '')
+                .where((u) => u.isNotEmpty)
+                .toList();
+          }
+        }
+      }
+
+      if (imageUrls.isEmpty &&
+          (readerConfig['mode'] as String?) == 'ajaxHtmlImages') {
+        imageUrls = await _fetchAjaxHtmlImages(
+          rawConfig: rawConfig,
+          readerConfig: readerConfig,
+          readerDocument: workingDoc,
+          readerPageUrl: workingUrl,
+          cancelToken: cancelToken,
+        );
+      }
+
+      // 2. DOM fallback for images.
+      if (imageUrls.isEmpty && readerConfig['mode'] == 'hentaifoxCdn') {
+        // Prefer true full-res URL from /g/{id}/1/ page so extension follows
+        // the actual gallery format (webp/jpg/jpeg/png).
+        final readerPagePattern =
+            (readerConfig['readerPageUrlPattern'] as String?) ?? '/g/{id}/1/';
+        String? readerSampleUrl;
+        var readerPageCount = 0;
+        Map<int, String> readerExtByPage = const {};
+        try {
+          final readerPageUrl = _urlBuilder.resolve(
+            readerPagePattern.replaceAll('{id}', chapterId),
+            const {},
+          );
+          final readerResp = await _executeRequest<Response<String>>(
+            () => _dio.get<String>(
+              readerPageUrl,
+              cancelToken: cancelToken,
+              options: Options(
+                responseType: ResponseType.plain,
+                headers: _resolveRequestHeaders(
+                  rawConfig,
+                  fallbackReferer: readerPageUrl,
+                ),
+              ),
+            ),
+          );
+          final readerHtml = readerResp.data ?? '';
+          final readerDoc = _parser.parse(readerHtml);
+          readerExtByPage = _readerImages.extractHentaiFoxExtensionsByPage(
+            readerHtml,
+          );
+
+          final readerImageSelector =
+              (readerConfig['readerImageSelector'] as String?) ?? '#gimg';
+          final readerImageAttr =
+              (readerConfig['readerImageAttr'] as String?) ?? 'data-src';
+          readerSampleUrl = _parser.extractString(
+            readerDoc,
+            FieldSelector(
+              selector: readerImageSelector,
+              attribute: readerImageAttr,
+            ),
+          );
+          if (readerSampleUrl == null || readerSampleUrl.isEmpty) {
+            readerSampleUrl = _parser.extractString(
+              readerDoc,
+              FieldSelector(selector: readerImageSelector, attribute: 'src'),
+            );
+          }
+
+          final readerPageCountSelector =
+              (readerConfig['readerPageCountSelector'] as String?) ?? '#pages';
+          final readerPageCountAttr =
+              (readerConfig['readerPageCountAttr'] as String?) ?? 'value';
+          final readerPageCountStr =
+              _parser.extractString(
+                readerDoc,
+                FieldSelector(
+                  selector: readerPageCountSelector,
+                  attribute: readerPageCountAttr,
+                ),
+              ) ??
+              _parser.extractString(
+                readerDoc,
+                const FieldSelector(selector: '.total_pages'),
+              );
+
+          final readerPagesMatch = RegExp(r'(\d+)')
+              .firstMatch(readerPageCountStr ?? '');
+          readerPageCount =
+              int.tryParse(readerPagesMatch?.group(1) ?? '0') ?? 0;
+
+          if ((readerSampleUrl?.isNotEmpty ?? false) && readerPageCount > 0) {
+            imageUrls = _readerImages.buildHentaiFoxImageUrlsFromSample(
+              readerSampleUrl!,
+              readerPageCount,
+              readerExtByPage,
+            );
+          }
+        } catch (e) {
+          if (e is DioException && e.type == DioExceptionType.cancel) rethrow;
+          _logger.w(
+            '$_sourceId: failed to extract HentaiFox reader-page sample URL',
+            error: e,
+          );
+        }
+
+        final thumbSel = readerConfig['thumbSelector'] as String?;
+        final thumbAttr = readerConfig['thumbSrcAttr'] as String? ?? 'src';
+        final regexStr = readerConfig['cdnPathRegex'] as String?;
+        final pageSelStr = readerConfig['pageCountSelector'] as String?;
+
+        if (imageUrls.isEmpty &&
+            thumbSel != null &&
+            regexStr != null &&
+            pageSelStr != null) {
+          // Collect explicit thumb URLs as final fallback only.
+          final thumbElements = _parser.selectAll(workingDoc, thumbSel);
+          final explicitThumbs = <String>[];
+          for (final el in thumbElements) {
+            final raw = (el.attributes[thumbAttr] ?? el.attributes['src'] ?? '')
+                .trim();
+            if (raw.isEmpty || raw.startsWith('data:image/')) continue;
+            if (raw.startsWith('http://') || raw.startsWith('https://')) {
+              explicitThumbs.add(raw);
+            }
+          }
+
+          final countStr = _parser.extractString(
+            workingDoc,
+            FieldSelector(selector: pageSelStr),
+          );
+          final pagesMatch = RegExp(r'(\d+)').firstMatch(countStr ?? '');
+          final pageCount = int.tryParse(pagesMatch?.group(1) ?? '0') ?? 0;
+
+          final thumbSrc = _parser.extractString(
+            workingDoc,
+            FieldSelector(selector: thumbSel, attribute: thumbAttr),
+          );
+
+          if (thumbSrc != null && pageCount > 0) {
+            final regex = RegExp(regexStr);
+            final match = regex.firstMatch(thumbSrc);
+            if (match != null && match.groupCount >= 2) {
+              final cdnHost = match.group(1);
+              final internalPath = match.group(2);
+
+              final preferredExt = _readerImages.inferImageExtension(
+                readerSampleUrl?.isNotEmpty == true
+                    ? readerSampleUrl
+                    : thumbSrc,
+              );
+
+              // Prefer metadata-based URL building when hidden fields exist.
+              final loadDir =
+                  _parser.extractString(
+                    workingDoc,
+                    const FieldSelector(
+                      selector: '#load_dir',
+                      attribute: 'value',
+                    ),
+                  ) ??
+                  _parser.extractString(
+                    workingDoc,
+                    const FieldSelector(
+                      selector: '#image_dir',
+                      attribute: 'value',
+                    ),
+                  );
+              final loadId =
+                  _parser.extractString(
+                    workingDoc,
+                    const FieldSelector(
+                      selector: '#load_id',
+                      attribute: 'value',
+                    ),
+                  ) ??
+                  _parser.extractString(
+                    workingDoc,
+                    const FieldSelector(
+                      selector: '#gallery_id',
+                      attribute: 'value',
+                    ),
+                  );
+
+              if ((loadDir?.isNotEmpty ?? false) &&
+                  (loadId?.isNotEmpty ?? false)) {
+                for (int i = 1; i <= pageCount; i++) {
+                  imageUrls.add(
+                    'https://$cdnHost/$loadDir/$loadId/$i.$preferredExt',
+                  );
+                }
+              } else {
+                for (int i = 1; i <= pageCount; i++) {
+                  imageUrls.add(
+                    'https://$cdnHost/$internalPath/$i.$preferredExt',
+                  );
+                }
+              }
+            }
+          }
+
+          // Absolute last fallback: keep using explicit thumb URLs.
+          if (imageUrls.isEmpty && explicitThumbs.isNotEmpty) {
+            imageUrls = explicitThumbs;
+          }
+        }
+      }
+
+      if (imageUrls.isEmpty && readerConfig['mode'] == 'chapterDataScript') {
+        imageUrls = _readerImages.extractChapterDataScriptImageUrls(
+          workingHtmlContent,
+          readerConfig: readerConfig,
+        );
+
+        // Fallback: when chapterDataScript fails (e.g. Next.js SPA reader),
+        // extract preview images from the detail page and rewrite CDN host.
+        if (imageUrls.isEmpty) {
+          imageUrls = await _extractDetailPreviewImages(
+            rawConfig: rawConfig,
+            readerConfig: readerConfig,
+            chapterHtmlContent: workingHtmlContent,
+            cancelToken: cancelToken,
+          );
+        }
+      }
+
+      if (imageUrls.isEmpty) {
+        imageUrls = _readerImages.extractScriptSlidesImageUrls(
+          workingHtmlContent,
+        );
+      }
+
+      if (imageUrls.isEmpty) {
+        final imagesDef = readerConfig['images'];
+        if (imagesDef != null) {
+          final defMap = _toDefMap(imagesDef);
+          if (defMap != null) {
+            // ponytail: images embedded as JSON in a script tag
+            // (hentai4free `h4f-r2-data`). Config:
+            // `images: {scriptJson: {id, items, url}}`.
+            final scriptJson = defMap['scriptJson'];
+            if (scriptJson is Map) {
+              imageUrls = _readerImages
+                  .extractScriptJsonImages(
+                    workingHtmlContent,
+                    scriptId: (scriptJson['id'] ?? '').toString(),
+                    itemsKey: (scriptJson['items'] ?? 'images').toString(),
+                    urlKey: (scriptJson['url'] ?? 'src').toString(),
+                  )
+                  .map((u) => _readerImages.sanitizeImageUrl(u))
+                  .map((u) => _urlBuilder.resolve(u, const {}))
+                  .toList();
+            }
+            var sel = imageUrls.isEmpty
+                ? _readerImages.fieldDefToSelector(defMap)
+                : null;
+            // Scope the fallback selector to reader.container when the
+            // selector isn't already self-scoped: without this, a series-slug
+            // fetch (detail page, no ts_reader) scrapes every page img —
+            // logos, sidebar thumbs — as fake chapter pages. Regex selectors
+            // scrape <script> content, not DOM elements — never scope those.
+            final containerSel = (readerConfig['container'] as String?)?.trim();
+            if (sel != null &&
+                defMap['regex'] == null &&
+                containerSel != null &&
+                containerSel.isNotEmpty &&
+                !sel.selector.startsWith(containerSel)) {
+              sel = FieldSelector(
+                selector: '$containerSel ${sel.selector}',
+                attribute: sel.attribute,
+                type: sel.type,
+                regex: sel.regex,
+                prefix: sel.prefix,
+                suffix: sel.suffix,
+                fallback: sel.fallback,
+              );
+            }
+            if (sel != null) {
+              imageUrls = _parser.extractList(workingDoc, sel);
+            }
+          }
+        }
+      }
+
+      // ── Paginated detail galleries (WP <!--nextpage--> / ?page=) ──
+      // e.g. misskon /{id}/2/, xiutaku ?page=2, beauty3600000 /2/
+      // Config: reader.pagination.next = CSS selector for pagination links, maxPages guard.
+      // Aggregates images from all sub-pages when selector present and first page had images.
+      // Fallback auto-detects WP pagination even if config not yet updated (for cached installs).
+      final paginationCfg = readerConfig['pagination'] as Map<String, dynamic>?;
+      String? pagNextSel = (paginationCfg?['next'] as String?)?.trim();
+      int maxPages = 8;
+      if (paginationCfg != null) {
+        final maxPagesRaw = paginationCfg['maxPages'];
+        maxPages = maxPagesRaw is int
+            ? maxPagesRaw
+            : int.tryParse(maxPagesRaw?.toString() ?? '') ?? 8;
+      }
+      // Fallback auto-detect for already-installed cached configs without pagination field
+      if ((pagNextSel == null || pagNextSel.isEmpty) && imageUrls.isNotEmpty) {
+        const fallbackSelectors = [
+          'div.page-link a.post-page-numbers',
+          '.page-link a.post-page-numbers',
+          'nav.pagination a.pagination-link:not(.is-current)',
+          'nav.pagination a',
+        ];
+        for (final sel in fallbackSelectors) {
+          final els = _parser.selectAll(workingDoc, sel);
+          if (els.isNotEmpty) {
+            pagNextSel = sel;
+            maxPages = 8;
+            _logger.d(
+              '$_sourceId reader pagination fallback auto-detected selector "$sel" with ${els.length} links',
+            );
+            break;
+          }
+        }
+      }
+      if (pagNextSel != null && pagNextSel.isNotEmpty && imageUrls.isNotEmpty) {
+        try {
+          // Build selector for image extraction on sub-pages (same as above with container prefix)
+          FieldSelector? pagImageSel;
+          final pagImagesDef = readerConfig['images'];
+          if (pagImagesDef != null) {
+            final pagDefMap = _toDefMap(pagImagesDef);
+            if (pagDefMap != null) {
+              var s = _readerImages.fieldDefToSelector(pagDefMap);
+              final cSel = (readerConfig['container'] as String?)?.trim();
+              if (s != null &&
+                  pagDefMap['regex'] == null &&
+                  cSel != null &&
+                  cSel.isNotEmpty &&
+                  !s.selector.startsWith(cSel)) {
+                s = FieldSelector(
+                  selector: '$cSel ${s.selector}',
+                  attribute: s.attribute,
+                  type: s.type,
+                  regex: s.regex,
+                  prefix: s.prefix,
+                  suffix: s.suffix,
+                  fallback: s.fallback,
+                );
+              }
+              pagImageSel = s;
+            }
+          }
+          if (pagImageSel != null) {
+            // `visited` holds every page accounted for (first page + queued
+            // sub-pages) so the maxPages guard cannot be gamed by re-queueing.
+            final visited = <String>{workingUrl};
+            // BFS queue drained through an index cursor. Appending discovered
+            // URLs to the list a for-in loop is iterating threw
+            // ConcurrentModificationError and aborted aggregation after page 2
+            // (issue #66).
+            final queue = <String>[];
+            var fetched = 1;
+
+            final nextSel = pagNextSel;
+            void enqueueNextLinks(dom.Document doc, String baseUrl) {
+              for (final el in _parser.selectAll(doc, nextSel)) {
+                if (visited.length >= maxPages) break;
+                if (el.classes.contains('is-current') ||
+                    el.classes.contains('current')) {
+                  continue;
+                }
+                final href = (el.attributes['href'] ?? '').trim();
+                if (href.isEmpty || href == '#') continue;
+                final resolved = Uri.parse(baseUrl).resolve(href).toString();
+                if (visited.add(resolved)) queue.add(resolved);
+              }
+            }
+
+            enqueueNextLinks(workingDoc, workingUrl);
+            // fetch each sub-page sequentially (respects rate limit via _executeRequest)
+            for (var cursor = 0; cursor < queue.length; cursor++) {
+              final extraUrl = queue[cursor];
+              try {
+                final extraResp = await _executeRequest<Response<String>>(
+                  () => _dio.get<String>(
+                    extraUrl,
+                    cancelToken: cancelToken,
+                    options: Options(
+                      responseType: ResponseType.plain,
+                      headers: _resolveRequestHeaders(
+                        rawConfig,
+                        fallbackReferer: extraUrl,
+                        readerConfig: readerConfig,
+                        cookieId: normalizedId,
+                      ),
+                    ),
+                  ),
+                );
+                final extraHtml = extraResp.data ?? '';
+                if (extraHtml.isEmpty) continue;
+                final extraDoc = _parser.parse(extraHtml);
+                final extraImages = _parser.extractList(extraDoc, pagImageSel);
+                if (extraImages.isNotEmpty) {
+                  imageUrls.addAll(extraImages);
+                }
+                fetched++;
+                // discover further pagination from this page if truncated
+                enqueueNextLinks(extraDoc, extraUrl);
+              } catch (e) {
+                if (e is DioException && e.type == DioExceptionType.cancel) {
+                  rethrow;
+                }
+                _logger.w(
+                  '$_sourceId reader pagination fetch failed $extraUrl',
+                  error: e,
+                );
+              }
+            }
+            if (queue.isNotEmpty) {
+              // dedup preserve order
+              final seen = <String>{};
+              imageUrls = imageUrls.where((u) => seen.add(u)).toList();
+              _logger.i(
+                '$_sourceId reader pagination: aggregated ${imageUrls.length} images from $fetched pages (first + ${queue.length} sub-pages)',
+              );
+            }
+          }
+        } catch (e) {
+          if (e is DioException && e.type == DioExceptionType.cancel) rethrow;
+          _logger.w('$_sourceId reader pagination failed', error: e);
+        }
+      }
+
+      if (imageUrls.isEmpty &&
+          (readerConfig['cdnHost'] as String?)?.isNotEmpty == true) {
+        imageUrls = _readerImages.extractPreviewCdnImageUrls(
+          workingHtmlContent,
+        );
+      }
+
+      imageUrls = _readerImages.normalizeChapterImageUrls(imageUrls);
+
+      // Madara `wp-manga-chapter-images-protection`: pages ship only
+      // `.theimage > .loader` placeholders and the URL list is AES-encrypted
+      // in `#chapter-protector-data` (issue #63). Decrypt it only when normal
+      // extraction came up empty, so unprotected chapters are unaffected.
+      if (imageUrls.isEmpty &&
+          workingHtmlContent.contains('chapter-protector-data')) {
+        final decrypted = _chapterProtector.extractImageUrls(
+          workingHtmlContent,
+        );
+        if (decrypted.isNotEmpty) {
+          _logger.i(
+            '$_sourceId chapter-protector: ${decrypted.length} images decrypted',
+          );
+          imageUrls = _readerImages.normalizeChapterImageUrls(decrypted);
+        }
+      }
+
+      // 3b. Re-write preview CDN → reader CDN if configured.
+      final cdnHost = readerConfig['cdnHost'] as String?;
+      if (cdnHost != null && cdnHost.isNotEmpty) {
+        final previewHost =
+            (readerConfig['previewHost'] as String?)?.trim().isNotEmpty == true
+            ? (readerConfig['previewHost'] as String).trim()
+            : 'hencover.xyz'; // legacy default
+        final realMangaId =
+            _parser.extractString(
+              workingDoc,
+              const FieldSelector(
+                selector: '#wp-manga-manga-id',
+                attribute: 'value',
+              ),
+            ) ??
+            _parser.extractString(
+              workingDoc,
+              const FieldSelector(
+                selector: '[data-bookmark]',
+                attribute: 'data-bookmark',
+              ),
+            ) ??
+            _parser.extractString(
+              workingDoc,
+              const FieldSelector(
+                selector: '[data-post]',
+                attribute: 'data-post',
+              ),
+            );
+        final realChapterId =
+            _parser.extractString(
+              workingDoc,
+              const FieldSelector(
+                selector: '#wp-manga-chapter-id',
+                attribute: 'value',
+              ),
+            ) ??
+            _parser.extractString(
+              workingDoc,
+              const FieldSelector(
+                selector: '[data-chapter]',
+                attribute: 'data-chapter',
+              ),
+            );
+
+        imageUrls = imageUrls.map((url) {
+          String replaced = url.replaceAll('$previewHost/preview', cdnHost);
+
+          if (realMangaId != null &&
+              realMangaId.isNotEmpty &&
+              realChapterId != null &&
+              realChapterId.isNotEmpty) {
+            try {
+              final uri = Uri.tryParse(replaced);
+              if (uri != null && uri.pathSegments.length >= 3) {
+                final segments = List<String>.from(uri.pathSegments);
+                final len = segments.length;
+                segments[len - 3] = realMangaId;
+                segments[len - 2] = realChapterId;
+                replaced = uri.replace(pathSegments: segments).toString();
+              }
+            } catch (_) {}
+          }
+          return replaced;
+        }).toList();
+
+        // Extrapolate missing image URLs if lazy-loading only provided a few
+        if (imageUrls.isNotEmpty) {
+          int maxPage = imageUrls.length;
+
+          final pageOptions = _parser.selectAll(
+            workingDoc,
+            'select#single-pager option, select.selectpicker.page-selection option, .wp-manga-nav select.selectpicker option',
+          );
+          if (pageOptions.isNotEmpty) {
+            maxPage = pageOptions.length;
+          } else {
+            final scriptMatch =
+                RegExp(r'\"pages\"?\s*:\s*(\d+)')
+                    .firstMatch(workingHtmlContent) ??
+                RegExp('total_pages[\\s"\\\'=]+(\\d+)')
+                    .firstMatch(workingHtmlContent);
+            if (scriptMatch != null) {
+              maxPage = int.tryParse(scriptMatch.group(1) ?? '') ?? maxPage;
+            }
+          }
+
+          // Fallback: scan entire HTML for reader CDN page images
+          // (prefix from config, e.g. `hr_` for HentaiRead, `mr_` for
+          // ManhwaRead).
+          final imagePrefix =
+              (readerConfig['imagePrefix'] as String?) ??
+              'hr_'; // legacy default
+          final prefixMatches = RegExp(
+            '${RegExp.escape(imagePrefix)}(\\d{4})\\.(jpg|jpeg|png|webp)',
+            caseSensitive: false,
+          ).allMatches(workingHtmlContent);
+          for (final m in prefixMatches) {
+            final num = int.tryParse(m.group(1) ?? '0') ?? 0;
+            if (num > maxPage) maxPage = num;
+          }
+
+          if (maxPage > imageUrls.length) {
+            final firstUrl = imageUrls.first;
+            final match = RegExp(r'(.+/)([^/]+?)(\d+)\.([a-zA-Z0-9]+)$')
+                .firstMatch(firstUrl);
+            if (match != null) {
+              final basePath = match.group(1);
+              final prefix = match.group(2);
+              final width = match.group(3)?.length ?? 1;
+              final ext = match.group(4);
+              for (int i = imageUrls.length + 1; i <= maxPage; i++) {
+                final padded = i.toString().padLeft(width, '0');
+                imageUrls.add('$basePath$prefix$padded.$ext');
+              }
+            } else if (realMangaId != null && realChapterId != null) {
+              final imagePrefix =
+                  (readerConfig['imagePrefix'] as String?) ??
+                  'hr_'; // legacy default
+              for (int i = imageUrls.length + 1; i <= maxPage; i++) {
+                final padded = i.toString().padLeft(4, '0');
+                imageUrls.add(
+                  'https://$cdnHost/$realMangaId/$realChapterId/'
+                  '$imagePrefix$padded.jpg',
+                );
+              }
+            }
+          }
+        }
+      }
+
+      // 4. DOM fallback for navigation via reader.nav.{next,prev}.
+      final navCfg = readerConfig['nav'] as Map<String, dynamic>?;
+      nextId ??= _extractNavChapterId(workingDoc, navCfg?['next']);
+      prevId ??= _extractNavChapterId(workingDoc, navCfg?['prev']);
+
+      // Video/HLS chapter (issue #68): `<video><source src="…master.m3u8">`
+      // yields no images, so tag the chapter as a stream for the reader's
+      // WebView player. Empty for an ordinary image chapter — same behavior.
+      //
+      // `reader.video` scopes this to the chapter's own video element; a
+      // config without the block gets the legacy page-wide scan unchanged.
+      final seenVideo = <String>{};
+      final videoUrls = <String>[];
+      final placement = _readerImages.extractVideoPlacement(
+        workingHtmlContent,
+        readerConfig,
+      );
+      for (final raw in placement.urls) {
+        // Protocol-relative (`//cdn/x.m3u8`) and root-relative streams must be
+        // absolute for the reader's WebView to load them. Dedupe runs AFTER
+        // normalization so `//host/x.m3u8` and `https://host/x.m3u8` — the two
+        // copies a wrapper + <source> pair can produce — collapse to one entry.
+        final videoUrl = _readerImages.sanitizeImageUrl(raw);
+        if (videoUrl.isEmpty || !seenVideo.add(videoUrl)) continue;
+        videoUrls.add(videoUrl);
+      }
+      // Counted against the pages the image selector matched, then clamped to
+      // the surviving list: the reader inserts the card as an item among the
+      // pages, and an out-of-range slot would drop it.
+      int? videoIndex;
+      if (videoUrls.isNotEmpty && placement.index != null) {
+        videoIndex = placement.index!.clamp(0, imageUrls.length);
+      }
+      if (videoUrls.isNotEmpty) {
+        _logger.i(
+          '$_sourceId video chapter: ${videoUrls.length} stream(s)'
+          '${videoIndex == null ? '' : ', after $videoIndex page(s)'}',
+        );
+      }
+
+      // Where the player came from. Hotlink-protected hosts validate it against
+      // the page that framed them, so the chapter URL is the truthful default;
+      // `reader.video.referer` overrides it when the site expects another origin.
+      String? videoReferer;
+      if (videoUrls.isNotEmpty) {
+        final configured = readerConfig['video'];
+        final declared = configured is Map
+            ? (configured['referer'] as String?)?.trim()
+            : null;
+        videoReferer = (declared == null || declared.isEmpty) ? url : declared;
+      }
+
+      // madarascans-style configs declare dead→live image host rewrites in
+      // `reader.imageHostRewrite`; apply once after all image sources ran.
+      imageUrls = _applyImageHostRewrite(
+        imageUrls,
+        readerConfig['imageHostRewrite'],
+      );
+
+      return ChapterData(
+        images: imageUrls,
+        videoUrls: videoUrls,
+        videoIndex: videoIndex,
+        videoReferer: videoReferer,
+        nextChapterId: nextId,
+        prevChapterId: prevId,
+      );
+    } on DioException catch (e) {
+      if (e.type == DioExceptionType.cancel) rethrow;
+      // 🚀 Re-throw Cloudflare 403 so WebViewSessionAdapter can handle it
+      if (e.response?.statusCode == 403) {
+        final cfMitigated = e.response?.headers.value('cf-mitigated');
+        if (cfMitigated != null) {
+          _logger.w(
+            '$_sourceId detected Cloudflare 403 in chapter fetch for $chapterId, re-throwing for WebViewSessionAdapter',
+          );
+          rethrow;
+        }
+      }
+      _logger.e(
+        '$_sourceId scraper chapter fetch failed for $chapterId',
+        error: e,
+      );
+      FetchErrorReporter.notify(
+        e,
+        sourceId: _sourceId,
+        url: url,
+        feature: 'reader',
+        statusCode: e.response?.statusCode,
+      );
+      return null;
+    } catch (e) {
+      if (e is DioException && e.type == DioExceptionType.cancel) rethrow;
+      _logger.e(
+        '$_sourceId scraper chapter fetch failed for $chapterId',
+        error: e,
+      );
+      FetchErrorReporter.notify(
+        e,
+        sourceId: _sourceId,
+        url: url,
+        feature: 'reader',
+      );
+      return null;
+    }
+  }
+
+  /// Rewrite image hostnames declared in `reader.imageHostRewrite`
+  /// (`{"dead.host": "live.host"}`). Only the host is replaced — scheme,
+  /// path, query and fragment are preserved. Non-HTTP values pass through.
+  List<String> _applyImageHostRewrite(List<String> urls, dynamic rewriteDef) {
+    if (rewriteDef is! Map || rewriteDef.isEmpty) return urls;
+    final rules = <MapEntry<String, String>>[];
+    for (final entry in rewriteDef.entries) {
+      final from = entry.key.toString().trim().toLowerCase();
+      final to = entry.value.toString().trim();
+      if (from.isNotEmpty && to.isNotEmpty) rules.add(MapEntry(from, to));
+    }
+    if (rules.isEmpty) return urls;
+    return urls.map((raw) {
+      final uri = Uri.tryParse(raw);
+      if (uri == null || !uri.hasScheme || uri.host.isEmpty) return raw;
+      final host = uri.host.toLowerCase();
+      for (final rule in rules) {
+        if (host == rule.key) return uri.replace(host: rule.value).toString();
+      }
+      return raw;
+    }).toList();
+  }
+
+  // Normalize chapterId against template prefix to prevent double-prefix.
+  ///
+  // When a broad regex extracts an ID that already includes a URL path prefix
+  // (e.g. `/manhwa/queen-bee/side-story-3`), and the template also has that
+  // prefix (e.g. `/manhwa/{id}`), building the full URL produces
+  // `/manhwa//manhwa/queen-bee/...`. Strip the template's static prefix from
+  // the ID so substitution is clean.
+  ///
+  //  simple path-based stripping — works for all current configs.
+  // Upgrade to template-aware AST parsing if exotic configs collide.
+  String _normalizeChapterIdForTemplate(String chapterId, String template) {
+    if (chapterId.isEmpty) return chapterId;
+
+    final placeholder = template.contains('{contentId}')
+        ? '{contentId}'
+        : '{id}';
+    if (!template.contains(placeholder)) return chapterId;
+
+    final prefix = template.split(placeholder).first;
+    if (prefix.isEmpty || prefix == '/') {
+      // Template starts with placeholder — nothing to strip.
+      // Still strip leading `/` if id starts with `/` and baseUrl is about to
+      // prepend, so `https://host//path` doesn't appear.
+      while (chapterId.startsWith('/')) {
+        chapterId = chapterId.substring(1);
+      }
+      return chapterId;
+    }
+
+    // Strip prefix from the beginning of the id.
+    final normPrefix = prefix.endsWith('/') ? prefix : '$prefix/';
+    var stripped = chapterId;
+    if (stripped.startsWith(normPrefix)) {
+      stripped = stripped.substring(normPrefix.length);
+    }
+    // Strip any path separators at the start.
+    while (stripped.startsWith('/')) {
+      stripped = stripped.substring(1);
+    }
+    // Preserve a trailing slash: madara sites (mangaread.org) 301
+    // `/manga/x/chapter-N` → `/manga/x/chapter-N/`, and their redirect chain
+    // loops when followed, so dropping the slash breaks reader/download.
+    // The `//path/` double-slash this once guarded against came from ids that
+    // BOTH started and ended with `/` — leading slashes are already removed
+    // above, so that case can't occur here.
+    return stripped;
+  }
+
+  // Extract the last meaningful path slug from a URL.
+  ///
+  // We match the common `/manga/<slug>` and `/<slug>-chapter-<number>`
+  // shapes before attempting [Uri.parse]. Regex matching tolerates raw
+  // Unicode path characters such as `〜` and `ー`, which can appear in source
+  // URLs and may throw inside `Uri.parse` when the path is not already
+  // percent-encoded.
+  ///
+  // Examples:
+  // - `https://komiku.org/manga/one-piece/` -> `one-piece`
+  // - `https://komiku.org/manga/title-%E3%80%9Cspecial%E3%80%9C/` ->
+  //   `title-〜special〜`
+  // - `https://komiku.org/nishuume-cheat-〜-chapter-1/` ->
+  //   `nishuume-cheat-〜-chapter-1`
+
+  // Shared pure twin in `html_field_extract.dart` (isolate-safe).
+  String _extractSlugFromUrl(String url) => shared.extractSlugFromUrl(url);
+
+  String? _extractNavChapterId(dom.Document doc, dynamic navDef) {
+    if (navDef is String) {
+      final href = _parser.extractString(
+        doc,
+        FieldSelector(selector: navDef, attribute: 'href'),
+      );
+      if (href == null || href.isEmpty || href.startsWith('#')) {
+        return null;
+      }
+      return _extractSlugFromUrl(href);
+    }
+
+    final defMap = _toDefMap(navDef);
+    if (defMap == null) return null;
+
+    final transform = defMap['transform'] as String?;
+    final selector = _readerImages.fieldDefToSelector(defMap);
+    if (selector == null) return null;
+
+    var value = _parser.extractString(doc, selector)?.trim() ?? '';
+    if (value.isEmpty || value == '#') return null;
+    if (transform == 'slug') {
+      value = _extractSlugFromUrl(value);
+    } else if (transform == 'cleanText') {
+      value = normalizeWhitespace(value);
+    }
+
+    return value.isEmpty ? null : value;
+  }
+
+  Future<List<String>> _fetchAjaxHtmlImages({
+    required Map<String, dynamic> rawConfig,
+    required Map<String, dynamic> readerConfig,
+    required dom.Document readerDocument,
+    required String readerPageUrl,
+    CancelToken? cancelToken,
+  }) async {
+    final requestConfig = (readerConfig['request'] as Map?)
+        ?.cast<String, dynamic>();
+    if (requestConfig == null) {
+      _logger.w('$_sourceId ajaxHtmlImages: missing reader.request config');
+      return const [];
+    }
+
+    final method = ((requestConfig['method'] as String?) ?? 'POST')
+        .trim()
+        .toUpperCase();
+    final requestUrlTemplate = (requestConfig['url'] as String?)?.trim() ?? '';
+    if (requestUrlTemplate.isEmpty) {
+      _logger.w('$_sourceId ajaxHtmlImages: request.url is empty');
+      return const [];
+    }
+
+    final bodyFields = _readerImages.extractAjaxRequestFields(
+      readerDocument: readerDocument,
+      requestConfig: requestConfig,
+      fieldGroup: 'body',
+    );
+    if (bodyFields == null) return const [];
+
+    final queryFields = _readerImages.extractAjaxRequestFields(
+      readerDocument: readerDocument,
+      requestConfig: requestConfig,
+      fieldGroup: 'query',
+    );
+    if (queryFields == null) return const [];
+
+    final queryParameters = <String, dynamic>{...queryFields};
+    if (method == 'GET' && bodyFields.isNotEmpty) {
+      for (final entry in bodyFields.entries) {
+        queryParameters.putIfAbsent(entry.key, () => entry.value);
+      }
+    }
+
+    final headers = _resolveRequestHeaders(
+      rawConfig,
+      fallbackReferer: readerPageUrl,
+    );
+    headers['Referer'] = readerPageUrl;
+
+    final origin = Uri.tryParse(readerPageUrl)?.origin;
+    if (origin != null && origin.isNotEmpty) {
+      headers.putIfAbsent('Origin', () => origin);
+    }
+
+    final ajaxHeaders =
+        (requestConfig['headers'] as Map?)?.cast<String, dynamic>() ?? {};
+    headers.addAll(ajaxHeaders);
+
+    final requestUrl = _urlBuilder.resolve(requestUrlTemplate, const {});
+    final configuredContentType = (requestConfig['contentType'] as String?)
+        ?.trim();
+    final contentType =
+        configuredContentType == null || configuredContentType.isEmpty
+        ? (method == 'POST' ? Headers.formUrlEncodedContentType : null)
+        : configuredContentType;
+
+    final response = await _executeRequest<Response<String>>(
+      () => _dio.request<String>(
+        requestUrl,
+        cancelToken: cancelToken,
+        data: method == 'GET' ? null : bodyFields,
+        queryParameters: queryParameters.isEmpty ? null : queryParameters,
+        options: Options(
+          method: method,
+          headers: headers,
+          contentType: contentType,
+          responseType: ResponseType.plain,
+          validateStatus: (status) => status != null && status < 500,
+        ),
+      ),
+    );
+
+    if (!_isSuccessStatus(response.statusCode)) {
+      if (response.statusCode == 403 &&
+          (response.headers.value('cf-mitigated')?.isNotEmpty ?? false)) {
+        _logger.w(
+          '$_sourceId ajaxHtmlImages: blocked by site protection (403 cf-mitigated) for $requestUrl',
+        );
+      }
+      _logger.w(
+        '$_sourceId ajaxHtmlImages: request failed with status ${response.statusCode} for $requestUrl',
+      );
+      return const [];
+    }
+
+    final responseHtml = response.data ?? '';
+    if (responseHtml.trim().isEmpty) {
+      _logger.w(
+        '$_sourceId ajaxHtmlImages: empty HTML response for $requestUrl',
+      );
+      return const [];
+    }
+
+    final responseConfig =
+        (readerConfig['response'] as Map?)?.cast<String, dynamic>() ?? {};
+    final imagesDef = responseConfig['images'] ?? readerConfig['images'];
+    final defMap = _toDefMap(imagesDef);
+    if (defMap == null) {
+      _logger.w(
+        '$_sourceId ajaxHtmlImages: response.images selector is missing',
+      );
+      return const [];
+    }
+
+    final selector = _readerImages.fieldDefToSelector(defMap);
+    if (selector == null) {
+      _logger.w(
+        '$_sourceId ajaxHtmlImages: response.images selector is invalid',
+      );
+      return const [];
+    }
+
+    final responseDoc = _parser.parse(responseHtml);
+    final rawUrls = _parser.extractList(responseDoc, selector);
+    final normalizedUrls = _readerImages.normalizeChapterImageUrls(rawUrls);
+    if (normalizedUrls.isEmpty) {
+      _logger.w(
+        '$_sourceId ajaxHtmlImages: no images extracted using selector "${selector.selector}"',
+      );
+    }
+
+    return normalizedUrls;
+  }
+
+  // Fallback: when chapterDataScript fails (e.g. Next.js SPA reader),
+  // fetch the detail page and extract preview image URLs from
+  // `hencover.xyz/preview/{mangaId}/{chapterId}/hr_NNNN.jpg`, then
+  // rewrite them to the reader CDN (`henread.xyz`).
+  Future<List<String>> _extractDetailPreviewImages({
+    required Map<String, dynamic> rawConfig,
+    required Map<String, dynamic> readerConfig,
+    required String chapterHtmlContent,
+    CancelToken? cancelToken,
+  }) async {
+    final cdnHost = readerConfig['cdnHost'] as String?;
+    if (cdnHost == null || cdnHost.isEmpty) return const [];
+
+    final previewHost =
+        (readerConfig['previewHost'] as String?)?.trim().isNotEmpty == true
+        ? (readerConfig['previewHost'] as String).trim()
+        : 'hencover.xyz';
+    final imagePrefix = readerConfig['imagePrefix'] as String? ?? 'hr_';
+
+    // Extract preview image URLs from the chapter page HTML.
+    // Pattern: https://hencover.xyz/preview/{mangaId}/{chapterId}/hr_NNNN.jpg
+    // CRITICAL: only match 4-digit page numbers (0001-9999) to avoid
+    // matching cover images like hr_289618.jpg (6-digit manga ID).
+    final previewRegex = RegExp(
+      'https?://${RegExp.escape(previewHost)}/preview/(\\d+)/(\\d+)/'
+      '${RegExp.escape(imagePrefix)}(\\d{4})\\.(jpg|jpeg|png|webp)',
+      caseSensitive: false,
+    );
+
+    final matches = previewRegex.allMatches(chapterHtmlContent).toList();
+    if (matches.isEmpty) {
+      _logger.d(
+        '$_sourceId detailPreviewImages: no preview URLs found in chapter HTML',
+      );
+      return const [];
+    }
+
+    // Extract mangaId and chapterId from the first match.
+    final mangaId = matches.first.group(1)!;
+    final chapterId = matches.first.group(2)!;
+    final maxPage = matches
+        .map((m) => int.tryParse(m.group(3)!) ?? 0)
+        .reduce((a, b) => a > b ? a : b);
+
+    _logger.d(
+      '$_sourceId detailPreviewImages: found ${matches.length} previews, '
+      'mangaId=$mangaId, chapterId=$chapterId, maxPage=$maxPage',
+    );
+
+    // Build reader CDN URLs.
+    final ext = matches.first.group(4)!;
+    const width = 4; // always 4-digit padded
+
+    final urls = <String>[];
+    for (int i = 1; i <= maxPage; i++) {
+      final padded = i.toString().padLeft(width, '0');
+      urls.add('https://$cdnHost/$mangaId/$chapterId/$imagePrefix$padded.$ext');
+    }
+
+    return urls;
+  }
+}

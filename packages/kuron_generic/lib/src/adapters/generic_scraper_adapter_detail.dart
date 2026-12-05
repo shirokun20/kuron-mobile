@@ -1,0 +1,1061 @@
+part of 'generic_scraper_adapter.dart';
+
+/// Detail surface: detail / related / comments, chaotic payloads, field extraction.
+extension _GenericScraperDetail on GenericScraperAdapter {
+  // ── fetchDetail ────────────────────────────────────────────────────────────
+
+  Future<AdapterDetailResult> _fetchDetailImpl(
+    String contentId,
+    Map<String, dynamic> rawConfig, {
+    CancelToken? cancelToken,
+  }) async {
+    final scraper = rawConfig['scraper'] as Map<String, dynamic>?;
+    final urlPatternsCfg =
+        (scraper?['urlPatterns'] as Map<String, dynamic>?) ?? {};
+    final detailTemplate = _searchRouting.patternUrl(urlPatternsCfg, 'detail');
+    Logger().i(
+      '[$_sourceId] getDetail: contentId=$contentId, detailTemplate=$detailTemplate',
+    );
+    if (detailTemplate.isEmpty) {
+      Logger().i('[$_sourceId] ERROR: no detail URL pattern configured');
+      _logger.w('$_sourceId: no scraper detail URL pattern configured');
+      return AdapterDetailResult(
+        content: _emptyContent(contentId),
+        imageUrls: [],
+      );
+    }
+
+    final url = _urlBuilder.buildDetailUrl(detailTemplate, contentId);
+    Logger().i('[$_sourceId] getDetail: fetching URL=$url');
+    _logger.d('$_sourceId scraper detail: $url');
+    final requestHeaders = _resolveRequestHeaders(
+      rawConfig,
+      fallbackReferer: url,
+    );
+
+    try {
+      Logger().i('[$_sourceId] getDetail: about to fetch...');
+      final response = await _executeRequest<Response<String>>(
+        () => _dio.get<String>(
+          url,
+          cancelToken: cancelToken,
+          options: Options(
+            responseType: ResponseType.plain,
+            headers: requestHeaders,
+            // ponytail: permissive like other fetch paths — 5xx (e.g. b36's
+            // intermittent 502) should surface as empty parse result so
+            // callers can retry, not as a hard DioException.
+            validateStatus: (status) => status != null && status < 500,
+          ),
+        ),
+      );
+      Logger().i(
+        '[$_sourceId] getDetail: response received, status=${response.statusCode}',
+      );
+      Logger().i(
+        '[$_sourceId] getDetail: response.data type=${response.data.runtimeType}, length=${response.data?.length}',
+      );
+
+      final selectors = (scraper?['selectors'] as Map<String, dynamic>?) ?? {};
+      final detailCfg = (selectors['detail'] as Map<String, dynamic>?) ?? {};
+      final fieldsConfig =
+          (detailCfg['fields'] as Map?)?.cast<String, dynamic>() ?? {};
+
+      // ── Two-step fetch (config-driven) ────────────────────────────────────
+      // The page only carries a one-time token; the detail payload (manga
+      // object + chapters_list) lives behind the secondary endpoint. When the
+      // block is configured and decodes, it replaces DOM extraction entirely.
+      final detailSecondarySpec = SecondaryFetchSpec.tryParse(
+        detailCfg['secondaryFetch'],
+      );
+      if (detailSecondarySpec != null) {
+        final secondaryPayload = await _fetchSecondaryPayload(
+          spec: detailSecondarySpec,
+          pageUrl: url,
+          pageBody: response.data ?? '',
+          rawConfig: rawConfig,
+          cancelToken: cancelToken,
+        );
+        if (secondaryPayload is Map) {
+          try {
+            final payload = detailSecondarySpec.payloadOf(secondaryPayload);
+            if (payload is Map) {
+              final fields = payload.cast<String, dynamic>();
+              final chaotic = _extractChaoticDetailFields(fields, detailCfg);
+              final secondaryChapters = _chaoticChapters(fields);
+              if (chaotic['title'] != null || secondaryChapters != null) {
+                _logger.i(
+                  '$_sourceId secondaryFetch detail: '
+                  '${secondaryChapters?.length ?? 0} chapters for $url',
+                );
+                return AdapterDetailResult(
+                  content: GenericContentMapper.toDetail(
+                    contentId,
+                    chaotic,
+                    sourceId: _sourceId,
+                    chapters: secondaryChapters,
+                  ),
+                  imageUrls: const [],
+                );
+              }
+            }
+          } catch (e) {
+            if (e is DioException && e.type == DioExceptionType.cancel) rethrow;
+            _logger.w('$_sourceId secondaryFetch detail parse failed: $e');
+          }
+        }
+        _logger.w(
+          '$_sourceId secondaryFetch detail: no usable payload for $url '
+          '— falling back to static selectors',
+        );
+      }
+
+      // Next.js obfuscated JSON detail (nicomanga redesign): the static DOM
+      // carries only skeletons; content lives in `chaotic_payload`. When a
+      // decode succeeds it replaces DOM extraction entirely.
+      final chaoticDecoded = _readerImages.decodeChaoticPayload(
+        response.data ?? '',
+        key: detailCfg['chaoticKey'] as String?,
+      );
+      if (chaoticDecoded != null) {
+        try {
+          final payload = json.decode(chaoticDecoded) as Map<String, dynamic>;
+          final chaotic = _extractChaoticDetailFields(payload, detailCfg);
+          return AdapterDetailResult(
+            content: GenericContentMapper.toDetail(
+              contentId,
+              chaotic,
+              sourceId: _sourceId,
+              chapters: _chaoticChapters(payload),
+            ),
+            imageUrls: const [],
+          );
+        } catch (e) {
+          if (e is DioException && e.type == DioExceptionType.cancel) rethrow;
+          _logger.w('$_sourceId chaotic detail parse failed: $e');
+        }
+      }
+
+      // Detail DOM parse + field extraction runs on a worker isolate via
+      // `Isolate.run()`; Dio/HTTP stays on the calling isolate. The local
+      // `doc` below is parsed lazily — only chapter orchestration (ajax
+      // POSTs interleaved with fragment parses) needs it.
+      dom.Document? cachedDoc;
+      dom.Document docOf() => cachedDoc ??= _parser.parse(response.data ?? '');
+
+      Logger().i(
+        '[$_sourceId] getDetail: fieldsConfig keys=${fieldsConfig.keys.toList()}',
+      );
+
+      // Thread the configured taxonomy archives (e.g. Madara
+      // `/publication-genre/` + `/publication-tag/`) into the detail tag
+      // fallback so main-content links under those paths are recognized.
+      final fields = _materializeTagRows(
+        await extractDocumentFieldsInIsolate(
+          response.data ?? '',
+          fields: fieldsConfig,
+          baseUrl: _urlBuilder.baseUrl,
+          genrePrefixes: GenericScraperAdapter._taxonomyPrefix(
+            urlPatternsCfg,
+            'genreSearch',
+          ),
+          tagPrefixes: GenericScraperAdapter._taxonomyPrefix(
+            urlPatternsCfg,
+            'tagSearch',
+          ),
+        ),
+      );
+      Logger().i(
+        '[$_sourceId] getDetail: extracted fields=${fields.keys.toList()}',
+      );
+
+      // ── Chapters ──────────────────────────────────────────────────────────
+      List<Chapter>? chapters;
+      final chaptersCfg = detailCfg['chapters'] as Map<String, dynamic>?;
+      if (chaptersCfg != null &&
+          (chaptersCfg['mode'] as String?) == 'ajaxHtml' &&
+          chaptersCfg['container'] is String) {
+        // Madara-style: chapter list renders only via POST
+        // `{detailUrl}ajax/chapters/` returning an HTML fragment with the
+        // same container/fields markup as the static page.
+        try {
+          final ajaxUrl =
+              '$url'
+              'ajax/chapters/';
+          final ajaxResponse = await _executeRequest<Response<String>>(
+            () => _dio.post<String>(
+              ajaxUrl,
+              cancelToken: cancelToken,
+              data: '',
+              options: Options(
+                responseType: ResponseType.plain,
+                headers: requestHeaders,
+              ),
+            ),
+          );
+          final ajaxDoc = _parser.parse(ajaxResponse.data ?? '');
+          final chFieldsCfg =
+              (chaptersCfg['fields'] as Map?)?.cast<String, dynamic>() ?? {};
+          chapters = _parser
+              .selectAll(ajaxDoc, chaptersCfg['container'] as String)
+              .map(
+                (el) => GenericContentMapper.toChapter(
+                  _extractElementFields(el, chFieldsCfg),
+                ),
+              )
+              .where((ch) => ch.id.isNotEmpty)
+              .toList();
+          // Some madara theme builds answer `{detailUrl}ajax/chapters/` with
+          // the FULL page (holder spinner still unresolved) instead of a
+          // fragment — manhwaclub.net, mangaforfree.com. Those load the list
+          // via admin-ajax `manga_get_chapters` keyed by the holder's
+          // data-id. Fall back when the fragment yielded nothing.
+          if (chapters.isEmpty &&
+              docOf().querySelector('#manga-chapters-holder') != null) {
+            final dataId =
+                docOf()
+                    .querySelector('#manga-chapters-holder')!
+                    .attributes['data-id'] ??
+                '';
+            if (dataId.isNotEmpty) {
+              final adminAjax = GenericScraperAdapter.adminAjaxUrl(url);
+              final adminResponse = await _executeRequest<Response<String>>(
+                () => _dio.post<String>(
+                  adminAjax,
+                  cancelToken: cancelToken,
+                  data: 'action=manga_get_chapters&manga=$dataId',
+                  options: Options(
+                    responseType: ResponseType.plain,
+                    headers: {
+                      ...requestHeaders,
+                      'Content-Type': 'application/x-www-form-urlencoded',
+                    },
+                  ),
+                ),
+              );
+              final adminDoc = _parser.parse(adminResponse.data ?? '');
+              chapters = _parser
+                  .selectAll(adminDoc, chaptersCfg['container'] as String)
+                  .map(
+                    (el) => GenericContentMapper.toChapter(
+                      _extractElementFields(el, chFieldsCfg),
+                    ),
+                  )
+                  .where((ch) => ch.id.isNotEmpty)
+                  .toList();
+              _logger.d(
+                '$_sourceId: madaraAdminAjax chapters=${chapters.length} for $contentId',
+              );
+            }
+          }
+          _logger.d(
+            '$_sourceId: ajaxHtml chapters=${chapters.length} for $contentId',
+          );
+        } catch (e) {
+          if (e is DioException && e.type == DioExceptionType.cancel) rethrow;
+          _logger.w(
+            '$_sourceId ajaxHtml chapters failed, falling back to DOM',
+            error: e,
+          );
+        }
+      }
+      if (chapters == null &&
+          chaptersCfg != null &&
+          (chaptersCfg['mode'] as String?) == 'adminAjax') {
+        // Manganova-style: chapter <option>s render only via POST
+        // `/wp-admin/admin-ajax.php` with `action=<action>&<idParam>=<postId>`,
+        // where postId comes from a detail-page element (default
+        // `div.bookmark[data-id]`). Response options carry value=chapter URL.
+        try {
+          final postIdSel =
+              (chaptersCfg['postIdSelector'] as String?) ?? 'div.bookmark';
+          final postIdAttr =
+              (chaptersCfg['postIdAttr'] as String?) ?? 'data-id';
+          final postId =
+              docOf().querySelector(postIdSel)?.attributes[postIdAttr] ?? '';
+          final action = (chaptersCfg['action'] as String?) ?? 'get_chapters';
+          final idParam = (chaptersCfg['idParam'] as String?) ?? 'id';
+          if (postId.isNotEmpty) {
+            final adminAjax = GenericScraperAdapter.adminAjaxUrl(url);
+            final adminResponse = await _executeRequest<Response<String>>(
+              () => _dio.post<String>(
+                adminAjax,
+                cancelToken: cancelToken,
+                data: 'action=$action&$idParam=$postId',
+                options: Options(
+                  responseType: ResponseType.plain,
+                  headers: {
+                    ...requestHeaders,
+                    'Content-Type': 'application/x-www-form-urlencoded',
+                  },
+                ),
+              ),
+            );
+            final adminDoc = _parser.parse(adminResponse.data ?? '');
+            chapters = adminDoc
+                .querySelectorAll('option[value]')
+                .map((opt) {
+                  final curl = opt.attributes['value'] ?? '';
+                  final tail = curl
+                      .split('?')
+                      .first
+                      .split('/')
+                      .where((seg) => seg.isNotEmpty);
+                  return Chapter(
+                    id: tail.isNotEmpty ? tail.last : curl,
+                    title: opt.text.trim(),
+                    url: curl,
+                  );
+                })
+                .where((ch) => ch.id.isNotEmpty && ch.url.isNotEmpty)
+                .toList();
+            _logger.d(
+              '$_sourceId: adminAjax chapters=${chapters.length} for $contentId',
+            );
+          }
+        } catch (e) {
+          if (e is DioException && e.type == DioExceptionType.cancel) rethrow;
+          _logger.w(
+            '$_sourceId adminAjax chapters failed, falling back',
+            error: e,
+          );
+        }
+      }
+      if (chapters == null && chaptersCfg != null) {
+        final containerSel = chaptersCfg['container'] as String?;
+        final chFieldsCfg =
+            (chaptersCfg['fields'] as Map?)?.cast<String, dynamic>() ?? {};
+        if (containerSel != null) {
+          final chEls = _parser.selectAll(docOf(), containerSel);
+          var chList = chEls
+              .map((el) {
+                final chFields = _extractElementFields(el, chFieldsCfg);
+                return GenericContentMapper.toChapter(chFields);
+              })
+              .where((ch) => ch.id.isNotEmpty)
+              .toList();
+          // Drop Read First/Last shortcut buttons only when a real chapter
+          // list exists alongside them (madara nav buttons duplicate the
+          // first/last chapter). Oneshot sources (e.g. hentai4free) expose
+          // ONLY a "Read First" button — keep it so the gallery is readable.
+          final hasRealChapters = chList.any(
+            (ch) =>
+                !ch.title.startsWith('Read First') &&
+                !ch.title.startsWith('Read Last'),
+          );
+          if (hasRealChapters) {
+            chList = chList
+                .where(
+                  (ch) =>
+                      !ch.title.startsWith('Read First') &&
+                      !ch.title.startsWith('Read Last'),
+                )
+                .toList();
+          }
+          chapters = chList;
+          _logger.d(
+            '$_sourceId: extracted ${chapters.length} chapters for $contentId',
+          );
+        }
+        // Deduplicate chapters by url/id (handles duplicate pagination blocks
+        // like xiutaku top+bottom nav, or misskon repeated page-link).
+        if (chapters != null && chapters.isNotEmpty) {
+          final seen = <String>{};
+          final deduped = <Chapter>[];
+          for (final ch in chapters) {
+            final key = ch.url.isNotEmpty ? ch.url : ch.id;
+            if (seen.add(key)) deduped.add(ch);
+          }
+          chapters = deduped;
+          _logger.d(
+            '$_sourceId: deduped to ${chapters.length} chapters for $contentId',
+          );
+        }
+        // If chapters were extracted but current page is not among them,
+        // add it as chapter 1 so the detail page itself is readable.
+        // Requires explicit opt-in via chapters.addCurrentPageAsChapter=true.
+        final addCurrentPageAsChapter =
+            (chaptersCfg['addCurrentPageAsChapter'] as bool?) ?? false;
+        if (addCurrentPageAsChapter &&
+            chapters != null &&
+            chapters.isNotEmpty) {
+          final currentPath = Uri.parse(url).path;
+          final hasCurrent = chapters.any((ch) {
+            final chPath = ch.url.startsWith('http')
+                ? Uri.parse(ch.url).path
+                : ch.url;
+            return chPath == currentPath || ch.id == currentPath;
+          });
+          if (!hasCurrent) {
+            chapters.insert(0, Chapter(id: currentPath, title: '1', url: url));
+            _logger.d(
+              '$_sourceId: added current page as chapter 1 for $contentId',
+            );
+          }
+        }
+      }
+
+      var content = GenericContentMapper.toDetail(
+        contentId,
+        fields,
+        sourceId: _sourceId,
+        chapters: chapters,
+      );
+
+      final defaultLang = rawConfig['defaultLanguage'] as String?;
+      if (defaultLang != null &&
+          (content.language.isEmpty || content.language == 'unknown')) {
+        content = content.copyWith(language: defaultLang);
+      }
+
+      final readerConfig = selectors['reader'] as Map<String, dynamic>?;
+      List<String> detailImageUrls = const [];
+      final hasChapters = chapters?.isNotEmpty == true;
+      final shouldHydrateDetailImages =
+          readerConfig != null &&
+          !hasChapters &&
+          (readerConfig['mode'] as String?) != 'chapterDataScript';
+      if (shouldHydrateDetailImages) {
+        final imagesDef = readerConfig['images'];
+        final defMap = _toDefMap(imagesDef);
+        if (defMap != null) {
+          final sel = _readerImages.fieldDefToSelector(defMap);
+          if (sel != null) {
+            final seen = <String>{};
+            detailImageUrls = _parser
+                .extractList(docOf(), sel)
+                .map((u) => u.trim())
+                .where((u) => u.isNotEmpty)
+                .map((u) => _readerImages.sanitizeImageUrl(u))
+                .map((u) => _urlBuilder.resolve(u, const {}))
+                .where((u) => seen.add(u))
+                .toList();
+          }
+        }
+      }
+
+      if (detailImageUrls.isNotEmpty) {
+        content = content.copyWith(
+          imageUrls: detailImageUrls,
+          pageCount: detailImageUrls.length,
+        );
+      }
+
+      return AdapterDetailResult(content: content, imageUrls: detailImageUrls);
+    } on DioException catch (e, stack) {
+      if (e.type == DioExceptionType.cancel) rethrow;
+      Logger().i(
+        '[$_sourceId] getDetail ERROR (DioException): ${e.message}, statusCode=${e.response?.statusCode}',
+      );
+      Logger().i('[$_sourceId] stack: $stack');
+      // 🚀 Re-throw Cloudflare 403 so WebViewSessionAdapter can handle it
+      if (e.response?.statusCode == 403) {
+        final cfMitigated = e.response?.headers.value('cf-mitigated');
+        if (cfMitigated != null) {
+          _logger.w(
+            '[$_sourceId] detected Cloudflare 403 in detail page for $contentId, re-throwing for WebViewSessionAdapter',
+          );
+          rethrow;
+        }
+      }
+      _logger.e('$_sourceId scraper detail failed for $contentId', error: e);
+      FetchErrorReporter.notify(
+        e,
+        sourceId: _sourceId,
+        url: url,
+        feature: 'detail',
+        statusCode: e.response?.statusCode,
+      );
+      return AdapterDetailResult(
+        content: _emptyContent(contentId),
+        imageUrls: [],
+      );
+    } catch (e, stack) {
+      if (e is DioException && e.type == DioExceptionType.cancel) rethrow;
+      Logger().e('[$_sourceId] getDetail ERROR (Exception): $e');
+      Logger().e('[$_sourceId] stack: $stack');
+      _logger.e('$_sourceId scraper detail failed for $contentId', error: e);
+      FetchErrorReporter.notify(
+        e,
+        sourceId: _sourceId,
+        url: url,
+        feature: 'detail',
+      );
+      return AdapterDetailResult(
+        content: _emptyContent(contentId),
+        imageUrls: [],
+      );
+    }
+  }
+
+  // ── fetchRelated / fetchComments ───────────────────────────────────────────
+
+  Future<List<Content>> _fetchRelatedImpl(
+    String contentId,
+    Map<String, dynamic> rawConfig, {
+    CancelToken? cancelToken,
+  }) async {
+    final scraper = rawConfig['scraper'] as Map<String, dynamic>?;
+    final urlPatternsCfg =
+        (scraper?['urlPatterns'] as Map<String, dynamic>?) ?? {};
+    final detailTemplate = _searchRouting.patternUrl(urlPatternsCfg, 'detail');
+    if (detailTemplate.isEmpty) return const [];
+
+    final selectors = (scraper?['selectors'] as Map<String, dynamic>?) ?? {};
+    final relatedCfg = selectors['related'] as Map<String, dynamic>?;
+    if (relatedCfg == null) return const [];
+
+    final containerSel = relatedCfg['container'] as String?;
+    final fieldsConfig =
+        (relatedCfg['fields'] as Map<String, dynamic>?) ?? const {};
+    if (containerSel == null || containerSel.isEmpty || fieldsConfig.isEmpty) {
+      return const [];
+    }
+
+    final url = _urlBuilder.buildDetailUrl(detailTemplate, contentId);
+    final requestHeaders = _resolveRequestHeaders(
+      rawConfig,
+      fallbackReferer: url,
+    );
+
+    try {
+      final response = await _executeRequest<Response<String>>(
+        () => _dio.get<String>(
+          url,
+          cancelToken: cancelToken,
+          options: Options(
+            responseType: ResponseType.plain,
+            headers: requestHeaders,
+          ),
+        ),
+      );
+      // DOM parse + extraction runs on a worker isolate; only the raw
+      // response string and JSON-safe config cross the boundary.
+      final parsed = await extractListPageInIsolate(
+        response.data ?? '',
+        job: shared.ListPageJob(container: containerSel, fields: fieldsConfig),
+        pageUrl: url,
+        baseUrl: _urlBuilder.baseUrl,
+      );
+      final rawItems =
+          (parsed['items'] as List?)?.cast<Map<String, dynamic>>() ?? const [];
+      if (rawItems.isEmpty) return const [];
+
+      final defaultLang = rawConfig['defaultLanguage'] as String?;
+      final seenIds = <String>{};
+      final related = <Content>[];
+
+      for (final fields in rawItems) {
+        var item = GenericContentMapper.toListItem(fields, sourceId: _sourceId);
+
+        if (defaultLang != null &&
+            (item.language.isEmpty || item.language == 'unknown')) {
+          item = item.copyWith(language: defaultLang);
+        }
+
+        if (item.id.isEmpty ||
+            item.id == contentId ||
+            seenIds.contains(item.id)) {
+          continue;
+        }
+
+        seenIds.add(item.id);
+        related.add(item);
+      }
+
+      return related;
+    } on DioException catch (e) {
+      if (e.type == DioExceptionType.cancel) rethrow;
+      // 🚀 Re-throw Cloudflare 403 so WebViewSessionAdapter can handle it
+      if (e.response?.statusCode == 403) {
+        final cfMitigated = e.response?.headers.value('cf-mitigated');
+        if (cfMitigated != null) {
+          _logger.w(
+            '$_sourceId detected Cloudflare 403 in related content for $contentId, re-throwing for WebViewSessionAdapter',
+          );
+          rethrow;
+        }
+      }
+      _logger.e(
+        '$_sourceId scraper related fetch failed for $contentId',
+        error: e,
+      );
+      return const [];
+    } catch (e) {
+      if (e is DioException && e.type == DioExceptionType.cancel) rethrow;
+      _logger.e(
+        '$_sourceId scraper related fetch failed for $contentId',
+        error: e,
+      );
+      return const [];
+    }
+  }
+
+  Future<List<Comment>> _fetchCommentsImpl(
+    String contentId,
+    Map<String, dynamic> rawConfig, {
+    CancelToken? cancelToken,
+  }) async {
+    final scraper = rawConfig['scraper'] as Map<String, dynamic>?;
+    final urlPatternsCfg =
+        (scraper?['urlPatterns'] as Map<String, dynamic>?) ?? {};
+    final detailTemplate = _searchRouting.patternUrl(urlPatternsCfg, 'detail');
+    if (detailTemplate.isEmpty) return const [];
+
+    final selectors = (scraper?['selectors'] as Map<String, dynamic>?) ?? {};
+    final detailCfg = selectors['detail'] as Map<String, dynamic>?;
+    final commentsCfg =
+        (detailCfg?['comments'] as Map<String, dynamic>?) ??
+        (selectors['comments'] as Map<String, dynamic>?);
+    if (commentsCfg == null) return const [];
+
+    final url = _urlBuilder.buildDetailUrl(detailTemplate, contentId);
+    String? cachedDetailHtml;
+    final detailRequestHeaders = _resolveRequestHeaders(
+      rawConfig,
+      fallbackReferer: url,
+    );
+
+    // 1) API-first comments path (e.g. HentaiFox includes/comments.php)
+    final commentsEndpoint = commentsCfg['endpoint'] as String?;
+    if (commentsEndpoint != null && commentsEndpoint.isNotEmpty) {
+      try {
+        final galleryIdParam =
+            (commentsCfg['galleryIdParam'] as String?) ?? 'gallery_id';
+        final commentsUrl = _urlBuilder.resolve(commentsEndpoint, const {});
+
+        // comments.php is protected by CSRF/session checks.
+        final detailResponse = await _executeRequest<Response<String>>(
+          () => _dio.get<String>(
+            url,
+            cancelToken: cancelToken,
+            options: Options(
+              responseType: ResponseType.plain,
+              headers: detailRequestHeaders,
+            ),
+          ),
+        );
+        cachedDetailHtml = detailResponse.data;
+
+        final csrfToken = _extractCsrfToken(cachedDetailHtml ?? '');
+        final cookieHeader = _buildCookieHeader(detailResponse.headers);
+        final requestHeaders = <String, dynamic>{
+          ...detailRequestHeaders,
+          'Referer': url,
+          'Origin': Uri.parse(url).origin,
+          'X-Requested-With': 'XMLHttpRequest',
+          if (csrfToken != null && csrfToken.isNotEmpty)
+            'X-CSRF-TOKEN': csrfToken,
+          if (cookieHeader.isNotEmpty) 'Cookie': cookieHeader,
+        };
+
+        final response = await _executeRequest<Response<dynamic>>(
+          () => _dio.post<dynamic>(
+            commentsUrl,
+            cancelToken: cancelToken,
+            data: {galleryIdParam: contentId},
+            options: Options(
+              contentType: Headers.formUrlEncodedContentType,
+              responseType: ResponseType.plain,
+              headers: requestHeaders,
+              validateStatus: (status) => status != null && status < 500,
+            ),
+          ),
+        );
+
+        if (response.statusCode != 200) {
+          _logger.w(
+            '$_sourceId comments API returned ${response.statusCode} for $contentId',
+          );
+        }
+
+        final apiComments = _parseApiComments(response.data);
+        if (apiComments.isNotEmpty) {
+          return apiComments;
+        }
+      } catch (e) {
+        if (e is DioException && e.type == DioExceptionType.cancel) rethrow;
+        // 🚀 Re-throw Cloudflare 403 so WebViewSessionAdapter can handle it
+        if (e is DioException && e.response?.statusCode == 403) {
+          final cfMitigated = e.response?.headers.value('cf-mitigated');
+          if (cfMitigated != null) {
+            _logger.w(
+              '$_sourceId detected Cloudflare 403 in comments API for $contentId, re-throwing for WebViewSessionAdapter',
+            );
+            rethrow;
+          }
+        }
+        _logger.w('$_sourceId comments API failed for $contentId', error: e);
+      }
+    }
+
+    // 2) HTML fallback comments path
+
+    final containerSel = commentsCfg['container'] as String?;
+    final fieldsConfig =
+        (commentsCfg['fields'] as Map<String, dynamic>?) ?? const {};
+    if (containerSel == null || containerSel.isEmpty || fieldsConfig.isEmpty) {
+      return const [];
+    }
+
+    try {
+      final html =
+          cachedDetailHtml ??
+          (await _executeRequest<Response<String>>(
+            () => _dio.get<String>(
+              url,
+              cancelToken: cancelToken,
+              options: Options(
+                responseType: ResponseType.plain,
+                headers: detailRequestHeaders,
+              ),
+            ),
+          )).data ??
+          '';
+      final doc = _parser.parse(html);
+      final commentEls = _parser.selectAll(doc, containerSel);
+      if (commentEls.isEmpty) return const [];
+
+      final seenIds = <String>{};
+      final comments = <Comment>[];
+
+      for (final el in commentEls) {
+        final fields = _extractElementFields(el, fieldsConfig);
+
+        final id = (fields['id']?.toString() ?? '').trim();
+        final username = (fields['username']?.toString() ?? '').trim();
+        final body = (fields['body']?.toString() ?? '').trim();
+        if (id.isEmpty || username.isEmpty || body.isEmpty) continue;
+        if (seenIds.contains(id)) continue;
+
+        final avatarRaw = (fields['avatarUrl']?.toString() ?? '').trim();
+        final avatar = avatarRaw.isEmpty
+            ? null
+            : _urlBuilder.resolve(avatarRaw, const {});
+        final postDateRaw = (fields['postDate']?.toString() ?? '').trim();
+
+        comments.add(
+          Comment(
+            id: id,
+            username: username,
+            body: body,
+            avatarUrl: avatar,
+            postDate: _parseRelativeOrAbsoluteDate(postDateRaw),
+          ),
+        );
+        seenIds.add(id);
+      }
+
+      return comments;
+    } on DioException catch (e) {
+      if (e.type == DioExceptionType.cancel) rethrow;
+      // 🚀 Re-throw Cloudflare 403 so WebViewSessionAdapter can handle it
+      if (e.response?.statusCode == 403) {
+        final cfMitigated = e.response?.headers.value('cf-mitigated');
+        if (cfMitigated != null) {
+          _logger.w(
+            '$_sourceId detected Cloudflare 403 in HTML comments for $contentId, re-throwing for WebViewSessionAdapter',
+          );
+          rethrow;
+        }
+      }
+      _logger.e(
+        '$_sourceId scraper comments fetch failed for $contentId',
+        error: e,
+      );
+      return const [];
+    } catch (e) {
+      if (e is DioException && e.type == DioExceptionType.cancel) rethrow;
+      _logger.e(
+        '$_sourceId scraper comments fetch failed for $contentId',
+        error: e,
+      );
+      return const [];
+    }
+  }
+
+  String? _extractCsrfToken(String html) {
+    if (html.isEmpty) return null;
+
+    final doc = _parser.parse(html);
+    final metaEls = _parser.selectAll(doc, 'meta[name="csrf-token"]');
+    final token = metaEls.isNotEmpty
+        ? metaEls.first.attributes['content']?.trim()
+        : null;
+    if (token != null && token.isNotEmpty) {
+      return token;
+    }
+
+    return RegExp(
+      '<meta\\s+name=["\\\']csrf-token["\\\']\\s+content=["\\\']([^"\\\']+)["\\\']',
+      caseSensitive: false,
+    ).firstMatch(html)?.group(1);
+  }
+
+  String _buildCookieHeader(Headers headers) {
+    final setCookies = headers.map['set-cookie'];
+    if (setCookies == null || setCookies.isEmpty) return '';
+
+    final cookiePairs = setCookies
+        .map((raw) => raw.split(';').first.trim())
+        .where((pair) => pair.isNotEmpty)
+        .toSet();
+
+    return cookiePairs.join('; ');
+  }
+  // ── Private: field extraction ──────────────────────────────────────────────
+
+  // Extract a fields map from a full [dom.Document] (detail pages).
+  // ── chaotic_payload decoding (Next.js obfuscated JSON) ─────────────────────
+  //
+  // Nicomanga (2026-08 redesign) embeds detail/reader data as
+  // `self.__next_f.push([1,"<obfuscated>"])` where each character is
+  // `char - 0x4E00` then XOR'd with a rotating key byte:
+  //   `(codePointAt(i) - 19968) ^ key.charCodeAt(i % key.length)`
+  // The key is fixed per site (nicomanga: "NicoMangaX2"), config-driven
+  // via `scraper.selectors.detail.chaoticKey` / `reader.chaoticKey`.
+
+  /// Rebuilds `Tag` entities for keys listed in [shared.tagMapKeysMarker]
+  /// and strips the marker so mappers never see it.
+  Map<String, dynamic> _materializeTagRows(Map<String, dynamic> result) {
+    final marker = result[shared.tagMapKeysMarker];
+    if (marker is List && marker.isNotEmpty) {
+      for (final key in marker.whereType<String>()) {
+        final rows = result[key];
+        if (rows is List) {
+          result[key] = rows
+              .whereType<Map<String, dynamic>>()
+              .map(shared.tagFromRow)
+              .toList();
+        }
+      }
+      result.remove(shared.tagMapKeysMarker);
+    }
+    return result;
+  }
+
+  // Map a decoded chaotic detail payload to canonical detail fields.
+  // Payload shape (nicomanga): `{"manga": {...}, "chapters_list": [...]}`.
+  // All config keys are optional; missing keys fall back to existing
+  // behavior. Multi-valued fields come through as comma-separated strings
+  // for compatibility with the DOM extraction path.
+  Map<String, dynamic> _extractChaoticDetailFields(
+    Map<String, dynamic> payload,
+    Map<String, dynamic> detailCfg,
+  ) {
+    final manga = (payload['manga'] as Map<String, dynamic>?) ?? const {};
+    final cfg = (detailCfg['chaotic'] as Map<String, dynamic>?) ?? const {};
+    String strVal(String key) => (manga[key]?.toString() ?? '').trim();
+    List<String> listVal(String key) =>
+        strVal(key)
+            .split(',')
+            .map((s) => s.trim())
+            .where((s) => s.isNotEmpty)
+            .toList();
+    List<Map<String, dynamic>> objectsOf(String listKey) =>
+        ((manga[listKey] as List?) ?? const [])
+            .whereType<Map<String, dynamic>>()
+            .toList();
+
+    final fields = <String, dynamic>{};
+    final title = strVal(cfg['title'] ?? 'n');
+    if (title.isNotEmpty) fields['title'] = title;
+    final cover = strVal(cfg['coverUrl'] ?? 'c');
+    if (cover.isNotEmpty) {
+      fields['coverUrl'] = _readerImages.sanitizeImageUrl(cover);
+    }
+    final author = strVal(cfg['author'] ?? 'a');
+    if (author.isNotEmpty) fields['author'] = author;
+
+    final tagObjs = objectsOf(cfg['genresList'] ?? 'genres_list');
+    if (tagObjs.isNotEmpty) {
+      fields['tagObjects'] = tagObjs.map((t) {
+        final n = t['n']?.toString() ?? '';
+        final ur = t['ur']?.toString() ?? '';
+        var type = 'tag';
+        var slug = '';
+        final uri = Uri.tryParse(ur);
+        if (uri != null && uri.pathSegments.isNotEmpty) {
+          final segments = uri.pathSegments.where((s) => s.isNotEmpty).toList();
+          if (segments.length >= 2) {
+            type = segments[segments.length - 2].toLowerCase();
+            slug = segments.last.toLowerCase();
+          } else if (segments.isNotEmpty) {
+            slug = segments.last.toLowerCase();
+          }
+        }
+        return <String, dynamic>{
+          'name': n,
+          'type': type,
+          'slug': slug,
+          'count': 0,
+        };
+      }).toList();
+    } else {
+      final genreStr = strVal(cfg['genres'] ?? 'genres');
+      if (genreStr.isNotEmpty) {
+        fields['tags'] = listVal(cfg['genres'] ?? 'genres');
+      }
+    }
+
+    final description = strVal(cfg['description'] ?? 'description');
+    if (description.isNotEmpty) fields['description'] = description;
+    final status = strVal(cfg['status'] ?? 'status_text');
+    if (status.isNotEmpty) fields['status'] = status;
+
+    return fields;
+  }
+
+  // Build chapter list from a decoded chaotic payload's `chapters_list`.
+  // Each entry carries a display name (`n`) and absolute URL (`ur`) —
+  // the URL is used verbatim as the chapter id (it already includes the
+  // full `/manga{id}/{slug}/chapter-...` path).
+  List<Chapter>? _chaoticChapters(Map<String, dynamic> payload) {
+    final raw = (payload['chapters_list'] as List?) ?? const [];
+    if (raw.isEmpty) return null;
+    final chapters = <Chapter>[];
+    for (final entry in raw.whereType<Map<String, dynamic>>()) {
+      final url = entry['ur']?.toString() ?? '';
+      final title = entry['n']?.toString() ?? '';
+      if (url.isEmpty || title.isEmpty) continue;
+      chapters.add(Chapter(id: url, title: title, url: url));
+    }
+    return chapters.isEmpty ? null : chapters;
+  }
+
+  // Extract a fields map from a single [dom.Element] (list items / chapters).
+  // Delegates to the shared pure implementation so `Isolate.run()` jobs
+  // extract list-item fields identically off-isolate.
+  Map<String, dynamic> _extractElementFields(
+    dom.Element el,
+    Map<String, dynamic> fieldsConfig,
+  ) => shared.extractElementFields(
+    _parser,
+    el,
+    fieldsConfig,
+    _urlBuilder.baseUrl,
+  );
+
+  Content _emptyContent(String id) => Content(
+    id: id,
+    sourceId: _sourceId,
+    title: '',
+    coverUrl: '',
+    tags: const [],
+    artists: const [],
+    characters: const [],
+    parodies: const [],
+    groups: const [],
+    language: 'unknown',
+    pageCount: 0,
+    imageUrls: const [],
+    uploadDate: DateTime.fromMillisecondsSinceEpoch(0),
+  );
+
+  DateTime? _parseRelativeOrAbsoluteDate(String raw) {
+    if (raw.isEmpty) return null;
+
+    final absolute = DateTime.tryParse(raw);
+    if (absolute != null) return absolute;
+
+    final now = DateTime.now();
+    final normalized = raw
+        .toLowerCase()
+        .replaceFirst(RegExp(r'^(posted|date)\s*:\s*'), '')
+        .trim();
+
+    if (normalized == 'just now' || normalized == 'today') return now;
+    if (normalized == 'yesterday') {
+      return now.subtract(const Duration(days: 1));
+    }
+
+    final match = RegExp(
+      r'^(\d+|a|an)\s+(second|minute|hour|day|week|month|year)s?\s+ago$',
+    ).firstMatch(normalized);
+    if (match == null) return null;
+
+    final quantityRaw = match.group(1) ?? '0';
+    final unit = match.group(2) ?? '';
+    final quantity = (quantityRaw == 'a' || quantityRaw == 'an')
+        ? 1
+        : (int.tryParse(quantityRaw) ?? 0);
+    if (quantity <= 0) return null;
+
+    switch (unit) {
+      case 'second':
+        return now.subtract(Duration(seconds: quantity));
+      case 'minute':
+        return now.subtract(Duration(minutes: quantity));
+      case 'hour':
+        return now.subtract(Duration(hours: quantity));
+      case 'day':
+        return now.subtract(Duration(days: quantity));
+      case 'week':
+        return now.subtract(Duration(days: quantity * 7));
+      case 'month':
+        return now.subtract(Duration(days: quantity * 30));
+      case 'year':
+        return now.subtract(Duration(days: quantity * 365));
+      default:
+        return null;
+    }
+  }
+
+  List<Comment> _parseApiComments(dynamic data) {
+    List<dynamic> rows;
+
+    if (data is List) {
+      rows = data;
+    } else if (data is String) {
+      final decoded = json.decode(data);
+      if (decoded is List) {
+        rows = decoded;
+      } else {
+        return const [];
+      }
+    } else {
+      return const [];
+    }
+
+    final comments = <Comment>[];
+    final seenIds = <String>{};
+
+    for (final row in rows) {
+      if (row is! Map) continue;
+
+      final id = (row['comment_id'] ?? '').toString().trim();
+      final username = (row['user_name'] ?? '').toString().trim();
+      final body = (row['comment'] ?? '').toString().trim();
+      if (id.isEmpty || username.isEmpty || body.isEmpty) continue;
+      if (seenIds.contains(id)) continue;
+
+      final avatarRaw = (row['user_avatar'] ?? '').toString().trim();
+      String? avatarUrl;
+      if (avatarRaw.isNotEmpty) {
+        if (avatarRaw.startsWith('http://') ||
+            avatarRaw.startsWith('https://')) {
+          avatarUrl = avatarRaw;
+        } else if (avatarRaw.startsWith('/')) {
+          avatarUrl = _urlBuilder.resolve(avatarRaw, const {});
+        } else {
+          avatarUrl = _urlBuilder.resolve('/uploads/$avatarRaw', const {});
+        }
+      }
+
+      final postedRaw = (row['posted'] ?? '').toString().trim();
+
+      comments.add(
+        Comment(
+          id: id,
+          username: username,
+          body: body,
+          avatarUrl: avatarUrl,
+          postDate: _parseRelativeOrAbsoluteDate(postedRaw),
+        ),
+      );
+      seenIds.add(id);
+    }
+
+    return comments;
+  }
+}
