@@ -23,6 +23,7 @@ import 'fetch_error_hook.dart';
 
 part 'generic_rest_adapter_search.dart';
 part 'generic_rest_adapter_detail.dart';
+part 'generic_rest_adapter_detail_parsers.dart';
 part 'generic_rest_adapter_reader.dart';
 
 // Function type for generating anti-detection headers dynamically.

@@ -48,6 +48,7 @@ part 'download_event.dart';
 part 'download_state.dart';
 part 'download_bloc_helpers.dart';
 part 'download_bloc_queue_handlers.dart';
+part 'download_bloc_start_handlers.dart';
 part 'download_bloc_progress_handlers.dart';
 part 'download_bloc_storage_handlers.dart';
 

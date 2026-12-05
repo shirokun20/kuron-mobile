@@ -87,6 +87,7 @@ import 'generic_adapter.dart';
 import 'fetch_error_hook.dart';
 
 part 'generic_scraper_adapter_browse.dart';
+part 'generic_scraper_adapter_raw_search.dart';
 part 'generic_scraper_adapter_detail.dart';
 part 'generic_scraper_adapter_reader.dart';
 
