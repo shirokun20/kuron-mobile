@@ -12,7 +12,6 @@ import 'package:nhasixapp/presentation/reader/reader_pdf_screen.dart';
 import 'package:nhasixapp/presentation/pages/settings/settings_screen.dart';
 import 'package:nhasixapp/presentation/pages/splash/splash_screen.dart';
 import 'package:nhasixapp/presentation/pages/main/main_screen_scrollable.dart';
-import 'package:nhasixapp/presentation/widgets/app_lock_gate.dart';
 import 'package:nhasixapp/presentation/search/search_screen.dart';
 import 'package:nhasixapp/presentation/pages/content_by_tag/content_by_tag_screen.dart';
 import 'package:nhasixapp/presentation/detail/detail_screen.dart';
@@ -76,7 +75,7 @@ class AppRouter {
         pageBuilder: (context, state) => AppAnimations.animatedPageBuilder(
           context,
           state,
-          const AppLockGate(child: MainScreenScrollable()),
+          const MainScreenScrollable(),
           kind: RouteKind.tab,
         ),
       ),
@@ -492,7 +491,7 @@ class AppRouter {
         pageBuilder: (context, state) => AppAnimations.animatedPageBuilder(
           context,
           state,
-          const AppLockGate(child: MainScreenScrollable()),
+          const MainScreenScrollable(),
           kind: RouteKind.tab,
         ),
       ),

@@ -1,10 +1,9 @@
+import 'dart:async';
 import 'dart:convert';
 
 import 'package:crypto/crypto.dart';
 import 'package:local_auth/local_auth.dart';
-import 'package:nhasixapp/data/repositories/app_lock_repository_impl.dart';
 import 'package:nhasixapp/domain/repositories/app_lock_repository.dart';
-import 'dart:async';
 
 import '../base/base_cubit.dart';
 import 'app_lock_state.dart';
@@ -14,8 +13,8 @@ class AppLockCubit extends BaseCubit<AppLockState> {
     required AppLockRepository appLockRepository,
     required super.logger,
     this._biometricAuth,
-  })  : _repository = appLockRepository,
-        super(initialState: const AppLockLoading());
+  }) : _repository = appLockRepository,
+       super(initialState: const AppLockLoading());
 
   final AppLockRepository _repository;
   final Future<bool> Function()? _biometricAuth;
@@ -26,10 +25,17 @@ class AppLockCubit extends BaseCubit<AppLockState> {
   static const _sessionDuration = Duration(minutes: 10);
   static const _sessionCheckInterval = Duration(seconds: 30);
 
+  // Consecutive failed PIN attempts trigger a cooldown to stop brute force.
+  static const _maxFailedAttempts = 5;
+  static const _failureCooldown = Duration(seconds: 30);
+  int _failedAttempts = 0;
+  DateTime? _failureCooldownUntil;
+
   // Call after splash completes. Checks session first — if session active,
   // gate is unlocked. Otherwise shows PIN/biometric unlock.
   Future<void> init() async {
-    if (_inited) return;
+    // Allow the fail-closed recovery screen to retry after an init failure.
+    if (_inited && state is! AppLockError) return;
     _inited = true;
     try {
       logInfo('Loading app lock');
@@ -44,8 +50,7 @@ class AppLockCubit extends BaseCubit<AppLockState> {
       if (!biometricAvailable) {
         biometricAvailable = await _checkBiometricSupport();
         if (biometricAvailable) {
-          final impl = _repository as AppLockRepositoryImpl?;
-          if (impl != null) await impl.setBiometricAvailable(true);
+          await _repository.setBiometricAvailable(true);
         }
       }
 
@@ -53,16 +58,25 @@ class AppLockCubit extends BaseCubit<AppLockState> {
       final sessionActive = await _repository.isSessionActive();
       final isLocked = !sessionActive && hasPin && isPinEnabled;
 
-      emit(AppLockReady(
-        isLocked: isLocked,
-        isPinEnabled: isPinEnabled,
-        isBiometricEnabled: isBiometricEnabled,
-        hasPin: hasPin,
-        isBiometricAvailable: biometricAvailable,
-      ));
+      emit(
+        AppLockReady(
+          isLocked: isLocked,
+          isPinEnabled: isPinEnabled,
+          isBiometricEnabled: isBiometricEnabled,
+          hasPin: hasPin,
+          isBiometricAvailable: biometricAvailable,
+        ),
+      );
 
-      logInfo('App lock: pin=$isPinEnabled bio=$isBiometricEnabled '
-          'hasPin=$hasPin locked=$isLocked session=$sessionActive');
+      // A persisted active session must still expire after a cold start:
+      // reuse the existing expiry and re-arm the periodic check instead of
+      // writing a fresh 10-minute expiry.
+      if (sessionActive) _startSessionTimer();
+
+      logInfo(
+        'App lock: pin=$isPinEnabled bio=$isBiometricEnabled '
+        'hasPin=$hasPin locked=$isLocked session=$sessionActive',
+      );
     } catch (e, st) {
       logger.e('App lock init failed: $e', error: e, stackTrace: st);
       emit(AppLockError(message: 'Failed to load lock settings'));
@@ -92,18 +106,40 @@ class AppLockCubit extends BaseCubit<AppLockState> {
   }
 
   Future<bool> verifyPin(String pin) async {
+    final cooldownUntil = _failureCooldownUntil;
+    if (cooldownUntil != null) {
+      if (DateTime.now().isBefore(cooldownUntil)) return false;
+      // Cooldown elapsed — allow a fresh set of attempts.
+      _resetFailedAttempts();
+    }
     try {
       final storedHash = await _repository.getPinHash();
       if (storedHash == null || storedHash.isEmpty) return false;
       final correct = _hashPin(pin) == storedHash;
       if (correct) {
+        _resetFailedAttempts();
         await _startSession();
         _emitWith(isLocked: false);
+      } else {
+        _failedAttempts++;
+        if (_failedAttempts >= _maxFailedAttempts) {
+          _failureCooldownUntil = DateTime.now().add(_failureCooldown);
+          _failedAttempts = 0;
+          logWarning(
+            'Too many failed PIN attempts — pausing verification '
+            'for ${_failureCooldown.inSeconds}s',
+          );
+        }
       }
       return correct;
     } catch (e) {
       return false;
     }
+  }
+
+  void _resetFailedAttempts() {
+    _failedAttempts = 0;
+    _failureCooldownUntil = null;
   }
 
   Future<bool> changePin(String oldPin, String newPin) async {
@@ -146,6 +182,8 @@ class AppLockCubit extends BaseCubit<AppLockState> {
           )
           .timeout(const Duration(seconds: 15), onTimeout: () => false);
       if (authed) {
+        // A successful biometric unlock also breaks the failed-PIN streak.
+        _resetFailedAttempts();
         await _startSession();
         _emitWith(isLocked: false);
       }
@@ -161,10 +199,18 @@ class AppLockCubit extends BaseCubit<AppLockState> {
   Future<void> _startSession() async {
     final expiry = DateTime.now().add(_sessionDuration);
     await _repository.saveSessionExpiry(expiry);
-    _sessionTimer?.cancel();
-    _sessionTimer =
-        Timer.periodic(_sessionCheckInterval, (_) => _checkSession());
+    _startSessionTimer();
     logInfo('Session started until $expiry');
+  }
+
+  // Re-arms the periodic check without overwriting a persisted expiry — used
+  // on cold start when a session is still active.
+  void _startSessionTimer() {
+    _sessionTimer?.cancel();
+    _sessionTimer = Timer.periodic(
+      _sessionCheckInterval,
+      (_) => _checkSession(),
+    );
   }
 
   void _checkSession() {
@@ -173,15 +219,26 @@ class AppLockCubit extends BaseCubit<AppLockState> {
       _sessionTimer?.cancel();
       return;
     }
-    _repository.isSessionActive().then((active) {
-      if (!active &&
-          state is AppLockReady &&
-          !(state as AppLockReady).isLocked) {
-        _sessionTimer?.cancel();
-        _emitWith(isLocked: true);
-        logInfo('Session expired — locked');
-      }
-    });
+    unawaited(recheckSession());
+  }
+
+  // Re-evaluates the persisted session. Public so the gate can call it on
+  // app resume, when timers do not run while suspended.
+  Future<void> recheckSession() async {
+    final s = state;
+    if (s is! AppLockReady || s.isLocked) return;
+    bool active;
+    try {
+      active = await _repository.isSessionActive();
+    } catch (e, st) {
+      logger.e('Session check failed: $e', error: e, stackTrace: st);
+      active = false; // Fail closed when expiry cannot be verified.
+    }
+    if (!active && state is AppLockReady && !(state as AppLockReady).isLocked) {
+      _sessionTimer?.cancel();
+      _emitWith(isLocked: true);
+      logInfo('Session expired — locked');
+    }
   }
 
   void _emitWith({
@@ -193,13 +250,15 @@ class AppLockCubit extends BaseCubit<AppLockState> {
   }) {
     final s = state;
     if (s is! AppLockReady) return;
-    emit(s.copyWith(
-      isLocked: isLocked,
-      isPinEnabled: isPinEnabled,
-      isBiometricEnabled: isBiometricEnabled,
-      hasPin: hasPin,
-      isBiometricAvailable: isBiometricAvailable,
-    ));
+    emit(
+      s.copyWith(
+        isLocked: isLocked,
+        isPinEnabled: isPinEnabled,
+        isBiometricEnabled: isBiometricEnabled,
+        hasPin: hasPin,
+        isBiometricAvailable: isBiometricAvailable,
+      ),
+    );
   }
 
   @override

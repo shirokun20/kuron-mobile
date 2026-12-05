@@ -17,8 +17,29 @@ class AppLockGate extends StatefulWidget {
   State<AppLockGate> createState() => _AppLockGateState();
 }
 
-class _AppLockGateState extends State<AppLockGate> {
+class _AppLockGateState extends State<AppLockGate> with WidgetsBindingObserver {
   bool _inited = false;
+
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addObserver(this);
+  }
+
+  @override
+  void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    super.dispose();
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    // Timers do not run while the app is suspended — re-check the persisted
+    // session expiry as soon as the app comes back to the foreground.
+    if (state == AppLifecycleState.resumed && mounted) {
+      context.read<AppLockCubit>().recheckSession();
+    }
+  }
 
   @override
   void didChangeDependencies() {
@@ -38,6 +59,32 @@ class _AppLockGateState extends State<AppLockGate> {
       builder: (context, lockState) {
         if (lockState is AppLockLoading) {
           return const SizedBox.shrink();
+        }
+
+        if (lockState is AppLockError) {
+          // Fail closed: an init failure must never expose protected content.
+          return Scaffold(
+            body: Center(
+              child: Padding(
+                padding: const EdgeInsets.all(24),
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Text(
+                      lockState.message,
+                      textAlign: TextAlign.center,
+                      style: Theme.of(context).textTheme.titleMedium,
+                    ),
+                    const SizedBox(height: 24),
+                    FilledButton(
+                      onPressed: () => context.read<AppLockCubit>().init(),
+                      child: Text(l10n.retry),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          );
         }
 
         if (lockState is AppLockReady) {

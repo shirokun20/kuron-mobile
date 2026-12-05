@@ -6,6 +6,7 @@ abstract class AppLockRepository {
   Future<void> setBiometricEnabled(bool enabled);
   Future<bool> getBiometricEnabled();
   Future<bool> isBiometricAvailable();
+  Future<void> setBiometricAvailable(bool available);
 
   // Session expiry — after unlock, session stays active for [sessionDuration].
   Future<void> saveSessionExpiry(DateTime expiry);

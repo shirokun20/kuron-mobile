@@ -14,6 +14,7 @@ import 'package:nhasixapp/l10n/app_localizations.dart';
 import 'package:nhasixapp/core/routing/app_router.dart';
 import 'package:nhasixapp/presentation/cubits/settings/settings_cubit.dart';
 import 'package:nhasixapp/presentation/cubits/theme/theme_cubit.dart';
+import 'package:nhasixapp/presentation/widgets/app_lock_gate.dart';
 import 'package:nhasixapp/presentation/widgets/app_privacy_overlay_gate.dart';
 import 'package:nhasixapp/presentation/widgets/kuron_fx.dart';
 import 'package:nhasixapp/presentation/widgets/platform_not_supported_dialog.dart';
@@ -295,7 +296,11 @@ class MyApp extends StatelessWidget {
                         child: Stack(
                           children: [
                             AppPrivacyOverlayGate(
-                              child: child ?? const SizedBox.shrink(),
+                              // Global app lock: protects every routed screen,
+                              // including deep links and notification routes.
+                              child: AppLockGate(
+                                child: child ?? const SizedBox.shrink(),
+                              ),
                             ),
                             _LaunchPayloadNavigator(payload: launchPayload),
                           ],

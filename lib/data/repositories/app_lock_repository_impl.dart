@@ -45,12 +45,15 @@ class AppLockRepositoryImpl implements AppLockRepository {
     return val == 'true';
   }
 
+  @override
   Future<void> setBiometricAvailable(bool available) =>
       _storage.write(key: _keyBiometricAvailable, value: available.toString());
 
   @override
   Future<void> saveSessionExpiry(DateTime expiry) => _storage.write(
-      key: _keySessionExpiry, value: expiry.millisecondsSinceEpoch.toString());
+    key: _keySessionExpiry,
+    value: expiry.millisecondsSinceEpoch.toString(),
+  );
 
   @override
   Future<DateTime?> getSessionExpiry() async {
