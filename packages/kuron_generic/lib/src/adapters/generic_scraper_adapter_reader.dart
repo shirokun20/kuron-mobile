@@ -974,6 +974,8 @@ extension _GenericScraperReader on GenericScraperAdapter {
       // into `reader.video.mode: webviewSniff` (sniffed streams merge with
       // any static ones). Never throws: a failed sniff keeps static results.
       String? sniffedReferer;
+      final videoSubtitles = <String>[];
+      final seenSubtitles = <String>{};
       final sniffer = videoStreamSniffer;
       final sniffMode = (videoMap['mode'] as String?)?.trim() == 'webviewSniff';
       if ((videoUrls.isEmpty || sniffMode) && sniffer != null) {
@@ -994,6 +996,15 @@ extension _GenericScraperReader on GenericScraperAdapter {
           final ref = entry['referer']?.toString().trim();
           if (ref != null && ref.isNotEmpty && sniffedReferer == null) {
             sniffedReferer = ref;
+          }
+          final rawSubs = entry['subtitles'];
+          if (rawSubs is List) {
+            for (final sub in rawSubs) {
+              final subUrl = _readerImages.sanitizeImageUrl(sub.toString());
+              if (subUrl.isNotEmpty && seenSubtitles.add(subUrl)) {
+                videoSubtitles.add(subUrl);
+              }
+            }
           }
         }
         if (videoUrls.isNotEmpty) {
@@ -1032,6 +1043,7 @@ extension _GenericScraperReader on GenericScraperAdapter {
         videoUrls: videoUrls,
         videoIndex: videoIndex,
         videoReferer: videoReferer,
+        videoSubtitles: videoSubtitles,
         nextChapterId: nextId,
         prevChapterId: prevId,
       );

@@ -7,6 +7,7 @@ class ChapterData extends Equatable {
     this.videoUrls = const [],
     this.videoIndex,
     this.videoReferer,
+    this.videoSubtitles = const [],
     this.prevChapterId,
     this.nextChapterId,
     this.prevChapterTitle,
@@ -37,6 +38,7 @@ class ChapterData extends Equatable {
   /// validates the host, so this is the source page that framed the player.
   /// Null falls back to a plain Custom Tab, which cannot send the header.
   final String? videoReferer;
+  final List<String> videoSubtitles;
   final String? prevChapterId;
   final String? nextChapterId;
   final String? prevChapterTitle;
@@ -44,13 +46,14 @@ class ChapterData extends Equatable {
 
   @override
   List<Object?> get props => [
-        images,
-        videoUrls,
-        videoIndex,
-        videoReferer,
-        prevChapterId,
-        nextChapterId,
-        prevChapterTitle,
-        nextChapterTitle,
-      ];
+    images,
+    videoUrls,
+    videoIndex,
+    videoReferer,
+    videoSubtitles,
+    prevChapterId,
+    nextChapterId,
+    prevChapterTitle,
+    nextChapterTitle,
+  ];
 }

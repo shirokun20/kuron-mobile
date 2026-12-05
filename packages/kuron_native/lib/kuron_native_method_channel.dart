@@ -289,6 +289,7 @@ class MethodChannelKuronNative extends KuronNativePlatform {
     String? title,
     String? openInBrowserLabel,
     String? copyLinkLabel,
+    List<String> subtitles = const [],
   }) async {
     await methodChannel.invokeMethod('openVideoPlayer', {
       'url': url,
@@ -296,6 +297,7 @@ class MethodChannelKuronNative extends KuronNativePlatform {
       'title': title,
       'openInBrowserLabel': openInBrowserLabel,
       'copyLinkLabel': copyLinkLabel,
+      if (subtitles.isNotEmpty) 'subtitles': subtitles,
     });
   }
 

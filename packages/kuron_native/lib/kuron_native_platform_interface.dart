@@ -151,6 +151,7 @@ abstract class KuronNativePlatform extends PlatformInterface {
     String? title,
     String? openInBrowserLabel,
     String? copyLinkLabel,
+    List<String> subtitles = const [],
   }) {
     throw UnimplementedError('openVideoPlayer() has not been implemented.');
   }

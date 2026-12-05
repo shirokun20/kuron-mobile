@@ -378,9 +378,18 @@ extension _GenericScraperDetail on GenericScraperAdapter {
             (chaptersCfg['addCurrentPageAsChapter'] as bool?) ?? false;
         if (addCurrentPageAsChapter && chapters != null) {
           if (chapters.isEmpty) {
-            chapters.add(Chapter(id: contentId, title: '1', url: url));
+            final configuredTitle = (chaptersCfg['defaultTitle'] as String?)
+                ?.trim();
+            final detailTitle = fields['title']?.toString().trim();
+            final soleTitle =
+                (configuredTitle != null && configuredTitle.isNotEmpty)
+                ? configuredTitle
+                : (detailTitle != null && detailTitle.isNotEmpty)
+                ? detailTitle
+                : '1';
+            chapters.add(Chapter(id: contentId, title: soleTitle, url: url));
             _logger.d(
-              '$_sourceId: added current page as sole chapter for $contentId',
+              '$_sourceId: added current page as sole chapter "$soleTitle" for $contentId',
             );
           } else {
             final currentPath = Uri.parse(url).path;
@@ -393,7 +402,10 @@ extension _GenericScraperDetail on GenericScraperAdapter {
                   ch.id == currentPath;
             });
             if (!hasCurrent) {
-              chapters.insert(0, Chapter(id: currentPath, title: '1', url: url));
+              chapters.insert(
+                0,
+                Chapter(id: currentPath, title: '1', url: url),
+              );
               _logger.d(
                 '$_sourceId: added current page as chapter 1 for $contentId',
               );

@@ -1336,6 +1336,12 @@ class KuronNativePlugin :
                         it,
                     )
                 }
+                call.argument<List<String>>("subtitles")?.takeIf { it.isNotEmpty() }?.let {
+                    putStringArrayListExtra(
+                        id.nhasix.kuron_native.kuron_native.VideoPlayerActivity.EXTRA_SUBTITLES,
+                        ArrayList(it),
+                    )
+                }
                 addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)
             }
             context.startActivity(playerIntent)

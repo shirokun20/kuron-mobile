@@ -47,9 +47,8 @@ class BubbleBox {
   int get rectKey => Object.hash(x, y, w, h);
 
   /// Polygon as [Offset]s (orig px), or null when no shape.
-  List<Offset>? get shapeOffsets => shape
-      ?.map((p) => Offset(p[0].toDouble(), p[1].toDouble()))
-      .toList();
+  List<Offset>? get shapeOffsets =>
+      shape?.map((p) => Offset(p[0].toDouble(), p[1].toDouble())).toList();
 
   BubbleBox copyWith({
     int? x,
@@ -75,32 +74,37 @@ class BubbleBox {
   }
 
   Map<String, dynamic> toJson() => {
-        'x': x,
-        'y': y,
-        'w': w,
-        'h': h,
-        'confidence': confidence,
-        if (shape != null) 'shape': shape,
-        if (kind != null) 'kind': kind,
-        if (tail != null) 'tail': tail,
-      };
+    'x': x,
+    'y': y,
+    'w': w,
+    'h': h,
+    'confidence': confidence,
+    if (shape != null) 'shape': shape,
+    if (kind != null) 'kind': kind,
+    if (tail != null) 'tail': tail,
+  };
 
   factory BubbleBox.fromJson(Map<String, dynamic> json) => BubbleBox(
-        x: (json['x'] as num).toInt(),
-        y: (json['y'] as num).toInt(),
-        w: (json['w'] as num).toInt(),
-        h: (json['h'] as num).toInt(),
-        confidence: (json['confidence'] as num?)?.toDouble() ?? 1.0,
-        shape: (json['shape'] as List<dynamic>?)
-            ?.map((p) => (p as List<dynamic>).map((e) => (e as num).toInt()).toList())
-            .toList(),
-        kind: json['kind'] as String?,
-        tail: (json['tail'] as List<dynamic>?)
-            ?.map((p) => (p as List<dynamic>).map((e) => (e as num).toInt()).toList())
-            .toList(),
-      );
+    x: (json['x'] as num).toInt(),
+    y: (json['y'] as num).toInt(),
+    w: (json['w'] as num).toInt(),
+    h: (json['h'] as num).toInt(),
+    confidence: (json['confidence'] as num?)?.toDouble() ?? 1.0,
+    shape: (json['shape'] as List<dynamic>?)
+        ?.map(
+          (p) => (p as List<dynamic>).map((e) => (e as num).toInt()).toList(),
+        )
+        .toList(),
+    kind: json['kind'] as String?,
+    tail: (json['tail'] as List<dynamic>?)
+        ?.map(
+          (p) => (p as List<dynamic>).map((e) => (e as num).toInt()).toList(),
+        )
+        .toList(),
+  );
 
-  factory BubbleBox.fromMap(Map<String, dynamic> map) => BubbleBox.fromJson(map);
+  factory BubbleBox.fromMap(Map<String, dynamic> map) =>
+      BubbleBox.fromJson(map);
 
   @override
   String toString() =>

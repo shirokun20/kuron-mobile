@@ -296,6 +296,7 @@ class ProxyWebViewHandler(
         main.post {
             val settled = AtomicBoolean(false)
             val collected = LinkedHashMap<String, Map<String, Any?>>()
+            val collectedSubtitles = LinkedHashSet<String>()
             val allowedSet = allowedHosts
                 .map { it.trim().lowercase() }
                 .filter { it.isNotEmpty() }
@@ -331,8 +332,14 @@ class ProxyWebViewHandler(
                 onResult(streams)
             }
 
-            fun currentStreams(): List<Map<String, Any?>> =
-                synchronized(collected) { collected.values.toList() }
+            fun currentStreams(): List<Map<String, Any?>> {
+                val subs = synchronized(collectedSubtitles) { collectedSubtitles.toList() }
+                return synchronized(collected) {
+                    collected.values.map { entry ->
+                        if (subs.isEmpty()) entry else entry + ("subtitles" to subs)
+                    }
+                }
+            }
 
             fun scheduleSettle(delayMs: Long) {
                 settleRunnable?.let { main.removeCallbacks(it) }
@@ -405,6 +412,9 @@ class ProxyWebViewHandler(
                     val reqUrl = request?.url?.toString() ?: return null
                     if (AdBlocker.isStreamAd(reqUrl, allowedSet)) {
                         return AdBlocker.createEmptyResponse()
+                    }
+                    if (!settled.get() && SUBTITLE_URL_REGEX.find(reqUrl) != null) {
+                        synchronized(collectedSubtitles) { collectedSubtitles.add(reqUrl) }
                     }
                     val match = STREAM_URL_REGEX.find(reqUrl)
                     if (match != null && !settled.get()) {
@@ -515,5 +525,6 @@ class ProxyWebViewHandler(
         private const val M3U8_SETTLE_DELAY_MS = 800L
         private const val MEDIA_SETTLE_DELAY_MS = 1500L
         private val STREAM_URL_REGEX = Regex("""\.(m3u8|mpd|mp4|webm)(\?|$)""", RegexOption.IGNORE_CASE)
+        private val SUBTITLE_URL_REGEX = Regex("""\.(ass|vtt|srt)(\?|$)""", RegexOption.IGNORE_CASE)
     }
 }

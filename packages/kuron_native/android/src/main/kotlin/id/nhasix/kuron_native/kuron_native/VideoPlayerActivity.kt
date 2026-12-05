@@ -64,6 +64,7 @@ class VideoPlayerActivity : AppCompatActivity() {
          */
         const val EXTRA_OPEN_IN_BROWSER_LABEL = "extra_open_in_browser_label"
         const val EXTRA_COPY_LINK_LABEL = "extra_copy_link_label"
+        const val EXTRA_SUBTITLES = "extra_subtitles"
 
         const val MENU_OPEN_IN_BROWSER = 1
         const val MENU_COPY_LINK = 2
@@ -78,6 +79,9 @@ class VideoPlayerActivity : AppCompatActivity() {
 
     private val pageUrl: String by lazy { intent.getStringExtra(EXTRA_URL).orEmpty() }
     private val referer: String? by lazy { intent.getStringExtra(EXTRA_REFERER) }
+    private val subtitles: List<String> by lazy {
+        intent.getStringArrayListExtra(EXTRA_SUBTITLES)?.filter { it.isNotBlank() }.orEmpty()
+    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -236,7 +240,7 @@ class VideoPlayerActivity : AppCompatActivity() {
             val baseUrl = referer?.takeIf { it.isNotBlank() } ?: pageUrl
             webView.loadDataWithBaseURL(
                 baseUrl,
-                buildStreamPlayerHtml(pageUrl),
+                buildStreamPlayerHtml(pageUrl, subtitles),
                 "text/html",
                 "utf-8",
                 null,
@@ -254,9 +258,10 @@ class VideoPlayerActivity : AppCompatActivity() {
             .any { path.endsWith(it) }
     }
 
-    private fun buildStreamPlayerHtml(streamUrl: String): String {
+    private fun buildStreamPlayerHtml(streamUrl: String, subtitleUrls: List<String>): String {
         val path = Uri.parse(streamUrl).path?.lowercase().orEmpty()
         val quotedUrl = JSONObject.quote(streamUrl)
+        val subtitlesJson = org.json.JSONArray(subtitleUrls).toString()
         val scriptBody = when {
             path.endsWith(".mpd") -> """
                 <script src="https://cdn.jsdelivr.net/npm/dashjs@4.7.4/dist/dash.all.min.js"></script>
@@ -330,8 +335,75 @@ class VideoPlayerActivity : AppCompatActivity() {
               </style>
             </head>
             <body>
-              <video id="v" controls autoplay playsinline></video>
+              <video id="v" controls autoplay playsinline crossorigin="anonymous"></video>
               $scriptBody
+              <script>
+                (function () {
+                  var subs = $subtitlesJson;
+                  if (!subs || !subs.length) return;
+                  var v = document.getElementById('v');
+                  function assTimeToVtt(t) {
+                    var m = /^(\d+):(\d{2}):(\d{2})[.,](\d{2,3})$/.exec(t.trim());
+                    if (!m) return t.trim();
+                    var h = m[1].padStart(2, '0');
+                    var ms = m[4].length === 2 ? m[4] + '0' : m[4];
+                    return h + ':' + m[2] + ':' + m[3] + '.' + ms;
+                  }
+                  function assToVtt(text) {
+                    var out = ['WEBVTT', ''];
+                    var lines = text.split(/\r?\n/);
+                    var format = ['Layer','Start','End','Style','Name','MarginL','MarginR','MarginV','Effect','Text'];
+                    for (var i = 0; i < lines.length; i++) {
+                      var line = lines[i];
+                      if (line.indexOf('Format:') === 0) {
+                        format = line.slice(7).split(',').map(function (s) { return s.trim(); });
+                        continue;
+                      }
+                      if (line.indexOf('Dialogue:') !== 0) continue;
+                      var parts = line.slice(9).split(',');
+                      var si = format.indexOf('Start');
+                      var ei = format.indexOf('End');
+                      var ti = format.indexOf('Text');
+                      if (si < 0 || ei < 0 || ti < 0 || parts.length <= ti) continue;
+                      var start = assTimeToVtt(parts[si]);
+                      var end = assTimeToVtt(parts[ei]);
+                      var body = parts.slice(ti).join(',')
+                        .replace(/\{[^}]*\}/g, '')
+                        .replace(/\\N/g, '\n')
+                        .replace(/\\n/g, '\n')
+                        .trim();
+                      if (!body) continue;
+                      out.push(start + ' --> ' + end);
+                      out.push(body);
+                      out.push('');
+                    }
+                    return out.join('\n');
+                  }
+                  function srtToVtt(text) {
+                    return 'WEBVTT\n\n' + text.replace(/\r\n/g, '\n')
+                      .replace(/(\d{2}:\d{2}:\d{2}),(\d{3})/g, '$1.$2');
+                  }
+                  subs.forEach(function (subUrl, idx) {
+                    fetch(subUrl).then(function (r) { return r.text(); }).then(function (raw) {
+                      var lower = subUrl.split('?')[0].toLowerCase();
+                      var vtt = lower.endsWith('.ass') ? assToVtt(raw)
+                        : lower.endsWith('.srt') ? srtToVtt(raw)
+                        : raw;
+                      var blob = new Blob([vtt], { type: 'text/vtt' });
+                      var track = document.createElement('track');
+                      track.kind = 'subtitles';
+                      track.label = 'Subtitle ' + (idx + 1);
+                      track.srclang = 'en';
+                      track.src = URL.createObjectURL(blob);
+                      if (idx === 0) track.default = true;
+                      v.appendChild(track);
+                      if (idx === 0 && v.textTracks && v.textTracks[0]) {
+                        v.textTracks[0].mode = 'showing';
+                      }
+                    }).catch(function () {});
+                  });
+                })();
+              </script>
             </body>
             </html>
         """.trimIndent()

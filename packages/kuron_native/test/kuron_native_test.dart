@@ -126,6 +126,7 @@ class MockKuronNativePlatform
     String? title,
     String? openInBrowserLabel,
     String? copyLinkLabel,
+    List<String> subtitles = const [],
   }) async {
     return;
   }

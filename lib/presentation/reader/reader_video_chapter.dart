@@ -73,6 +73,7 @@ Future<void> openChapterStream(
   String url, {
   String? title,
   String? referer,
+  List<String> subtitles = const [],
 }) async {
   // A magnet link is not playable in-app — hand it to the torrent client
   // instead of the native video player.
@@ -91,6 +92,7 @@ Future<void> openChapterStream(
       // protected host would reproduce the error this player exists to avoid.
       openInBrowserLabel: referer == null ? l10n?.openInBrowser : null,
       copyLinkLabel: l10n?.copyLink,
+      subtitles: subtitles,
     );
   } catch (e) {
     // No native player on this platform — hand the URL to the system browser
@@ -274,6 +276,7 @@ class _ReaderVideoChapterState extends State<ReaderVideoChapter> {
                 stream,
                 title: widget.cubit.state.content?.title,
                 referer: widget.chapterData.videoReferer,
+                subtitles: widget.chapterData.videoSubtitles,
               ),
               onSave: !magnet && isDirectFileStream(stream)
                   ? () => saveChapterVideo(
@@ -369,6 +372,7 @@ class _ReaderVideoStripState extends State<ReaderVideoStrip> {
               stream,
               title: widget.title,
               referer: widget.chapterData.videoReferer,
+              subtitles: widget.chapterData.videoSubtitles,
             ),
             child: Padding(
               padding: const EdgeInsets.symmetric(

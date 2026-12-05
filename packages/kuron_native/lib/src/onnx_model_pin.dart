@@ -57,10 +57,14 @@ class OnnxModelPin {
       sha256: field('sha256'),
     );
     if (!pin.url.startsWith('https://') && !pin.url.startsWith('file://')) {
-      throw FormatException('model.pin.json "url" must be https/file: ${pin.url}');
+      throw FormatException(
+        'model.pin.json "url" must be https/file: ${pin.url}',
+      );
     }
     if (!RegExp(r'^[0-9a-fA-F]{64}$').hasMatch(pin.sha256)) {
-      throw const FormatException('model.pin.json "sha256" must be 64 hex chars');
+      throw const FormatException(
+        'model.pin.json "sha256" must be 64 hex chars',
+      );
     }
     if (!pin.file.endsWith('.onnx')) {
       throw FormatException('model.pin.json "file" must be .onnx: ${pin.file}');

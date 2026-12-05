@@ -169,6 +169,7 @@ class KuronNative {
     String? title,
     String? openInBrowserLabel,
     String? copyLinkLabel,
+    List<String> subtitles = const [],
   }) {
     return KuronNativePlatform.instance.openVideoPlayer(
       url: url,
@@ -176,6 +177,7 @@ class KuronNative {
       title: title,
       openInBrowserLabel: openInBrowserLabel,
       copyLinkLabel: copyLinkLabel,
+      subtitles: subtitles,
     );
   }
 
