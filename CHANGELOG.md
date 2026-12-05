@@ -8,6 +8,15 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ## [Unreleased]
 
+ - 🆕 (downloads/notifications): show Kuron mascot task notifications (progress, completion, and error) for single and bulk download deletion, and propagate storage delete failures from `DownloadContentUseCase.deleteCall`.
+ - 🐛 (kuron_generic): fix `GenericContentMapper._resolveTags` dropping `category` keys and collapsing `genre` into `tag`, and add global JSON-LD plus main-content scoped `href` detail tag/genre fallback covering multi-theme prefixes and containers.
+ - ⚙️ (kuron_special): split `webview_proxy_engine.dart` inline JS script builders into `webview_proxy_scripts_browse.dart` and `webview_proxy_scripts_reader.dart` `part` files.
+ - ⚙️ (presentation/downloads): organize `detail`, `downloads`, `reader`, and `search` screens, state Blocs/Cubits, and tests into feature-grouped folders, replace synchronous `existsSync()` calls in `DownloadBloc` with async `exists()`, and remove direct `getIt` lookups from `DownloadsScreen` and `download_bloc_helpers`.
+ - ⚙️ (downloads): extract pure-Dart `DownloadQueuePolicy` (`canPause`, `canResume`, `canCancel`) into Domain, wire it into live bulk actions and cold-start replay, and drop late progress updates for paused rows.
+ - 🐛 (detail/cache): preserve route/card source identity across initial load, retry, and refresh, isolate in-flight detail requests and cache keys by source and content ID, and reject ambiguous legacy cache entries without matching source metadata.
+ - 🔧 (downloads/notifications): retain Pause All, Resume All, and Cancel All bulk actions across cold-start replay with FIFO ordering and token acknowledgement, report per-image byte progress without inflating completed page counts, and preserve distinct genre/tag colors on Detail.
+ - 🆕 (mangafire/mangago): add MangaFire v2 rendered WebView fallbacks, volume/chapter pagination, and paged reader support, plus `scriptArrayRegex` extraction, synopsis caching, and paginated WebView chapters for MangaGo.
+
 ## [0.10.0+40] - 2026-11-30
 
  - 🐛 (download/notifications): keep batch download completion summary notification visible by guarding `cancelDownloadGroup()` in `DownloadBloc._updateDownloadGroupNotification()` with `_sessionCompletedCount == 0`.

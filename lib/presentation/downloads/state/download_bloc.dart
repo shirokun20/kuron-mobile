@@ -2180,20 +2180,11 @@ class DownloadBloc extends Bloc<DownloadEvent, DownloadBlocState> {
           });
       _updateDownloadGroupNotification();
 
-      String? pathToDelete = download.downloadPath;
-      if (pathToDelete == null || pathToDelete.isEmpty) {
-        if (currentState.settings.customStorageRoot != null) {
-          // Best guess reconstruction: root/nhasix/[source]/[id]
-          // We might need sourceId, hopefully it's in the download object or we guess
-          final sourceId = download.sourceId ?? 'unknown'; // Fallback might fail but worth a try or iterate sources
-          pathToDelete = path.join(
-            currentState.settings.customStorageRoot!,
-            'nhasix',
-            sourceId,
-            event.contentId,
-          );
-        }
-      }
+      final pathToDelete = _resolveDeleteDirPath(
+        download,
+        event.contentId,
+        currentState.settings,
+      );
 
       await _downloadContentUseCase.deleteCall(
         event.contentId,
@@ -3744,6 +3735,23 @@ class DownloadBloc extends Bloc<DownloadEvent, DownloadBlocState> {
     }
   }
 
+  String? _resolveDeleteDirPath(
+    DownloadStatus? download,
+    String contentId,
+    DownloadSettings settings,
+  ) {
+    final savedPath = download?.downloadPath;
+    if (savedPath != null && savedPath.isNotEmpty) {
+      return savedPath;
+    }
+    final customRoot = settings.customStorageRoot;
+    if (customRoot != null && customRoot.isNotEmpty) {
+      final sourceId = download?.sourceId ?? 'unknown';
+      return path.join(customRoot, 'nhasix', sourceId, contentId);
+    }
+    return null;
+  }
+
   Future<void> _onBulkDelete(
     DownloadBulkDeleteEvent event,
     Emitter<DownloadBlocState> emit,
@@ -3772,13 +3780,28 @@ class DownloadBloc extends Bloc<DownloadEvent, DownloadBlocState> {
 
       for (var index = 0; index < total; index++) {
         final contentId = event.contentIds[index];
+        final download = currentState.getDownload(contentId);
         try {
-          if (currentState.getDownload(contentId)?.isInProgress == true) {
+          if (download?.isInProgress == true) {
             _cancelDownloadTask(contentId);
           }
 
           await _userDataRepository.deleteDownloadStatus(contentId);
-          await _downloadContentUseCase.deleteCall(contentId);
+          await _notificationService
+              .cancelDownloadNotification(contentId)
+              .catchError((e) {
+                _logger.w(
+                  'DownloadBloc: Failed to cancel download notification: $e',
+                );
+              });
+          await _downloadContentUseCase.deleteCall(
+            contentId,
+            dirPath: _resolveDeleteDirPath(
+              download,
+              contentId,
+              currentState.settings,
+            ),
+          );
 
           ContentDownloadCache.invalidateCache(contentId);
 
@@ -3842,6 +3865,7 @@ class DownloadBloc extends Bloc<DownloadEvent, DownloadBlocState> {
       _logger.i(
         'DownloadBloc: Bulk delete completed. Success: $successCount, Failures: $failureCount',
       );
+      _updateDownloadGroupNotification();
 
       add(const DownloadRefreshEvent());
 

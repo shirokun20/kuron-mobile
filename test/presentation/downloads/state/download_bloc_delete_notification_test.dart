@@ -425,4 +425,51 @@ void main() {
       ),
     );
   });
+
+  test('bulk delete forwards each item downloadPath to deleteCall', () async {
+    final itemsWithPaths = [
+      DownloadStatus(
+        contentId: 'path-1',
+        sourceId: 'mangadistrict',
+        title: 'Path One',
+        state: DownloadState.completed,
+        downloadedPages: 10,
+        totalPages: 10,
+        downloadPath:
+            '/storage/emulated/0/Download/nhasix/mangadistrict/path-1',
+      ),
+      DownloadStatus(
+        contentId: 'path-2',
+        sourceId: 'nhentai',
+        title: 'Path Two',
+        state: DownloadState.completed,
+        downloadedPages: 5,
+        totalPages: 5,
+        downloadPath: '/storage/emulated/0/Download/nhasix/nhentai/path-2',
+      ),
+    ];
+    await initialize(itemsWithPaths);
+    when(
+      () => downloadContentUseCase.deleteCall(
+        any(),
+        dirPath: any(named: 'dirPath'),
+      ),
+    ).thenAnswer((_) async {});
+
+    bloc.add(const DownloadBulkDeleteEvent(['path-1', 'path-2']));
+    await waitForTerminalNotification();
+
+    verify(
+      () => downloadContentUseCase.deleteCall(
+        'path-1',
+        dirPath: '/storage/emulated/0/Download/nhasix/mangadistrict/path-1',
+      ),
+    ).called(1);
+    verify(
+      () => downloadContentUseCase.deleteCall(
+        'path-2',
+        dirPath: '/storage/emulated/0/Download/nhasix/nhentai/path-2',
+      ),
+    ).called(1);
+  });
 }
