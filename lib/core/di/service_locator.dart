@@ -18,9 +18,9 @@ import 'package:nhasixapp/presentation/pages/settings/anomaly/anomaly_store_cont
 import 'package:nhasixapp/presentation/pages/settings/anomaly/error_log_adapter.dart';
 import 'package:nhasixapp/presentation/pages/settings/anomaly/error_log_contract.dart';
 import 'package:nhasixapp/core/services/error_log/error_log.dart';
-import 'package:nhasixapp/presentation/cubits/reader/reader_cubit.dart';
-import 'package:nhasixapp/presentation/cubits/reader/reader_prefetch_cubit.dart';
-import 'package:nhasixapp/presentation/cubits/reader/reader_translation_cubit.dart';
+import 'package:nhasixapp/presentation/reader/state/reader_cubit.dart';
+import 'package:nhasixapp/presentation/reader/state/reader_prefetch_cubit.dart';
+import 'package:nhasixapp/presentation/reader/state/reader_translation_cubit.dart';
 import 'package:nhasixapp/presentation/cubits/favorite/favorite_cubit.dart';
 import 'package:nhasixapp/presentation/cubits/recommendations/recommendation_cubit.dart';
 import 'package:nhasixapp/presentation/cubits/recommendations/recommendation_refresh_bus.dart';
@@ -69,7 +69,7 @@ import 'package:nhasixapp/data/repositories/ai/ai_provider_factory.dart';
 import 'package:nhasixapp/presentation/blocs/splash/splash_bloc.dart';
 import 'package:nhasixapp/presentation/blocs/home/home_bloc.dart';
 import 'package:nhasixapp/presentation/blocs/content/content_bloc.dart';
-import 'package:nhasixapp/presentation/blocs/search/search_bloc.dart';
+import 'package:nhasixapp/presentation/search/state/search/search_bloc.dart';
 import 'package:nhasixapp/presentation/downloads/state/download_bloc.dart';
 
 // Cubits
@@ -171,7 +171,7 @@ import 'package:nhasixapp/core/services/source_installer_service.dart';
 import 'package:nhasixapp/data/datasources/reader_image_pipeline.dart';
 import 'package:nhasixapp/data/datasources/remote/ehentai_reader_datasource.dart';
 import 'package:nhasixapp/data/datasources/remote/search/dynamic_form_remote_option_datasource.dart';
-import 'package:nhasixapp/presentation/cubits/dynamic_form_search/dynamic_form_search_cubit.dart';
+import 'package:nhasixapp/presentation/search/state/dynamic_form_search/dynamic_form_search_cubit.dart';
 import 'package:nhasixapp/data/repositories/app_lock_repository_impl.dart';
 import 'package:nhasixapp/domain/repositories/app_lock_repository.dart';
 import 'package:nhasixapp/core/services/cache/cache_manager.dart'

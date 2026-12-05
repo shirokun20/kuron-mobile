@@ -6427,6 +6427,35 @@ class AppLocalizationsZh extends AppLocalizations {
   String get kuronNotifPdfFailedTitle => 'PDF 转换失败';
 
   @override
+  String get notifDeleteTitle => '正在删除下载';
+
+  @override
+  String notifDeleteSingleSpeech(String title) {
+    return '🐾 Kuron: 正在删除 $title...';
+  }
+
+  @override
+  String notifDeleteBulkSpeech(String current, String total) {
+    return '🐾 Kuron: 正在删除第 $current/$total 项...';
+  }
+
+  @override
+  String get notifDeleteCompletedTitle => '删除完成';
+
+  @override
+  String notifDeleteCompletedSingle(String title) {
+    return '🐾 Kuron: 已删除 $title ✨';
+  }
+
+  @override
+  String notifDeleteCompletedBulk(String count) {
+    return '🐾 Kuron: 已删除 $count 项 ✨';
+  }
+
+  @override
+  String get notifDeleteFailedTitle => '删除失败';
+
+  @override
   String get kuronNotifSyncTitle => '正在同步数据';
 
   @override

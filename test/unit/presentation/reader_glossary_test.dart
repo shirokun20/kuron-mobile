@@ -10,7 +10,7 @@ import 'package:nhasixapp/domain/entities/ai_translation.dart';
 import 'package:nhasixapp/domain/entities/glossary.dart';
 import 'package:nhasixapp/domain/entities/reader_settings_entity.dart';
 import 'package:nhasixapp/domain/repositories/ai_translation_repositories.dart';
-import 'package:nhasixapp/presentation/cubits/reader/reader_translation_cubit.dart';
+import 'package:nhasixapp/presentation/reader/state/reader_translation_cubit.dart';
 
 import 'fakes.dart';
 

@@ -136,6 +136,7 @@ class DownloadContentUseCase
       );
     } catch (e) {
       _logger.e('Failed to delete downloaded content: $contentId', error: e);
+      rethrow;
     }
   }
 

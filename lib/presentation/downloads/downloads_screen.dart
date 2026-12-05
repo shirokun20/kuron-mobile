@@ -3,7 +3,6 @@ import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:go_router/go_router.dart';
 import 'package:kuron_core/kuron_core.dart';
 import 'package:nhasixapp/core/config/remote_config_service.dart';
-import 'package:nhasixapp/core/di/service_locator.dart';
 import 'package:nhasixapp/core/utils/offline_content_manager.dart';
 
 import '../../core/constants/text_style_const.dart';
@@ -20,7 +19,17 @@ import '../widgets/kuron_fx.dart';
 
 // Screen for managing downloads with status tracking and progress indicators
 class DownloadsScreen extends StatefulWidget {
-  const DownloadsScreen({super.key});
+  const DownloadsScreen({
+    super.key,
+    this.remoteConfigService,
+    this.offlineContentManager,
+  });
+
+  /// Optional injections so the widget never calls `getIt` in `State`/build.
+  /// The route in `AppRouter` passes the real instances; null keeps existing
+  /// parameterless callers compiling with conservative fallbacks.
+  final RemoteConfigService? remoteConfigService;
+  final OfflineContentManager? offlineContentManager;
 
   @override
   State<DownloadsScreen> createState() => _DownloadsScreenState();
@@ -664,12 +673,12 @@ class _DownloadsScreenState extends State<DownloadsScreen>
 
     if (!mounted) return;
 
-    final offlineManager = getIt<OfflineContentManager>();
+    final offlineManager = widget.offlineContentManager;
 
     // Try to get offline content directly - more robust than checking DB status first
     // This handles cases where DB might be out of sync
     try {
-      final offlineContent = await offlineManager.createOfflineContent(
+      final offlineContent = await offlineManager?.createOfflineContent(
         download.contentId,
       );
 
@@ -750,12 +759,14 @@ class _DownloadsScreenState extends State<DownloadsScreen>
         break;
       case 'open_pdf':
         // Check feature flag
-        final remoteConfig = getIt<RemoteConfigService>();
+        final remoteConfig = widget.remoteConfigService;
         // Offline content always has sourceId
-        final isEnabled = remoteConfig.isFeatureEnabled(
-          sourceId ?? SourceType.nhentai.id,
-          (f) => f.generatePdf,
-        );
+        final isEnabled =
+            remoteConfig?.isFeatureEnabled(
+              sourceId ?? SourceType.nhentai.id,
+              (f) => f.generatePdf,
+            ) ??
+            false;
 
         if (!isEnabled) {
           ScaffoldMessenger.of(context).showSnackBar(
@@ -773,11 +784,13 @@ class _DownloadsScreenState extends State<DownloadsScreen>
 
   Future<void> _handlePdfConversion(DownloadStatus download) async {
     // Check feature flag first
-    final remoteConfig = getIt<RemoteConfigService>();
-    final isEnabled = remoteConfig.isFeatureEnabled(
-      download.sourceId ?? SourceType.nhentai.id,
-      (f) => f.generatePdf,
-    );
+    final remoteConfig = widget.remoteConfigService;
+    final isEnabled =
+        remoteConfig?.isFeatureEnabled(
+          download.sourceId ?? SourceType.nhentai.id,
+          (f) => f.generatePdf,
+        ) ??
+        false;
 
     if (!isEnabled) {
       if (mounted) {

@@ -11271,6 +11271,48 @@ abstract class AppLocalizations {
   /// **'PDF Conversion Failed'**
   String get kuronNotifPdfFailedTitle;
 
+  /// No description provided for @notifDeleteTitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Deleting download'**
+  String get notifDeleteTitle;
+
+  /// No description provided for @notifDeleteSingleSpeech.
+  ///
+  /// In en, this message translates to:
+  /// **'🐾 Kuron: Removing {title}...'**
+  String notifDeleteSingleSpeech(String title);
+
+  /// No description provided for @notifDeleteBulkSpeech.
+  ///
+  /// In en, this message translates to:
+  /// **'🐾 Kuron: Removing {current} of {total} items...'**
+  String notifDeleteBulkSpeech(String current, String total);
+
+  /// No description provided for @notifDeleteCompletedTitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Delete complete'**
+  String get notifDeleteCompletedTitle;
+
+  /// No description provided for @notifDeleteCompletedSingle.
+  ///
+  /// In en, this message translates to:
+  /// **'🐾 Kuron: Removed {title} ✨'**
+  String notifDeleteCompletedSingle(String title);
+
+  /// No description provided for @notifDeleteCompletedBulk.
+  ///
+  /// In en, this message translates to:
+  /// **'🐾 Kuron: Removed {count} items ✨'**
+  String notifDeleteCompletedBulk(String count);
+
+  /// No description provided for @notifDeleteFailedTitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Delete failed'**
+  String get notifDeleteFailedTitle;
+
   /// No description provided for @kuronNotifSyncTitle.
   ///
   /// In en, this message translates to:

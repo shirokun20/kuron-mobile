@@ -22,7 +22,7 @@ import 'package:nhasixapp/domain/repositories/content_repository.dart';
 import 'package:nhasixapp/presentation/blocs/content/content_bloc.dart';
 import 'package:nhasixapp/presentation/downloads/state/download_bloc.dart';
 import 'package:nhasixapp/presentation/blocs/home/home_bloc.dart';
-import 'package:nhasixapp/presentation/blocs/search/search_bloc.dart';
+import 'package:nhasixapp/presentation/search/state/search/search_bloc.dart';
 import 'package:nhasixapp/presentation/cubits/settings/settings_cubit.dart';
 import 'package:nhasixapp/presentation/cubits/update/update_cubit.dart';
 import 'package:nhasixapp/presentation/cubits/update/update_state.dart';

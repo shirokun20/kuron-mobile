@@ -97,8 +97,9 @@ class MockNotificationService extends Fake implements NotificationService {
     void Function(String contentId)? onPdfRetry,
     void Function(String contentId)? onOpenDownload,
     void Function(String? contentId)? onNavigateToDownloads,
-    VoidCallback? onPauseAll,
-    VoidCallback? onCancelAll,
+    void Function(String? token)? onPauseAll,
+    void Function(String? token)? onCancelAll,
+    void Function(String? token)? onResumeAll,
     VoidCallback? onCancelPdf,
   }) {
     // No-op for test

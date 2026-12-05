@@ -76,6 +76,23 @@ String? localizeNotification(
       return l10n.kuronNotifDownloadGroupDone(_arg(args, 'count', '0')!);
     case 'kuronNotifDownloadGroupMeta':
       return l10n.kuronNotifDownloadGroupMeta;
+    case 'notifDeleteTitle':
+      return l10n.notifDeleteTitle;
+    case 'notifDeleteSingleSpeech':
+      return l10n.notifDeleteSingleSpeech(_arg(args, 'title', '')!);
+    case 'notifDeleteBulkSpeech':
+      return l10n.notifDeleteBulkSpeech(
+        _arg(args, 'current', '0')!,
+        _arg(args, 'total', '0')!,
+      );
+    case 'notifDeleteCompletedTitle':
+      return l10n.notifDeleteCompletedTitle;
+    case 'notifDeleteCompletedSingle':
+      return l10n.notifDeleteCompletedSingle(_arg(args, 'title', '')!);
+    case 'notifDeleteCompletedBulk':
+      return l10n.notifDeleteCompletedBulk(_arg(args, 'count', '0')!);
+    case 'notifDeleteFailedTitle':
+      return l10n.notifDeleteFailedTitle;
 
     // ── PDF (existing + fallback mascot notifications) ──
     case 'convertingToPdf':

@@ -7,8 +7,8 @@ import 'package:nhasixapp/l10n/app_localizations.dart';
 import 'package:nhasixapp/data/repositories/ai/fallback_image_handler.dart';
 import 'package:nhasixapp/domain/entities/ai_translation.dart';
 import 'package:nhasixapp/domain/entities/reader_settings_entity.dart';
-import 'package:nhasixapp/presentation/cubits/reader/reader_translation_cubit.dart';
-import 'package:nhasixapp/presentation/pages/reader/reader_translation_widgets.dart';
+import 'package:nhasixapp/presentation/reader/state/reader_translation_cubit.dart';
+import 'package:nhasixapp/presentation/reader/reader_translation_widgets.dart';
 
 import '../unit/presentation/fakes.dart';
 

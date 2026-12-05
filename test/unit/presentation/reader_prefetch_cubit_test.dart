@@ -1,6 +1,6 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:logger/logger.dart';
-import 'package:nhasixapp/presentation/cubits/reader/reader_prefetch_cubit.dart';
+import 'package:nhasixapp/presentation/reader/state/reader_prefetch_cubit.dart';
 
 // Prefetch Cubit policy tests. Local file:// URLs take the fast path (nothing
 // to download → marked prefetched immediately), so these never hit a real

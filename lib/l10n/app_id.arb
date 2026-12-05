@@ -3748,6 +3748,49 @@
     }
   },
   "kuronNotifPdfFailedTitle": "Konversi PDF Gagal",
+  "notifDeleteTitle": "Menghapus unduhan",
+  "notifDeleteSingleSpeech": "🐾 Kuron: Menghapus {title}...",
+  "@notifDeleteSingleSpeech": {
+    "placeholders": {
+      "title": {
+        "type": "String",
+        "example": "Chapter 1"
+      }
+    }
+  },
+  "notifDeleteBulkSpeech": "🐾 Kuron: Menghapus {current} dari {total} item...",
+  "@notifDeleteBulkSpeech": {
+    "placeholders": {
+      "current": {
+        "type": "String",
+        "example": "2"
+      },
+      "total": {
+        "type": "String",
+        "example": "5"
+      }
+    }
+  },
+  "notifDeleteCompletedTitle": "Penghapusan selesai",
+  "notifDeleteCompletedSingle": "🐾 Kuron: {title} dihapus ✨",
+  "@notifDeleteCompletedSingle": {
+    "placeholders": {
+      "title": {
+        "type": "String",
+        "example": "Chapter 1"
+      }
+    }
+  },
+  "notifDeleteCompletedBulk": "🐾 Kuron: {count} item dihapus ✨",
+  "@notifDeleteCompletedBulk": {
+    "placeholders": {
+      "count": {
+        "type": "String",
+        "example": "3"
+      }
+    }
+  },
+  "notifDeleteFailedTitle": "Penghapusan gagal",
   "kuronNotifSyncTitle": "Menyinkronkan Data",
   "kuronNotifPdfGroupErrorTitle": "PDF {current} dari {total} gagal",
   "@kuronNotifPdfGroupErrorTitle": {

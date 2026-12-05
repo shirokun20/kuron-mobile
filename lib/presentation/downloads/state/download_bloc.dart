@@ -49,6 +49,8 @@ part 'download_state.dart';
 part 'download_bloc_helpers.dart';
 
 class DownloadBloc extends Bloc<DownloadEvent, DownloadBlocState> {
+  static const int _deleteTaskNotificationId = 777772;
+
   DownloadBloc({
     required this._downloadContentUseCase,
     required this._getContentDetailUseCase,
@@ -1273,7 +1275,10 @@ class DownloadBloc extends Bloc<DownloadEvent, DownloadBlocState> {
       final shouldFetchChapterImages =
           content.imageUrls.isEmpty ||
           _isEhentaiSource(effectiveSourceId) ||
-          _hasPaginationConfig(effectiveSourceId) ||
+          _hasPaginationConfig(
+            effectiveSourceId,
+            remoteConfigService: _remoteConfigService,
+          ) ||
           isCompositeChapterDownload;
 
       // Fallback chapter image logic
@@ -2142,6 +2147,28 @@ class DownloadBloc extends Bloc<DownloadEvent, DownloadBlocState> {
         ),
       );
 
+      final title = download.title ?? event.contentId;
+      await _notificationService
+          .showTaskProgress(
+            id: _deleteTaskNotificationId,
+            title: _notificationService.localize(
+              'notifDeleteTitle',
+              fallback: 'Deleting download',
+            ),
+            speech: _notificationService.localize(
+              'notifDeleteSingleSpeech',
+              args: {'title': title},
+              fallback: '🐾 Kuron: Removing $title...',
+            ),
+            meta: title,
+            indeterminate: true,
+          )
+          .catchError((Object error) {
+            _logger.w(
+              'DownloadBloc: Failed to show delete progress notification: $error',
+            );
+          });
+
       await _userDataRepository.deleteDownloadStatus(event.contentId);
 
       await _notificationService
@@ -2173,6 +2200,27 @@ class DownloadBloc extends Bloc<DownloadEvent, DownloadBlocState> {
         dirPath: pathToDelete,
       );
 
+      await _notificationService
+          .showTaskCompleted(
+            id: _deleteTaskNotificationId,
+            title: _notificationService.localize(
+              'notifDeleteCompletedTitle',
+              fallback: 'Delete complete',
+            ),
+            speech: _notificationService.localize(
+              'notifDeleteCompletedSingle',
+              args: {'title': title},
+              fallback: '🐾 Kuron: Removed $title ✨',
+            ),
+            meta: title,
+            autoCancelAfter: const Duration(seconds: 4),
+          )
+          .catchError((Object error) {
+            _logger.w(
+              'DownloadBloc: Failed to show delete completion notification: $error',
+            );
+          });
+
       ContentDownloadCache.invalidateCache(event.contentId);
 
       // 🐛 FIX Bug B: Invalidate OfflineContentManager path/image cache so the
@@ -2192,6 +2240,31 @@ class DownloadBloc extends Bloc<DownloadEvent, DownloadBlocState> {
         error: e,
         stackTrace: stackTrace,
       );
+      final title =
+          currentState.downloads
+              .where((download) => download.contentId == event.contentId)
+              .firstOrNull
+              ?.title ??
+          event.contentId;
+      await _notificationService
+          .showTaskError(
+            id: _deleteTaskNotificationId,
+            title: _notificationService.localize(
+              'notifDeleteFailedTitle',
+              fallback: 'Delete failed',
+            ),
+            speech: _notificationService.localize(
+              'notifDeleteFailedTitle',
+              fallback: 'Delete failed',
+            ),
+            meta: title,
+            autoCancelAfter: const Duration(seconds: 6),
+          )
+          .catchError((Object error) {
+            _logger.w(
+              'DownloadBloc: Failed to show delete error notification: $error',
+            );
+          });
       emit(
         DownloadError(
           message: _getLocalizedString(
@@ -2603,7 +2676,7 @@ class DownloadBloc extends Bloc<DownloadEvent, DownloadBlocState> {
       // FALLBACK: If downloadPath is missing or invalid, use smart lookup
       if (downloadPath == null ||
           downloadPath.isEmpty ||
-          !File(downloadPath).parent.existsSync()) {
+          !await File(downloadPath).parent.exists()) {
         _logger.w('⚠️ Download path missing or invalid, using smart lookup');
         try {
           downloadPath = await DownloadStorageUtils.getContentDirectory(
@@ -2624,7 +2697,7 @@ class DownloadBloc extends Bloc<DownloadEvent, DownloadBlocState> {
         for (int attempt = 1; attempt <= 3; attempt++) {
           try {
             final dir = Directory(currentPath);
-            if (!dir.existsSync()) {
+            if (!await dir.exists()) {
               _logger.w(
                 'Directory does not exist (attempt $attempt): $currentPath',
               );
@@ -2636,7 +2709,7 @@ class DownloadBloc extends Bloc<DownloadEvent, DownloadBlocState> {
                 sourceId: currentDownload.sourceId,
               );
 
-              if (Directory(smartPath).existsSync()) {
+              if (await Directory(smartPath).exists()) {
                 currentPath = smartPath; // Update checks to use this valid path
                 downloadPath = smartPath; // Update main variable too
                 _logger.i(
@@ -2652,7 +2725,7 @@ class DownloadBloc extends Bloc<DownloadEvent, DownloadBlocState> {
             }
 
             // Double check existence after potential recovery
-            if (Directory(currentPath).existsSync()) {
+            if (await Directory(currentPath).exists()) {
               totalSize = await DownloadStorageUtils.getDirectorySize(
                 Directory(currentPath),
               );
@@ -3695,8 +3768,10 @@ class DownloadBloc extends Bloc<DownloadEvent, DownloadBlocState> {
       int successCount = 0;
       int failureCount = 0;
       final errors = <String>[];
+      final total = event.contentIds.length;
 
-      for (final contentId in event.contentIds) {
+      for (var index = 0; index < total; index++) {
+        final contentId = event.contentIds[index];
         try {
           if (currentState.getDownload(contentId)?.isInProgress == true) {
             _cancelDownloadTask(contentId);
@@ -3721,6 +3796,33 @@ class DownloadBloc extends Bloc<DownloadEvent, DownloadBlocState> {
           errors.add('$contentId: $e');
           _logger.w('DownloadBloc: Failed to delete $contentId: $e');
         }
+
+        final progress = index + 1;
+        await _notificationService
+            .showTaskProgress(
+              id: _deleteTaskNotificationId,
+              title: _notificationService.localize(
+                'notifDeleteTitle',
+                fallback: 'Deleting download',
+              ),
+              speech: _notificationService.localize(
+                'notifDeleteBulkSpeech',
+                args: {
+                  'current': progress.toString(),
+                  'total': total.toString(),
+                },
+                fallback: '🐾 Kuron: Removing $progress of $total items...',
+              ),
+              meta: '$progress/$total',
+              progress: progress,
+              max: total,
+              indeterminate: false,
+            )
+            .catchError((Object error) {
+              _logger.w(
+                'DownloadBloc: Failed to show bulk delete progress notification: $error',
+              );
+            });
       }
 
       final updatedDownloads = currentState.downloads
@@ -3748,12 +3850,52 @@ class DownloadBloc extends Bloc<DownloadEvent, DownloadBlocState> {
           'Bulk delete completed with $failureCount failures: ${errors.join(', ')}',
         );
       }
+
+      await _notificationService
+          .showTaskCompleted(
+            id: _deleteTaskNotificationId,
+            title: _notificationService.localize(
+              'notifDeleteCompletedTitle',
+              fallback: 'Delete complete',
+            ),
+            speech: _notificationService.localize(
+              'notifDeleteCompletedBulk',
+              args: {'count': successCount.toString()},
+              fallback: '🐾 Kuron: Removed $successCount items ✨',
+            ),
+            meta: successCount.toString(),
+            autoCancelAfter: const Duration(seconds: 4),
+          )
+          .catchError((Object error) {
+            _logger.w(
+              'DownloadBloc: Failed to show bulk delete completion notification: $error',
+            );
+          });
     } catch (e, stackTrace) {
       _logger.e(
         'DownloadBloc: Error during bulk delete',
         error: e,
         stackTrace: stackTrace,
       );
+      await _notificationService
+          .showTaskError(
+            id: _deleteTaskNotificationId,
+            title: _notificationService.localize(
+              'notifDeleteFailedTitle',
+              fallback: 'Delete failed',
+            ),
+            speech: _notificationService.localize(
+              'notifDeleteFailedTitle',
+              fallback: 'Delete failed',
+            ),
+            meta: e.toString(),
+            autoCancelAfter: const Duration(seconds: 6),
+          )
+          .catchError((Object error) {
+            _logger.w(
+              'DownloadBloc: Failed to show bulk delete error notification: $error',
+            );
+          });
 
       emit(
         DownloadError(

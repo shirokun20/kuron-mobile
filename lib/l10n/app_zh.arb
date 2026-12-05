@@ -4344,6 +4344,49 @@
     }
   },
   "kuronNotifPdfFailedTitle": "PDF 转换失败",
+  "notifDeleteTitle": "正在删除下载",
+  "notifDeleteSingleSpeech": "🐾 Kuron: 正在删除 {title}...",
+  "@notifDeleteSingleSpeech": {
+    "placeholders": {
+      "title": {
+        "type": "String",
+        "example": "第 1 章"
+      }
+    }
+  },
+  "notifDeleteBulkSpeech": "🐾 Kuron: 正在删除第 {current}/{total} 项...",
+  "@notifDeleteBulkSpeech": {
+    "placeholders": {
+      "current": {
+        "type": "String",
+        "example": "2"
+      },
+      "total": {
+        "type": "String",
+        "example": "5"
+      }
+    }
+  },
+  "notifDeleteCompletedTitle": "删除完成",
+  "notifDeleteCompletedSingle": "🐾 Kuron: 已删除 {title} ✨",
+  "@notifDeleteCompletedSingle": {
+    "placeholders": {
+      "title": {
+        "type": "String",
+        "example": "第 1 章"
+      }
+    }
+  },
+  "notifDeleteCompletedBulk": "🐾 Kuron: 已删除 {count} 项 ✨",
+  "@notifDeleteCompletedBulk": {
+    "placeholders": {
+      "count": {
+        "type": "String",
+        "example": "3"
+      }
+    }
+  },
+  "notifDeleteFailedTitle": "删除失败",
   "kuronNotifSyncTitle": "正在同步数据",
   "kuronNotifPdfGroupErrorTitle": "PDF 第 {current}/{total} 项失败",
   "@kuronNotifPdfGroupErrorTitle": {

@@ -8,8 +8,8 @@ import 'package:kuron_native/kuron_native.dart' show BubbleBox;
 import 'package:nhasixapp/data/repositories/ai/fallback_image_handler.dart';
 import 'package:nhasixapp/domain/entities/ai_translation.dart';
 import 'package:nhasixapp/domain/entities/reader_settings_entity.dart';
-import 'package:nhasixapp/presentation/cubits/reader/reader_translation_cubit.dart';
-import 'package:nhasixapp/presentation/pages/reader/reader_screen.dart';
+import 'package:nhasixapp/presentation/reader/state/reader_translation_cubit.dart';
+import 'package:nhasixapp/presentation/reader/reader_screen.dart';
 
 import 'fakes.dart';
 

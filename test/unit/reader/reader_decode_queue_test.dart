@@ -1,5 +1,5 @@
 import 'package:flutter_test/flutter_test.dart';
-import 'package:nhasixapp/presentation/pages/reader/decode_queue.dart';
+import 'package:nhasixapp/presentation/reader/decode_queue.dart';
 
 // 4.2 verification: clearing the decode queue on large jumps.
 //

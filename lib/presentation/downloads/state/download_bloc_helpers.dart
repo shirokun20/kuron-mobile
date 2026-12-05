@@ -17,9 +17,12 @@ bool _isEhentaiSource(String? sourceId) {
   return sourceId.toLowerCase() == _ehentaiSourceId;
 }
 
-bool _hasPaginationConfig(String? sourceId) {
+bool _hasPaginationConfig(
+  String? sourceId, {
+  RemoteConfigService? remoteConfigService,
+}) {
   if (sourceId == null || sourceId.isEmpty) return false;
-  final rawConfig = getIt<RemoteConfigService>().getRawConfig(sourceId);
+  final rawConfig = remoteConfigService?.getRawConfig(sourceId);
   if (rawConfig == null) return false;
   final scraper = rawConfig['scraper'];
   if (scraper is! Map<String, dynamic>) return false;

@@ -1,9 +1,16 @@
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:get_it/get_it.dart';
 import 'package:logger/logger.dart';
+import 'package:mocktail/mocktail.dart';
 import 'package:nhasixapp/core/services/memory_budget_coordinator.dart';
+import 'package:nhasixapp/core/services/native_download_service.dart';
+import 'package:nhasixapp/domain/repositories/user_data_repository.dart';
+import 'package:nhasixapp/domain/usecases/downloads/download_content_usecase.dart';
 
 final getIt = GetIt.instance;
+
+class _MockUserDataRepository extends Mock implements UserDataRepository {}
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
@@ -72,5 +79,29 @@ void main() {
       expect(dynamicParallel, 1);
       expect(dynamicParallel, isNot(customParams));
     });
+  });
+
+  test('deleteCall rethrows native file deletion failures', () async {
+    const channel = MethodChannel('kuron_native');
+    final messenger =
+        TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+    messenger.setMockMethodCallHandler(channel, (call) async {
+      throw PlatformException(code: 'delete_failed');
+    });
+    addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
+
+    final repository = _MockUserDataRepository();
+    when(() => repository.deleteDownloadStatus('delete-test'))
+        .thenAnswer((_) async {});
+    final useCase = DownloadContentUseCase(
+      repository,
+      NativeDownloadService(),
+      logger: Logger(printer: SimplePrinter()),
+    );
+
+    await expectLater(
+      useCase.deleteCall('delete-test'),
+      throwsA(isA<Exception>()),
+    );
   });
 }

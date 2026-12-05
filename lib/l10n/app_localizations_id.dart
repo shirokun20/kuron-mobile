@@ -6639,6 +6639,35 @@ class AppLocalizationsId extends AppLocalizations {
   String get kuronNotifPdfFailedTitle => 'Konversi PDF Gagal';
 
   @override
+  String get notifDeleteTitle => 'Menghapus unduhan';
+
+  @override
+  String notifDeleteSingleSpeech(String title) {
+    return '🐾 Kuron: Menghapus $title...';
+  }
+
+  @override
+  String notifDeleteBulkSpeech(String current, String total) {
+    return '🐾 Kuron: Menghapus $current dari $total item...';
+  }
+
+  @override
+  String get notifDeleteCompletedTitle => 'Penghapusan selesai';
+
+  @override
+  String notifDeleteCompletedSingle(String title) {
+    return '🐾 Kuron: $title dihapus ✨';
+  }
+
+  @override
+  String notifDeleteCompletedBulk(String count) {
+    return '🐾 Kuron: $count item dihapus ✨';
+  }
+
+  @override
+  String get notifDeleteFailedTitle => 'Penghapusan gagal';
+
+  @override
   String get kuronNotifSyncTitle => 'Menyinkronkan Data';
 
   @override

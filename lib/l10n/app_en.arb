@@ -4854,6 +4854,49 @@
     }
   },
   "kuronNotifPdfFailedTitle": "PDF Conversion Failed",
+  "notifDeleteTitle": "Deleting download",
+  "notifDeleteSingleSpeech": "🐾 Kuron: Removing {title}...",
+  "@notifDeleteSingleSpeech": {
+    "placeholders": {
+      "title": {
+        "type": "String",
+        "example": "Chapter 1"
+      }
+    }
+  },
+  "notifDeleteBulkSpeech": "🐾 Kuron: Removing {current} of {total} items...",
+  "@notifDeleteBulkSpeech": {
+    "placeholders": {
+      "current": {
+        "type": "String",
+        "example": "2"
+      },
+      "total": {
+        "type": "String",
+        "example": "5"
+      }
+    }
+  },
+  "notifDeleteCompletedTitle": "Delete complete",
+  "notifDeleteCompletedSingle": "🐾 Kuron: Removed {title} ✨",
+  "@notifDeleteCompletedSingle": {
+    "placeholders": {
+      "title": {
+        "type": "String",
+        "example": "Chapter 1"
+      }
+    }
+  },
+  "notifDeleteCompletedBulk": "🐾 Kuron: Removed {count} items ✨",
+  "@notifDeleteCompletedBulk": {
+    "placeholders": {
+      "count": {
+        "type": "String",
+        "example": "3"
+      }
+    }
+  },
+  "notifDeleteFailedTitle": "Delete failed",
   "kuronNotifSyncTitle": "Syncing Data",
   "kuronNotifPdfGroupErrorTitle": "PDF {current} of {total} failed",
   "@kuronNotifPdfGroupErrorTitle": {

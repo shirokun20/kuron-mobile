@@ -6,14 +6,14 @@ import 'package:nhasixapp/core/di/service_locator.dart';
 import 'package:nhasixapp/l10n/app_localizations.dart';
 import 'package:nhasixapp/core/routing/app_route.dart';
 import 'package:nhasixapp/core/routing/reader_route_extra.dart';
-import 'package:nhasixapp/presentation/cubits/reader/reader_cubit.dart';
-import 'package:nhasixapp/presentation/pages/reader/reader_screen.dart';
-import 'package:nhasixapp/presentation/pages/reader/reader_pdf_screen.dart';
+import 'package:nhasixapp/presentation/reader/state/reader_cubit.dart';
+import 'package:nhasixapp/presentation/reader/reader_screen.dart';
+import 'package:nhasixapp/presentation/reader/reader_pdf_screen.dart';
 import 'package:nhasixapp/presentation/pages/settings/settings_screen.dart';
 import 'package:nhasixapp/presentation/pages/splash/splash_screen.dart';
 import 'package:nhasixapp/presentation/pages/main/main_screen_scrollable.dart';
 import 'package:nhasixapp/presentation/widgets/app_lock_gate.dart';
-import 'package:nhasixapp/presentation/pages/search/search_screen.dart';
+import 'package:nhasixapp/presentation/search/search_screen.dart';
 import 'package:nhasixapp/presentation/pages/content_by_tag/content_by_tag_screen.dart';
 import 'package:nhasixapp/presentation/detail/detail_screen.dart';
 import 'package:nhasixapp/presentation/detail/state/detail_cubit.dart';
@@ -31,6 +31,8 @@ import 'package:nhasixapp/presentation/downloads/state/download_bloc.dart';
 import 'package:nhasixapp/presentation/cubits/source_auth/source_auth_cubit.dart';
 import 'package:nhasixapp/presentation/pages/history/history_screen.dart';
 import 'package:nhasixapp/presentation/pages/about/about_screen.dart';
+import 'package:nhasixapp/core/config/remote_config_service.dart';
+import 'package:nhasixapp/core/utils/offline_content_manager.dart';
 import 'package:nhasixapp/domain/entities/entities.dart';
 import 'package:nhasixapp/presentation/pages/auth/captcha_solver_page.dart';
 import 'package:nhasixapp/presentation/pages/auth/source_login_page.dart';
@@ -294,7 +296,10 @@ class AppRouter {
         pageBuilder: (context, state) => AppAnimations.animatedPageBuilder(
           context,
           state,
-          const DownloadsScreen(),
+          DownloadsScreen(
+            remoteConfigService: getIt<RemoteConfigService>(),
+            offlineContentManager: getIt<OfflineContentManager>(),
+          ),
           kind: RouteKind.tab,
         ),
       ),
