@@ -390,8 +390,10 @@ Map<String, dynamic> extractDocumentFields(
   GenericHtmlParser parser,
   dom.Document doc,
   Map<String, dynamic> fieldsConfig,
-  String baseUrl,
-) {
+  String baseUrl, {
+  List<String>? genrePrefixes,
+  List<String>? tagPrefixes,
+}) {
   final result = <String, dynamic>{};
   // Tag objects from every `extractTagObjects` field (author/artist/genres/
   // tags) are merged into `tagObjects` so GenericContentMapper can build a
@@ -580,6 +582,57 @@ Map<String, dynamic> extractDocumentFields(
       result[entry.key] = value;
     }
   }
+  // Detail taxonomy fallback (Madara/mangadistrict shape): when the
+  // configured selectors produced no tag/genre/category rows at all — but
+  // the config declares a taxonomy field — recover them from JSON-LD
+  // `genre` metadata and main-content taxonomy links instead of leaving
+  // the detail tagless.
+  final hasTaxonomyRows = allTagObjectMaps.any(
+    (row) => const {'tag', 'genre', 'category'}.contains(
+      (row['type']?.toString() ?? '').toLowerCase(),
+    ),
+  );
+  final declaresTaxonomy =
+      fieldsConfig.containsKey('tags') ||
+      fieldsConfig.containsKey('genres') ||
+      fieldsConfig.containsKey('genre');
+  if (!hasTaxonomyRows && declaresTaxonomy) {
+    final fallback = extractFallbackTagRows(
+      doc,
+      genrePrefixes: genrePrefixes == null
+          ? defaultGenrePrefixes
+          : <String>{...genrePrefixes, ...defaultGenrePrefixes}.toList(),
+      tagPrefixes: tagPrefixes == null
+          ? defaultTagPrefixes
+          : <String>{...tagPrefixes, ...defaultTagPrefixes}.toList(),
+    );
+    if (fallback.isNotEmpty) {
+      allTagObjectMaps.addAll(fallback);
+      tagMapKeys.add('tagObjects');
+      // Mirror the rows under the declared taxonomy key as well:
+      // `_materializeTagRows` rebuilds marker-listed maps into `Tag`
+      // entities, and the mapper's `tagObjects` fast path only accepts raw
+      // maps — so rows living ONLY under `tagObjects` would be dropped
+      // after materialization. The per-taxonomy pass keeps each row's own
+      // type/slug/url.
+      const mirrorPreference = ['tags', 'genres', 'genre'];
+      final mirrorKey = mirrorPreference.firstWhere(
+        fieldsConfig.containsKey,
+        orElse: () => 'tags',
+      );
+      final existing = result[mirrorKey];
+      if (existing is List) {
+        result[mirrorKey] = [...existing, ...fallback];
+        // Register for entity rebuild only when no plain strings would be
+        // lost by the map-only conversion (`whereType` in materialize);
+        // mixed lists are still mapped correctly from their raw form.
+        if (existing.every((e) => e is Map<String, dynamic>) &&
+            !tagMapKeys.contains(mirrorKey)) {
+          tagMapKeys.add(mirrorKey);
+        }
+      }
+    }
+  }
   if (allTagObjectMaps.isNotEmpty) {
     result['tagObjects'] = allTagObjectMaps;
   }
@@ -588,6 +641,275 @@ Map<String, dynamic> extractDocumentFields(
   }
   return result;
 }
+
+/// Default URL-path prefixes identifying genre taxonomy links.
+const List<String> defaultGenrePrefixes = [
+  '/genre/',
+  '/genres/',
+  '/publication-genre/',
+  '/manga-genre/',
+  '/series-genre/',
+  '/comic-genre/',
+  '/the-loai/',
+  '/category/',
+  '/categories/',
+];
+
+/// Default URL-path prefixes identifying tag taxonomy links.
+const List<String> defaultTagPrefixes = [
+  '/tag/',
+  '/tags/',
+  '/publication-tag/',
+  '/manga-tag/',
+];
+
+/// Main-content containers scanned by [extractFallbackTagRows].
+const String fallbackScopeSelector =
+    'main, article, section, .profile-manga, .post-body, #content, '
+    '.genres-content, .tags-content, .summary-content, .summary_content, '
+    '.tab-summary, .mgen, .seriestugenre, div.gnr, .infotable, .tsinfo, '
+    '.fmed, .manga-info-top, .tags-list, .manga-term-content, '
+    '.detail_listInfo, .hx-pills, .hx-genres';
+
+/// Recovers detail taxonomy rows when the configured selectors matched
+/// nothing (Madara/mangadistrict shape: `.genres-content` absent from the
+/// markup, genres only present as JSON-LD `genre` metadata or bare
+/// taxonomy links).
+///
+/// Sources, in priority order:
+/// 1. Main-content `<a>` links whose path starts with one of
+///    [genrePrefixes] (`type: 'genre'`) or [tagPrefixes] (`type: 'tag'`) —
+///    these carry real URLs/slugs. Only anchors inside
+///    [fallbackScopeSelector] are considered, and any anchor with an
+///    ancestor matching `header, nav, footer, .menu, .sidebar, .related`
+///    is skipped. Leading `#` is trimmed from tag display names.
+/// 2. JSON-LD `<script type="application/ld+json">` `genre` metadata
+///    (`Map`, `List`, `@graph`, `genre` as `List` or comma-separated
+///    `String`), emitted as
+///    `{'id': 0, 'name': name, 'type': 'genre', 'slug': slug, 'url': ''}`.
+///
+/// Scoped `href` rows win on name conflicts: JSON-LD genres whose name is
+/// already present are dropped so the merged list has no duplicate `name`.
+/// Rows dedupe by `'${type}:${name.toLowerCase()}'`.
+List<Map<String, dynamic>> extractFallbackTagRows(
+  dom.Document doc, {
+  List<String> genrePrefixes = defaultGenrePrefixes,
+  List<String> tagPrefixes = defaultTagPrefixes,
+}) {
+  final hrefRows = _scopedTaxonomyLinkRows(doc, genrePrefixes, tagPrefixes);
+  final jsonLdRows = _jsonLdGenreRows(doc);
+
+  if (hrefRows.isEmpty) return jsonLdRows;
+  if (jsonLdRows.isEmpty) return hrefRows;
+  final seenNames = <String>{
+    for (final row in hrefRows) (row['name'] as String).toLowerCase(),
+  };
+  final merged = [...hrefRows];
+  for (final row in jsonLdRows) {
+    if (seenNames.add((row['name'] as String).toLowerCase())) {
+      merged.add(row);
+    }
+  }
+  return merged;
+}
+
+/// Derives a taxonomy path prefix (e.g. `/publication-genre/`) from a
+/// `urlPatterns` entry — either a plain URL `String` or a `Map` carrying a
+/// `url` key — by cutting the template at the first `{placeholder}` and
+/// normalizing to a leading/trailing-slash path. Returns null when no
+/// usable static path prefix exists. Pure/isolate-safe.
+String? taxonomyPrefixFromPattern(dynamic pattern) {
+  String? template;
+  if (pattern is String) {
+    template = pattern;
+  } else if (pattern is Map) {
+    final url = pattern['url'];
+    if (url is String) template = url;
+  }
+  if (template == null || template.isEmpty) return null;
+  var path = template.split('?').first.trim();
+  final brace = path.indexOf('{');
+  if (brace != -1) path = path.substring(0, brace);
+  path = path.trim();
+  if (path.isEmpty || path == '/') return null;
+  if (!path.startsWith('/')) path = '/$path';
+  if (!path.endsWith('/')) path = '$path/';
+  return path;
+}
+
+/// Scoped `<a>` half of [extractFallbackTagRows] (see its docs for the
+/// scope/exclusion rules).
+List<Map<String, dynamic>> _scopedTaxonomyLinkRows(
+  dom.Document doc,
+  List<String> genrePrefixes,
+  List<String> tagPrefixes,
+) {
+  final genreLower = [for (final p in genrePrefixes) p.toLowerCase()];
+  final tagLower = [for (final p in tagPrefixes) p.toLowerCase()];
+
+  final rows = <Map<String, dynamic>>[];
+  final seen = <String>{};
+  for (final scope in doc.querySelectorAll(fallbackScopeSelector)) {
+    for (final anchor in scope.querySelectorAll('a[href]')) {
+      if (_hasExcludedAncestor(anchor)) continue;
+      final href = (anchor.attributes['href'] ?? '').trim();
+      if (href.isEmpty) continue;
+      final path = _hrefPath(href).toLowerCase();
+
+      String? type;
+      for (final prefix in genreLower) {
+        if (_matchesTaxonomyPrefix(path, prefix)) {
+          type = 'genre';
+          break;
+        }
+      }
+      if (type == null) {
+        for (final prefix in tagLower) {
+          if (_matchesTaxonomyPrefix(path, prefix)) {
+            type = 'tag';
+            break;
+          }
+        }
+      }
+      // Madara/multi-source taxonomy variants (e.g. /doujin-genre/<slug>,
+      // /webtoon-genre/<slug>, /obra-genre/<slug>): first segment ends with
+      // `-genre` or `-tag` and has a non-empty slug segment after it.
+      type ??= _matchTaxonomySuffixSegment(path);
+      if (type == null) continue;
+
+      var name = anchor.text.replaceAll(RegExp(r'\s+'), ' ').trim();
+      if (name.isEmpty) continue;
+      if (type == 'tag') {
+        name = name.replaceAll(RegExp(r'^#+'), '').trim();
+        if (name.isEmpty) continue;
+      }
+      if (!seen.add('$type:${name.toLowerCase()}')) continue;
+      rows.add(<String, dynamic>{
+        'id': 0,
+        'name': name,
+        'type': type,
+        'slug': _slugFromHrefPath(path),
+        'count': 0,
+        'url': href,
+      });
+    }
+  }
+  return rows;
+}
+
+/// True when [el] sits inside site chrome rather than main content.
+bool _hasExcludedAncestor(dom.Element el) {
+  dom.Node? node = el.parent;
+  while (node != null) {
+    if (node is dom.Element) {
+      final tag = node.localName?.toLowerCase() ?? '';
+      if (tag == 'header' || tag == 'nav' || tag == 'footer') return true;
+      final classes = node.classes;
+      if (classes.contains('menu') ||
+          classes.contains('sidebar') ||
+          classes.contains('related')) {
+        return true;
+      }
+    }
+    node = node.parent;
+  }
+  return false;
+}
+
+/// Path portion of [href] (absolute or relative URL).
+String _hrefPath(String href) {
+  final uri = Uri.tryParse(href);
+  if (uri != null && uri.path.isNotEmpty) return uri.path;
+  return href;
+}
+
+/// True when taxonomy [path] carries a real slug under [prefix] — a bare
+/// prefix link (e.g. `/genre/` with no slug) is the archive index, not a
+/// tag.
+bool _matchesTaxonomyPrefix(String path, String prefix) {
+  if (!path.startsWith(prefix)) return false;
+  final rest = path.substring(prefix.length).replaceAll('/', '').trim();
+  return rest.isNotEmpty;
+}
+
+String? _matchTaxonomySuffixSegment(String path) {
+  final segments = path.split('/').where((s) => s.isNotEmpty).toList();
+  if (segments.length < 2) return null;
+  final first = segments.first;
+  if (first.endsWith('-genre')) return 'genre';
+  if (first.endsWith('-tag')) return 'tag';
+  return null;
+}
+
+/// Last path segment of a (lowercased) taxonomy [path], percent-decoded.
+String _slugFromHrefPath(String path) {
+  final segments = path.split('/').where((s) => s.isNotEmpty).toList();
+  if (segments.isEmpty) return '';
+  return decodeSlugComponent(segments.last).toLowerCase();
+}
+
+/// JSON-LD `genre` half of [extractFallbackTagRows].
+List<Map<String, dynamic>> _jsonLdGenreRows(dom.Document doc) {
+  final rows = <Map<String, dynamic>>[];
+  final seen = <String>{};
+
+  void addName(String raw) {
+    final name = raw.replaceAll(RegExp(r'\s+'), ' ').trim();
+    if (name.isEmpty) return;
+    if (!seen.add(name.toLowerCase())) return;
+    rows.add(<String, dynamic>{
+      'id': 0,
+      'name': name,
+      'type': 'genre',
+      'slug': _kebabSlug(name),
+      'url': '',
+    });
+  }
+
+  void collectGenres(dynamic node) {
+    if (node is Map) {
+      final graph = node['@graph'];
+      if (graph is List) {
+        for (final item in graph) {
+          collectGenres(item);
+        }
+      }
+      final genre = node['genre'];
+      if (genre is List) {
+        for (final entry in genre) {
+          if (entry != null) addName(entry.toString());
+        }
+      } else if (genre is String) {
+        for (final part in genre.split(',')) {
+          addName(part);
+        }
+      }
+    } else if (node is List) {
+      for (final item in node) {
+        collectGenres(item);
+      }
+    }
+  }
+
+  for (final script
+      in doc.querySelectorAll('script[type="application/ld+json"]')) {
+    final raw = script.text.trim();
+    if (raw.isEmpty) continue;
+    try {
+      collectGenres(json.decode(raw));
+    } catch (_) {
+      // Invalid JSON-LD must never fail field extraction.
+    }
+  }
+  return rows;
+}
+
+/// `kebab-case` slug from a display name (mirrors the adapter's default
+/// `{tag}` transform: lowercase, whitespace → `-`, trim edge dashes).
+String _kebabSlug(String name) => name
+    .toLowerCase()
+    .replaceAll(RegExp(r'\s+'), '-')
+    .replaceAll(RegExp(r'^-|-$'), '');
 
 // ── List-page + pagination signals ───────────────────────────────────────────
 

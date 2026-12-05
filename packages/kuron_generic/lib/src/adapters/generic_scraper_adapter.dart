@@ -1523,11 +1523,16 @@ class GenericScraperAdapter implements GenericAdapter {
         '[$_sourceId] getDetail: fieldsConfig keys=${fieldsConfig.keys.toList()}',
       );
 
+      // Thread the configured taxonomy archives (e.g. Madara
+      // `/publication-genre/` + `/publication-tag/`) into the detail tag
+      // fallback so main-content links under those paths are recognized.
       final fields = _materializeTagRows(
         await extractDocumentFieldsInIsolate(
           response.data ?? '',
           fields: fieldsConfig,
           baseUrl: _urlBuilder.baseUrl,
+          genrePrefixes: _taxonomyPrefix(urlPatternsCfg, 'genreSearch'),
+          tagPrefixes: _taxonomyPrefix(urlPatternsCfg, 'tagSearch'),
         ),
       );
       Logger().i(
@@ -3698,6 +3703,18 @@ class GenericScraperAdapter implements GenericAdapter {
   //   `(codePointAt(i) - 19968) ^ key.charCodeAt(i % key.length)`
   // The key is fixed per site (nicomanga: "NicoMangaX2"), config-driven
   // via `scraper.selectors.detail.chaoticKey` / `reader.chaoticKey`.
+
+  /// URL-path prefix list for the detail tag fallback, derived from the
+  /// configured `urlPatterns` entry ([patternKey], e.g. `genreSearch` →
+  /// `/publication-genre/`). Null when unconfigured so the shared
+  /// extraction defaults apply.
+  static List<String>? _taxonomyPrefix(
+    Map<String, dynamic> urlPatternsCfg,
+    String patternKey,
+  ) {
+    final prefix = shared.taxonomyPrefixFromPattern(urlPatternsCfg[patternKey]);
+    return prefix == null ? null : <String>[prefix];
+  }
 
   /// Rebuilds `Tag` entities for keys listed in [shared.tagMapKeysMarker]
   /// and strips the marker so mappers never see it.

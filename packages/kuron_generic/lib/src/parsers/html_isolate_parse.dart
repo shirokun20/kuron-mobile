@@ -52,8 +52,10 @@ Map<String, dynamic> _parseListPageJob(Map<String, dynamic> message) {
 
 /// Parses [message.html] and extracts detail-document fields.
 ///
-/// Message keys: `html`, `fields` (raw field-config map), `baseUrl`.
-/// Returns the [extractDocumentFields] map (fields + [tagMapKeysMarker]).
+/// Message keys: `html`, `fields` (raw field-config map), `baseUrl`,
+/// optional `genrePrefixes`/`tagPrefixes` (`List<String>` taxonomy URL-path
+/// prefixes for the tag fallback). Returns the [extractDocumentFields] map
+/// (fields + [tagMapKeysMarker]).
 Map<String, dynamic> _parseDocumentFieldsJob(Map<String, dynamic> message) {
   final parser = _silentParser();
   final doc = html_parser.parse(message['html'] as String? ?? '');
@@ -62,6 +64,12 @@ Map<String, dynamic> _parseDocumentFieldsJob(Map<String, dynamic> message) {
     doc,
     (message['fields'] as Map).cast<String, dynamic>(),
     message['baseUrl'] as String? ?? '',
+    genrePrefixes: (message['genrePrefixes'] as List?)
+        ?.map((e) => e.toString())
+        .toList(),
+    tagPrefixes: (message['tagPrefixes'] as List?)
+        ?.map((e) => e.toString())
+        .toList(),
   );
 }
 
@@ -99,6 +107,8 @@ Future<Map<String, dynamic>> extractDocumentFieldsInIsolate(
   String html, {
   required Map<String, dynamic> fields,
   required String baseUrl,
+  List<String>? genrePrefixes,
+  List<String>? tagPrefixes,
 }) async {
   try {
     return await Isolate.run(
@@ -106,11 +116,20 @@ Future<Map<String, dynamic>> extractDocumentFieldsInIsolate(
         'html': html,
         'fields': fields,
         'baseUrl': baseUrl,
+        'genrePrefixes': genrePrefixes,
+        'tagPrefixes': tagPrefixes,
       }),
     );
   } catch (_) {
     final parser = _silentParser();
     final doc = html_parser.parse(html);
-    return extractDocumentFields(parser, doc, fields, baseUrl);
+    return extractDocumentFields(
+      parser,
+      doc,
+      fields,
+      baseUrl,
+      genrePrefixes: genrePrefixes,
+      tagPrefixes: tagPrefixes,
+    );
   }
 }

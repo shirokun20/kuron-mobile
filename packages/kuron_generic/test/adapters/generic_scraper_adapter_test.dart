@@ -3646,4 +3646,128 @@ void main() {
       },
     );
   });
+
+  _mdFallbackTests();
+}
+
+// ── Detail taxonomy fallback (mangadistrict/Madara shape) ────────────────────
+//
+// Offline: mangadistrict-shaped config (`tags.selector:
+// '.genres-content a'`, `urlPatterns.genreSearch:
+// '/publication-genre/{tag}/'`, `tagSearch: '/publication-tag/{tag}/'`,
+// no config file touched) against an `mtp-*` detail page whose
+// `.genres-content` matches nothing but which carries main-content
+// taxonomy links plus JSON-LD `genre` metadata.
+
+const _mdFallbackBaseUrl = 'https://mangadistrict.test';
+
+const _mdFallbackConfig = {
+  'source': 'mangadistrict-fallback',
+  'baseUrl': _mdFallbackBaseUrl,
+  'scraper': {
+    'urlPatterns': {
+      'detail': '/manga/{id}/',
+      'chapter': '/{id}/',
+      'genreSearch': {
+        'url': '/publication-genre/{tag}/',
+      },
+      'tagSearch': {
+        'url': '/publication-tag/{tag}/',
+      },
+    },
+    'selectors': {
+      'detail': {
+        'fields': {
+          'title': {'selector': 'h1.entry-title'},
+          'coverUrl': {'selector': '.thumb img', 'attribute': 'src'},
+          'tags': {'selector': '.genres-content a', 'multi': true},
+        },
+      },
+    },
+  },
+};
+
+const _mdFallbackDetailHtml = '''
+<html><head>
+<script type="application/ld+json">
+{"@context":"https://schema.org","@type":"Article",
+ "headline":"MTP Solo Leveling","genre":["Action","Fantasy"]}
+</script>
+</head><body>
+<nav class="menu"><a href="/publication-genre/hidden-nav/">Hidden Nav</a></nav>
+<main><section class="profile-manga">
+<h1 class="entry-title">MTP Solo Leveling</h1>
+<div class="thumb"><img src="https://cdn.example.com/mtp-cover.jpg"></div>
+<div class="genres-content"></div>
+<p class="meta">
+<a href="/publication-genre/action/">Action</a>
+<a href="/publication-tag/completed/">#Completed</a>
+</p>
+</section></main>
+<footer><a href="/publication-tag/hidden-footer/">Hidden Footer</a></footer>
+</body></html>
+''';
+
+GenericScraperAdapter _buildMdFallbackAdapter(Dio dio) {
+  return GenericScraperAdapter(
+    dio: dio,
+    urlBuilder: const GenericUrlBuilder(baseUrl: _mdFallbackBaseUrl),
+    parser: GenericHtmlParser(logger: Logger(printer: PrettyPrinter())),
+    logger: Logger(printer: PrettyPrinter()),
+    sourceId: 'mangadistrict-fallback',
+  );
+}
+
+void _mdFallbackTests() {
+  group('GenericScraperAdapter.fetchDetail() — taxonomy fallback', () {
+    late Dio dio;
+    late DioAdapter dioAdapter;
+    late GenericScraperAdapter adapter;
+
+    setUp(() {
+      dio = Dio(BaseOptions(baseUrl: _mdFallbackBaseUrl));
+      dioAdapter = DioAdapter(dio: dio, matcher: const UrlRequestMatcher());
+      adapter = _buildMdFallbackAdapter(dio);
+    });
+
+    test(
+      'extracts genre + tag items from scoped links and JSON-LD '
+      'when the configured selector matches nothing',
+      () async {
+        dioAdapter.onGet(
+          '$_mdFallbackBaseUrl/manga/mtp-solo-leveling/',
+          (s) => s.reply(
+            200,
+            _mdFallbackDetailHtml,
+            headers: {
+              Headers.contentTypeHeader: ['text/html; charset=utf-8'],
+            },
+          ),
+        );
+
+        final result = await adapter.fetchDetail(
+          'mtp-solo-leveling',
+          _mdFallbackConfig,
+        );
+
+        expect(result.content.title, 'MTP Solo Leveling');
+        final byName = {
+          for (final t in result.content.tags) t.name: t,
+        };
+        // Scoped href rows (real URLs/slugs) + the non-duplicate JSON-LD
+        // genre; chrome links and the JSON-LD "Action" twin stay out.
+        expect(
+          byName.keys,
+          unorderedEquals(['Action', 'Completed', 'Fantasy']),
+        );
+        expect(byName['Action']!.type, 'genre');
+        expect(byName['Action']!.slug, 'action');
+        expect(byName['Action']!.url, '/publication-genre/action/');
+        expect(byName['Completed']!.type, 'tag');
+        expect(byName['Completed']!.slug, 'completed');
+        expect(byName['Completed']!.url, '/publication-tag/completed/');
+        expect(byName['Fantasy']!.type, 'genre');
+      },
+    );
+  });
 }
