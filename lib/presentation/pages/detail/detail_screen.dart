@@ -1972,7 +1972,7 @@ class _DetailScreenState extends State<DetailScreen> {
 
   // Get theme-aware tag color based on tag type.
   Color _getTagColor(BuildContext context, String tagType) {
-    return TagColorPalette.resolve(
+    return TagColorPalette.resolveDetail(
       tagType,
       brightness: Theme.of(context).brightness,
     );

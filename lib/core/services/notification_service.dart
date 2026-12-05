@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:io';
+
 import 'package:flutter/foundation.dart';
 import 'package:flutter_local_notifications/flutter_local_notifications.dart';
 import 'package:logger/logger.dart';
@@ -50,6 +51,7 @@ class NotificationService {
     this.onNavigateToDownloads,
     this.onPauseAll,
     this.onCancelAll,
+    this.onResumeAll,
     this.onCancelPdf,
     this._useKuronMascotNotification = true,
     KuronMascotNotificationHandler? mascotHandler,
@@ -71,17 +73,20 @@ class NotificationService {
     // An injected handler is used by unit tests, where dart:io reports a
     // non-Android host and the native channel would otherwise never be built.
     if (Platform.isAndroid || mascotHandler != null) {
-      _mascotHandler = mascotHandler ?? KuronMascotNotificationHandler(
-        onDownloadPause: (id) => onDownloadPause?.call(id),
-        onDownloadResume: (id) => onDownloadResume?.call(id),
-        onDownloadCancel: (id) => onDownloadCancel?.call(id),
-        onDownloadPriority: (id) => onDownloadResume?.call(id),
-        onDownloadOpen: (id) => onOpenDownload?.call(id),
-        onViewQueue: () => onNavigateToDownloads?.call(null),
-        onPauseAll: () => onPauseAll?.call(),
-        onCancelAll: () => onCancelAll?.call(),
-        onCancelPdf: () => onCancelPdf?.call(),
-      );
+      _mascotHandler =
+          mascotHandler ??
+          KuronMascotNotificationHandler(
+            onDownloadPause: (id) => onDownloadPause?.call(id),
+            onDownloadResume: (id) => onDownloadResume?.call(id),
+            onDownloadCancel: (id) => onDownloadCancel?.call(id),
+            onDownloadPriority: (id) => onDownloadResume?.call(id),
+            onDownloadOpen: (id) => onOpenDownload?.call(id),
+            onViewQueue: () => onNavigateToDownloads?.call(null),
+            onPauseAll: (token) => onPauseAll?.call(token),
+            onCancelAll: (token) => onCancelAll?.call(token),
+            onResumeAll: (token) => onResumeAll?.call(token),
+            onCancelPdf: () => onCancelPdf?.call(),
+          );
     }
   }
 
@@ -96,8 +101,11 @@ class NotificationService {
   void Function(String contentId)? onPdfRetry;
   void Function(String contentId)? onOpenDownload;
   void Function(String? contentId)? onNavigateToDownloads;
-  VoidCallback? onPauseAll;
-  VoidCallback? onCancelAll;
+  // Bulk callbacks receive the durable intent token; see
+  // KuronMascotNotificationHandler for the ack lifecycle.
+  void Function(String? token)? onPauseAll;
+  void Function(String? token)? onCancelAll;
+  void Function(String? token)? onResumeAll;
   // PDF queue is global: no contentId, aborts the active conversion.
   VoidCallback? onCancelPdf;
 
@@ -245,6 +253,43 @@ class NotificationService {
     }
   }
 
+  /// Pulls bulk intents the native receiver queued while the MethodChannel
+  /// was absent (cold process). Called once by DownloadBloc after init so
+  /// replay order matches tap order. Empty when mascot notifications are off
+  /// or the plugin is missing.
+  Future<List<Map<String, dynamic>>> drainPendingBulkActions() async {
+    final handler = _mascotHandler;
+    if (handler == null) return const [];
+    try {
+      return await handler.drainPendingBulkActions();
+    } catch (e) {
+      _logger.w('NotificationService: drainPendingBulkActions failed: $e');
+      return const [];
+    }
+  }
+
+  /// Confirms a bulk intent was fully applied (bulk work + all DB writes)
+  /// so native drops its durable entry. Call only on success; partial or
+  /// failed work must retain the entry for redelivery.
+  Future<void> acknowledgeBulkAction(String token) async {
+    try {
+      await _mascotHandler?.acknowledgeBulkAction(token);
+    } catch (e) {
+      _logger.w('NotificationService: acknowledgeBulkAction failed: $e');
+    }
+  }
+
+  /// Releases an in-flight token claim without dropping the durable entry,
+  /// for bulk events dropped without applying. The intent stays queued and
+  /// is replayed by a later drain.
+  void releaseBulkActionToken(String token) {
+    try {
+      _mascotHandler?.releaseBulkActionToken(token);
+    } catch (e) {
+      _logger.w('NotificationService: releaseBulkActionToken failed: $e');
+    }
+  }
+
   Future<void> cancelTaskNotification(int id) async {
     try {
       await _notificationsPlugin.cancel(id: id);
@@ -272,18 +317,20 @@ class NotificationService {
       try {
         final macos = _notificationsPlugin
             .resolvePlatformSpecificImplementation<
-                MacOSFlutterLocalNotificationsPlugin>();
+              MacOSFlutterLocalNotificationsPlugin
+            >();
         if (macos == null) {
-          _logger.w('NotificationService: macOS plugin impl missing, '
-              'skipping OS authorization request');
+          _logger.w(
+            'NotificationService: macOS plugin impl missing, '
+            'skipping OS authorization request',
+          );
         } else {
           final osGranted = await macos.requestPermissions(
             alert: true,
             badge: true,
             sound: true,
           );
-          _logger.i(
-              'NotificationService: macOS OS authorization: $osGranted');
+          _logger.i('NotificationService: macOS OS authorization: $osGranted');
           effective = osGranted ?? false;
         }
       } catch (e) {
@@ -319,26 +366,30 @@ class NotificationService {
           title: _truncateTitle(title),
           progress: 0,
           contentId: contentId,
-          speechText: _getLocalized('kuronNotifPdfConverting',
-              fallback: '🐾 Kuron: Merangkai halaman jadi PDF...'),
+          speechText: _getLocalized(
+            'kuronNotifPdfConverting',
+            fallback: '🐾 Kuron: Merangkai halaman jadi PDF...',
+          ),
         );
         return;
       }
       final notificationId = _getNotificationId('pdf_$contentId');
       await _notificationsPlugin.show(
-          id: notificationId,
-          title:
-              _getLocalized('convertingToPdf', fallback: 'Converting to PDF'),
-          body: _getLocalized('convertingToPdfWithTitle',
-              args: {'title': _truncateTitle(title)},
-              fallback: 'Converting ${_truncateTitle(title)} to PDF...'),
-          notificationDetails: NotificationDetailsBuilder.progress(
-            progress: 0,
-            highPriority: true,
-            playSound: true,
-            enableVibration: true,
-          ),
-          payload: contentId);
+        id: notificationId,
+        title: _getLocalized('convertingToPdf', fallback: 'Converting to PDF'),
+        body: _getLocalized(
+          'convertingToPdfWithTitle',
+          args: {'title': _truncateTitle(title)},
+          fallback: 'Converting ${_truncateTitle(title)} to PDF...',
+        ),
+        notificationDetails: NotificationDetailsBuilder.progress(
+          progress: 0,
+          highPriority: true,
+          playSound: true,
+          enableVibration: true,
+        ),
+        payload: contentId,
+      );
     } catch (e) {
       _logger.e('Failed to show PDF conversion started notification: $e');
     }
@@ -356,21 +407,25 @@ class NotificationService {
     try {
       final notificationId = _getNotificationId('pdf_$contentId');
       await _notificationsPlugin.show(
-          id: notificationId,
-          title: _getLocalized('convertingToPdfProgress',
-              args: {'progress': progress},
-              fallback: 'Converting to PDF ($progress%)'),
-          body: _getLocalized('convertingToPdfProgressWithTitle',
-              args: {'title': _truncateTitle(title), 'progress': progress},
-              fallback: 'Converting ${_truncateTitle(title)} to PDF...'),
-          notificationDetails: NotificationDetailsBuilder.progress(
-            progress:
-                progress, // Fixed: Use actual progress value instead of hardcoded 0
-            highPriority: true,
-            playSound: true,
-            enableVibration: true,
-          ),
-          payload: contentId);
+        id: notificationId,
+        title: _getLocalized(
+          'convertingToPdfProgress',
+          args: {'progress': progress},
+          fallback: 'Converting to PDF ($progress%)',
+        ),
+        body: _getLocalized(
+          'convertingToPdfProgressWithTitle',
+          args: {'title': _truncateTitle(title), 'progress': progress},
+          fallback: 'Converting ${_truncateTitle(title)} to PDF...',
+        ),
+        notificationDetails: NotificationDetailsBuilder.progress(
+          progress: progress, // Fixed: Use actual progress value instead of hardcoded 0
+          highPriority: true,
+          playSound: true,
+          enableVibration: true,
+        ),
+        payload: contentId,
+      );
 
       _logger.d('PDF conversion progress updated for $contentId: $progress%');
     } catch (e) {
@@ -386,66 +441,86 @@ class NotificationService {
     required int partsCount,
   }) async {
     _logger.i(
-        'NotificationService: showPdfConversionCompleted called for $contentId (title: $title, parts: $partsCount)');
+      'NotificationService: showPdfConversionCompleted called for $contentId (title: $title, parts: $partsCount)',
+    );
     _logger.i(
-        'NotificationService: isEnabled = $isEnabled (_permissionGranted: $_permissionGranted, _initialized: $_initialized)');
+      'NotificationService: isEnabled = $isEnabled (_permissionGranted: $_permissionGranted, _initialized: $_initialized)',
+    );
 
     if (!isEnabled) {
       _logger.w(
-          'NotificationService: PDF conversion completed notification disabled, skipping for $contentId');
+        'NotificationService: PDF conversion completed notification disabled, skipping for $contentId',
+      );
       return;
     }
 
     try {
       _lastCompletedPdfContentId = contentId;
       _logger.i(
-          'NotificationService: Showing PDF conversion completed notification for $contentId');
+        'NotificationService: Showing PDF conversion completed notification for $contentId',
+      );
       if (_useKuronMascotNotification && _mascotHandler != null) {
         await _mascotHandler!.showPdfCompleted(
           notificationId: _pdfGroupId,
           title: _truncateTitle(title),
           contentId: contentId,
           metaText: partsCount > 1
-              ? _getLocalized('kuronNotifPdfMetaParts',
+              ? _getLocalized(
+                  'kuronNotifPdfMetaParts',
                   args: {'count': '$partsCount'},
-                  fallback: '$partsCount PDFs created • Tap to open')
-              : _getLocalized('kuronNotifPdfReadyMeta',
-                  fallback: 'PDF Created Successfully • Tap to open'),
+                  fallback: '$partsCount PDFs created • Tap to open',
+                )
+              : _getLocalized(
+                  'kuronNotifPdfReadyMeta',
+                  fallback: 'PDF Created Successfully • Tap to open',
+                ),
         );
-        _logger.i('Kuron mascot PDF completed notification shown for $contentId');
+        _logger.i(
+          'Kuron mascot PDF completed notification shown for $contentId',
+        );
         return;
       }
       final notificationId = _getNotificationId('pdf_$contentId');
       final message = partsCount > 1
-          ? _getLocalized('pdfCreatedWithParts',
+          ? _getLocalized(
+              'pdfCreatedWithParts',
               args: {'title': _truncateTitle(title), 'partsCount': partsCount},
               fallback:
-                  '${_truncateTitle(title)} converted to $partsCount PDF files')
-          : _getLocalized('convertingToPdfWithTitle',
+                  '${_truncateTitle(title)} converted to $partsCount PDF files',
+            )
+          : _getLocalized(
+              'convertingToPdfWithTitle',
               args: {'title': _truncateTitle(title)},
-              fallback: '${_truncateTitle(title)} converted to PDF');
+              fallback: '${_truncateTitle(title)} converted to PDF',
+            );
 
       await _notificationsPlugin.show(
-          id: notificationId,
-          title: _getLocalized('pdfCreatedSuccessfully',
-              fallback: 'PDF Created Successfully'),
-          body: message,
-          notificationDetails: NotificationDetailsBuilder.success(
-            bigText: message,
-            contentTitle: 'PDF Created Successfully',
-            summaryText: 'Tap to open PDF',
-            actions: NotificationDetailsBuilder.pdfCompletedActions(),
-          ),
-          payload: pdfPaths.isNotEmpty ? pdfPaths.first : contentId);
+        id: notificationId,
+        title: _getLocalized(
+          'pdfCreatedSuccessfully',
+          fallback: 'PDF Created Successfully',
+        ),
+        body: message,
+        notificationDetails: NotificationDetailsBuilder.success(
+          bigText: message,
+          contentTitle: 'PDF Created Successfully',
+          summaryText: 'Tap to open PDF',
+          actions: NotificationDetailsBuilder.pdfCompletedActions(),
+        ),
+        payload: pdfPaths.isNotEmpty ? pdfPaths.first : contentId,
+      );
 
       _logger.i('PDF conversion completed notification shown for: $contentId');
       _logger.i(
-          '📋 Notification created with actions: [open_pdf, share_pdf] for PDF: ${pdfPaths.isNotEmpty ? pdfPaths.first : "unknown"}');
+        '📋 Notification created with actions: [open_pdf, share_pdf] for PDF: ${pdfPaths.isNotEmpty ? pdfPaths.first : "unknown"}',
+      );
 
-      _logger
-          .i('🔧 Action 1: open_pdf - "Open PDF" with icon @drawable/ic_open');
-      _logger
-          .i('🔧 Action 2: share_pdf - "Share" with icon @drawable/ic_share');
+      _logger.i(
+        '🔧 Action 1: open_pdf - "Open PDF" with icon @drawable/ic_open',
+      );
+      _logger.i(
+        '🔧 Action 2: share_pdf - "Share" with icon @drawable/ic_share',
+      );
       _logger.i('🔧 Notification ID: ${contentId.hashCode}');
       _logger.i('🔧 Channel: download_channel (Importance.high)');
       _logger.i('🔧 Style: BigTextStyleInformation with summaryText');
@@ -462,13 +537,16 @@ class NotificationService {
     required String error,
   }) async {
     _logger.i(
-        'NotificationService: showPdfConversionError called for $contentId (title: $title, error: $error)');
+      'NotificationService: showPdfConversionError called for $contentId (title: $title, error: $error)',
+    );
     _logger.i(
-        'NotificationService: isEnabled = $isEnabled (_permissionGranted: $_permissionGranted, _initialized: $_initialized)');
+      'NotificationService: isEnabled = $isEnabled (_permissionGranted: $_permissionGranted, _initialized: $_initialized)',
+    );
 
     if (!isEnabled) {
       _logger.w(
-          'NotificationService: PDF conversion error notification disabled, skipping for $contentId');
+        'NotificationService: PDF conversion error notification disabled, skipping for $contentId',
+      );
       return;
     }
 
@@ -476,35 +554,46 @@ class NotificationService {
       if (_shouldUseMascotNotification()) {
         await _mascotHandler!.showTaskError(
           notificationId: _pdfGroupId,
-          title: _getLocalized('kuronNotifPdfFailedTitle',
-              fallback: 'PDF Conversion Failed'),
-          speechText: _getLocalized('kuronNotifPdfConvertErrorSpeech',
-              fallback: '⚠️ Kuron: Gagal membuat PDF'),
+          title: _getLocalized(
+            'kuronNotifPdfFailedTitle',
+            fallback: 'PDF Conversion Failed',
+          ),
+          speechText: _getLocalized(
+            'kuronNotifPdfConvertErrorSpeech',
+            fallback: '⚠️ Kuron: Gagal membuat PDF',
+          ),
           metaText: _truncateError(error),
         );
         return;
       }
       _logger.i(
-          'NotificationService: Showing PDF conversion error notification for $contentId');
+        'NotificationService: Showing PDF conversion error notification for $contentId',
+      );
       final notificationId = _getNotificationId('pdf_$contentId');
       await _notificationsPlugin.show(
-          id: notificationId,
-          title: _getLocalized('pdfConversionFailed',
-              fallback: 'PDF Conversion Failed'),
-          body: _getLocalized('pdfConversionFailedWithError',
-              args: {
-                'title': _truncateTitle(title),
-                'error': _truncateError(error)
-              },
-              fallback:
-                  'Failed to convert ${_truncateTitle(title)} to PDF: ${_truncateError(error)}'),
-          notificationDetails: NotificationDetailsBuilder.error(
-            actions: NotificationDetailsBuilder.pdfErrorActions(),
-          ),
-          payload: contentId);
+        id: notificationId,
+        title: _getLocalized(
+          'pdfConversionFailed',
+          fallback: 'PDF Conversion Failed',
+        ),
+        body: _getLocalized(
+          'pdfConversionFailedWithError',
+          args: {
+            'title': _truncateTitle(title),
+            'error': _truncateError(error),
+          },
+          fallback:
+              'Failed to convert ${_truncateTitle(title)} to PDF: ${_truncateError(error)}',
+        ),
+        notificationDetails: NotificationDetailsBuilder.error(
+          actions: NotificationDetailsBuilder.pdfErrorActions(),
+        ),
+        payload: contentId,
+      );
 
       _logger.e(
-          'PDF conversion error notification shown for: $contentId - $error');
+        'PDF conversion error notification shown for: $contentId - $error',
+      );
     } catch (e) {
       _logger.e('Failed to show PDF conversion error notification: $e');
     }
@@ -530,9 +619,14 @@ class NotificationService {
       if (_shouldUseMascotNotification()) {
         await _mascotHandler!.showTaskProgress(
           notificationId: _pdfQueueNotificationId,
-          title: _getLocalized('kuronNotifPdfQueueTitle', fallback: 'PDF Queue'),
-          speechText: _getLocalized('kuronNotifPdfQueueSpeech',
-              fallback: '🐾 Kuron: Mengantre konversi PDF...'),
+          title: _getLocalized(
+            'kuronNotifPdfQueueTitle',
+            fallback: 'PDF Queue',
+          ),
+          speechText: _getLocalized(
+            'kuronNotifPdfQueueSpeech',
+            fallback: '🐾 Kuron: Mengantre konversi PDF...',
+          ),
           metaText: '$currentIndex/$totalCount',
           progress: currentIndex,
           max: totalCount,
@@ -542,23 +636,29 @@ class NotificationService {
       }
       final notificationId = _getNotificationId('pdf_$contentId');
       await _notificationsPlugin.show(
-          id: notificationId,
-          title: _getLocalized('convertingPdfQueued',
-              args: {'current': currentIndex, 'total': totalCount},
-              fallback: 'Converting PDF $currentIndex of $totalCount'),
-          body: _getLocalized('convertingToPdfWithTitle',
-              args: {'title': _truncateTitle(title)},
-              fallback: 'Converting ${_truncateTitle(title)} to PDF...'),
-          notificationDetails: NotificationDetailsBuilder.progress(
-            progress: 0,
-            highPriority: true,
-            playSound: false, // Only play sound for first item
-            enableVibration: false,
-          ),
-          payload: contentId);
+        id: notificationId,
+        title: _getLocalized(
+          'convertingPdfQueued',
+          args: {'current': currentIndex, 'total': totalCount},
+          fallback: 'Converting PDF $currentIndex of $totalCount',
+        ),
+        body: _getLocalized(
+          'convertingToPdfWithTitle',
+          args: {'title': _truncateTitle(title)},
+          fallback: 'Converting ${_truncateTitle(title)} to PDF...',
+        ),
+        notificationDetails: NotificationDetailsBuilder.progress(
+          progress: 0,
+          highPriority: true,
+          playSound: false, // Only play sound for first item
+          enableVibration: false,
+        ),
+        payload: contentId,
+      );
 
       _logger.i(
-          'PDF queued notification shown for $contentId ($currentIndex/$totalCount)');
+        'PDF queued notification shown for $contentId ($currentIndex/$totalCount)',
+      );
     } catch (e) {
       _logger.e('Failed to show PDF queued notification: $e');
     }
@@ -575,33 +675,41 @@ class NotificationService {
       if (_shouldUseMascotNotification()) {
         await _mascotHandler!.showTaskProgress(
           notificationId: _pdfQueueNotificationId,
-          title: _getLocalized('kuronNotifPdfQueueTitle', fallback: 'PDF Queue'),
-          speechText: _getLocalized('kuronNotifPdfQueueWaitSpeech',
-              fallback: '🐾 Kuron: Menunggu antrean PDF...'),
-          metaText: '${_getLocalized('pdfQueueWaiting',
-                  args: {'count': '$queuedCount'},
-                  fallback: 'PDF Queue: $queuedCount items waiting')} • '
-              '${_getLocalized('pdfQueueNext',
-                  args: {'titles': queuedTitles},
-                  fallback: 'Next: $queuedTitles')}',
+          title: _getLocalized(
+            'kuronNotifPdfQueueTitle',
+            fallback: 'PDF Queue',
+          ),
+          speechText: _getLocalized(
+            'kuronNotifPdfQueueWaitSpeech',
+            fallback: '🐾 Kuron: Menunggu antrean PDF...',
+          ),
+          metaText:
+              '${_getLocalized('pdfQueueWaiting', args: {'count': '$queuedCount'}, fallback: 'PDF Queue: $queuedCount items waiting')} • '
+              '${_getLocalized('pdfQueueNext', args: {'titles': queuedTitles}, fallback: 'Next: $queuedTitles')}',
           indeterminate: true,
         );
         return;
       }
       await _notificationsPlugin.show(
-          id: _pdfQueueNotificationId,
-          title: _getLocalized('pdfQueueWaiting',
-              args: {'count': queuedCount},
-              fallback: 'PDF Queue: $queuedCount items waiting'),
-          body: _getLocalized('pdfQueueNext',
-              args: {'titles': queuedTitles}, fallback: 'Next: $queuedTitles'),
-          notificationDetails: NotificationDetailsBuilder.progress(
-            progress: 0,
-            highPriority: false,
-            playSound: false,
-            enableVibration: false,
-          ),
-          payload: 'pdf_queue');
+        id: _pdfQueueNotificationId,
+        title: _getLocalized(
+          'pdfQueueWaiting',
+          args: {'count': queuedCount},
+          fallback: 'PDF Queue: $queuedCount items waiting',
+        ),
+        body: _getLocalized(
+          'pdfQueueNext',
+          args: {'titles': queuedTitles},
+          fallback: 'Next: $queuedTitles',
+        ),
+        notificationDetails: NotificationDetailsBuilder.progress(
+          progress: 0,
+          highPriority: false,
+          playSound: false,
+          enableVibration: false,
+        ),
+        payload: 'pdf_queue',
+      );
 
       _logger.d('PDF queue status notification shown: $queuedCount items');
     } catch (e) {
@@ -629,25 +737,36 @@ class NotificationService {
       if (_shouldUseMascotNotification()) {
         await _mascotHandler!.showTaskCompleted(
           notificationId: _pdfQueueNotificationId,
-          title: _getLocalized('pdfBatchCompleted',
-              fallback: 'PDF Batch Completed'),
-          speechText: _getLocalized('kuronNotifPdfBatchDoneSpeech',
-              fallback: '🐾 Kuron: Semua PDF selesai! ✨'),
-          metaText: _getLocalized('pdfBatchCompletedCount',
-              args: {'count': '$count'},
-              fallback: '$count PDFs created successfully'),
+          title: _getLocalized(
+            'pdfBatchCompleted',
+            fallback: 'PDF Batch Completed',
+          ),
+          speechText: _getLocalized(
+            'kuronNotifPdfBatchDoneSpeech',
+            fallback: '🐾 Kuron: Semua PDF selesai! ✨',
+          ),
+          metaText: _getLocalized(
+            'pdfBatchCompletedCount',
+            args: {'count': '$count'},
+            fallback: '$count PDFs created successfully',
+          ),
         );
         return;
       }
       await _notificationsPlugin.show(
-          id: _pdfQueueNotificationId,
-          title: _getLocalized('pdfBatchCompleted',
-              fallback: 'PDF Batch Completed'),
-          body: _getLocalized('pdfBatchCompletedCount',
-              args: {'count': count},
-              fallback: '✅ $count PDFs created successfully'),
-          notificationDetails: NotificationDetailsBuilder.success(),
-          payload: 'pdf_batch');
+        id: _pdfQueueNotificationId,
+        title: _getLocalized(
+          'pdfBatchCompleted',
+          fallback: 'PDF Batch Completed',
+        ),
+        body: _getLocalized(
+          'pdfBatchCompletedCount',
+          args: {'count': count},
+          fallback: '✅ $count PDFs created successfully',
+        ),
+        notificationDetails: NotificationDetailsBuilder.success(),
+        payload: 'pdf_batch',
+      );
 
       _logger.i('PDF batch completion notification shown: $count items');
 
@@ -664,8 +783,9 @@ class NotificationService {
   bool get hasPermission => _permissionGranted;
 
   // Wait for full initialization
-  Future<bool> waitForInitialization(
-      {Duration timeout = const Duration(seconds: 5)}) async {
+  Future<bool> waitForInitialization({
+    Duration timeout = const Duration(seconds: 5),
+  }) async {
     if (isEnabled) return true;
     if (_initCompleter == null || _initCompleter!.isCompleted) {
       return isEnabled;
@@ -691,8 +811,9 @@ class NotificationService {
   Future<void> _initializePlugin() async {
     if (_initialized) return;
     try {
-      const androidSettings =
-          AndroidInitializationSettings('@mipmap/ic_launcher');
+      const androidSettings = AndroidInitializationSettings(
+        '@mipmap/ic_launcher',
+      );
       const darwinSettings = DarwinInitializationSettings(
         requestAlertPermission: false,
         requestBadgePermission: false,
@@ -717,8 +838,11 @@ class NotificationService {
     } catch (e, stackTrace) {
       _initialized = false;
       _initCompleter?.completeError(e);
-      _logger.e('Failed to initialize NotificationService plugin: $e',
-          error: e, stackTrace: stackTrace);
+      _logger.e(
+        'Failed to initialize NotificationService plugin: $e',
+        error: e,
+        stackTrace: stackTrace,
+      );
     }
   }
 
@@ -742,15 +866,19 @@ class NotificationService {
       _initialized = false;
       _permissionGranted = false;
       _initCompleter!.completeError(e);
-      _logger.e('Failed to initialize NotificationService: $e',
-          error: e, stackTrace: stackTrace);
+      _logger.e(
+        'Failed to initialize NotificationService: $e',
+        error: e,
+        stackTrace: stackTrace,
+      );
     }
   }
 
   Future<void> _createNotificationChannel() async {
-    final implementation =
-        _notificationsPlugin.resolvePlatformSpecificImplementation<
-            AndroidFlutterLocalNotificationsPlugin>();
+    final implementation = _notificationsPlugin
+        .resolvePlatformSpecificImplementation<
+          AndroidFlutterLocalNotificationsPlugin
+        >();
 
     if (implementation == null) return;
 
@@ -808,7 +936,8 @@ class NotificationService {
   }) async {
     if (!isEnabled) {
       _logger.d(
-          'NotificationService: Notifications disabled, skipping started notification');
+        'NotificationService: Notifications disabled, skipping started notification',
+      );
       return;
     }
 
@@ -816,18 +945,21 @@ class NotificationService {
       final notificationId = _getNotificationId(contentId);
 
       await _notificationsPlugin.show(
-          id: notificationId,
-          title: _getLocalized('downloadStarted', fallback: 'Download Started'),
-          body: _getLocalized('downloadingWithTitle',
-              args: {'title': _truncateTitle(title)},
-              fallback: 'Downloading: ${_truncateTitle(title)}'),
-          notificationDetails: NotificationDetailsBuilder.progress(
-            progress: 0,
-            highPriority: true,
-            playSound: true,
-            enableVibration: true,
-          ),
-          payload: contentId);
+        id: notificationId,
+        title: _getLocalized('downloadStarted', fallback: 'Download Started'),
+        body: _getLocalized(
+          'downloadingWithTitle',
+          args: {'title': _truncateTitle(title)},
+          fallback: 'Downloading: ${_truncateTitle(title)}',
+        ),
+        notificationDetails: NotificationDetailsBuilder.progress(
+          progress: 0,
+          highPriority: true,
+          playSound: true,
+          enableVibration: true,
+        ),
+        payload: contentId,
+      );
 
       _logger.d('Download started notification shown for: $contentId');
     } catch (e) {
@@ -847,26 +979,36 @@ class NotificationService {
     double? totalMb,
     int? etaSeconds,
     String? speedText,
+    String? activityText,
   }) async {
     if (!isEnabled) {
       _logger.d(
-          'NotificationService: Notifications disabled, skipping progress update');
+        'NotificationService: Notifications disabled, skipping progress update',
+      );
       return;
     }
 
     try {
       if (_useKuronMascotNotification && _mascotHandler != null) {
         final notificationId = _getNotificationId(contentId);
-        final speedSuffix = (speedText != null && speedText.isNotEmpty) ? ' • $speedText' : '';
+        final speedSuffix = (speedText != null && speedText.isNotEmpty)
+            ? ' • $speedText'
+            : '';
         final speech = isPaused
-            ? _getLocalized('kuronNotifDownloadNapping',
-                fallback: '🐾 Kuron: Napping right now... zzz')
+            ? _getLocalized(
+                'kuronNotifDownloadNapping',
+                fallback: '🐾 Kuron: Napping right now... zzz',
+              )
             : (progress >= 100
-                ? _getLocalized('kuronNotifDownloadDeliveryComplete',
-                    fallback: '🐾 Kuron: Delivery complete! All packed~')
-                : _getLocalized('kuronNotifDownloadProgressSpeech',
-                    args: {'progress': '$progress', 'speed': speedSuffix},
-                    fallback: '🐾 Kuron: $progress% packed$speedSuffix~'));
+                  ? _getLocalized(
+                      'kuronNotifDownloadDeliveryComplete',
+                      fallback: '🐾 Kuron: Delivery complete! All packed~',
+                    )
+                  : _getLocalized(
+                      'kuronNotifDownloadProgressSpeech',
+                      args: {'progress': '$progress', 'speed': speedSuffix},
+                      fallback: '🐾 Kuron: $progress% packed$speedSuffix~',
+                    ));
         await _mascotHandler!.updateSingleDownload(
           notificationId: notificationId,
           title: title,
@@ -879,9 +1021,12 @@ class NotificationService {
           etaSeconds: etaSeconds,
           speechText: speech,
           status: isPaused ? 'paused' : 'downloading',
+          activityText: isPaused ? null : activityText,
         );
         if (progress % 10 == 0) {
-          _logger.d('Download progress updated (mascot): $contentId - $progress%');
+          _logger.d(
+            'Download progress updated (mascot): $contentId - $progress%',
+          );
         }
         return;
       }
@@ -889,56 +1034,63 @@ class NotificationService {
       final notificationId = _getNotificationId(contentId);
       final statusText = isPaused
           ? _getLocalized('downloadPaused', fallback: 'Paused')
-          : _getLocalized('downloadingProgress',
+          : _getLocalized(
+              'downloadingProgress',
               args: {'progress': progress},
-              fallback: 'Downloading ($progress%)');
+              fallback: 'Downloading ($progress%)',
+            );
 
+      // In-flight activity (e.g. `Page 20 · 62%`) rides in the body while
+      // the completed page count stays the source of the progress bar.
+      final body = (activityText != null && !isPaused)
+          ? '${_truncateTitle(title)} • $activityText'
+          : _truncateTitle(title);
       await _notificationsPlugin.show(
-          id: notificationId,
-          title: statusText,
-          body: _truncateTitle(title),
-          notificationDetails: NotificationDetails(
-            android: AndroidNotificationDetails(
-              NotificationChannels.downloadChannelId,
-              NotificationChannels.downloadChannelName,
-              channelDescription:
-                  NotificationChannels.downloadChannelDescription,
-              importance: Importance.low,
-              priority: Priority.low,
-              ongoing: !isPaused,
-              autoCancel: false,
-              showProgress: true,
-              playSound: false,
-              maxProgress: 100,
-              progress: progress,
-              actions: isPaused
-                  ? [
-                      const AndroidNotificationAction(
-                        'resume',
-                        'Resume',
-                        showsUserInterface: true,
-                      ),
-                      const AndroidNotificationAction(
-                        'cancel',
-                        'Cancel',
-                        showsUserInterface: true,
-                      ),
-                    ]
-                  : [
-                      const AndroidNotificationAction(
-                        'pause',
-                        'Pause',
-                        showsUserInterface: true,
-                      ),
-                      const AndroidNotificationAction(
-                        'cancel',
-                        'Cancel',
-                        showsUserInterface: true,
-                      ),
-                    ],
-            ),
+        id: notificationId,
+        title: statusText,
+        body: body,
+        notificationDetails: NotificationDetails(
+          android: AndroidNotificationDetails(
+            NotificationChannels.downloadChannelId,
+            NotificationChannels.downloadChannelName,
+            channelDescription: NotificationChannels.downloadChannelDescription,
+            importance: Importance.low,
+            priority: Priority.low,
+            ongoing: !isPaused,
+            autoCancel: false,
+            showProgress: true,
+            playSound: false,
+            maxProgress: 100,
+            progress: progress,
+            actions: isPaused
+                ? [
+                    const AndroidNotificationAction(
+                      'resume',
+                      'Resume',
+                      showsUserInterface: true,
+                    ),
+                    const AndroidNotificationAction(
+                      'cancel',
+                      'Cancel',
+                      showsUserInterface: true,
+                    ),
+                  ]
+                : [
+                    const AndroidNotificationAction(
+                      'pause',
+                      'Pause',
+                      showsUserInterface: true,
+                    ),
+                    const AndroidNotificationAction(
+                      'cancel',
+                      'Cancel',
+                      showsUserInterface: true,
+                    ),
+                  ],
           ),
-          payload: contentId);
+        ),
+        payload: contentId,
+      );
 
       if (progress % 10 == 0) {
         _logger.d('Download progress updated: $contentId - $progress%');
@@ -956,7 +1108,8 @@ class NotificationService {
   }) async {
     if (!isEnabled) {
       _logger.d(
-          'NotificationService: Notifications disabled, skipping completed notification');
+        'NotificationService: Notifications disabled, skipping completed notification',
+      );
       return;
     }
 
@@ -973,27 +1126,34 @@ class NotificationService {
           notificationId: notificationId,
           title: title,
           contentId: contentId,
-          speechText: _getLocalized('kuronNotifDownloadArrived',
-              fallback: '🐾 Kuron: Delivery arrived! Ready to read~ 🎉'),
-          metaText: _getLocalized('kuronNotifDownloadAllPackedMeta',
-              fallback: 'All pages packed! • 100% Complete • Ready offline'),
+          speechText: _getLocalized(
+            'kuronNotifDownloadArrived',
+            fallback: '🐾 Kuron: Delivery arrived! Ready to read~ 🎉',
+          ),
+          metaText: _getLocalized(
+            'kuronNotifDownloadAllPackedMeta',
+            fallback: 'All pages packed! • 100% Complete • Ready offline',
+          ),
         );
         _logger.i(
-            'Kuron mascot download completed notification shown for: $contentId');
+          'Kuron mascot download completed notification shown for: $contentId',
+        );
         return;
       }
 
       await _notificationsPlugin.show(
-          id: notificationId,
-          title:
-              _getLocalized('downloadComplete', fallback: 'Download Complete'),
-          body: _getLocalized('downloadedWithTitle',
-              args: {'title': _truncateTitle(title)},
-              fallback: 'Downloaded: ${_truncateTitle(title)}'),
-          notificationDetails: NotificationDetailsBuilder.success(
-            actions: NotificationDetailsBuilder.downloadCompletedActions(),
-          ),
-          payload: contentId);
+        id: notificationId,
+        title: _getLocalized('downloadComplete', fallback: 'Download Complete'),
+        body: _getLocalized(
+          'downloadedWithTitle',
+          args: {'title': _truncateTitle(title)},
+          fallback: 'Downloaded: ${_truncateTitle(title)}',
+        ),
+        notificationDetails: NotificationDetailsBuilder.success(
+          actions: NotificationDetailsBuilder.downloadCompletedActions(),
+        ),
+        payload: contentId,
+      );
 
       _logger.i('Download completed notification shown for: $contentId');
     } catch (e) {
@@ -1009,7 +1169,8 @@ class NotificationService {
   }) async {
     if (!isEnabled) {
       _logger.d(
-          'NotificationService: Notifications disabled, skipping error notification');
+        'NotificationService: Notifications disabled, skipping error notification',
+      );
       return;
     }
 
@@ -1021,18 +1182,21 @@ class NotificationService {
       final notificationId = _getNotificationId(contentId);
 
       await _notificationsPlugin.show(
-          id: notificationId,
-          title: _getLocalized('downloadFailed', fallback: 'Download Failed'),
-          body: _getLocalized('downloadFailedWithTitle',
-              args: {'title': _truncateTitle(title)},
-              fallback: 'Failed: ${_truncateTitle(title)}'),
-          notificationDetails: NotificationDetailsBuilder.error(
-            bigText: 'Download failed: ${_truncateError(error)}',
-            contentTitle: 'Download Failed',
-            summaryText: _truncateTitle(title),
-            actions: NotificationDetailsBuilder.downloadErrorActions(),
-          ),
-          payload: contentId);
+        id: notificationId,
+        title: _getLocalized('downloadFailed', fallback: 'Download Failed'),
+        body: _getLocalized(
+          'downloadFailedWithTitle',
+          args: {'title': _truncateTitle(title)},
+          fallback: 'Failed: ${_truncateTitle(title)}',
+        ),
+        notificationDetails: NotificationDetailsBuilder.error(
+          bigText: 'Download failed: ${_truncateError(error)}',
+          contentTitle: 'Download Failed',
+          summaryText: _truncateTitle(title),
+          actions: NotificationDetailsBuilder.downloadErrorActions(),
+        ),
+        payload: contentId,
+      );
 
       _logger.w('Download error notification shown for: $contentId - $error');
     } catch (e) {
@@ -1096,21 +1260,51 @@ class NotificationService {
     int? queueTotalPages,
     int? etaSeconds,
     String? upNextText,
+    int pausedCount = 0,
+    String? status,
   }) async {
     if (!isEnabled) return;
     try {
       if (_useKuronMascotNotification && _mascotHandler != null) {
-        final title = activeTitle ??
-            (activeCount == 1
-                ? _getLocalized('kuronNotifDownloadGroupTitleOne',
-                    fallback: 'Downloading 1 item')
-                : _getLocalized('kuronNotifDownloadGroupTitleMany',
+        // Group lifecycle: when nothing is downloading but paused rows
+        // remain, keep the card in paused state so Resume All stays
+        // reachable from the tray.
+        final resolvedStatus =
+            status ??
+            (activeCount == 0 && pausedCount > 0 ? 'paused' : 'downloading');
+        final isPausedCard = resolvedStatus == 'paused';
+        final pausedTotal = isPausedCard ? pausedCount : activeCount;
+        final title =
+            activeTitle ??
+            (isPausedCard
+                ? _getLocalized(
+                    'kuronNotifDownloadGroupTitlePaused',
+                    args: {'count': '$pausedTotal'},
+                    fallback: '$pausedTotal paused downloads',
+                  )
+                : activeCount == 1
+                ? _getLocalized(
+                    'kuronNotifDownloadGroupTitleOne',
+                    fallback: 'Downloading 1 item',
+                  )
+                : _getLocalized(
+                    'kuronNotifDownloadGroupTitleMany',
                     args: {'count': '$activeCount'},
-                    fallback: 'Downloading $activeCount items'));
-        final speedSuffix = (speedText != null && speedText.isNotEmpty) ? ' • $speedText' : '';
-        final speech = _getLocalized('kuronNotifBatchSpeech',
-            args: {'count': '$activeCount', 'speed': speedSuffix},
-            fallback: '🐾 Kuron: $activeCount chapters loaded$speedSuffix~');
+                    fallback: 'Downloading $activeCount items',
+                  ));
+        final speedSuffix = (speedText != null && speedText.isNotEmpty)
+            ? ' • $speedText'
+            : '';
+        final speech = isPausedCard
+            ? _getLocalized(
+                'kuronNotifBatchPausedSpeech',
+                fallback: '🐾 Kuron: Napping... tap Resume All to continue~',
+              )
+            : _getLocalized(
+                'kuronNotifBatchSpeech',
+                args: {'count': '$activeCount', 'speed': speedSuffix},
+                fallback: '🐾 Kuron: $activeCount chapters loaded$speedSuffix~',
+              );
         await _mascotHandler!.updateBatchDownload(
           notificationId: _downloadGroupId,
           activeTitle: title,
@@ -1121,6 +1315,10 @@ class NotificationService {
           etaSeconds: etaSeconds,
           speechText: speech,
           upNextText: upNextText,
+          status: resolvedStatus,
+          pauseActionLabel: isPausedCard
+              ? _getLocalized('resumeAll', fallback: 'Resume All')
+              : _getLocalized('pauseAll', fallback: 'Pause All'),
         );
         return;
       }
@@ -1155,34 +1353,51 @@ class NotificationService {
       final summaryMeta = _formatBatchSummaryMeta(titles);
       if (_useKuronMascotNotification && _mascotHandler != null) {
         final title = count == 1
-            ? _getLocalized('kuronNotifDownloadGroupDoneTitle',
-                args: {'count': '1'}, fallback: '1 download completed')
-            : _getLocalized('kuronNotifDownloadGroupDoneTitle',
+            ? _getLocalized(
+                'kuronNotifDownloadGroupDoneTitle',
+                args: {'count': '1'},
+                fallback: '1 download completed',
+              )
+            : _getLocalized(
+                'kuronNotifDownloadGroupDoneTitle',
                 args: {'count': '$count'},
-                fallback: '$count downloads completed');
+                fallback: '$count downloads completed',
+              );
         await _mascotHandler!.showDownloadCompleted(
           notificationId: _downloadGroupId,
           title: title,
           speechText: count == 1
-              ? _getLocalized('kuronNotifDownloadArrived',
-                  fallback: '🐾 Kuron: Delivery arrived! Ready to read~ 🎉')
-              : _getLocalized('kuronNotifDownloadGroupDone',
+              ? _getLocalized(
+                  'kuronNotifDownloadArrived',
+                  fallback: '🐾 Kuron: Delivery arrived! Ready to read~ 🎉',
+                )
+              : _getLocalized(
+                  'kuronNotifDownloadGroupDone',
                   args: {'count': '$count'},
                   fallback:
-                      '🐾 Kuron: All $count downloads packed and ready! 🎉'),
-          metaText: summaryMeta ??
-              _getLocalized('kuronNotifDownloadGroupMeta',
-                  fallback: 'Everything safely delivered offline • Ready to read'),
+                      '🐾 Kuron: All $count downloads packed and ready! 🎉',
+                ),
+          metaText:
+              summaryMeta ??
+              _getLocalized(
+                'kuronNotifDownloadGroupMeta',
+                fallback: 'Everything safely delivered offline • Ready to read',
+              ),
           actionType: 'view_queue',
-          actionLabel:
-              _getLocalized('viewDownloads', fallback: 'View Downloads'),
+          actionLabel: _getLocalized(
+            'viewDownloads',
+            fallback: 'View Downloads',
+          ),
         );
-        _logger.i('Kuron mascot download group completed notification shown for $count items');
+        _logger.i(
+          'Kuron mascot download group completed notification shown for $count items',
+        );
         return;
       }
 
       final title = 'Downloads Complete';
-      final body = summaryMeta ??
+      final body =
+          summaryMeta ??
           (count == 1 ? '1 download completed' : '$count downloads completed');
       await _notificationsPlugin.show(
         id: _downloadGroupId,
@@ -1240,9 +1455,11 @@ class NotificationService {
           notificationId: _pdfGroupId,
           title: title,
           progress: progress,
-          metaSuffix: _getLocalized('convertingPdfQueued',
-              args: {'current': '$currentIndex', 'total': '$totalCount'},
-              fallback: 'PDF $currentIndex of $totalCount'),
+          metaSuffix: _getLocalized(
+            'convertingPdfQueued',
+            args: {'current': '$currentIndex', 'total': '$totalCount'},
+            fallback: 'PDF $currentIndex of $totalCount',
+          ),
         );
         return;
       }
@@ -1270,11 +1487,16 @@ class NotificationService {
       if (_useKuronMascotNotification && _mascotHandler != null) {
         await _mascotHandler!.showPdfCompleted(
           notificationId: _pdfGroupId,
-          title: _getLocalized('kuronNotifPdfGroupTitle',
-              fallback: 'PDF Conversions Complete'),
+          title: _getLocalized(
+            'kuronNotifPdfGroupTitle',
+            fallback: 'PDF Conversions Complete',
+          ),
           contentId: count <= 1 ? _lastCompletedPdfContentId : null,
-          metaText: _getLocalized('kuronNotifPdfMetaParts',
-              args: {'count': '$count'}, fallback: '$body • Tap to open'),
+          metaText: _getLocalized(
+            'kuronNotifPdfMetaParts',
+            args: {'count': '$count'},
+            fallback: '$body • Tap to open',
+          ),
         );
         _logger.i('Kuron mascot PDF group completed notification shown');
         return;
@@ -1304,11 +1526,15 @@ class NotificationService {
       if (_shouldUseMascotNotification()) {
         await _mascotHandler!.showTaskError(
           notificationId: _pdfGroupId,
-          title: _getLocalized('kuronNotifPdfGroupErrorTitle',
-              args: {'current': '$currentIndex', 'total': '$totalCount'},
-              fallback: title),
-          speechText: _getLocalized('kuronNotifPdfGroupErrorSpeech',
-              fallback: '⚠️ Kuron: Ada PDF yang gagal'),
+          title: _getLocalized(
+            'kuronNotifPdfGroupErrorTitle',
+            args: {'current': '$currentIndex', 'total': '$totalCount'},
+            fallback: title,
+          ),
+          speechText: _getLocalized(
+            'kuronNotifPdfGroupErrorSpeech',
+            fallback: '⚠️ Kuron: Ada PDF yang gagal',
+          ),
           metaText: body,
         );
         return;
@@ -1381,9 +1607,10 @@ class NotificationService {
 
   Future<bool> areNotificationsEnabled() async {
     try {
-      final androidImplementation =
-          _notificationsPlugin.resolvePlatformSpecificImplementation<
-              AndroidFlutterLocalNotificationsPlugin>();
+      final androidImplementation = _notificationsPlugin
+          .resolvePlatformSpecificImplementation<
+            AndroidFlutterLocalNotificationsPlugin
+          >();
 
       if (androidImplementation != null) {
         return await androidImplementation.areNotificationsEnabled() ?? false;
@@ -1406,8 +1633,9 @@ class NotificationService {
     required void Function(String contentId) onPdfRetry,
     required void Function(String contentId) onOpenDownload,
     required void Function(String? contentId) onNavigateToDownloads,
-    VoidCallback? onPauseAll,
-    VoidCallback? onCancelAll,
+    void Function(String? token)? onPauseAll,
+    void Function(String? token)? onCancelAll,
+    void Function(String? token)? onResumeAll,
     VoidCallback? onCancelPdf,
     bool useKuronMascotNotification = true,
   }) {
@@ -1422,6 +1650,7 @@ class NotificationService {
       onNavigateToDownloads: onNavigateToDownloads,
       onPauseAll: onPauseAll,
       onCancelAll: onCancelAll,
+      onResumeAll: onResumeAll,
       onCancelPdf: onCancelPdf,
       useKuronMascotNotification: useKuronMascotNotification,
     );
@@ -1436,8 +1665,9 @@ class NotificationService {
     void Function(String contentId)? onPdfRetry,
     void Function(String contentId)? onOpenDownload,
     void Function(String? contentId)? onNavigateToDownloads,
-    VoidCallback? onPauseAll,
-    VoidCallback? onCancelAll,
+    void Function(String? token)? onPauseAll,
+    void Function(String? token)? onCancelAll,
+    void Function(String? token)? onResumeAll,
     VoidCallback? onCancelPdf,
   }) {
     if (onDownloadPause != null) this.onDownloadPause = onDownloadPause;
@@ -1451,6 +1681,7 @@ class NotificationService {
     }
     if (onPauseAll != null) this.onPauseAll = onPauseAll;
     if (onCancelAll != null) this.onCancelAll = onCancelAll;
+    if (onResumeAll != null) this.onResumeAll = onResumeAll;
     if (onCancelPdf != null) this.onCancelPdf = onCancelPdf;
     _actionHandler.setCallbacks(
       onDownloadPause: onDownloadPause,
@@ -1471,6 +1702,7 @@ class NotificationService {
       onViewQueue: () => onNavigateToDownloads?.call(null),
       onPauseAll: onPauseAll,
       onCancelAll: onCancelAll,
+      onResumeAll: onResumeAll,
       onCancelPdf: onCancelPdf,
     );
 
@@ -1478,7 +1710,8 @@ class NotificationService {
   }
 
   void setLocalizationCallback(
-      String Function(String key, {Map<String, dynamic>? args}) localize) {
+    String Function(String key, {Map<String, dynamic>? args}) localize,
+  ) {
     _localize = localize;
     _logger.i('NotificationService: Localization callback set');
   }
@@ -1489,8 +1722,11 @@ class NotificationService {
       _getLocalized(key, args: args, fallback: fallback);
 
   // Get localized string (fallback to key or provided fallback)
-  String _getLocalized(String key,
-      {Map<String, dynamic>? args, String? fallback}) {
+  String _getLocalized(
+    String key, {
+    Map<String, dynamic>? args,
+    String? fallback,
+  }) {
     try {
       final result = _localize?.call(key, args: args);
       if (result != null && result.isNotEmpty) return result;
@@ -1519,7 +1755,8 @@ class NotificationService {
   }) async {
     if (!isEnabled) {
       _logger.d(
-          'NotificationService: Notifications disabled, skipping verification started');
+        'NotificationService: Notifications disabled, skipping verification started',
+      );
       return;
     }
 
@@ -1534,8 +1771,10 @@ class NotificationService {
         await _mascotHandler!.showTaskProgress(
           notificationId: notificationId,
           title: _getLocalized('verifyingFiles', fallback: 'Verifying Files'),
-          speechText: _getLocalized('kuronNotifVerifyStartSpeech',
-              fallback: '🐾 Kuron: Memeriksa file...'),
+          speechText: _getLocalized(
+            'kuronNotifVerifyStartSpeech',
+            fallback: '🐾 Kuron: Memeriksa file...',
+          ),
           metaText: _truncateTitle(title),
           indeterminate: true,
         );
@@ -1543,18 +1782,21 @@ class NotificationService {
       }
 
       await _notificationsPlugin.show(
-          id: notificationId,
-          title: _getLocalized('verifyingFiles', fallback: 'Verifying Files'),
-          body: _getLocalized('verifyingFilesWithTitle',
-              args: {'title': _truncateTitle(title)},
-              fallback: 'Verifying ${_truncateTitle(title)}...'),
-          notificationDetails: NotificationDetailsBuilder.progress(
-            progress: 0,
-            highPriority: false,
-            playSound: false,
-            enableVibration: false,
-          ),
-          payload: contentId);
+        id: notificationId,
+        title: _getLocalized('verifyingFiles', fallback: 'Verifying Files'),
+        body: _getLocalized(
+          'verifyingFilesWithTitle',
+          args: {'title': _truncateTitle(title)},
+          fallback: 'Verifying ${_truncateTitle(title)}...',
+        ),
+        notificationDetails: NotificationDetailsBuilder.progress(
+          progress: 0,
+          highPriority: false,
+          playSound: false,
+          enableVibration: false,
+        ),
+        payload: contentId,
+      );
 
       _logger.d('Verification started notification shown for: $contentId');
     } catch (e) {
@@ -1570,7 +1812,8 @@ class NotificationService {
   }) async {
     if (!isEnabled) {
       _logger.d(
-          'NotificationService: Notifications disabled, skipping verification progress');
+        'NotificationService: Notifications disabled, skipping verification progress',
+      );
       return;
     }
 
@@ -1581,9 +1824,11 @@ class NotificationService {
         await _mascotHandler!.showTaskProgress(
           notificationId: notificationId,
           title: _getLocalized('verifyingFiles', fallback: 'Verifying Files'),
-          speechText: _getLocalized('kuronNotifVerifyProgressSpeech',
-              args: {'progress': '$progress'},
-              fallback: '🐾 Kuron: Memeriksa $progress%...'),
+          speechText: _getLocalized(
+            'kuronNotifVerifyProgressSpeech',
+            args: {'progress': '$progress'},
+            fallback: '🐾 Kuron: Memeriksa $progress%...',
+          ),
           metaText: _truncateTitle(title),
           progress: progress,
         );
@@ -1591,17 +1836,21 @@ class NotificationService {
       }
 
       await _notificationsPlugin.show(
-          id: notificationId,
-          title: _getLocalized('verifyingProgress',
-              args: {'progress': progress}, fallback: 'Verifying ($progress%)'),
-          body: _truncateTitle(title),
-          notificationDetails: NotificationDetailsBuilder.progress(
-            progress: progress,
-            highPriority: false,
-            playSound: false,
-            enableVibration: false,
-          ),
-          payload: contentId);
+        id: notificationId,
+        title: _getLocalized(
+          'verifyingProgress',
+          args: {'progress': progress},
+          fallback: 'Verifying ($progress%)',
+        ),
+        body: _truncateTitle(title),
+        notificationDetails: NotificationDetailsBuilder.progress(
+          progress: progress,
+          highPriority: false,
+          playSound: false,
+          enableVibration: false,
+        ),
+        payload: contentId,
+      );
 
       // Log progress every 20% to reduce spam
       if (progress % 20 == 0) {
@@ -1644,11 +1893,13 @@ class NotificationService {
     // Wait for initialization (handles race condition after permission grant)
     if (!isEnabled) {
       _logger.i(
-          'NotificationService: Not initialized, waiting for initialization...');
+        'NotificationService: Not initialized, waiting for initialization...',
+      );
       final ready = await waitForInitialization();
       if (!ready) {
         _logger.w(
-            'NotificationService: ZIP extraction notification skipped - initialization failed');
+          'NotificationService: ZIP extraction notification skipped - initialization failed',
+        );
         return;
       }
     }
@@ -1657,31 +1908,44 @@ class NotificationService {
       if (_shouldUseMascotNotification()) {
         await _mascotHandler!.showTaskProgress(
           notificationId: _zipExtractionNotificationId,
-          title: _getLocalized('zipExtractionInProgress',
-              fallback: 'Extracting ZIP'),
-          speechText: _getLocalized('kuronNotifZipStartSpeech',
-              fallback: '🐾 Kuron: Membuka arsip ZIP...'),
-          metaText: message ??
-              _getLocalized('extractingZipContent',
-                  fallback: 'Preparing extraction...'),
+          title: _getLocalized(
+            'zipExtractionInProgress',
+            fallback: 'Extracting ZIP',
+          ),
+          speechText: _getLocalized(
+            'kuronNotifZipStartSpeech',
+            fallback: '🐾 Kuron: Membuka arsip ZIP...',
+          ),
+          metaText:
+              message ??
+              _getLocalized(
+                'extractingZipContent',
+                fallback: 'Preparing extraction...',
+              ),
           indeterminate: true,
         );
         return;
       }
       await _notificationsPlugin.show(
-          id: _zipExtractionNotificationId,
-          title: _getLocalized('zipExtractionInProgress',
-              fallback: 'Extracting ZIP'),
-          body: message ??
-              _getLocalized('extractingZipContent',
-                  fallback: 'Preparing extraction...'),
-          notificationDetails: NotificationDetailsBuilder.progress(
-            progress: 0,
-            highPriority: true,
-            playSound: true,
-            enableVibration: true,
-          ),
-          payload: 'zip_extraction');
+        id: _zipExtractionNotificationId,
+        title: _getLocalized(
+          'zipExtractionInProgress',
+          fallback: 'Extracting ZIP',
+        ),
+        body:
+            message ??
+            _getLocalized(
+              'extractingZipContent',
+              fallback: 'Preparing extraction...',
+            ),
+        notificationDetails: NotificationDetailsBuilder.progress(
+          progress: 0,
+          highPriority: true,
+          playSound: true,
+          enableVibration: true,
+        ),
+        payload: 'zip_extraction',
+      );
 
       _logger.d('ZIP extraction started notification shown');
     } catch (e) {
@@ -1704,30 +1968,37 @@ class NotificationService {
       if (_shouldUseMascotNotification()) {
         await _mascotHandler!.showTaskProgress(
           notificationId: _zipExtractionNotificationId,
-          title: _getLocalized('zipExtractionInProgress',
-              fallback: 'Extracting ZIP'),
-          speechText: _getLocalized('kuronNotifZipProgressSpeech',
-              args: {'progress': '$progress'},
-              fallback: '🐾 Kuron: Mengekstrak $progress%...'),
+          title: _getLocalized(
+            'zipExtractionInProgress',
+            fallback: 'Extracting ZIP',
+          ),
+          speechText: _getLocalized(
+            'kuronNotifZipProgressSpeech',
+            args: {'progress': '$progress'},
+            fallback: '🐾 Kuron: Mengekstrak $progress%...',
+          ),
           metaText: message,
           progress: progress,
         );
         return;
       }
       await _notificationsPlugin.show(
-          id: _zipExtractionNotificationId,
-          title: _getLocalized('extractingProgress',
-              args: {'progress': progress},
-              fallback: 'Extracting ($progress%)'),
-          body: message,
-          notificationDetails: NotificationDetailsBuilder.progress(
-            progress: progress,
-            highPriority:
-                false, // Lower priority during extraction to reduce spam
-            playSound: false,
-            enableVibration: false,
-          ),
-          payload: 'zip_extraction');
+        id: _zipExtractionNotificationId,
+        title: _getLocalized(
+          'extractingProgress',
+          args: {'progress': progress},
+          fallback: 'Extracting ($progress%)',
+        ),
+        body: message,
+        notificationDetails: NotificationDetailsBuilder.progress(
+          progress: progress,
+          highPriority:
+              false, // Lower priority during extraction to reduce spam
+          playSound: false,
+          enableVibration: false,
+        ),
+        payload: 'zip_extraction',
+      );
 
       // Log progress every 10% to reduce spam
       if (progress % 10 == 0) {
@@ -1750,28 +2021,40 @@ class NotificationService {
       if (_shouldUseMascotNotification()) {
         await _mascotHandler!.showTaskCompleted(
           notificationId: _zipExtractionNotificationId,
-          title: _getLocalized('zipExtractionComplete',
-              fallback: 'ZIP Extraction Complete'),
-          speechText: _getLocalized('kuronNotifZipDoneSpeech',
-              fallback: '🐾 Kuron: Arsip selesai dibuka! ✨'),
-          metaText: _getLocalized('zipExtractedWithCount',
-              args: {'count': '$imageCount'},
-              fallback: '$imageCount images extracted'),
+          title: _getLocalized(
+            'zipExtractionComplete',
+            fallback: 'ZIP Extraction Complete',
+          ),
+          speechText: _getLocalized(
+            'kuronNotifZipDoneSpeech',
+            fallback: '🐾 Kuron: Arsip selesai dibuka! ✨',
+          ),
+          metaText: _getLocalized(
+            'zipExtractedWithCount',
+            args: {'count': '$imageCount'},
+            fallback: '$imageCount images extracted',
+          ),
         );
         return;
       }
       await _notificationsPlugin.show(
-          id: _zipExtractionNotificationId,
-          title: _getLocalized('zipExtractionComplete',
-              fallback: 'ZIP Extraction Complete'),
-          body: _getLocalized('zipExtractedWithCount',
-              args: {'count': imageCount},
-              fallback: 'Extracted $imageCount images successfully'),
-          notificationDetails: NotificationDetailsBuilder.success(),
-          payload: 'zip_extraction');
+        id: _zipExtractionNotificationId,
+        title: _getLocalized(
+          'zipExtractionComplete',
+          fallback: 'ZIP Extraction Complete',
+        ),
+        body: _getLocalized(
+          'zipExtractedWithCount',
+          args: {'count': imageCount},
+          fallback: 'Extracted $imageCount images successfully',
+        ),
+        notificationDetails: NotificationDetailsBuilder.success(),
+        payload: 'zip_extraction',
+      );
 
-      _logger
-          .i('ZIP extraction completed notification shown: $imageCount images');
+      _logger.i(
+        'ZIP extraction completed notification shown: $imageCount images',
+      );
 
       Future.delayed(const Duration(seconds: 3), () {
         cancelZipExtractionNotification();
@@ -1793,23 +2076,32 @@ class NotificationService {
       if (_shouldUseMascotNotification()) {
         await _mascotHandler!.showTaskError(
           notificationId: _zipExtractionNotificationId,
-          title: _getLocalized('zipExtractionFailed',
-              fallback: 'ZIP Extraction Failed'),
-          speechText: _getLocalized('kuronNotifZipErrorSpeech',
-              fallback: '⚠️ Kuron: Gagal membuka arsip'),
+          title: _getLocalized(
+            'zipExtractionFailed',
+            fallback: 'ZIP Extraction Failed',
+          ),
+          speechText: _getLocalized(
+            'kuronNotifZipErrorSpeech',
+            fallback: '⚠️ Kuron: Gagal membuka arsip',
+          ),
           metaText: _truncateError(error),
         );
         return;
       }
       await _notificationsPlugin.show(
-          id: _zipExtractionNotificationId,
-          title: _getLocalized('zipExtractionFailed',
-              fallback: 'ZIP Extraction Failed'),
-          body: _getLocalized('zipExtractionFailedWithError',
-              args: {'error': _truncateError(error)},
-              fallback: 'Failed to extract ZIP: ${_truncateError(error)}'),
-          notificationDetails: NotificationDetailsBuilder.error(),
-          payload: 'zip_extraction');
+        id: _zipExtractionNotificationId,
+        title: _getLocalized(
+          'zipExtractionFailed',
+          fallback: 'ZIP Extraction Failed',
+        ),
+        body: _getLocalized(
+          'zipExtractionFailedWithError',
+          args: {'error': _truncateError(error)},
+          fallback: 'Failed to extract ZIP: ${_truncateError(error)}',
+        ),
+        notificationDetails: NotificationDetailsBuilder.error(),
+        payload: 'zip_extraction',
+      );
 
       _logger.w('ZIP extraction error notification shown: $error');
 
@@ -1839,11 +2131,13 @@ class NotificationService {
     // Wait for initialization (handles race condition after permission grant)
     if (!isEnabled) {
       _logger.i(
-          'NotificationService: Not initialized, waiting for initialization...');
+        'NotificationService: Not initialized, waiting for initialization...',
+      );
       final ready = await waitForInitialization();
       if (!ready) {
         _logger.w(
-            'NotificationService: Sync notification skipped - initialization failed');
+          'NotificationService: Sync notification skipped - initialization failed',
+        );
         return;
       }
     }
@@ -1853,28 +2147,37 @@ class NotificationService {
         await _mascotHandler!.showTaskProgress(
           notificationId: _syncNotificationId,
           title: _getLocalized('kuronNotifSyncTitle', fallback: 'Syncing Data'),
-          speechText: _getLocalized('kuronNotifSyncStartSpeech',
-              fallback: '🐾 Kuron: Menyinkronkan data offline...'),
-          metaText: message ??
-              _getLocalized('syncingOfflineContent',
-                  fallback: 'Loading offline content...'),
+          speechText: _getLocalized(
+            'kuronNotifSyncStartSpeech',
+            fallback: '🐾 Kuron: Menyinkronkan data offline...',
+          ),
+          metaText:
+              message ??
+              _getLocalized(
+                'syncingOfflineContent',
+                fallback: 'Loading offline content...',
+              ),
           indeterminate: true,
         );
         return;
       }
       await _notificationsPlugin.show(
-          id: _syncNotificationId,
-          title: _getLocalized('kuronNotifSyncTitle', fallback: 'Syncing Data'),
-          body: message ??
-              _getLocalized('syncingOfflineContent',
-                  fallback: 'Loading offline content...'),
-          notificationDetails: NotificationDetailsBuilder.progress(
-            progress: 0,
-            highPriority: true,
-            playSound: true,
-            enableVibration: true,
-          ),
-          payload: 'sync');
+        id: _syncNotificationId,
+        title: _getLocalized('kuronNotifSyncTitle', fallback: 'Syncing Data'),
+        body:
+            message ??
+            _getLocalized(
+              'syncingOfflineContent',
+              fallback: 'Loading offline content...',
+            ),
+        notificationDetails: NotificationDetailsBuilder.progress(
+          progress: 0,
+          highPriority: true,
+          playSound: true,
+          enableVibration: true,
+        ),
+        payload: 'sync',
+      );
 
       _logger.d('Sync started notification shown');
     } catch (e) {
@@ -1898,27 +2201,33 @@ class NotificationService {
         await _mascotHandler!.showTaskProgress(
           notificationId: _syncNotificationId,
           title: _getLocalized('kuronNotifSyncTitle', fallback: 'Syncing Data'),
-          speechText: _getLocalized('kuronNotifSyncProgressSpeech',
-              args: {'progress': '$progress'},
-              fallback: '🐾 Kuron: Menyinkronkan $progress%...'),
+          speechText: _getLocalized(
+            'kuronNotifSyncProgressSpeech',
+            args: {'progress': '$progress'},
+            fallback: '🐾 Kuron: Menyinkronkan $progress%...',
+          ),
           metaText: message,
           progress: progress,
         );
         return;
       }
       await _notificationsPlugin.show(
-          id: _syncNotificationId,
-          title: _getLocalized('syncingProgress',
-              args: {'progress': progress}, fallback: 'Syncing ($progress%)'),
-          body: message,
-          notificationDetails: NotificationDetailsBuilder.progress(
-            progress:
-                progress, // ✅ FIX: Use actual progress value, not hardcoded 0
-            highPriority: true,
-            playSound: true,
-            enableVibration: true,
-          ),
-          payload: 'sync');
+        id: _syncNotificationId,
+        title: _getLocalized(
+          'syncingProgress',
+          args: {'progress': progress},
+          fallback: 'Syncing ($progress%)',
+        ),
+        body: message,
+        notificationDetails: NotificationDetailsBuilder.progress(
+          progress:
+              progress, // ✅ FIX: Use actual progress value, not hardcoded 0
+          highPriority: true,
+          playSound: true,
+          enableVibration: true,
+        ),
+        payload: 'sync',
+      );
 
       _logger.d('Sync progress updated: $progress%');
     } catch (e) {
@@ -1939,22 +2248,29 @@ class NotificationService {
         await _mascotHandler!.showTaskCompleted(
           notificationId: _syncNotificationId,
           title: _getLocalized('syncComplete', fallback: 'Sync Complete'),
-          speechText: _getLocalized('kuronNotifSyncDoneSpeech',
-              fallback: '🐾 Kuron: Sinkronisasi selesai! ✨'),
-          metaText: _getLocalized('syncCompletedWithCount',
-              args: {'count': '$itemCount'},
-              fallback: '$itemCount offline content'),
+          speechText: _getLocalized(
+            'kuronNotifSyncDoneSpeech',
+            fallback: '🐾 Kuron: Sinkronisasi selesai! ✨',
+          ),
+          metaText: _getLocalized(
+            'syncCompletedWithCount',
+            args: {'count': '$itemCount'},
+            fallback: '$itemCount offline content',
+          ),
         );
         return;
       }
       await _notificationsPlugin.show(
-          id: _syncNotificationId,
-          title: _getLocalized('syncComplete', fallback: 'Sync Complete'),
-          body: _getLocalized('syncCompletedWithCount',
-              args: {'count': itemCount},
-              fallback: 'Found $itemCount offline content'),
-          notificationDetails: NotificationDetailsBuilder.success(),
-          payload: 'sync');
+        id: _syncNotificationId,
+        title: _getLocalized('syncComplete', fallback: 'Sync Complete'),
+        body: _getLocalized(
+          'syncCompletedWithCount',
+          args: {'count': itemCount},
+          fallback: 'Found $itemCount offline content',
+        ),
+        notificationDetails: NotificationDetailsBuilder.success(),
+        payload: 'sync',
+      );
 
       _logger.i('Sync completed notification shown: $itemCount items');
 

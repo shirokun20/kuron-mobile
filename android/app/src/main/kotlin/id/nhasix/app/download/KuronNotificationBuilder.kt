@@ -30,6 +30,7 @@ object KuronNotificationBuilder {
     const val ACTION_PRIORITY = "id.nhasix.app.ACTION_KURON_PRIORITY"
     const val ACTION_PAUSE_ALL = "id.nhasix.app.ACTION_KURON_PAUSE_ALL"
     const val ACTION_CANCEL_ALL = "id.nhasix.app.ACTION_KURON_CANCEL_ALL"
+    const val ACTION_RESUME_ALL = "id.nhasix.app.ACTION_KURON_RESUME_ALL"
     const val ACTION_VIEW_QUEUE = "id.nhasix.app.ACTION_KURON_VIEW_QUEUE"
     const val ACTION_OPEN = "id.nhasix.app.ACTION_KURON_OPEN"
     const val ACTION_DISMISS = "id.nhasix.app.ACTION_KURON_DISMISS"
@@ -221,9 +222,25 @@ object KuronNotificationBuilder {
         )
         val notificationId = int(data, "notificationId", 0)
         val contentId = data["contentId"] as? String
+        // Group lifecycle: when everything actionable is paused, the same
+        // button offers Resume All so the paused queue stays reachable.
+        val allPaused = status == "paused"
+        views.setTextViewText(
+            R.id.btn_batch_pause,
+            str(
+                data,
+                "pauseActionLabel",
+                if (allPaused) "Resume All" else "Pause All",
+            ),
+        )
         views.setOnClickPendingIntent(
             R.id.btn_batch_pause,
-            actionIntent(context, ACTION_PAUSE_ALL, notificationId, contentId),
+            actionIntent(
+                context,
+                if (allPaused) ACTION_RESUME_ALL else ACTION_PAUSE_ALL,
+                notificationId,
+                contentId,
+            ),
         )
         views.setOnClickPendingIntent(
             R.id.btn_batch_cancel,

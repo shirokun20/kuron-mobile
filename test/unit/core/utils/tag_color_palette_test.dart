@@ -4,6 +4,35 @@ import 'package:nhasixapp/core/utils/tag_color_palette.dart';
 
 void main() {
   group('TagColorPalette', () {
+    test('distinguishes detail genres, categories, and generic tags', () {
+      for (final brightness in Brightness.values) {
+        final colors = {
+          for (final type in [' Genre ', 'category', 'tag'])
+            TagColorPalette.resolveDetail(type, brightness: brightness),
+        };
+        expect(colors, hasLength(3));
+      }
+    });
+
+    test('uses a neutral detail color for unclassified tags', () {
+      for (final brightness in Brightness.values) {
+        final color = TagColorPalette.resolveDetail(
+          'unclassified',
+          brightness: brightness,
+        );
+        expect(
+          color,
+          brightness == Brightness.dark
+              ? const Color(0xFF8E8E93)
+              : const Color(0xFF9B9B9B),
+        );
+        expect(
+          TagColorPalette.resolveDetail('unknown', brightness: brightness),
+          color,
+        );
+      }
+    });
+
     test('returns warm theme colors in light mode', () {
       expect(
         TagColorPalette.resolve('artist', brightness: Brightness.light),

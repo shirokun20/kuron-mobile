@@ -45,11 +45,12 @@ class NativeDownloadManager(private val context: Context) {
         // FIX: WorkManager has 10KB Data limit. Large lists (>200 items) cause crash.
         // Solution: Write URLs to a temporary file and pass file path to Worker.
         val safeKey = contentId.replace(Regex("[^A-Za-z0-9._-]"), "_").take(80)
-        val urlsFile = java.io.File(context.cacheDir, "download_urls_${safeKey}_${contentId.hashCode()}.json")
+        val urlsFile = java.io.File.createTempFile("download_urls_${safeKey}_", ".json", context.cacheDir)
         try {
             val jsonArray = org.json.JSONArray(imageUrls)
             urlsFile.writeText(jsonArray.toString())
         } catch (e: Exception) {
+            urlsFile.delete()
             Log.e(TAG, "Failed to persist image URL list for contentId=$contentId", e)
             throw IllegalStateException(
                 "Failed to persist image URL list for native worker",

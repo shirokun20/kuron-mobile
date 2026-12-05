@@ -11,6 +11,7 @@ import io.flutter.embedding.android.FlutterFragmentActivity
 import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.MethodChannel
 import id.nhasix.app.download.KuronNotificationBuilder
+import id.nhasix.app.download.PendingBulkActionStore
 import id.nhasix.app.widget.KuroStreakGlanceWidget
 import id.nhasix.app.widget.StreakWidgetWorker
 
@@ -26,16 +27,26 @@ class MainActivity: FlutterFragmentActivity() {
         private var pendingNotificationAction: Map<String, Any?>? = null
 
         @JvmStatic
-        fun sendNotificationAction(action: String, contentId: String?, notificationId: Int) {
+        fun sendNotificationAction(
+            action: String,
+            contentId: String?,
+            notificationId: Int,
+            token: String? = null,
+        ) {
             val channel = kuronNotificationChannel
             val args = mapOf(
                 "action" to action,
                 "contentId" to contentId,
                 "notificationId" to notificationId,
+                "token" to token,
             )
             if (channel == null) {
-                Log.w("KuronNotif", "No Flutter channel yet; caching pending action=$action contentId=$contentId")
-                pendingNotificationAction = args
+                if (token == null) {
+                    Log.w("KuronNotif", "No Flutter channel yet; caching pending action=$action contentId=$contentId")
+                    pendingNotificationAction = args
+                } else {
+                    Log.d("KuronNotif", "No Flutter channel yet; bulk action token=$token remains in PendingBulkActionStore")
+                }
                 return
             }
             try {
@@ -242,6 +253,30 @@ class MainActivity: FlutterFragmentActivity() {
                                 "showTaskProgress" -> KuronNotificationBuilder.showTaskProgress(this, id, data)
                                 "showTaskCompleted" -> KuronNotificationBuilder.showTaskCompleted(this, id, data)
                                 else -> KuronNotificationBuilder.showTaskError(this, id, data)
+                            }
+                            result.success(null)
+                        }
+                        "drainPendingBulkActions" -> {
+                            // One-shot delivery for cold-process bulk taps:
+                            // Dart pulls the FIFO after DownloadBloc init and
+                            // acks each token once replayed. Entries stay
+                            // queued until acked, so nothing is dropped.
+                            val items = PendingBulkActionStore.snapshot(this)
+                                .map { pending ->
+                                    mapOf(
+                                        "token" to pending.token,
+                                        "action" to pending.action,
+                                        "contentId" to pending.contentId,
+                                        "notificationId" to pending.notificationId,
+                                        "timestamp" to pending.timestamp,
+                                    )
+                                }
+                            result.success(items)
+                        }
+                        "ackBulkAction" -> {
+                            val token = call.argument<String>("token")
+                            if (token != null) {
+                                PendingBulkActionStore.remove(this, token)
                             }
                             result.success(null)
                         }

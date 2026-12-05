@@ -60,6 +60,16 @@ class TagColorPalette {
     Color(0xFFB8776D),
   ];
 
+  static Color resolveDetail(String tagType, {required Brightness brightness}) {
+    final dark = brightness == Brightness.dark;
+    return switch (tagType.trim().toLowerCase()) {
+      'genre' => dark ? const Color(0xFFA98FD4) : const Color(0xFF8E6FB8),
+      'unclassified' ||
+      'unknown' => dark ? const Color(0xFF8E8E93) : const Color(0xFF9B9B9B),
+      _ => resolve(tagType, brightness: brightness),
+    };
+  }
+
   static Color resolve(String tagType, {required Brightness brightness}) {
     final normalized = tagType.trim().toLowerCase();
     if (normalized.isEmpty) {

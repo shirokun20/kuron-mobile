@@ -447,8 +447,15 @@ class DownloadBloc extends Bloc<DownloadEvent, DownloadBlocState> {
   // Coalesce native per-page progress: animated galleries emit dozens/sec;
   // each emit rebuilds every DownloadBloc listener + respawns image work.
   // Min 1s between non-terminal emits per content; terminal always passes.
+  // Live in-flight transfers bypass the throttle: the native worker already
+  // throttles them to ~1/s, and dropping them would freeze the UI at e.g.
+  // 19/20 with no indication the final image is still moving.
   static const _progressEmitInterval = Duration(seconds: 1);
   final Map<String, DateTime> _lastProgressEmit = {};
+
+  /// Latest in-flight image snapshot per content, kept outside DownloadStatus
+  /// so completed counts (DB + UI) are never derived from partial transfers.
+  final Map<String, _ActiveImageProgress> _activeImages = {};
 
   void _initializeProgressStream() {
     _progressSubscription = _downloadManager.progressStream.listen(
@@ -459,6 +466,7 @@ class DownloadBloc extends Bloc<DownloadEvent, DownloadBlocState> {
 
         if (update.downloadedPages == -1) {
           _lastProgressEmit.remove(update.contentId);
+          _activeImages.remove(update.contentId);
           if (update.totalPages == -1) {
             _logger.d(
               'DownloadBloc: Received completion event for ${update.contentId}',
@@ -487,7 +495,11 @@ class DownloadBloc extends Bloc<DownloadEvent, DownloadBlocState> {
         } else {
           final now = DateTime.now();
           final last = _lastProgressEmit[update.contentId];
-          if (last != null && now.difference(last) < _progressEmitInterval) {
+          // Count-only repeats stay throttled; live in-flight transfers pass
+          // through so a long final image still shows forward movement.
+          if (!update.hasActiveTransfer &&
+              last != null &&
+              now.difference(last) < _progressEmitInterval) {
             return;
           }
           _lastProgressEmit[update.contentId] = now;
@@ -498,6 +510,9 @@ class DownloadBloc extends Bloc<DownloadEvent, DownloadBlocState> {
               totalPages: update.totalPages,
               downloadSpeed: update.downloadSpeed,
               estimatedTimeRemaining: update.estimatedTimeRemaining,
+              activePage: update.activePage,
+              activeBytes: update.activeBytes,
+              activeTotal: update.activeTotal,
             ),
           );
         }
@@ -593,6 +608,18 @@ class DownloadBloc extends Bloc<DownloadEvent, DownloadBlocState> {
         _logger.i('NotificationAction: PDF cancel requested');
         unawaited(_pdfConversionQueueManager.cancelCurrent());
       },
+      onPauseAll: (token) {
+        _logger.i('NotificationAction: Pause all requested');
+        add(DownloadBulkActionEvent(BulkAction.pauseAll, token: token));
+      },
+      onCancelAll: (token) {
+        _logger.i('NotificationAction: Cancel all requested');
+        add(DownloadBulkActionEvent(BulkAction.cancelAll, token: token));
+      },
+      onResumeAll: (token) {
+        _logger.i('NotificationAction: Resume all requested');
+        add(DownloadBulkActionEvent(BulkAction.resumeAll, token: token));
+      },
       onOpenDownload: (contentId) {
         _logger.i('NotificationAction: Open download requested for $contentId');
         _openDownloadedContent(contentId);
@@ -614,6 +641,12 @@ class DownloadBloc extends Bloc<DownloadEvent, DownloadBlocState> {
       emit(const DownloadInitializing());
 
       final downloads = await _loadAllDownloadsFromDb();
+
+      // Cold-process bulk taps (Pause/Cancel All while the MethodChannel was
+      // absent) were already applied natively by the receiver via WorkManager
+      // tag-cancel; replay them into the DB in tap order before the zombie
+      // pass so rows reflect the stopped workers instead of resetting blind.
+      final pendingDownloads = await _reconcilePendingBulkActions(downloads);
 
       final userPrefs = await _userDataRepository.getUserPreferences();
       final remoteMaxConcurrent =
@@ -646,18 +679,22 @@ class DownloadBloc extends Bloc<DownloadEvent, DownloadBlocState> {
 
       emit(
         DownloadLoaded(
-          downloads: downloads,
+          downloads: pendingDownloads,
           settings: _settings,
           lastUpdated: DateTime.now(),
         ),
       );
 
-      _logger.i('DownloadBloc: Initialized with ${downloads.length} downloads');
+      _logger.i(
+        'DownloadBloc: Initialized with ${pendingDownloads.length} downloads',
+      );
 
       // 1. ZOMBIE STATE FIX: Reset any downloads stuck in "downloading" state
-      // This happens if the app was killed while downloading.
+      // This happens if the app was killed while downloading. Rows already
+      // replayed from cold-process bulk intents (paused/cancelled) pass
+      // through untouched here.
       final correctedDownloads = <DownloadStatus>[];
-      for (final download in downloads) {
+      for (final download in pendingDownloads) {
         if (download.state == DownloadState.downloading) {
           _logger.w(
             'DownloadBloc: Found zombie download stuck in downloading state: ${download.contentId}. Resetting to Paused.',
@@ -699,6 +736,64 @@ class DownloadBloc extends Bloc<DownloadEvent, DownloadBlocState> {
         ),
       );
     }
+  }
+
+  /// Replays cold-process bulk intents into the DB in tap order.
+  ///
+  /// The native receiver already stopped the workers; this only aligns DB
+  /// rows with that reality (DB writes only, no native calls). Each intent
+  /// is acknowledged only after all of its rows persist, so a crash
+  /// redelivers an intent that replays as a no-op against updated rows.
+  Future<List<DownloadStatus>> _reconcilePendingBulkActions(
+    List<DownloadStatus> downloads,
+  ) async {
+    late final List<Map<String, dynamic>> intents;
+    try {
+      intents = await _notificationService.drainPendingBulkActions();
+    } catch (e) {
+      _logger.w(
+        'DownloadBloc: Skipping bulk-intent reconcile (drain failed): $e',
+      );
+      return downloads;
+    }
+    if (intents.isEmpty) return downloads;
+
+    _logger.i(
+      'DownloadBloc: Replaying ${intents.length} cold-process bulk intent(s)',
+    );
+    final effects = replayBulkIntents(downloads: downloads, intents: intents);
+    if (effects.isEmpty) return downloads;
+
+    final reconciled = List<DownloadStatus>.from(downloads);
+    for (final effect in effects) {
+      var saved = true;
+      for (final update in effect.updates) {
+        try {
+          await _userDataRepository.saveDownloadStatus(update);
+        } catch (e) {
+          saved = false;
+          _logger.e(
+            'DownloadBloc: Failed to persist reconciled ${update.contentId}',
+            error: e,
+          );
+          break;
+        }
+        final index = reconciled.indexWhere(
+          (d) => d.contentId == update.contentId,
+        );
+        if (index >= 0) reconciled[index] = update;
+      }
+      if (saved) {
+        try {
+          await _notificationService.acknowledgeBulkAction(effect.token);
+        } catch (e) {
+          _logger.w(
+            'DownloadBloc: acknowledgeBulkAction failed for ${effect.token}: $e',
+          );
+        }
+      }
+    }
+    return reconciled;
   }
 
   // ponytail: single sync read of NetworkCubit instead of per-event
@@ -1570,6 +1665,8 @@ class DownloadBloc extends Bloc<DownloadEvent, DownloadBlocState> {
     StackTrace? stackTrace,
     Emitter<DownloadBlocState> emit,
   ) async {
+    // Terminal failure: no stale in-flight activity may survive.
+    _activeImages.remove(contentId);
     final currentState = state;
     if (currentState is! DownloadLoaded) {
       if (error is! Exception) {
@@ -1713,6 +1810,10 @@ class DownloadBloc extends Bloc<DownloadEvent, DownloadBlocState> {
 
       await _downloadManager.pauseDownload(event.contentId);
 
+      // The worker is cancelled: drop any in-flight snapshot so a stale
+      // "page N downloading" can never linger past the pause.
+      _activeImages.remove(event.contentId);
+
       final updatedDownload = download.copyWith(
         state: DownloadState.paused,
         endTime: DateTime.now(),
@@ -1782,6 +1883,8 @@ class DownloadBloc extends Bloc<DownloadEvent, DownloadBlocState> {
       _cancelDownloadTask(event.contentId);
 
       await _downloadManager.cancelDownload(event.contentId);
+
+      _activeImages.remove(event.contentId);
 
       final updatedDownload = download.copyWith(
         state: DownloadState.cancelled,
@@ -2147,6 +2250,11 @@ class DownloadBloc extends Bloc<DownloadEvent, DownloadBlocState> {
 
       _logger.d('DownloadBloc: Refreshed with ${downloads.length} downloads');
 
+      // Single choke point for tray state: bulk Pause/Cancel/Resume only
+      // emit a refresh, so the group card (including the paused Resume All
+      // card) is reconciled here against the freshly loaded rows.
+      _updateDownloadGroupNotification();
+
       await _processQueue();
     } catch (e, stackTrace) {
       _logger.e(
@@ -2174,6 +2282,44 @@ class DownloadBloc extends Bloc<DownloadEvent, DownloadBlocState> {
   DateTime _lastNotifUpdate = DateTime.fromMillisecondsSinceEpoch(0);
   static const Duration _notifThrottle = Duration(milliseconds: 300);
 
+  /// Syncs the in-flight image snapshot for [event]. Returns true when the
+  /// visible activity changed. Completed counts are never derived from this.
+  bool _syncActiveImage(DownloadProgressUpdateEvent event) {
+    if (!event.hasActiveTransfer) {
+      return _activeImages.remove(event.contentId) != null;
+    }
+    final candidate = _ActiveImageProgress(
+      page: event.activePage,
+      bytes: event.activeBytes,
+      total: event.activeTotal,
+    );
+    final prev = _activeImages[event.contentId];
+    if (prev == candidate) return false;
+    _activeImages[event.contentId] = candidate;
+    return true;
+  }
+
+  /// Human-readable in-flight activity, e.g. `Page 20 · 62%` (known length)
+  /// or `Page 20 · downloading…` (unknown length). Null when idle.
+  String? _activityTextFor(String contentId) {
+    final active = _activeImages[contentId];
+    if (active == null) return null;
+    if (active.total > 0) {
+      final pct = (active.bytes * 100 / active.total).clamp(0, 100).round();
+      return 'Page ${active.page} · $pct%';
+    }
+    return 'Page ${active.page} · downloading…';
+  }
+
+  /// Refreshes the notification tray with the latest in-flight activity.
+  /// Throttled like count updates; clears nothing and writes nothing to DB.
+  void _refreshActiveNotification() {
+    final now = DateTime.now();
+    if (now.difference(_lastNotifUpdate) < _notifThrottle) return;
+    _lastNotifUpdate = now;
+    _updateDownloadGroupNotification();
+  }
+
   Future<void> _onProgressUpdate(
     DownloadProgressUpdateEvent event,
     Emitter<DownloadBlocState> emit,
@@ -2194,8 +2340,16 @@ class DownloadBloc extends Bloc<DownloadEvent, DownloadBlocState> {
       return;
     }
 
-    // Skip emit if downloadedPages unchanged (duplicate event from stream)
-    if (event.downloadedPages == cur.downloadedPages) return;
+    // In-flight-only movement (same completed count, e.g. a long final image
+    // still streaming, possibly restarted after pause/resume): never touches
+    // state or the DB, only refreshes the visible activity signal.
+    final inFlightChanged = _syncActiveImage(event);
+    if (event.downloadedPages == cur.downloadedPages) {
+      if (inFlightChanged && cur.state == DownloadState.downloading) {
+        _refreshActiveNotification();
+      }
+      return;
+    }
 
     final targetState = cur.state == DownloadState.queued
         ? DownloadState.downloading
@@ -2272,6 +2426,32 @@ class DownloadBloc extends Bloc<DownloadEvent, DownloadBlocState> {
         .where((d) => d.state == DownloadState.downloading)
         .toList();
     if (active.isEmpty) {
+      // Group lifecycle: when everything actionable is paused, keep the
+      // group card in paused state (Resume All) instead of dismissing it.
+      final paused = cs.downloads
+          .where((d) => d.state == DownloadState.paused)
+          .toList();
+      if (paused.isNotEmpty && _sessionCompletedCount == 0) {
+        final total = paused.fold<int>(0, (s, d) => s + d.totalPages);
+        final done = paused.fold<int>(0, (s, d) => s + d.downloadedPages);
+        final pct = total > 0 ? (done / total * 100).round() : 0;
+        final queued = cs.downloads
+            .where((d) => d.state == DownloadState.queued)
+            .toList();
+        _notificationService.updateDownloadGroupProgress(
+          activeCount: 0,
+          totalProgress: pct,
+          pausedCount: paused.length,
+          status: 'paused',
+          activeTitle: '${paused.length} paused — tap Resume All',
+          queuePages: done,
+          queueTotalPages: total,
+          upNextText: queued.isNotEmpty
+              ? 'Up next: ${queued.take(2).map((q) => q.title ?? q.contentId).join(' • ')}'
+              : '',
+        );
+        return;
+      }
       if (_sessionCompletedCount == 0) {
         _notificationService.cancelDownloadGroup();
       }
@@ -2292,6 +2472,7 @@ class DownloadBloc extends Bloc<DownloadEvent, DownloadBlocState> {
         pagesPacked: dl.downloadedPages,
         totalPages: dl.totalPages,
         speedText: speedText,
+        activityText: _activityTextFor(dl.contentId),
       );
       return;
     }
@@ -2372,6 +2553,7 @@ class DownloadBloc extends Bloc<DownloadEvent, DownloadBlocState> {
 
     try {
       _logger.i('🎯 DownloadBloc: Handling completion for ${event.contentId}');
+      _activeImages.remove(event.contentId);
 
       // We need to fetch current status to preserve other fields (like title, etc)
       // If we are in Loaded state, use that. Otherwise fetch from DB.
@@ -2578,9 +2760,11 @@ class DownloadBloc extends Bloc<DownloadEvent, DownloadBlocState> {
       }
 
       final latestState = state;
-      final notificationsEnabled = latestState is DownloadLoaded &&
+      final notificationsEnabled =
+          latestState is DownloadLoaded &&
           latestState.settings.enableNotifications;
-      final hasMoreWork = latestState is DownloadLoaded &&
+      final hasMoreWork =
+          latestState is DownloadLoaded &&
           latestState.downloads.any(
             (d) =>
                 d.state == DownloadState.downloading ||
@@ -2760,7 +2944,18 @@ class DownloadBloc extends Bloc<DownloadEvent, DownloadBlocState> {
     Emitter<DownloadBlocState> emit,
   ) async {
     final currentState = state;
-    if (currentState is! DownloadLoaded) return;
+    if (currentState is! DownloadLoaded) {
+      // Dropped without applying: release the token claim but keep the
+      // durable entry so a later drain replays the intent.
+      final droppedToken = event.token;
+      if (droppedToken != null) {
+        _logger.w(
+          'DownloadBloc: Dropping bulk action ${event.action} (not loaded)',
+        );
+        _notificationService.releaseBulkActionToken(droppedToken);
+      }
+      return;
+    }
 
     try {
       _logger.i('DownloadBloc: Bulk action ${event.action}');
@@ -2776,6 +2971,9 @@ class DownloadBloc extends Bloc<DownloadEvent, DownloadBlocState> {
               .toList();
           if (targets.isEmpty) {
             _logger.i('DownloadBloc: No active downloads to pause');
+            if (event.token != null) {
+              await _notificationService.acknowledgeBulkAction(event.token!);
+            }
             emit(currentState.copyWith(lastUpdated: DateTime.now()));
             return;
           }
@@ -2787,21 +2985,32 @@ class DownloadBloc extends Bloc<DownloadEvent, DownloadBlocState> {
               .toList();
           if (targets.isEmpty) {
             _logger.i('DownloadBloc: No paused downloads to resume');
+            if (event.token != null) {
+              await _notificationService.acknowledgeBulkAction(event.token!);
+            }
             emit(currentState.copyWith(lastUpdated: DateTime.now()));
             return;
           }
           newState = DownloadState.queued;
           operation = 'Resuming all downloads';
         case BulkAction.cancelAll:
+          // Paused rows are included: cancelling the paused queue is the
+          // group notification's Cancel All contract.
           targets = currentState.downloads
               .where(
                 (d) =>
                     d.state == DownloadState.downloading ||
-                    d.state == DownloadState.queued,
+                    d.state == DownloadState.queued ||
+                    d.state == DownloadState.paused,
               )
               .toList();
           if (targets.isEmpty) {
-            _logger.i('DownloadBloc: No active or queued downloads to cancel');
+            _logger.i(
+              'DownloadBloc: No active, queued, or paused downloads to cancel',
+            );
+            if (event.token != null) {
+              await _notificationService.acknowledgeBulkAction(event.token!);
+            }
             emit(currentState.copyWith(lastUpdated: DateTime.now()));
             return;
           }
@@ -2843,16 +3052,87 @@ class DownloadBloc extends Bloc<DownloadEvent, DownloadBlocState> {
         ),
       );
 
+      // Bulk pause/cancel must reach the native WorkManager worker per item:
+      // the Dart task alone does not stop native downloads. Each item is
+      // attempted independently; only native-confirmed items get a DB state
+      // update so DB state never claims success for a still-running worker.
+      final failedIds = <String>[];
       for (final download in targets) {
-        if (newState == DownloadState.paused ||
-            newState == DownloadState.cancelled) {
-          _cancelDownloadTask(download.contentId);
+        try {
+          if (event.action == BulkAction.pauseAll) {
+            _cancelDownloadTask(download.contentId);
+            await _downloadManager.pauseDownload(download.contentId);
+          } else if (event.action == BulkAction.cancelAll) {
+            _cancelDownloadTask(download.contentId);
+            await _downloadManager.cancelDownload(download.contentId);
+          } else if (event.action == BulkAction.resumeAll) {
+            // Clear pause bookkeeping so the re-queued worker's progress
+            // is not mistaken for a stale paused download.
+            _downloadManager.resumeDownload(download.contentId);
+          }
+          if (event.action == BulkAction.pauseAll ||
+              event.action == BulkAction.cancelAll) {
+            // Native worker stopped: drop stale in-flight activity.
+            _activeImages.remove(download.contentId);
+          }
+          final updated = download.copyWith(
+            state: newState,
+            endTime: newState == DownloadState.queued ? null : DateTime.now(),
+          );
+          await _userDataRepository.saveDownloadStatus(updated);
+        } catch (e) {
+          failedIds.add(download.contentId);
+          _logger.e(
+            'DownloadBloc: Bulk action ${event.action} failed for ${download.contentId}',
+            error: e,
+          );
         }
-        final updated = download.copyWith(
-          state: newState,
-          endTime: newState == DownloadState.queued ? null : DateTime.now(),
+      }
+
+      final isBulkNativeAction =
+          event.action == BulkAction.pauseAll ||
+          event.action == BulkAction.cancelAll;
+      if (isBulkNativeAction && failedIds.isNotEmpty) {
+        _logger.w(
+          'DownloadBloc: Bulk action ${event.action} failed for '
+          '${failedIds.length}/${targets.length}: $failedIds',
         );
-        await _userDataRepository.saveDownloadStatus(updated);
+      }
+      if (isBulkNativeAction && failedIds.length == targets.length) {
+        // Nothing took effect: surface the failure instead of emitting a
+        // refresh that would claim every item succeeded. The intent is
+        // retained (no ack) so redelivery retries it.
+        emit(
+          DownloadError(
+            message: _getLocalizedString(
+              (l10n) => l10n.failedToPauseAllDownloads(
+                'Bulk action ${event.action} failed for ${failedIds.length} item(s)',
+              ),
+              'Bulk action ${event.action} failed for ${failedIds.length} item(s)',
+            ),
+            errorType: _determineErrorType(
+              Exception('Bulk action ${event.action} failed'),
+            ),
+            previousState: currentState,
+          ),
+        );
+        return;
+      }
+
+      // Ack lifecycle: the durable intent is removed natively only when the
+      // bulk work AND every DB write succeeded. Partial failure retains the
+      // entry so redelivery retries just the missing rows (applied rows
+      // replay as no-ops). In-app events carry no token and skip this.
+      final pendingToken = event.token;
+      if (pendingToken != null) {
+        if (failedIds.isEmpty) {
+          await _notificationService.acknowledgeBulkAction(pendingToken);
+        } else {
+          _logger.w(
+            'DownloadBloc: Retaining bulk intent $pendingToken for retry '
+            '(${failedIds.length}/${targets.length} failed): $failedIds',
+          );
+        }
       }
 
       add(const DownloadRefreshEvent());
@@ -3525,4 +3805,29 @@ class BulkDeleteException implements Exception {
 
   @override
   String toString() => message;
+}
+
+/// Latest in-flight image snapshot for one content download.
+/// Kept in bloc memory only: partial bytes must never reach DownloadStatus,
+/// the DB, or the completed count.
+class _ActiveImageProgress {
+  const _ActiveImageProgress({
+    required this.page,
+    required this.bytes,
+    required this.total,
+  });
+
+  final int page;
+  final int bytes;
+  final int total;
+
+  @override
+  bool operator ==(Object other) =>
+      other is _ActiveImageProgress &&
+      other.page == page &&
+      other.bytes == bytes &&
+      other.total == total;
+
+  @override
+  int get hashCode => Object.hash(page, bytes, total);
 }

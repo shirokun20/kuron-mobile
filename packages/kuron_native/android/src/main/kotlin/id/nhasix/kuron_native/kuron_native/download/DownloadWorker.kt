@@ -64,6 +64,14 @@ class DownloadWorker(
         const val KEY_TOTAL_PAGES = "total_pages"
         const val KEY_BACKUP_FOLDER = "backup_folder" // ✅ NEW: Configurable folder name
         const val KEY_PROGRESS = "progress"
+        // In-flight image signal: 1-based page currently streaming plus its
+        // transferred/expected bytes. Completed counts never derive from
+        // these — a page counts only after it is fully written + validated.
+        const val KEY_ACTIVE_PAGE = "activePage"
+        const val KEY_ACTIVE_BYTES = "activeBytes"
+        const val KEY_ACTIVE_TOTAL = "activeTotal"
+        const val ACTIVE_PAGE_IDLE = -1
+        const val ACTIVE_TOTAL_UNKNOWN = -1L
         // Feature C: Parallel download config
         const val KEY_MAX_PARALLEL_IMAGES = "max_parallel_images"   // default 3
         const val KEY_IMAGE_TIMEOUT_MS = "image_timeout_ms"         // default 60_000 ms
@@ -136,14 +144,39 @@ class DownloadWorker(
 
     // 2.1: throttle setProgress at the source — at most one emission per
     // second per run. Terminal Result.success/failure always passes through.
-    private var lastProgressEmitMs = 0L
+    // Atomic: completion and in-flight byte pings emit from parallel slots.
+    private val lastProgressEmitMs = AtomicLong(0L)
 
-    private suspend fun emitProgressThrottled(data: androidx.work.Data) {
+    private suspend fun emitProgressThrottled(data: androidx.work.Data): Boolean {
         val now = android.os.SystemClock.elapsedRealtime()
-        if (now - lastProgressEmitMs >= 1_000L) {
-            lastProgressEmitMs = now
-            setProgress(data)
-        }
+        val last = lastProgressEmitMs.get()
+        if (now - last < 1_000L) return false
+        if (!lastProgressEmitMs.compareAndSet(last, now)) return false
+        setProgress(data)
+        return true
+    }
+
+    // In-flight byte ping for the page currently streaming. The completed
+    // count below is a live snapshot of validated pages only — partial
+    // bytes never inflate it.
+    private suspend fun emitInFlightProgress(
+        contentId: String,
+        completedCount: AtomicInteger,
+        totalPages: Int,
+        pageNumber: Int,
+        streamedBytes: Long,
+        contentLength: Long,
+    ) {
+        emitProgressThrottled(workDataOf(
+            KEY_PROGRESS to calculateProgressPercent(completedCount.get(), totalPages),
+            "downloadedCount" to completedCount.get(),
+            "totalCount" to totalPages,
+            "downloadedBytes" to totalBytesDownloaded.get(),
+            KEY_ACTIVE_PAGE to pageNumber,
+            KEY_ACTIVE_BYTES to streamedBytes,
+            KEY_ACTIVE_TOTAL to contentLength,
+            KEY_CONTENT_ID to contentId
+        ))
     }
 
     override suspend fun doWork(): ListenableWorker.Result = withContext(Dispatchers.IO) {
@@ -253,7 +286,16 @@ class DownloadWorker(
                 "failedPages" to result.failedPages.joinToString(",") { it.first.toString() }
             ))
         } catch (e: Exception) {
-            if (e is CancellationException) throw e
+            if (e is CancellationException) {
+                if (!imageUrlsFile.isNullOrEmpty()) {
+                    try {
+                        File(imageUrlsFile).delete()
+                    } catch (_: Exception) {
+                        // Best-effort cleanup of this cancelled worker's isolated URL file.
+                    }
+                }
+                throw e
+            }
             
             Log.e(TAG, "Download failed for $contentId", e)
             Result.retry()
@@ -271,7 +313,7 @@ class DownloadWorker(
     private suspend fun downloadImages(
         contentId: String, 
         sourceId: String, 
-        imageUrls: List<String>, 
+        imageUrls: List<String>,
         destinationPath: String?,
         startPage: Int,
         endPage: Int,
@@ -331,6 +373,7 @@ class DownloadWorker(
         }
 
         val semaphore = Semaphore(maxParallel)
+        val scope = InFlightScope(contentId, completedCount, imageUrls.size)
 
         coroutineScope {
             val jobs = imageUrls.mapIndexed { index, url ->
@@ -374,7 +417,7 @@ class DownloadWorker(
                                 try {
                                     // v2: merge per-page headers (per-page wins over global)
                                     val pageOverrides = perPageHeaders?.get(pageNumber)
-                                    downloadImage(url, destFile, pageOverrides)
+                                    downloadImage(url, destFile, pageOverrides, pageNumber, scope)
                                     true
                                 } catch (e: Exception) {
                                     if (e is CancellationException) throw e
@@ -530,9 +573,21 @@ class DownloadWorker(
         }
     }
 
-    private fun downloadImage(url: String, destFile: File, pageHeaderOverrides: Map<String, String>? = null) {
+    private data class InFlightScope(
+        val contentId: String,
+        val completedCount: AtomicInteger,
+        val totalPages: Int,
+    )
+
+    private suspend fun downloadImage(
+        url: String,
+        destFile: File,
+        pageHeaderOverrides: Map<String, String>?,
+        pageNumber: Int,
+        scope: InFlightScope,
+    ) {
         if (isEhentaiReaderPageUrl(url)) {
-            downloadEhentaiReaderPage(url, destFile)
+            downloadEhentaiReaderPage(url, destFile, pageNumber, scope)
             return
         }
 
@@ -549,7 +604,7 @@ class DownloadWorker(
                     "Downloading image: url=${shortUrl(url)}, target=${destFile.name}, headerKeys=${headers.keys.sorted()}"
                 )
             }
-            val code = executeDownloadRequest(url, headers, destFile)
+            val code = executeDownloadRequest(url, headers, destFile, pageNumber, scope)
             if (code in 200..299) {
                 if (index > 0) {
                     Log.i(TAG, "Image download succeeded on retry attempt=${index + 1} code=$code")
@@ -578,7 +633,12 @@ class DownloadWorker(
         }
     }
 
-    private fun downloadEhentaiReaderPage(readerPageUrl: String, destFile: File) {
+    private suspend fun downloadEhentaiReaderPage(
+        readerPageUrl: String,
+        destFile: File,
+        pageNumber: Int,
+        scope: InFlightScope,
+    ) {
         val baseHeaders = customHeaders.toMutableMap()
         val readerHtml = fetchEhentaiReaderHtml(readerPageUrl, baseHeaders)
         val resolvedImageUrl = extractEhentaiImageUrl(readerHtml)
@@ -602,7 +662,7 @@ class DownloadWorker(
         var lastCode = -1
 
         for ((index, headers) in attempts.withIndex()) {
-            val code = executeDownloadRequest(resolvedImageUrl, headers, destFile)
+            val code = executeDownloadRequest(resolvedImageUrl, headers, destFile, pageNumber, scope)
             if (code in 200..299) {
                 if (index > 0) {
                     Log.i(TAG, "EHentai image download succeeded on retry attempt=${index + 1} code=$code")
@@ -764,10 +824,12 @@ class DownloadWorker(
         return attempts
     }
 
-    private fun executeDownloadRequest(
+    private suspend fun executeDownloadRequest(
         url: String,
         headers: Map<String, String>,
-        destFile: File
+        destFile: File,
+        pageNumber: Int,
+        scope: InFlightScope,
     ): Int {
         val requestBuilder = Request.Builder().url(url)
         headers.forEach { (name, value) -> requestBuilder.header(name, value) }
@@ -785,11 +847,18 @@ class DownloadWorker(
                     return response.code
                 }
 
+                // Content length drives the determinate ping; -1 keeps the
+                // consumer on the indeterminate "still downloading" state.
+                val contentLength = response.body?.contentLength() ?: ACTIVE_TOTAL_UNKNOWN
                 val tempFile = File(destFile.parentFile, "${destFile.name}.part")
                 try {
                     response.body?.byteStream()?.use { input ->
                         tempFile.outputStream().use { output ->
                             val buffer = ByteArray(8 * 1024)
+                            var streamedBytes = 0L
+                            var lastPingBytes = 0L
+                            // Ping at most every 64 KiB; the 1/sec global
+                            // throttle in emitProgressThrottled decides.
                             while (true) {
                                 if (isStopped || call.isCanceled()) {
                                     call.cancel()
@@ -797,7 +866,35 @@ class DownloadWorker(
                                 }
                                 val bytesRead = input.read(buffer)
                                 if (bytesRead < 0) break
-                                if (bytesRead > 0) output.write(buffer, 0, bytesRead)
+                                if (bytesRead > 0) {
+                                    output.write(buffer, 0, bytesRead)
+                                    streamedBytes += bytesRead
+                                    if (streamedBytes - lastPingBytes >= 64 * 1024L) {
+                                        lastPingBytes = streamedBytes
+                                        emitInFlightProgress(
+                                            scope.contentId,
+                                            scope.completedCount,
+                                            scope.totalPages,
+                                            pageNumber,
+                                            streamedBytes,
+                                            contentLength
+                                        )
+                                    }
+                                }
+                            }
+                            // Closing ping so a slow tail below the 64 KiB
+                            // quantum still shows forward movement. Skipped
+                            // when this call was cancelled: the page is gone
+                            // (timeout/pause) and must not look alive.
+                            if (!isStopped && !call.isCanceled() && streamedBytes != lastPingBytes) {
+                                emitInFlightProgress(
+                                    scope.contentId,
+                                    scope.completedCount,
+                                    scope.totalPages,
+                                    pageNumber,
+                                    streamedBytes,
+                                    contentLength
+                                )
                             }
                         }
                     } ?: run {

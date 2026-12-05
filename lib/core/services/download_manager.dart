@@ -1,4 +1,5 @@
 import 'dart:async';
+
 import 'package:flutter/foundation.dart';
 import 'package:logger/logger.dart';
 
@@ -17,6 +18,9 @@ class DownloadProgressUpdate {
     this.estimatedTimeRemaining,
     this.terminalState,
     this.failedPages = const [],
+    this.activePage = -1,
+    this.activeBytes = 0,
+    this.activeTotal = -1,
   });
 
   final String contentId;
@@ -25,9 +29,25 @@ class DownloadProgressUpdate {
   final double? downloadSpeed; // bytes per second
   final Duration? estimatedTimeRemaining;
   final DownloadState? terminalState;
+
   /// 1-based page numbers the native worker could not download.
   /// Non-empty on terminal COMPLETED means partial success.
   final List<int> failedPages;
+
+  /// In-flight image progress from the native worker. `activePage` is the
+  /// 1-based page currently streaming (-1 when idle); `activeBytes`/`activeTotal`
+  /// are its transferred/expected bytes (`activeTotal` is -1 when the content
+  /// length is unknown). Completed counts are never derived from these: an
+  /// incomplete image is never counted until fully written and validated.
+  final int activePage;
+  final int activeBytes;
+  final int activeTotal;
+
+  /// True while an image streams with an unknown content length.
+  bool get activeIndeterminate => activePage >= 0 && activeTotal <= 0;
+
+  /// True when this update carries a live in-flight transfer signal.
+  bool get hasActiveTransfer => activePage >= 0;
 
   double get progressPercentage =>
       totalPages > 0 ? (downloadedPages / totalPages) * 100 : 0;
@@ -37,7 +57,9 @@ class DownloadProgressUpdate {
     return 'DownloadProgressUpdate(contentId: $contentId, '
         'progress: ${progressPercentage.toStringAsFixed(1)}%, '
         'pages: $downloadedPages/$totalPages'
-        '${failedPages.isEmpty ? '' : ', failed: $failedPages'})';
+        '${failedPages.isEmpty ? '' : ', failed: $failedPages'}'
+        '${hasActiveTransfer ? ', active: page $activePage '
+                  '$activeBytes/${activeTotal < 0 ? '?' : '$activeTotal'}B' : ''})';
   }
 }
 
@@ -71,78 +93,106 @@ class DownloadManager {
 
   void _initializeNativeListener() {
     try {
-      _nativeSubscription =
-          NativeDownloadService().getProgressStream().listen((data) {
-        try {
-          final String? contentId = data['contentId'] as String?;
-          final String? status = data['status'] as String?;
-          if (contentId == null || status == null) return;
-          final int downloaded =
-              (data['downloadedPages'] as num?)?.toInt() ?? 0;
-          final int total = (data['totalPages'] as num?)?.toInt() ?? 0;
-          final double speed =
-              (data['downloadSpeed'] as num?)?.toDouble() ?? 0.0;
+      _nativeSubscription = NativeDownloadService().getProgressStream().listen(
+        (data) {
+          try {
+            final String? contentId = data['contentId'] as String?;
+            final String? status = data['status'] as String?;
+            if (contentId == null || status == null) return;
+            final int downloaded =
+                (data['downloadedPages'] as num?)?.toInt() ?? 0;
+            final int total = (data['totalPages'] as num?)?.toInt() ?? 0;
+            final double speed =
+                (data['downloadSpeed'] as num?)?.toDouble() ?? 0.0;
 
-          final int safeTotal = total > 0 ? total : downloaded;
-          final int safeDownloaded =
-              downloaded.clamp(0, safeTotal > 0 ? safeTotal : downloaded);
+            final int safeTotal = total > 0 ? total : downloaded;
+            final int safeDownloaded = downloaded.clamp(
+              0,
+              safeTotal > 0 ? safeTotal : downloaded,
+            );
+            // In-flight image signal from the native worker. Clamped into a
+            // truthful range; never feeds the completed page count.
+            final int activePage = (data['activePage'] as num?)?.toInt() ?? -1;
+            final int activeBytes =
+                ((data['activeBytes'] as num?)?.toInt() ?? 0).clamp(0, 1 << 62);
+            final int activeTotal =
+                (data['activeTotal'] as num?)?.toInt() ?? -1;
 
-          if (kDebugMode) {
-            _logger.d(
-                'Native event: $contentId -> $status ($downloaded/$total) @ $speed B/s');
-          }
+            if (kDebugMode) {
+              _logger.d(
+                'Native event: $contentId -> $status ($downloaded/$total) @ $speed B/s',
+              );
+            }
 
-          if (status == 'COMPLETED') {
-            if (safeDownloaded <= 0) {
-              _logger.e(
-                  '❌ COMPLETED event rejected for $contentId because downloadedPages=0');
+            if (status == 'COMPLETED') {
+              if (safeDownloaded <= 0) {
+                _logger.e(
+                  '❌ COMPLETED event rejected for $contentId because downloadedPages=0',
+                );
+                emitCompletion(contentId, DownloadState.failed);
+                return;
+              }
+
+              _logger.i('🎯 COMPLETION EVENT received for $contentId');
+
+              final failedPages = _parseFailedPages(
+                data['failedPages'] as String?,
+              );
+              if (failedPages.isNotEmpty) {
+                _logger.w(
+                  '⚠️ Partial download for $contentId: $safeDownloaded/$safeTotal, failed pages: $failedPages',
+                );
+              }
+
+              _logger.d('Emitting final progress: $safeDownloaded/$safeTotal');
+              emitProgress(
+                DownloadProgressUpdate(
+                  contentId: contentId,
+                  downloadedPages: safeDownloaded,
+                  totalPages: safeTotal,
+                  downloadSpeed: speed,
+                  failedPages: failedPages,
+                ),
+              );
+
+              // Prevents race condition where notification disappears before 100% shown
+              Future.delayed(const Duration(milliseconds: 100), () {
+                _logger.i('✅ Emitting COMPLETION for $contentId');
+                emitCompletion(
+                  contentId,
+                  DownloadState.completed,
+                  failedPages: failedPages,
+                );
+              });
+            } else if (status == 'FAILED') {
+              _logger.e('❌ FAILED EVENT received for $contentId');
               emitCompletion(contentId, DownloadState.failed);
-              return;
+            } else {
+              emitProgress(
+                DownloadProgressUpdate(
+                  contentId: contentId,
+                  downloadedPages: safeDownloaded,
+                  totalPages: safeTotal,
+                  downloadSpeed: speed,
+                  activePage: activePage,
+                  activeBytes: activeBytes,
+                  activeTotal: activeTotal,
+                ),
+              );
             }
-
-            _logger.i('🎯 COMPLETION EVENT received for $contentId');
-
-            final failedPages = _parseFailedPages(data['failedPages'] as String?);
-            if (failedPages.isNotEmpty) {
-              _logger.w(
-                  '⚠️ Partial download for $contentId: $safeDownloaded/$safeTotal, failed pages: $failedPages');
-            }
-
-            _logger.d('Emitting final progress: $safeDownloaded/$safeTotal');
-            emitProgress(DownloadProgressUpdate(
-              contentId: contentId,
-              downloadedPages: safeDownloaded,
-              totalPages: safeTotal,
-              downloadSpeed: speed,
-              failedPages: failedPages,
-            ));
-
-            // Prevents race condition where notification disappears before 100% shown
-            Future.delayed(const Duration(milliseconds: 100), () {
-              _logger.i('✅ Emitting COMPLETION for $contentId');
-              emitCompletion(contentId, DownloadState.completed,
-                  failedPages: failedPages);
-            });
-          } else if (status == 'FAILED') {
-            _logger.e('❌ FAILED EVENT received for $contentId');
-            emitCompletion(contentId, DownloadState.failed);
-          } else {
-            emitProgress(DownloadProgressUpdate(
-              contentId: contentId,
-              downloadedPages: safeDownloaded,
-              totalPages: safeTotal,
-              downloadSpeed: speed,
-            ));
+          } catch (e) {
+            _logger.e('Error processing native progress event', error: e);
           }
-        } catch (e) {
-          _logger.e('Error processing native progress event', error: e);
-        }
-      }, onError: (e) {
-        _logger.e('Native progress stream error', error: e);
-      });
+        },
+        onError: (e) {
+          _logger.e('Native progress stream error', error: e);
+        },
+      );
     } catch (e) {
-      _logger.e('DownloadManager: Failed to initialize native listener',
-          error: e);
+      _logger.e(
+        'DownloadManager: Failed to initialize native listener',
+        error: e,
+      );
     }
   }
 
@@ -233,8 +283,11 @@ class DownloadManager {
     }
   }
 
-  void emitCompletion(String contentId, DownloadState state,
-      {List<int> failedPages = const []}) {
+  void emitCompletion(
+    String contentId,
+    DownloadState state, {
+    List<int> failedPages = const [],
+  }) {
     if (!_progressController.isClosed) {
       final int terminalCode = switch (state) {
         DownloadState.completed => -1,
@@ -254,10 +307,12 @@ class DownloadManager {
       );
       _progressController.add(completionUpdate);
       _logger.d(
-          'DownloadManager: Emitted completion event for $contentId with state: $state');
+        'DownloadManager: Emitted completion event for $contentId with state: $state',
+      );
     } else {
-      _logger
-          .w('DownloadManager: Cannot emit completion - controller is closed');
+      _logger.w(
+        'DownloadManager: Cannot emit completion - controller is closed',
+      );
     }
   }
 
