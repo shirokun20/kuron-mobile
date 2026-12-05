@@ -8,6 +8,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ## [Unreleased]
 
+ - 🆕 (reader/torrent): extract `magnet:?` URIs in `ReaderImageResolver`, declare the `magnet` `ACTION_VIEW` `<queries>` intent in `AndroidManifest.xml`, and show `Open in torrent app` plus `Copy magnet` actions in `ReaderVideoChapter` and `ReaderVideoStrip`.
  - 🆕 (reader/video): add `followIframe` fallback, offscreen `ProxyWebViewHandler.sniffVideoStreams` with `AdBlocker.isStreamAd` filtering, `.mpd` DASH/HLS HTML5 player wrapper in `VideoPlayerActivity`, `Server 1..N` stream selector chips in `ReaderVideoStrip` and `ReaderVideoChapter`, and download confirmation snackbar in `saveChapterVideo`.
  - 🐛 (security/app-lock): make `AppLockGate` fail closed on `AppLockError` with a recovery screen, wrap all router destinations globally, recheck session expiry on `AppLifecycleState.resumed` and cold-start active sessions, and enforce a 5-attempt / 30s PIN verification cooldown.
  - 🐛 (security/webview): fail closed on `WebViewActivity.onReceivedSslError` without remembering host SSL consent, redact raw `evaluateJavascript` polling output from logs, and reject untrusted SSL-fallback captures in `WebViewSessionAdapter`.

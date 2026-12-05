@@ -105,6 +105,14 @@ class ReaderImageResolver {
     caseSensitive: false,
   );
 
+  /// Magnet links (e.g. sukebei.nyaa.si torrents): `magnet:?xt=urn:btih:…`.
+  /// Harvested as chapter stream targets for external-torrent handoff —
+  /// never playable in-app, never a page image.
+  static final _magnetUrlPattern = RegExp(
+    r'''magnet:\?[^\s"'<>\]]+''',
+    caseSensitive: false,
+  );
+
   static final _videoExtPattern = RegExp(r'\.(m3u8|mpd|mp4|webm|mov)$');
 
   static final _imageExtPattern = RegExp(
@@ -292,8 +300,7 @@ class ReaderImageResolver {
     String htmlContent, {
     required Map<String, dynamic> readerConfig,
   }) {
-    final inlineChapterDataMatch =
-        _chapterDataPattern.firstMatch(htmlContent);
+    final inlineChapterDataMatch = _chapterDataPattern.firstMatch(htmlContent);
 
     String? base64Str;
     String? baseUrl;
@@ -307,8 +314,9 @@ class ReaderImageResolver {
       // like `94297/mr_001.jpg` resolve against the CDN host:
       // `https://{cdnHost}/{currentId}/{chapterId}/{src}`, where
       // `currentId` (manga id) and `chapterId` come from `localStaticData`.
-      final chapterDataNoBaseMatch =
-          _chapterDataNoBasePattern.firstMatch(htmlContent);
+      final chapterDataNoBaseMatch = _chapterDataNoBasePattern.firstMatch(
+        htmlContent,
+      );
       if (chapterDataNoBaseMatch != null) {
         final cdnHost = readerConfig['cdnHost'] as String?;
         final localStatic = _localStaticPattern.firstMatch(htmlContent);
@@ -333,8 +341,7 @@ class ReaderImageResolver {
     }
 
     if (base64Str == null) {
-      final scriptBaseUrlMatch =
-          _baseUrlExtraPattern.firstMatch(htmlContent);
+      final scriptBaseUrlMatch = _baseUrlExtraPattern.firstMatch(htmlContent);
       final scriptDataMatch = _scriptDataPattern.firstMatch(htmlContent);
 
       baseUrl = scriptBaseUrlMatch?.group(1);
@@ -429,7 +436,9 @@ class ReaderImageResolver {
       // A broad reader selector can grab `<source src="…master.m3u8">`; an
       // HLS/mp4 URL is not a page image. Drop it — video-only chapters
       // report zero images (issue #68) instead of a broken player.
-      if (_isVideoUrl(sanitized)) continue;
+      // A magnet link is not a page image either — it is a stream target
+      // for external-torrent handoff, never an `<img>` src.
+      if (_isVideoUrl(sanitized) || isMagnetUri(sanitized)) continue;
       final resolved = _urlBuilder.resolve(sanitized, const {});
       if (seen.add(resolved)) {
         normalized.add(resolved);
@@ -583,6 +592,11 @@ class ReaderImageResolver {
     final urls = <String>[];
     for (final match in _videoUrlPattern.allMatches(htmlContent)) {
       final url = match.group(1);
+      if (url == null || url.isEmpty) continue;
+      urls.add(url);
+    }
+    for (final match in _magnetUrlPattern.allMatches(htmlContent)) {
+      final url = match.group(0);
       if (url == null || url.isEmpty) continue;
       urls.add(url);
     }
@@ -811,6 +825,12 @@ class ReaderImageResolver {
     final path = Uri.tryParse(url)?.path.toLowerCase() ?? url.toLowerCase();
     return _videoExtPattern.hasMatch(path);
   }
+
+  /// Whether [url] is a `magnet:?xt=urn:btih:…` link for external-torrent
+  /// handoff (e.g. sukebei.nyaa.si). Case- and whitespace-tolerant; the
+  /// `magnet:` scheme alone decides — the query carries the infohash.
+  static bool isMagnetUri(String url) =>
+      url.trim().toLowerCase().startsWith('magnet:');
 
   // Delegates to the shared pure implementation; [baseUrl] replaces the
   // resolver's `_urlBuilder.baseUrl` so `Isolate.run()` jobs sanitize
