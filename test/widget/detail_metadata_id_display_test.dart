@@ -2,7 +2,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:kuron_core/kuron_core.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:nhasixapp/core/utils/content_id_display.dart';
-import 'package:nhasixapp/presentation/pages/detail/widgets/detail_info_sections.dart';
+import 'package:nhasixapp/presentation/detail/widgets/detail_info_sections.dart';
 
 Content sampleContent({required String id, required String title}) => Content(
   sourceId: 'komikindo',

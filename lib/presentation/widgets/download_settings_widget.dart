@@ -3,7 +3,7 @@ import 'package:material_ui/material_ui.dart';
 import '../../core/constants/text_style_const.dart';
 import '../../l10n/app_localizations.dart';
 import '../../core/constants/design_tokens.dart';
-import '../blocs/download/download_bloc.dart';
+import '../downloads/state/download_bloc.dart';
 import 'kuron_slider_fling.dart';
 
 // Widget for configuring download settings

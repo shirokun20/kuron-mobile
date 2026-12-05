@@ -70,7 +70,7 @@ import 'package:nhasixapp/presentation/blocs/splash/splash_bloc.dart';
 import 'package:nhasixapp/presentation/blocs/home/home_bloc.dart';
 import 'package:nhasixapp/presentation/blocs/content/content_bloc.dart';
 import 'package:nhasixapp/presentation/blocs/search/search_bloc.dart';
-import 'package:nhasixapp/presentation/blocs/download/download_bloc.dart';
+import 'package:nhasixapp/presentation/downloads/state/download_bloc.dart';
 
 // Cubits
 import 'package:nhasixapp/presentation/cubits/cubits.dart';

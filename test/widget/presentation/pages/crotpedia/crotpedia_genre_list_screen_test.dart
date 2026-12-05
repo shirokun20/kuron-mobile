@@ -10,7 +10,7 @@ import 'package:mocktail/mocktail.dart';
 import 'package:nhasixapp/core/config/remote_config_service.dart';
 import 'package:nhasixapp/domain/entities/crotpedia/crotpedia_entities.dart';
 import 'package:nhasixapp/l10n/app_localizations.dart';
-import 'package:nhasixapp/presentation/blocs/download/download_bloc.dart';
+import 'package:nhasixapp/presentation/downloads/state/download_bloc.dart';
 import 'package:nhasixapp/presentation/cubits/crotpedia_feature/crotpedia_feature_cubit.dart';
 import 'package:nhasixapp/presentation/cubits/crotpedia_feature/crotpedia_feature_state.dart';
 import 'package:nhasixapp/presentation/pages/crotpedia/genre_list_screen.dart';

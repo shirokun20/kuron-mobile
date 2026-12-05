@@ -1,0 +1,1225 @@
+import 'dart:async';
+
+import 'package:flutter/services.dart';
+import 'package:kuron_special/kuron_special.dart';
+import 'package:url_launcher/url_launcher.dart';
+
+import '../../../domain/value_objects/value_objects.dart';
+import '../../../domain/usecases/content/content_usecases.dart';
+import '../../../domain/usecases/favorites/favorites_usecases.dart';
+import '../../../domain/repositories/repositories.dart';
+import '../../../core/models/image_metadata.dart';
+import '../../../core/utils/offline_content_manager.dart';
+import '../../../core/services/image_metadata_service.dart';
+import '../../cubits/base/base_cubit.dart';
+
+import 'package:kuron_core/kuron_core.dart';
+
+import '../../../core/utils/error_message_utils.dart';
+import '../../../domain/entities/history.dart';
+import '../../../core/config/config_models.dart';
+import '../../../core/config/remote_config_service.dart';
+import '../../../core/services/source_auth_service.dart';
+import '../../../core/services/language_service.dart';
+import '../../../core/utils/source_url_resolver.dart';
+import '../../utils/chapter_language_presenter.dart';
+import '../../cubits/comments/comments_cubit.dart';
+
+part 'detail_state.dart';
+
+bool shouldReuseEmbeddedRelated(Content content) {
+  return content.sourceId == 'mangafire' || content.relatedContent.isNotEmpty;
+}
+
+/// Whether a fetched chapter is worth opening the reader for.
+///
+/// A stream-only chapter (video/HLS, issue #68) has no pages at all and is
+/// still readable — the reader plays it. `images.isEmpty` on its own is the
+/// "image logic" trap that stopped the reader from ever opening.
+bool isChapterReadable({
+  required List<String> images,
+  required int streamCount,
+}) => images.isNotEmpty || streamCount > 0;
+
+List<Chapter> mergeChaptersById(
+  List<Chapter> existing,
+  List<Chapter> incoming,
+) {
+  final merged = <Chapter>[...existing];
+  final seenIds = merged.map((chapter) => chapter.id).toSet();
+  for (final chapter in incoming) {
+    if (seenIds.add(chapter.id)) {
+      merged.add(chapter);
+    }
+  }
+  return merged;
+}
+
+// Cubit for managing content detail view and favorite toggle
+// Simple state management for detail screen operations
+class DetailCubit extends BaseCubit<DetailState> {
+  DetailCubit({
+    required this._getContentDetailUseCase,
+    required this._getRelatedContentUseCase,
+    required this._getContentChaptersUseCase,
+    required this._addToFavoritesUseCase,
+    required this._removeFromFavoritesUseCase,
+    required this._userDataRepository,
+    required this._imageMetadataService,
+    required this._contentSourceRegistry,
+    required this._offlineContentManager,
+    this._sourceAuthService,
+    this._remoteConfigService,
+    this._languageService,
+    this._commentsCubitFactory,
+    required super.logger,
+  }) : super(initialState: const DetailInitial());
+
+  final GetContentDetailUseCase _getContentDetailUseCase;
+  final GetRelatedContentUseCase _getRelatedContentUseCase;
+  final GetContentChaptersUseCase _getContentChaptersUseCase;
+  final AddToFavoritesUseCase _addToFavoritesUseCase;
+  final RemoveFromFavoritesUseCase _removeFromFavoritesUseCase;
+  final UserDataRepository _userDataRepository;
+  final ImageMetadataService _imageMetadataService;
+  final ContentSourceRegistry _contentSourceRegistry;
+  final OfflineContentManager _offlineContentManager;
+  final SourceAuthService? _sourceAuthService;
+  final RemoteConfigService? _remoteConfigService;
+  final LanguageService? _languageService;
+  final CommentsCubit Function()? _commentsCubitFactory;
+
+  String? _lastSourceId;
+  int _loadGeneration = 0;
+
+  RemoteConfigService? get remoteConfigService => _remoteConfigService;
+
+  CommentsCubit createCommentsCubit() {
+    if (_commentsCubitFactory != null) {
+      return _commentsCubitFactory();
+    }
+    throw StateError('CommentsCubit factory not configured');
+  }
+
+  bool isFeatureEnabled(
+    String sourceId,
+    bool Function(FeatureConfig) predicate,
+  ) {
+    return _remoteConfigService?.isFeatureEnabled(sourceId, predicate) ?? true;
+  }
+
+  MaintenanceInfo? getFeatureMaintenance(String source, String feature) {
+    return _remoteConfigService?.getFeatureMaintenance(source, feature);
+  }
+
+  Map<String, dynamic>? getRawConfig(String sourceId) {
+    return _remoteConfigService?.getRawConfig(sourceId);
+  }
+
+  bool hasPagination(String sourceId) {
+    final rawConfig = _remoteConfigService?.getRawConfig(sourceId);
+    return rawConfig != null &&
+        (((rawConfig['scraper'] as Map?)?.cast<String, dynamic>()['selectors']
+                            as Map?)
+                        ?.cast<String, dynamic>()['reader']
+                    as Map?)
+                ?.containsKey('pagination') ==
+            true;
+  }
+
+  String? buildContentUrl(Content content) {
+    final remoteConfig = _remoteConfigService;
+    if (remoteConfig == null) return null;
+    return SourceUrlResolver.buildContentUrl(
+      remoteConfigService: remoteConfig,
+      sourceId: content.sourceId,
+      contentId: content.id,
+    );
+  }
+
+  Map<String, String>? getImageDownloadHeaders(
+    String sourceId, {
+    required String imageUrl,
+  }) {
+    return _contentSourceRegistry
+        .getSource(sourceId)
+        ?.getImageDownloadHeaders(imageUrl: imageUrl);
+  }
+
+  String resolveDisplayLanguage(Content content) {
+    final lang = content.language.toLowerCase();
+    if (lang.isNotEmpty && lang != 'unknown') {
+      return _languageService?.displayName(lang) ?? lang;
+    }
+    final rawConfig = _remoteConfigService?.getRawConfig(content.sourceId);
+    final defaultLang = (rawConfig?['defaultLanguage'] as String?)
+        ?.toLowerCase();
+    if (defaultLang != null && defaultLang.isNotEmpty) {
+      return _languageService?.displayName(defaultLang) ?? defaultLang;
+    }
+    return content.language;
+  }
+
+  String resolveLanguageDisplayName(String normalized) {
+    final service = _languageService;
+    if (service == null) return normalized;
+    return service.resolve(normalized)?.displayName ??
+        (normalized.contains('-')
+            ? service.displayName(normalized.split('-').first)
+            : service.displayName(normalized));
+  }
+
+  String resolveLanguageLabel(String code, {String? defaultLabel}) {
+    final normalized = ChapterLanguagePresenter.normalize(code);
+    if (normalized == unknownChapterLanguageKey) {
+      return defaultLabel ?? 'Language';
+    }
+    final displayName = resolveLanguageDisplayName(normalized);
+    return '$displayName (${normalized.toUpperCase()})';
+  }
+
+  bool supportsOnlineFavorites(String sourceId) {
+    return _sourceAuthService?.supportsOnlineFavoritesWrite(sourceId) ?? false;
+  }
+
+  Future<bool> hasOnlineSession(String sourceId) async {
+    return await _sourceAuthService?.hasSession(sourceId) ?? false;
+  }
+
+  Future<bool> toggleOnlineFavorite({
+    required String sourceId,
+    required int galleryId,
+  }) async {
+    final authService = _sourceAuthService;
+    if (authService == null) {
+      throw StateError('SourceAuthService is not available');
+    }
+    final status = await authService.checkFavorite(
+      sourceId: sourceId,
+      galleryId: galleryId,
+    );
+    if (status.favorited) {
+      await authService.removeFavorite(
+        sourceId: sourceId,
+        galleryId: galleryId,
+      );
+      return false;
+    } else {
+      await authService.addFavorite(sourceId: sourceId, galleryId: galleryId);
+      return true;
+    }
+  }
+
+  static int resolveMangaFirePageLimitForTesting(String? scanGroup) =>
+      scanGroup == 'Volume' ? 30 : 20;
+
+  int resolveChapterPageLimit(String sourceId, {String? scanGroup}) {
+    if (sourceId == 'mangafire') {
+      return resolveMangaFirePageLimitForTesting(scanGroup);
+    }
+    final cfg = _remoteConfigService?.getRawConfig(sourceId);
+    final chapterCfg =
+        (cfg?['api']?['detail']?['chapters'] as Map?) ??
+        (cfg?['api']?['chapters'] as Map?);
+    final endpoint = chapterCfg?['endpoint']?.toString() ?? '';
+    final match = RegExp(r'limit=(\d+)').firstMatch(endpoint);
+    return match != null ? int.parse(match.group(1)!) : 100;
+  }
+
+  Future<({List<Chapter> newChapters, bool isFullyLoaded})>
+  loadMoreChaptersForBottomSheet({
+    required String contentId,
+    required String sourceId,
+    required String languageKey,
+    required List<Chapter> currentChapters,
+    String? scanGroup,
+  }) async {
+    final limit = resolveChapterPageLimit(sourceId, scanGroup: scanGroup);
+    final loadedForLang = currentChapters
+        .where(
+          (c) =>
+              (scanGroup == null ||
+                  c.scanGroup == null ||
+                  c.scanGroup == scanGroup) &&
+              ChapterLanguagePresenter.normalize(c.language) ==
+                  ChapterLanguagePresenter.normalize(languageKey),
+        )
+        .length;
+    final isPageSource = sourceId == 'mangafire';
+    final next = await _getContentChaptersUseCase(
+      GetContentChaptersParams(
+        contentId: ContentId(contentId),
+        sourceId: sourceId,
+        language: languageKey,
+        page: isPageSource
+            ? (loadedForLang == 0 ? 1 : (loadedForLang / limit).ceil() + 1)
+            : null,
+        offset: isPageSource ? null : loadedForLang,
+        scanGroup: scanGroup ?? 'Chapter',
+      ),
+    );
+    final existingIds = currentChapters.map((chapter) => chapter.id).toSet();
+    final nextChapters = next
+        .where((chapter) => existingIds.add(chapter.id))
+        .toList(growable: false);
+    final isFullyLoaded = isPageSource ? next.isEmpty : next.length < limit;
+    return (newChapters: nextChapters, isFullyLoaded: isFullyLoaded);
+  }
+
+  // Per-language expanded chapter lists kept outside state so they survive
+  // cubit rebuilds and language switches without cross-pollution.
+  final Map<String, List<Chapter>> _allChaptersByLang = {};
+
+  String _chapterCacheKey(String? language, {String? scanGroup}) {
+    final lang = language ?? 'default';
+    return scanGroup != null && scanGroup.isNotEmpty
+        ? '$scanGroup:$lang'
+        : lang;
+  }
+
+  // Save expanded chapter list from bottom sheet, keyed by scanGroup + language.
+  void setAllChapters(
+    List<Chapter> chapters, {
+    String? sourceId,
+    String? language,
+    String? scanGroup,
+  }) {
+    final key = _chapterCacheKey(language, scanGroup: scanGroup);
+    _allChaptersByLang[key] = chapters;
+    final currentState = state;
+    if (currentState is DetailLoaded) {
+      final merged = mergeChaptersById(
+        currentState.content.chapters ?? const <Chapter>[],
+        chapters,
+      );
+      emit(
+        currentState.copyWith(
+          content: currentState.content.copyWith(chapters: merged),
+          lastUpdated: DateTime.now(),
+        ),
+      );
+    }
+  }
+
+  // Get chapters for a given language. Returns null for unknown language.
+  List<Chapter>? chaptersByLang(String? language, {String? scanGroup}) {
+    final scopedKey = _chapterCacheKey(language, scanGroup: scanGroup);
+    if (language != null && _allChaptersByLang.containsKey(scopedKey)) {
+      return _allChaptersByLang[scopedKey];
+    }
+    if (scanGroup == null &&
+        language != null &&
+        _allChaptersByLang.containsKey(language)) {
+      return _allChaptersByLang[language];
+    }
+    return null;
+  }
+
+  // Load content detail by ID
+  Future<void> loadContentDetail(String contentId, {String? sourceId}) async {
+    final generation = ++_loadGeneration;
+    final normalizedSourceId = (sourceId != null && sourceId.trim().isNotEmpty)
+        ? sourceId.trim()
+        : null;
+    _lastSourceId = normalizedSourceId;
+    _allChaptersByLang.clear();
+    try {
+      logInfo('Loading content detail for ID: $contentId');
+      emit(const DetailLoading());
+
+      final params = GetContentDetailParams.fromString(
+        contentId,
+        sourceId: normalizedSourceId,
+      );
+      final content = await _getContentDetailUseCase(params);
+
+      if (isClosed || generation != _loadGeneration) return;
+
+      // Check if content is favorited
+      // For Crotpedia, we might need to check remote status if possible,
+      // but usually we rely on local state or initial fetch status.
+      // CrotpediaSource.getDetail should ideally return 'favorites' status if available.
+      // Current implementation relies on UserDataRepository (Local DB) for 'isFavorited'.
+      // If we want Crotpedia bookmarks to be source-of-truth, we may need to adjust.
+      // BUT for now, let's keep consistency:
+      // If Crotpedia, we might check local DB too? No, logic says Crotpedia bookmarks are REMOTE.
+      // So checking _userDataRepository.isFavorite(contentId) might be wrong for Crotpedia if it's not synced.
+      // Assuming 'isFavorited' in DetailLoaded is primarily for UI toggle state.
+
+      bool isFavorited = false;
+      if (content.sourceId == SourceType.crotpedia.id) {
+        // Crotpedia content entity might have favorited status from source if parser supports it
+        // But current parser just aggregates chapters.
+        // We'll rely on what getDetail returns or check local if we decide to sync.
+        // For now, let's assume getDetail sets content.favorites > 0 if bookmarked?
+        // No, CrotpediaSource returns content.favorites = 0 (not available).
+        // So we probably need to check local DB if we treat it as hybrid,
+        // OR just assume false until user toggles (which is bad UX).
+        // Ideally, CrotpediaSource should check bookmark status during getDetail if logged in.
+        // Let's stick to existing code for now and refine if needed.
+        isFavorited = await _checkIfFavorited(
+          contentId,
+          sourceId: content.sourceId,
+        );
+      } else {
+        isFavorited = await _checkIfFavorited(
+          contentId,
+          sourceId: content.sourceId,
+        );
+      }
+
+      if (isClosed || generation != _loadGeneration) return;
+
+      // Generate image metadata for performance optimization
+      final imageMetadata = await generateImageMetadata(
+        contentId,
+        content.imageUrls,
+      );
+
+      if (isClosed || generation != _loadGeneration) return;
+
+      // Load chapter history
+      final chapterHistoryList = await _userDataRepository.getAllChapterHistory(
+        contentId,
+      );
+      final chapterHistory = {
+        for (var history in chapterHistoryList) history.chapterId!: history,
+      };
+
+      if (isClosed || generation != _loadGeneration) return;
+
+      // Fetch related content and comments in parallel (non-blocking)
+      List<Content>? relatedContent;
+      List<Comment>? comments;
+
+      try {
+        // Get the content source to call getRelated and getComments
+        final source = _contentSourceRegistry.getSource(content.sourceId);
+        if (source != null) {
+          Future<List<Content>>? relatedFuture;
+          if (shouldReuseEmbeddedRelated(content)) {
+            relatedContent = content.relatedContent;
+          } else {
+            relatedFuture = source
+                .getRelated(content.id)
+                .catchError((_) => <Content>[]);
+          }
+          final commentsFuture = source
+              .getComments(content.id)
+              .catchError((_) => <Comment>[]);
+
+          if (relatedFuture != null) {
+            final results = await Future.wait([relatedFuture, commentsFuture]);
+            relatedContent = results[0] as List<Content>;
+            comments = results[1] as List<Comment>;
+          } else {
+            comments = await commentsFuture;
+          }
+
+          logInfo(
+            'Fetched ${(relatedContent ?? const <Content>[]).length} related, ${comments.length} comments for content: ${content.id}',
+          );
+        }
+      } catch (e, stackTrace) {
+        handleError(e, stackTrace, 'fetch related/comments');
+        logWarning(
+          'Failed to fetch related/comments for content: ${content.id}',
+        );
+        // Continue anyway - not critical
+      }
+
+      if (isClosed || generation != _loadGeneration) return;
+
+      final shouldLoadChaptersAsync = content.chapters?.isEmpty ?? true;
+
+      emit(
+        DetailLoaded(
+          content: content,
+          isFavorited: isFavorited,
+          isChaptersLoading: shouldLoadChaptersAsync,
+          lastUpdated: DateTime.now(),
+          imageMetadata: imageMetadata,
+          chapterHistory: chapterHistory,
+          relatedContent: relatedContent,
+          comments: comments,
+        ),
+      );
+
+      if (shouldLoadChaptersAsync) {
+        // Load initial chapters filtered by the source's default language
+        // (e.g. English for MangaDex and MangaFire) so users see the right language first.
+        final initialLanguage = content.sourceId == 'mangafire'
+            ? (content.tags.any(
+                    (t) =>
+                        t.type == '__mangafire_chapter_language' &&
+                        t.name.toLowerCase() == 'en',
+                  )
+                  ? 'en'
+                  : (content.language.isNotEmpty &&
+                            content.language != 'unknown'
+                        ? content.language
+                        : 'en'))
+            : null;
+        unawaited(
+          _loadInitialChapters(
+            content.id,
+            sourceId: content.sourceId,
+            language: initialLanguage,
+            generation: generation,
+          ),
+        );
+      }
+
+      logInfo('Successfully loaded content detail: ${content.title}');
+    } on LoginRequiredException catch (e) {
+      if (isClosed || generation != _loadGeneration) return;
+
+      emit(
+        DetailError(
+          message: e.message,
+          errorType: 'login_required',
+          canRetry: false,
+          contentId: contentId,
+          sourceId: normalizedSourceId,
+          error: e,
+        ),
+      );
+    } catch (e, stackTrace) {
+      if (isClosed || generation != _loadGeneration) return;
+      handleError(e, stackTrace, 'load content detail');
+
+      final errorType = determineErrorType(e);
+      final message = ErrorMessageUtils.getFriendlyErrorMessage(e);
+
+      emit(
+        DetailError(
+          message: message,
+          errorType: errorType,
+          canRetry: isRetryableError(errorType),
+          contentId: contentId,
+          sourceId: normalizedSourceId,
+          error: e,
+        ),
+      );
+    }
+  }
+
+  // Load related content separately (independent API call)
+  // Should be called after loadContentDetail completes successfully
+  Future<void> loadRelatedContent() async {
+    final currentState = state;
+    if (currentState is! DetailLoaded) {
+      logWarning('Cannot load related content: content not loaded');
+      return;
+    }
+
+    // Skip when related content already present (embedded or parallel fetch).
+    if ((currentState.content.relatedContent.isNotEmpty) ||
+        ((currentState.relatedContent ?? const <Content>[]).isNotEmpty)) {
+      logInfo(
+        'Related content already available for: ${currentState.content.id}',
+      );
+      return;
+    }
+
+    // Skip sources without a related implementation to avoid useless calls.
+    final source = _contentSourceRegistry.getSource(
+      currentState.content.sourceId,
+    );
+    if (source == null || !source.supportsRelated) {
+      logInfo(
+        'Source does not support related content: ${currentState.content.sourceId}',
+      );
+      return;
+    }
+
+    try {
+      logInfo('Loading related content for ID: ${currentState.content.id}');
+
+      final contentId = ContentId(currentState.content.id);
+      final relatedContents = await _getRelatedContentUseCase(
+        GetRelatedContentParams(contentId: contentId, limit: 10),
+      );
+
+      if (isClosed) return;
+
+      if (relatedContents.isNotEmpty) {
+        // Create updated content with related items
+        final updatedContent = Content(
+          sourceId: currentState.content.sourceId,
+          id: currentState.content.id,
+          title: currentState.content.title,
+          coverUrl: currentState.content.coverUrl,
+          tags: currentState.content.tags,
+          artists: currentState.content.artists,
+          characters: currentState.content.characters,
+          parodies: currentState.content.parodies,
+          groups: currentState.content.groups,
+          language: currentState.content.language,
+          pageCount: currentState.content.pageCount,
+          imageUrls: currentState.content.imageUrls,
+          uploadDate: currentState.content.uploadDate,
+          favorites: currentState.content.favorites,
+          englishTitle: currentState.content.englishTitle,
+          japaneseTitle: currentState.content.japaneseTitle,
+          relatedContent: relatedContents,
+          // CRITICAL FIX: Preserve chapters field to prevent UI from switching
+          // from chapter list to "Read Now" button
+          chapters: currentState.content.chapters,
+        );
+
+        emit(
+          currentState.copyWith(
+            content: updatedContent,
+            lastUpdated: DateTime.now(),
+          ),
+        );
+
+        logInfo(
+          'Successfully loaded ${relatedContents.length} related content items',
+        );
+      } else {
+        logInfo('No related content found');
+      }
+    } catch (e, stackTrace) {
+      // Don't fail the whole page, just log the error
+      handleError(e, stackTrace, 'load related content');
+      logWarning('Failed to load related content: ${e.toString()}');
+    }
+  }
+
+  Future<void> loadChapterLane({
+    required String language,
+    required String scanGroup,
+    int? page,
+    int? limit,
+  }) async {
+    final currentState = state;
+    if (currentState is! DetailLoaded) {
+      return;
+    }
+
+    emit(
+      currentState.copyWith(
+        isChaptersLoading: true,
+        clearChaptersError: true,
+        clearChaptersChallengeUrl: true,
+        clearChaptersChallengeUserAgent: true,
+      ),
+    );
+
+    try {
+      final incoming = await _getContentChaptersUseCase(
+        GetContentChaptersParams(
+          contentId: ContentId(currentState.content.id),
+          sourceId: currentState.content.sourceId,
+          language: language,
+          scanGroup: scanGroup,
+          page: page,
+        ),
+      );
+      if (isClosed) {
+        return;
+      }
+
+      final latestState = state;
+      if (latestState is! DetailLoaded) {
+        return;
+      }
+
+      final merged = mergeChaptersById(
+        latestState.content.chapters ?? const <Chapter>[],
+        incoming,
+      );
+      emit(
+        latestState.copyWith(
+          content: latestState.content.copyWith(chapters: merged),
+          isChaptersLoading: false,
+          clearChaptersError: true,
+          clearChaptersChallengeUrl: true,
+          clearChaptersChallengeUserAgent: true,
+          lastUpdated: DateTime.now(),
+        ),
+      );
+    } catch (e, stackTrace) {
+      if (isClosed) return;
+      handleError(e, stackTrace, 'load chapter lane');
+      final latestState = state;
+      if (latestState is! DetailLoaded) {
+        return;
+      }
+      final parts = _chapterErrorParts(e, latestState.content);
+      emit(
+        latestState.copyWith(
+          isChaptersLoading: false,
+          chaptersError: parts.message,
+          chaptersChallengeUrl: parts.challengeUrl,
+          chaptersChallengeUserAgent: parts.userAgent,
+          lastUpdated: DateTime.now(),
+        ),
+      );
+    }
+  }
+
+  Future<void> _loadInitialChapters(
+    String contentId, {
+    required String sourceId,
+    String? language,
+    int? generation,
+  }) async {
+    final currentState = state;
+    if (currentState is! DetailLoaded) {
+      return;
+    }
+
+    try {
+      final incoming = await _getContentChaptersUseCase(
+        GetContentChaptersParams(
+          contentId: ContentId(contentId),
+          sourceId: sourceId,
+          language: language,
+        ),
+      );
+
+      if (isClosed || (generation != null && generation != _loadGeneration)) {
+        return;
+      }
+
+      final latestState = state;
+      if (latestState is! DetailLoaded) {
+        return;
+      }
+
+      emit(
+        latestState.copyWith(
+          content: latestState.content.copyWith(
+            chapters: incoming.isEmpty
+                ? latestState.content.chapters
+                : incoming,
+          ),
+          isChaptersLoading: false,
+          clearChaptersError: true,
+          clearChaptersChallengeUrl: true,
+          clearChaptersChallengeUserAgent: true,
+          lastUpdated: DateTime.now(),
+        ),
+      );
+    } catch (e, stackTrace) {
+      if (isClosed || (generation != null && generation != _loadGeneration)) {
+        return;
+      }
+      handleError(e, stackTrace, 'load initial chapters');
+      final latestState = state;
+      if (latestState is! DetailLoaded) {
+        return;
+      }
+      final parts = _chapterErrorParts(e, latestState.content);
+      emit(
+        latestState.copyWith(
+          isChaptersLoading: false,
+          chaptersError: parts.message,
+          chaptersChallengeUrl: parts.challengeUrl,
+          chaptersChallengeUserAgent: parts.userAgent,
+          lastUpdated: DateTime.now(),
+        ),
+      );
+    }
+  }
+
+  /// Clears any chapter error state and reloads the initial chapter lane.
+  Future<void> retryChapters() async {
+    final currentState = state;
+    if (currentState is! DetailLoaded) {
+      return;
+    }
+    if (isClosed) return;
+    emit(
+      currentState.copyWith(
+        isChaptersLoading: true,
+        clearChaptersError: true,
+        clearChaptersChallengeUrl: true,
+        clearChaptersChallengeUserAgent: true,
+        lastUpdated: DateTime.now(),
+      ),
+    );
+    await _loadInitialChapters(
+      currentState.content.id,
+      sourceId: currentState.content.sourceId,
+    );
+  }
+
+  /// Splits a chapter loading failure into a user-visible message, an
+  /// optional absolute verification URL for WAF/bot challenges, and the
+  /// request User-Agent to reuse for interactive verification (WAF cookies
+  /// can be User-Agent bound).
+  ({String message, String? challengeUrl, String? userAgent})
+  _chapterErrorParts(Object e, Content content) {
+    String? challengePath;
+    String? userAgent;
+    if (e is WebViewChallengeException) {
+      challengePath = e.challengePath;
+      userAgent = e.userAgent;
+    } else if (e is PlatformException && e.code == 'WEBVIEW_PROXY') {
+      final message = e.message ?? '';
+      if (message.startsWith('CAPTCHA_REQUIRED:')) {
+        challengePath = message.substring('CAPTCHA_REQUIRED:'.length);
+      }
+    }
+    String? challengeUrl;
+    if (challengePath != null && challengePath.isNotEmpty) {
+      if (challengePath.startsWith('http')) {
+        challengeUrl = challengePath;
+      } else {
+        final origin = Uri.tryParse(content.sourceUrl ?? 'https://comix.to');
+        final host = origin != null && origin.host.isNotEmpty
+            ? '${origin.scheme.isEmpty ? 'https' : origin.scheme}://${origin.host}'
+            : 'https://comix.to';
+        final path = challengePath.startsWith('/')
+            ? challengePath
+            : '/$challengePath';
+        challengeUrl = '$host$path';
+      }
+    }
+    if (challengeUrl != null) {
+      return (
+        message: 'Verification required to load chapters',
+        challengeUrl: challengeUrl,
+        userAgent: userAgent,
+      );
+    }
+    return (
+      message: ErrorMessageUtils.getFriendlyErrorMessage(e),
+      challengeUrl: null,
+      userAgent: null,
+    );
+  }
+
+  // Toggle favorite status of current content
+  Future<void> toggleFavorite() async {
+    final currentState = state;
+    if (currentState is! DetailLoaded) {
+      logWarning('Cannot toggle favorite: content not loaded');
+      return;
+    }
+
+    // DEFAULT HANDLING (Nhentai / Local)
+    try {
+      logInfo('Toggling favorite for content: ${currentState.content.id}');
+
+      // Show optimistic update
+      emit(
+        currentState.copyWith(
+          isFavorited: !currentState.isFavorited,
+          isTogglingFavorite: true,
+        ),
+      );
+
+      // Perform actual toggle operation
+      if (currentState.isFavorited) {
+        await _removeFromFavorites(
+          currentState.content.id,
+          sourceId: currentState.content.sourceId,
+        );
+        logInfo('Removed from favorites: ${currentState.content.title}');
+      } else {
+        await _addToFavorites(currentState.content);
+        logInfo('Added to favorites: ${currentState.content.title}');
+      }
+
+      if (isClosed) return;
+
+      // Update state with final result
+      emit(
+        currentState.copyWith(
+          isFavorited: !currentState.isFavorited,
+          isTogglingFavorite: false,
+          lastUpdated: DateTime.now(),
+        ),
+      );
+    } catch (e, stackTrace) {
+      if (isClosed) return;
+      handleError(e, stackTrace, 'toggle favorite');
+
+      // Revert optimistic update on error
+      emit(
+        currentState.copyWith(
+          isFavorited: currentState.isFavorited, // Revert to original state
+          isTogglingFavorite: false,
+        ),
+      );
+
+      // Show error as snackbar or toast (handled by UI)
+      logWarning('Failed to toggle favorite: ${e.toString()}');
+    }
+  }
+
+  // Refresh content detail
+  Future<void> refreshContent() async {
+    final currentState = state;
+    if (currentState is DetailLoaded) {
+      logInfo('Refreshing content detail');
+      final sourceId = currentState.content.sourceId.isNotEmpty
+          ? currentState.content.sourceId
+          : _lastSourceId;
+      await loadContentDetail(currentState.content.id, sourceId: sourceId);
+    }
+  }
+
+  // Retry loading content after error
+  Future<void> retryLoading() async {
+    final currentState = state;
+    if (currentState is DetailError && currentState.contentId != null) {
+      logInfo('Retrying content load');
+      await loadContentDetail(
+        currentState.contentId!,
+        sourceId: currentState.sourceId ?? _lastSourceId,
+      );
+    }
+  }
+
+  // Update content in current state (for external updates)
+  void updateContent(Content updatedContent) {
+    final currentState = state;
+    if (currentState is DetailLoaded &&
+        currentState.content.id == updatedContent.id) {
+      logInfo('Updating content in detail state');
+      emit(
+        currentState.copyWith(
+          content: updatedContent,
+          lastUpdated: DateTime.now(),
+        ),
+      );
+    }
+  }
+
+  // Check if content is favorited
+  Future<bool> _checkIfFavorited(String contentId, {String? sourceId}) async {
+    try {
+      return await _userDataRepository.isFavorite(
+        contentId,
+        sourceId: sourceId,
+      );
+    } catch (e) {
+      logWarning('Failed to check favorite status: ${e.toString()}');
+      return false;
+    }
+  }
+
+  // Add content to favorites
+  Future<void> _addToFavorites(Content content) async {
+    try {
+      final params = AddToFavoritesParams.create(content);
+      await _addToFavoritesUseCase(params);
+      logDebug('Added to favorites: ${content.title}');
+    } catch (e) {
+      throw Exception('Failed to add to favorites: ${e.toString()}');
+    }
+  }
+
+  // Remove content from favorites
+  Future<void> _removeFromFavorites(
+    String contentId, {
+    String? sourceId,
+  }) async {
+    try {
+      final params = RemoveFromFavoritesParams.fromString(
+        contentId,
+        sourceId: sourceId,
+      );
+      await _removeFromFavoritesUseCase(params);
+      logDebug('Removed from favorites: $contentId');
+    } catch (e) {
+      throw Exception('Failed to remove from favorites: ${e.toString()}');
+    }
+  }
+
+  // Get current content
+  Content? get currentContent {
+    final currentState = state;
+    if (currentState is DetailLoaded) {
+      return currentState.content;
+    }
+    return null;
+  }
+
+  // Check if current content is favorited
+  bool get isFavorited {
+    final currentState = state;
+    if (currentState is DetailLoaded) {
+      return currentState.isFavorited;
+    }
+    return false;
+  }
+
+  // Generate image metadata for content
+  // Returns null if generation fails (with timeout and error handling)
+  Future<List<ImageMetadata>?> generateImageMetadata(
+    String contentId,
+    List<String> imageUrls,
+  ) async {
+    try {
+      logInfo(
+        'Generating image metadata for content: $contentId (${imageUrls.length} images)',
+      );
+
+      // Generate metadata with timeout to prevent blocking UI
+      final metadata = await _imageMetadataService
+          .generateMetadataBatch(imageUrls: imageUrls, contentId: contentId)
+          .timeout(
+            const Duration(seconds: 5),
+            onTimeout: () {
+              logWarning(
+                'Metadata generation timed out for content: $contentId',
+              );
+              return [];
+            },
+          );
+
+      logInfo(
+        'Successfully generated ${metadata.length} metadata entries for content: $contentId',
+      );
+      return metadata;
+    } catch (e, stackTrace) {
+      handleError(e, stackTrace, 'generate image metadata');
+      logWarning(
+        'Failed to generate metadata for content: $contentId, error: ${e.toString()}',
+      );
+      return null; // Return null on error to allow fallback to raw URLs
+    }
+  }
+
+  // Open a specific chapter
+  Future<void> openChapter(Chapter chapter, {int initialPage = 1}) async {
+    final currentState = state;
+    if (currentState is! DetailLoaded) return;
+
+    // Prevent double opening
+    if (currentState is DetailOpeningChapter) return;
+
+    // External chapters are hosted on third-party sites (e.g. MangaDex
+    // chapters that redirect to comikey.com). Open them in the external
+    // browser instead of fetching images.
+    if (chapter.isExternal) {
+      final rawUrl = chapter.externalUrl!.trim();
+      final uri = Uri.tryParse(rawUrl);
+      if (uri != null && (uri.scheme == 'http' || uri.scheme == 'https')) {
+        try {
+          final launched = await _launchExternalUrl(uri);
+          if (!launched) {
+            logWarning('Failed to launch external chapter URL: $rawUrl');
+          }
+          return;
+        } catch (e) {
+          logWarning('Error launching external chapter URL: $e');
+          return;
+        }
+      }
+      logWarning('Invalid external chapter URL: $rawUrl');
+      return;
+    }
+
+    try {
+      logInfo('Opening chapter: ${chapter.title} (${chapter.id})');
+      emit(
+        DetailOpeningChapter(
+          content: currentState.content,
+          isFavorited: currentState.isFavorited,
+          lastUpdated: currentState.lastUpdated,
+          imageMetadata: currentState.imageMetadata,
+          chapterHistory: currentState.chapterHistory,
+        ),
+      );
+
+      final source = _contentSourceRegistry.getSource(
+        currentState.content.sourceId,
+      );
+
+      List<String> images = [];
+      ChapterData? chapterData;
+
+      // 🚀 OFFLINE-FIRST: Check if chapter is available offline
+      final isOfflineAvailable = await _offlineContentManager
+          .isContentAvailableOffline(chapter.id);
+
+      if (isOfflineAvailable) {
+        logInfo(
+          'Chapter ${chapter.id} found offline, loading from local storage',
+        );
+        images = await _offlineContentManager.getOfflineImageUrls(chapter.id);
+
+        if (images.isNotEmpty) {
+          logInfo('✅ Loaded ${images.length} images from offline storage');
+        } else {
+          logWarning('⚠️ Offline chapter directory exists but no images found');
+        }
+      }
+
+      // Fallback to online API if offline content not available or failed
+      if (images.isEmpty) {
+        logInfo('📡 Fetching chapter from online API');
+
+        if (source != null) {
+          chapterData = await source.getChapterImages(chapter.id);
+          if (chapterData != null) {
+            images = chapterData.images;
+          } else {
+            logWarning(
+              'Source ${source.displayName} returned null chapter data or does not support getChapterImages',
+            );
+          }
+        } else {
+          logWarning('Source is null, cannot fetch chapter images directly');
+        }
+      }
+
+      if (isClosed) return;
+
+      // A stream-only chapter (video/HLS, issue #68) has no pages at all and
+      // is still perfectly readable — the reader plays it. Reject only when
+      // there is neither an image nor a stream; `images.isEmpty` alone is the
+      // "no image logic" trap that kept the reader from ever opening.
+      if (!isChapterReadable(
+        images: images,
+        streamCount: chapterData?.videoUrls.length ?? 0,
+      )) {
+        // Use ActionFailure to preserve UI instead of replacing with Error screen
+        String message = 'Failed to load chapter images';
+        bool needsLogin = false;
+
+        // Crotpedia specific heuristic (Generic source might need its own heuristic later)
+        if (currentState.content.sourceId == 'crotpedia') {
+          message = 'This chapter requires login or is unavailable.';
+          needsLogin = true;
+        }
+        emit(
+          DetailActionFailure(
+            message: message,
+            content: currentState.content,
+            isFavorited: currentState.isFavorited,
+            lastUpdated: currentState.lastUpdated,
+            imageMetadata: currentState.imageMetadata,
+            chapterHistory: currentState.chapterHistory,
+            needsLogin: needsLogin,
+          ),
+        );
+
+        // Return to clean state so subsequent clicks work even if error repeats
+        emit(currentState);
+        return;
+      }
+
+      // Create a temporary chapter Content object for Reader.
+      // Use chapter.id so offline lookup and chapter-specific history stay
+      // aligned with download metadata/folder IDs.
+      final chapterContent = currentState.content.copyWith(
+        id: chapter.id,
+        title: '${currentState.content.title} - ${chapter.title}',
+        imageUrls: images,
+        pageCount: images.length,
+        chapters: null,
+      );
+
+      emit(
+        DetailReaderReady(
+          chapterContent: chapterContent,
+          content: currentState.content,
+          isFavorited: currentState.isFavorited,
+          lastUpdated: currentState.lastUpdated,
+          imageMetadata: currentState.imageMetadata,
+          chapterHistory: currentState.chapterHistory,
+
+          chapterData: chapterData,
+          currentChapter: chapter, // Add this field to DetailReaderReady state
+          initialPage: initialPage,
+        ),
+      );
+    } catch (e) {
+      logger.e('Failed to open chapter: $e');
+      ErrorMessageUtils.getFriendlyErrorMessage(e);
+
+      emit(
+        DetailActionFailure(
+          message: 'failedOpenChapter',
+          content: currentState.content,
+          isFavorited: currentState.isFavorited,
+          lastUpdated: currentState.lastUpdated,
+          imageMetadata: currentState.imageMetadata,
+          chapterHistory: currentState.chapterHistory,
+          error: e,
+        ),
+      );
+    }
+  }
+
+  // Reset state after navigation
+  void resetToLoaded() {
+    final currentState = state;
+    if (currentState is DetailReaderReady) {
+      emit(
+        DetailLoaded(
+          content: currentState.content,
+          isFavorited: currentState.isFavorited,
+          lastUpdated: currentState.lastUpdated,
+          imageMetadata: currentState.imageMetadata,
+          chapterHistory: currentState.chapterHistory,
+          relatedContent: currentState.relatedContent,
+          comments: currentState.comments,
+        ),
+      );
+    } else if (currentState is DetailActionFailure) {
+      emit(
+        DetailLoaded(
+          content: currentState.content,
+          isFavorited: currentState.isFavorited,
+          lastUpdated: currentState.lastUpdated,
+          imageMetadata: currentState.imageMetadata,
+          chapterHistory: currentState.chapterHistory,
+          relatedContent: currentState.relatedContent,
+          comments: currentState.comments,
+        ),
+      );
+    }
+  }
+
+  // Refresh chapter history from database
+  Future<bool> _launchExternalUrl(Uri uri) async {
+    if (await canLaunchUrl(uri)) {
+      return launchUrl(uri, mode: LaunchMode.externalApplication);
+    }
+    return false;
+  }
+
+  // Call this when returning from reader to update read indicators
+  Future<void> refreshChapterHistory() async {
+    final currentState = state;
+    if (currentState is! DetailLoaded) {
+      logWarning('Cannot refresh chapter history: content not loaded');
+      return;
+    }
+
+    try {
+      logInfo('Refreshing chapter history for: ${currentState.content.id}');
+
+      final chapterHistoryList = await _userDataRepository.getAllChapterHistory(
+        currentState.content.id,
+      );
+      final chapterHistory = {
+        for (var history in chapterHistoryList) history.chapterId!: history,
+      };
+
+      if (isClosed) return;
+
+      emit(
+        currentState.copyWith(
+          chapterHistory: chapterHistory,
+          lastUpdated: DateTime.now(),
+        ),
+      );
+
+      logInfo('Chapter history refreshed: ${chapterHistory.length} entries');
+    } catch (e) {
+      logWarning('Failed to refresh chapter history: $e');
+      // Don't emit error, just keep current state
+    }
+  }
+}

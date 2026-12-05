@@ -6,7 +6,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:get_it/get_it.dart';
 import 'package:logger/logger.dart';
 import 'package:nhasixapp/l10n/app_localizations.dart';
-import 'package:nhasixapp/presentation/pages/detail/widgets/detail_wide_view.dart';
+import 'package:nhasixapp/presentation/detail/widgets/detail_wide_view.dart';
 
 Widget _harness({
   bool isOfflineMode = false,

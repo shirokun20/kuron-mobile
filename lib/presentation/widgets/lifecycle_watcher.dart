@@ -6,7 +6,7 @@ import 'package:nhasixapp/core/di/service_locator.dart';
 import 'package:nhasixapp/core/services/app_privacy_overlay_service.dart';
 
 import '../../core/services/workers/download_lifecycle_mixin.dart';
-import '../blocs/download/download_bloc.dart';
+import '../downloads/state/download_bloc.dart';
 
 // Monitors app lifecycle and interacts with DownloadBloc to handle
 // background downloads.

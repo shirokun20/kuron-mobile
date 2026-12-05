@@ -21,7 +21,7 @@ import 'package:nhasixapp/domain/repositories/user_data_repository.dart';
 import 'package:nhasixapp/domain/usecases/content/get_chapter_images_usecase.dart';
 import 'package:nhasixapp/domain/usecases/content/get_content_detail_usecase.dart';
 import 'package:nhasixapp/domain/usecases/downloads/download_content_usecase.dart';
-import 'package:nhasixapp/presentation/blocs/download/download_bloc.dart';
+import 'package:nhasixapp/presentation/downloads/state/download_bloc.dart';
 
 class _MockDownloadContentUseCase extends Mock
     implements DownloadContentUseCase {}

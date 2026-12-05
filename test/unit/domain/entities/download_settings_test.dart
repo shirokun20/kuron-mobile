@@ -1,7 +1,7 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:nhasixapp/domain/entities/settings/download_settings.dart' as domain;
 import 'package:nhasixapp/domain/entities/user_preferences.dart';
-import 'package:nhasixapp/presentation/blocs/download/download_bloc.dart';
+import 'package:nhasixapp/presentation/downloads/state/download_bloc.dart';
 
 void main() {
   group('DownloadSettings Entity & State', () {

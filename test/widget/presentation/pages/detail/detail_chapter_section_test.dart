@@ -7,7 +7,7 @@ import 'package:mocktail/mocktail.dart';
 import 'package:nhasixapp/core/di/service_locator.dart';
 import 'package:nhasixapp/core/config/remote_config_service.dart';
 import 'package:nhasixapp/l10n/app_localizations.dart';
-import 'package:nhasixapp/presentation/pages/detail/widgets/detail_info_sections.dart';
+import 'package:nhasixapp/presentation/detail/widgets/detail_info_sections.dart';
 
 class MockRemoteConfigService extends Mock implements RemoteConfigService {}
 

@@ -15,7 +15,7 @@ import 'package:nhasixapp/domain/usecases/favorites/add_to_favorites_usecase.dar
 import 'package:nhasixapp/domain/usecases/favorites/remove_from_favorites_usecase.dart';
 import 'package:nhasixapp/core/services/image_metadata_service.dart';
 import 'package:nhasixapp/core/utils/offline_content_manager.dart';
-import 'package:nhasixapp/presentation/cubits/detail/detail_cubit.dart';
+import 'package:nhasixapp/presentation/detail/state/detail_cubit.dart';
 
 class _MockGetContentChaptersUseCase extends Mock
     implements GetContentChaptersUseCase {}

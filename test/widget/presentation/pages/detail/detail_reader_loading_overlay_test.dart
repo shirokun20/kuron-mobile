@@ -2,8 +2,8 @@ import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:kuron_core/kuron_core.dart';
 import 'package:material_ui/material_ui.dart';
-import 'package:nhasixapp/presentation/cubits/detail/detail_cubit.dart';
-import 'package:nhasixapp/presentation/pages/detail/detail_screen.dart';
+import 'package:nhasixapp/presentation/detail/state/detail_cubit.dart';
+import 'package:nhasixapp/presentation/detail/detail_screen.dart';
 import 'package:nhasixapp/presentation/widgets/kuro_mascot.dart';
 
 class _TestDetailCubit extends Cubit<DetailState> {

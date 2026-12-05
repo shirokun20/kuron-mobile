@@ -10,7 +10,7 @@ import 'package:nhasixapp/core/utils/title_parser_utils.dart';
 import 'package:nhasixapp/domain/entities/entities.dart';
 import 'package:nhasixapp/domain/usecases/history/get_history_usecase.dart';
 import 'package:nhasixapp/domain/usecases/history/get_all_chapter_history_usecase.dart';
-import 'package:nhasixapp/presentation/blocs/download/download_bloc.dart';
+import 'package:nhasixapp/presentation/downloads/state/download_bloc.dart';
 
 // Cache for download status to prevent repeated file system checks
 // Public class to allow cache invalidation from other components

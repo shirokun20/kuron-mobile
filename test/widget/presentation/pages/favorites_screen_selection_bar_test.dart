@@ -17,7 +17,7 @@ import 'package:nhasixapp/core/services/source_auth_service.dart';
 import 'package:nhasixapp/domain/entities/favorite_collection.dart';
 import 'package:nhasixapp/domain/value_objects/favorite_key.dart';
 import 'package:nhasixapp/l10n/app_localizations.dart';
-import 'package:nhasixapp/presentation/blocs/download/download_bloc.dart';
+import 'package:nhasixapp/presentation/downloads/state/download_bloc.dart';
 import 'package:nhasixapp/presentation/cubits/favorite/favorite_cubit.dart';
 import 'package:nhasixapp/presentation/cubits/network/network_cubit.dart';
 import 'package:nhasixapp/presentation/cubits/settings/settings_cubit.dart';

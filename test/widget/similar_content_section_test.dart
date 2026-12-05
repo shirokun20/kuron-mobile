@@ -12,7 +12,7 @@ import 'package:nhasixapp/domain/entities/recommendation.dart';
 import 'package:nhasixapp/l10n/app_localizations.dart';
 import 'package:nhasixapp/presentation/cubits/recommendations/recommendation_cubit.dart';
 import 'package:nhasixapp/presentation/cubits/recommendations/recommendation_refresh_bus.dart';
-import 'package:nhasixapp/presentation/pages/detail/widgets/similar_content_section.dart';
+import 'package:nhasixapp/presentation/detail/widgets/similar_content_section.dart';
 import 'package:nhasixapp/presentation/widgets/recommendation_banner.dart';
 import 'package:nhasixapp/presentation/widgets/recommendation_card.dart';
 import 'package:nhasixapp/presentation/widgets/shimmer_loading_widgets.dart';

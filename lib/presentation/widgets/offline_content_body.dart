@@ -21,7 +21,7 @@ import 'package:nhasixapp/presentation/models/content_group.dart';
 
 import '../../core/utils/responsive_grid_delegate.dart';
 import '../../core/services/tag_blacklist_service.dart';
-import '../blocs/download/download_bloc.dart';
+import '../downloads/state/download_bloc.dart';
 import '../../core/config/remote_config_service.dart';
 
 import 'package:nhasixapp/core/config/config_models.dart';

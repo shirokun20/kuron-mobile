@@ -14,7 +14,7 @@ import 'package:path/path.dart' as p;
 import 'package:nhasixapp/core/services/offline_series_detail_service.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:nhasixapp/l10n/app_localizations.dart';
-import 'package:nhasixapp/presentation/blocs/download/download_bloc.dart';
+import 'package:nhasixapp/presentation/downloads/state/download_bloc.dart';
 import 'package:nhasixapp/presentation/cubits/offline_search/offline_search_cubit.dart';
 import 'package:nhasixapp/presentation/widgets/permission_request_sheet.dart';
 import 'package:nhasixapp/presentation/widgets/kuron_checkbox.dart';

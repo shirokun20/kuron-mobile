@@ -6,7 +6,7 @@ import 'package:nhasixapp/core/constants/design_tokens.dart';
 import '../../core/constants/text_style_const.dart';
 import '../../l10n/app_localizations.dart';
 import '../../domain/entities/download_status.dart';
-import '../blocs/download/download_bloc.dart';
+import '../downloads/state/download_bloc.dart';
 import 'kuron_sakuga_progress.dart';
 
 class GlobalDownloadProgressWidget extends StatefulWidget {

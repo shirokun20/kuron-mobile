@@ -1,7 +1,7 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:kuron_core/kuron_core.dart';
 import 'package:nhasixapp/domain/entities/history.dart';
-import 'package:nhasixapp/presentation/pages/detail/widgets/chapter_continue_fab.dart';
+import 'package:nhasixapp/presentation/detail/widgets/chapter_continue_fab.dart';
 
 Chapter _chapter(String id, {String? externalUrl, String? title}) => Chapter(
       id: id,

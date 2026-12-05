@@ -5,7 +5,7 @@ import 'package:flutter_localizations/flutter_localizations.dart'
 import 'package:flutter_test/flutter_test.dart';
 import 'package:kuron_core/kuron_core.dart';
 import 'package:nhasixapp/l10n/app_localizations.dart';
-import 'package:nhasixapp/presentation/pages/detail/widgets/chapter_continue_fab.dart';
+import 'package:nhasixapp/presentation/detail/widgets/chapter_continue_fab.dart';
 import 'package:nhasixapp/presentation/widgets/kuro_mascot.dart';
 
 Chapter _chapter(String id) =>

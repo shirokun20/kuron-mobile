@@ -23,7 +23,7 @@ import '../../../core/services/tag_blacklist_service.dart';
 import '../../cubits/settings/settings_cubit.dart';
 import '../../cubits/source/source_cubit.dart';
 import '../../cubits/source/source_state.dart';
-import '../../blocs/download/download_bloc.dart';
+import '../../downloads/state/download_bloc.dart';
 import '../../../core/utils/app_update_test.dart';
 import '../../widgets/app_main_drawer_widget.dart';
 import '../../widgets/app_scaffold_with_offline.dart';

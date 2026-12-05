@@ -1,6 +1,6 @@
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:nhasixapp/presentation/blocs/download/download_bloc.dart';
+import 'package:nhasixapp/presentation/downloads/state/download_bloc.dart';
 
 import 'package:nhasixapp/domain/entities/download_status.dart';
 import 'package:nhasixapp/domain/entities/user_preferences.dart';
@@ -20,7 +20,7 @@ import 'package:nhasixapp/core/utils/offline_content_manager.dart';
 import 'package:nhasixapp/core/services/pdf_conversion_service.dart';
 import 'package:logger/logger.dart';
 
-import '../../../presentation/blocs/download/download_bloc_test.dart';
+import '../../../presentation/downloads/state/download_bloc_test.dart';
 
 // For ContentModel if needed, but imported above too.
 

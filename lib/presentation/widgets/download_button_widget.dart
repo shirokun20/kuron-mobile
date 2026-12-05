@@ -8,7 +8,7 @@ import '../../l10n/app_localizations.dart';
 import '../../core/routing/app_router.dart';
 import '../../core/constants/design_tokens.dart';
 import '../../domain/entities/entities.dart';
-import '../blocs/download/download_bloc.dart';
+import '../downloads/state/download_bloc.dart';
 import 'content_list_widget.dart';
 import 'kuron_fx.dart';
 import 'kuron_sakuga_progress.dart';
