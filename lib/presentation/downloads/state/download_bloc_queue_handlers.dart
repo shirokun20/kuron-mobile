@@ -5,27 +5,10 @@ extension DownloadQueueHandlers on DownloadBloc {
     ValueNotifier<bool>? anyNotifier,
     ValueNotifier<bool>? onlineNotifier,
   ) {
-    ValueNotifier<bool>? resolvedAny = anyNotifier;
-    if (resolvedAny == null) {
-      try {
-        resolvedAny = getIt<ValueNotifier<bool>>(
-          instanceName: 'globalReaderActive',
-        );
-      } catch (_) {
-        // Not registered in getIt (e.g. isolated unit tests)
-      }
-    }
-
-    ValueNotifier<bool>? resolvedOnline = onlineNotifier;
-    if (resolvedOnline == null) {
-      try {
-        resolvedOnline = getIt<ValueNotifier<bool>>(
-          instanceName: 'globalOnlineReaderActive',
-        );
-      } catch (_) {
-        // Not registered in getIt (e.g. isolated unit tests)
-      }
-    }
+    // No getIt fallback: in isolated unit tests the notifiers are simply
+    // absent (null) and reader-blocking stays off.
+    final ValueNotifier<bool>? resolvedAny = anyNotifier;
+    final ValueNotifier<bool>? resolvedOnline = onlineNotifier;
 
     if (resolvedAny != null) {
       _readerActiveNotifier = resolvedAny;
@@ -673,7 +656,7 @@ extension DownloadQueueHandlers on DownloadBloc {
       // 🐛 FIX Bug B: Invalidate OfflineContentManager path/image cache so the
       // reader does not serve stale offline paths after the files are deleted.
       try {
-        getIt<OfflineContentManager>().invalidateCacheFor(event.contentId);
+        _offlineContentManager.invalidateCacheFor(event.contentId);
       } catch (e) {
         _logger.e('Cache invalidation failed', error: e);
       }
@@ -1144,7 +1127,7 @@ extension DownloadQueueHandlers on DownloadBloc {
 
           // 🐛 FIX Bug B: Invalidate OfflineContentManager cache for each deleted item
           try {
-            getIt<OfflineContentManager>().invalidateCacheFor(contentId);
+            _offlineContentManager.invalidateCacheFor(contentId);
           } catch (e) {
             _logger.e('Cache invalidation failed for $contentId', error: e);
           }

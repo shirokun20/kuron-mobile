@@ -323,9 +323,8 @@ extension _DownloadStartHandlers on DownloadBloc {
           final baseDownloadPath = currentState.settings.customStorageRoot!;
 
           // Get backup folder name from AppConfig via RemoteConfigService (default: "nhasix")
-          final remoteConfigService = getIt<RemoteConfigService>();
           final backupFolderName =
-              remoteConfigService.appConfig?.storage?.folders?.backup ??
+              _remoteConfigService.appConfig?.storage?.folders?.backup ??
               'nhasix';
 
           final safeContentId = DownloadStorageUtils.getSafeContentId(
@@ -416,7 +415,7 @@ extension _DownloadStartHandlers on DownloadBloc {
           final sampleUrl = content.imageUrls.isNotEmpty
               ? content.imageUrls.first
               : (content.url ?? content.coverUrl);
-          final source = getIt<ContentSourceRegistry>().getSource(
+          final source = _contentSourceRegistry?.getSource(
             content.sourceId,
           );
           if (source != null && sampleUrl.isNotEmpty) {

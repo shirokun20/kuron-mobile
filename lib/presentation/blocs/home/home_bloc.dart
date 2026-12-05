@@ -1,16 +1,20 @@
 import 'package:bloc/bloc.dart';
 import 'package:equatable/equatable.dart';
 import 'package:logger/logger.dart';
-import '../../../core/di/service_locator.dart';
 import '../../../core/services/download_service.dart';
 
 part 'home_event.dart';
 part 'home_state.dart';
 
 class HomeBloc extends Bloc<HomeEvent, HomeState> {
-  HomeBloc() : super(HomeInitial()) {
+  HomeBloc({
+    DownloadService? service,
+  })  : _downloadService = service,
+        super(HomeInitial()) {
     on<HomeStartedEvent>(_onHomeStarted);
   }
+
+  final DownloadService? _downloadService;
 
   Future<void> _onHomeStarted(
     HomeStartedEvent event,
@@ -28,7 +32,8 @@ class HomeBloc extends Bloc<HomeEvent, HomeState> {
   // Ensure download privacy protection in background
   void _ensureDownloadPrivacy() {
     try {
-      final downloadService = getIt<DownloadService>();
+      final downloadService = _downloadService;
+      if (downloadService == null) return;
       downloadService.ensurePrivacyProtection().catchError((e) {
         Logger().w('HomeBloc: Failed to ensure download privacy: $e');
       });

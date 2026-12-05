@@ -1519,7 +1519,9 @@ void _setupBlocs() {
       ));
 
   // Home BLoC
-  getIt.registerFactory<HomeBloc>(() => HomeBloc());
+  getIt.registerFactory<HomeBloc>(() => HomeBloc(
+        service: getIt<DownloadService>(),
+      ));
 
   // Register ContentBloc as singleton to preserve state across widget rebuilds
   // IMPORTANT: Changed from registerFactory to registerLazySingleton
@@ -1559,6 +1561,8 @@ void _setupBlocs() {
             getIt<ValueNotifier<bool>>(instanceName: 'globalReaderActive'),
         onlineReaderActiveNotifier:
             getIt<ValueNotifier<bool>>(instanceName: 'globalOnlineReaderActive'),
+        sourceRegistry: getIt<ContentSourceRegistry>(),
+        pdfReaderService: getIt<NativePdfReaderService>(),
       ));
 
   // Register other BLoCs when implemented
@@ -1752,6 +1756,7 @@ void _setupCubits() {
   // TagDetailCubit
   getIt.registerFactory<TagDetailCubit>(() => TagDetailCubit(
         logger: getIt<Logger>(),
+        getTagDetail: getIt<GetTagDetailUseCase>(),
       ));
 
   // AppLockCubit — init() runs from AppLockGate after splash.

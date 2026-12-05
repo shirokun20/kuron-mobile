@@ -27,7 +27,6 @@ import '../../../domain/usecases/content/content_usecases.dart';
 import '../../../domain/usecases/content/get_chapter_images_usecase.dart';
 import '../../../domain/repositories/repositories.dart';
 import '../../../core/services/native_pdf_reader_service.dart';
-import '../../../core/di/service_locator.dart';
 import '../../../core/utils/offline_content_manager.dart';
 import '../../../core/services/notification_service.dart';
 
@@ -72,9 +71,13 @@ class DownloadBloc extends Bloc<DownloadEvent, DownloadBlocState> {
     DownloadManager? downloadManager, // NEW: Optional for testing
     ValueNotifier<bool>? readerActiveNotifier,
     ValueNotifier<bool>? onlineReaderActiveNotifier,
+    ContentSourceRegistry? sourceRegistry,
+    NativePdfReaderService? pdfReaderService,
   }) : _downloadManager =
            downloadManager ??
            DownloadManager(), // Use injected or default singleton
+       _contentSourceRegistry = sourceRegistry,
+       _nativePdfReaderService = pdfReaderService,
        super(const DownloadInitial()) {
     on<DownloadInitializeEvent>(_onInitialize);
     on<DownloadQueueEvent>(_onQueue);
@@ -122,7 +125,9 @@ class DownloadBloc extends Bloc<DownloadEvent, DownloadBlocState> {
   final RemoteConfigService _remoteConfigService;
   final AppLocalizations? _appLocalizations;
   final DownloadManager
-  _downloadManager; // Use instance variable instead of singleton directly
+      _downloadManager; // Use instance variable instead of singleton directly
+  final ContentSourceRegistry? _contentSourceRegistry;
+  final NativePdfReaderService? _nativePdfReaderService;
 
   /// Test hook: whether the periodic DB-flush ticker is currently armed.
   /// Production invariant: false whenever no saves are queued, so an idle

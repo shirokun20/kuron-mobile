@@ -678,13 +678,17 @@ extension _DownloadStorageHandlers on DownloadBloc {
                 _logger.i(
                   'DownloadBloc: Found PDF file, opening with native reader',
                 );
-                final pdfReaderService = getIt<NativePdfReaderService>();
-                // Sort by name to get the latest/main one if multiple
-                final sortedFiles = pdfFiles.toList()
-                  ..sort((a, b) => b.path.compareTo(a.path));
+                final pdfReaderService = _nativePdfReaderService;
+                if (pdfReaderService == null) {
+                  _logger.w('DownloadBloc: NativePdfReaderService unavailable');
+                } else {
+                  // Sort by name to get the latest/main one if multiple
+                  final sortedFiles = pdfFiles.toList()
+                    ..sort((a, b) => b.path.compareTo(a.path));
 
-                await pdfReaderService.openPdf(sortedFiles.first.path);
-                return;
+                  await pdfReaderService.openPdf(sortedFiles.first.path);
+                  return;
+                }
               }
             } catch (e) {
               _logger.w('DownloadBloc: Error checking for PDF: $e');
