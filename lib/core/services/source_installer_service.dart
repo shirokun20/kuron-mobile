@@ -862,6 +862,7 @@ class SourceInstallerService {
       dio: _dio,
       sessionAdapter: sessionAdapter,
       logger: _logger,
+      videoStreamSniffer: _genericFactory.videoStreamSniffer,
     ).create(raw);
   }
 

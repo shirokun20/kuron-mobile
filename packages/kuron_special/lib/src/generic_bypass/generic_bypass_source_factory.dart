@@ -19,12 +19,14 @@ class GenericBypassSourceFactory implements SourceFactory {
   final Dio _dio;
   final WebViewSessionAdapter _sessionAdapter;
   final Logger _logger;
+  final VideoStreamSniffer? videoStreamSniffer;
 
   GenericBypassSourceFactory({
     required this._sourceId,
     required this._dio,
     required this._sessionAdapter,
     required this._logger,
+    this.videoStreamSniffer,
   });
 
   @override
@@ -54,6 +56,7 @@ class GenericBypassSourceFactory implements SourceFactory {
       logger: _logger,
       bypassCookieProvider: WebViewSessionAdapter.getCachedCookieHeaderForUrl,
       bypassUaProvider: WebViewSessionAdapter.getCachedUserAgentForUrl,
+      videoStreamSniffer: videoStreamSniffer,
     );
     return _maybeWrapWebViewDom(inner, config);
   }

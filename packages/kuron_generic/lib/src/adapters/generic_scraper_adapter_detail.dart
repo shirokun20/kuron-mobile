@@ -376,21 +376,28 @@ extension _GenericScraperDetail on GenericScraperAdapter {
         // Requires explicit opt-in via chapters.addCurrentPageAsChapter=true.
         final addCurrentPageAsChapter =
             (chaptersCfg['addCurrentPageAsChapter'] as bool?) ?? false;
-        if (addCurrentPageAsChapter &&
-            chapters != null &&
-            chapters.isNotEmpty) {
-          final currentPath = Uri.parse(url).path;
-          final hasCurrent = chapters.any((ch) {
-            final chPath = ch.url.startsWith('http')
-                ? Uri.parse(ch.url).path
-                : ch.url;
-            return chPath == currentPath || ch.id == currentPath;
-          });
-          if (!hasCurrent) {
-            chapters.insert(0, Chapter(id: currentPath, title: '1', url: url));
+        if (addCurrentPageAsChapter && chapters != null) {
+          if (chapters.isEmpty) {
+            chapters.add(Chapter(id: contentId, title: '1', url: url));
             _logger.d(
-              '$_sourceId: added current page as chapter 1 for $contentId',
+              '$_sourceId: added current page as sole chapter for $contentId',
             );
+          } else {
+            final currentPath = Uri.parse(url).path;
+            final hasCurrent = chapters.any((ch) {
+              final chPath = ch.url.startsWith('http')
+                  ? Uri.parse(ch.url).path
+                  : ch.url;
+              return ch.id == contentId ||
+                  chPath == currentPath ||
+                  ch.id == currentPath;
+            });
+            if (!hasCurrent) {
+              chapters.insert(0, Chapter(id: currentPath, title: '1', url: url));
+              _logger.d(
+                '$_sourceId: added current page as chapter 1 for $contentId',
+              );
+            }
           }
         }
       }

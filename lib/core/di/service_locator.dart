@@ -202,10 +202,10 @@ Future<void> _setupExternalDependencies() async {
   getIt.registerSingleton<PackageInfo>(packageInfo);
 
   // PreferencesService - Wrapper for SharedPreferences
-  getIt.registerLazySingleton<PreferencesService>(() => PreferencesService(
-        getIt<SharedPreferences>(),
-        logger: getIt<Logger>(),
-      ));
+  getIt.registerLazySingleton<PreferencesService>(
+    () =>
+        PreferencesService(getIt<SharedPreferences>(), logger: getIt<Logger>()),
+  );
 
   // Connectivity
   getIt.registerLazySingleton<Connectivity>(() => Connectivity());
@@ -260,51 +260,61 @@ void _setupCore() {
   getIt.registerSingleton<Dio>(aiDio, instanceName: 'aiDio');
 
   // Source Health Monitor - per-source reachability checks
-  getIt.registerLazySingleton<SourceHealthMonitor>(() => SourceHealthMonitor(
-        registry: getIt<ContentSourceRegistry>(),
-        dio: getIt<Dio>(),
-        logger: getIt<Logger>(),
-      ));
+  getIt.registerLazySingleton<SourceHealthMonitor>(
+    () => SourceHealthMonitor(
+      registry: getIt<ContentSourceRegistry>(),
+      dio: getIt<Dio>(),
+      logger: getIt<Logger>(),
+    ),
+  );
 
   // Tag Data Manager
   getIt.registerLazySingleton<TagDataManager>(
-      () => TagDataManager(logger: getIt<Logger>(), dio: getIt<Dio>()));
+    () => TagDataManager(logger: getIt<Logger>(), dio: getIt<Dio>()),
+  );
 
   // Dynamic form remote options (Batch 3.2: search option loading)
   getIt.registerLazySingleton<DynamicFormRemoteOptionDataSource>(
-      () => DynamicFormRemoteOptionDataSource(
-            dio: getIt<Dio>(),
-            configService: getIt<RemoteConfigService>(),
-            tagDataManager: getIt<TagDataManager>(),
-          ));
-  getIt.registerFactory<DynamicFormSearchCubit>(() => DynamicFormSearchCubit(
-        remoteOptionDataSource: getIt<DynamicFormRemoteOptionDataSource>(),
-        userDataRepository: getIt<UserDataRepository>(),
-        remoteConfigService: getIt<RemoteConfigService>(),
-        logger: getIt<Logger>(),
-      ));
+    () => DynamicFormRemoteOptionDataSource(
+      dio: getIt<Dio>(),
+      configService: getIt<RemoteConfigService>(),
+      tagDataManager: getIt<TagDataManager>(),
+    ),
+  );
+  getIt.registerFactory<DynamicFormSearchCubit>(
+    () => DynamicFormSearchCubit(
+      remoteOptionDataSource: getIt<DynamicFormRemoteOptionDataSource>(),
+      userDataRepository: getIt<UserDataRepository>(),
+      remoteConfigService: getIt<RemoteConfigService>(),
+      logger: getIt<Logger>(),
+    ),
+  );
 
   // Language Service — loads language metadata from assets/configs/languages.json
   getIt.registerLazySingleton<LanguageService>(
-      () => LanguageService(logger: getIt<Logger>()));
+    () => LanguageService(logger: getIt<Logger>()),
+  );
 
   // Remote Config Service (Assets-based configs, Remote tags download)
-  getIt.registerLazySingleton<RemoteConfigService>(() => RemoteConfigService(
-        dio: getIt<Dio>(),
-        logger: getIt<Logger>(),
-      ));
+  getIt.registerLazySingleton<RemoteConfigService>(
+    () => RemoteConfigService(dio: getIt<Dio>(), logger: getIt<Logger>()),
+  );
 
   // Source Loader — applies manifest-driven enable/maintenance flags to registry
-  getIt.registerLazySingleton<SourceLoader>(() => SourceLoader(
-        configService: getIt<RemoteConfigService>(),
-        logger: getIt<Logger>(),
-      ));
+  getIt.registerLazySingleton<SourceLoader>(
+    () => SourceLoader(
+      configService: getIt<RemoteConfigService>(),
+      logger: getIt<Logger>(),
+    ),
+  );
 
   // Request Rate Manager
-  getIt.registerLazySingleton<RequestRateManager>(() => RequestRateManager(
-        remoteConfigService: getIt<RemoteConfigService>(),
-        logger: getIt<Logger>(),
-      ));
+  getIt.registerLazySingleton<RequestRateManager>(
+    () => RequestRateManager(
+      remoteConfigService: getIt<RemoteConfigService>(),
+      logger: getIt<Logger>(),
+    ),
+  );
 }
 
 // Setup services
@@ -315,7 +325,8 @@ void _setupServices() {
 
   // Notification Service
   getIt.registerLazySingleton<NotificationService>(
-      () => NotificationService(logger: getIt<Logger>()));
+    () => NotificationService(logger: getIt<Logger>()),
+  );
 
   // Native PDF Service
   getIt.registerLazySingleton<NativePdfService>(() => NativePdfService());
@@ -323,17 +334,20 @@ void _setupServices() {
   // Native Services
   getIt.registerLazySingleton<NativeBackupService>(() => NativeBackupService());
   getIt.registerLazySingleton<NativeZipImportService>(
-      () => NativeZipImportService());
+    () => NativeZipImportService(),
+  );
   getIt.registerLazySingleton<NativePdfReaderService>(
     () => NativePdfReaderService(),
   );
 
   // PDF Conversion Service - High-level orchestration service for background PDF processing
-  getIt.registerLazySingleton<PdfConversionService>(() => PdfConversionService(
-        notificationService: getIt<NotificationService>(),
-        nativePdfService: getIt<NativePdfService>(),
-        logger: getIt<Logger>(),
-      ));
+  getIt.registerLazySingleton<PdfConversionService>(
+    () => PdfConversionService(
+      notificationService: getIt<NotificationService>(),
+      nativePdfService: getIt<NativePdfService>(),
+      logger: getIt<Logger>(),
+    ),
+  );
 
   // PDF Conversion Queue Manager - Sequential queue for PDF conversions
   getIt.registerLazySingleton<PdfConversionQueueManager>(
@@ -356,25 +370,29 @@ void _setupServices() {
   );
 
   // Download Service - Core download logic with MediaStore support
-  getIt.registerLazySingleton<DownloadService>(() => DownloadService(
-        httpClient: getIt<Dio>(),
-        notificationService: getIt<NotificationService>(),
-        sourceRegistry: getIt<ContentSourceRegistry>(), // NEW
-        logger: getIt<Logger>(),
-      ));
+  getIt.registerLazySingleton<DownloadService>(
+    () => DownloadService(
+      httpClient: getIt<Dio>(),
+      notificationService: getIt<NotificationService>(),
+      sourceRegistry: getIt<ContentSourceRegistry>(), // NEW
+      logger: getIt<Logger>(),
+    ),
+  );
 
   // Native Download Service
   getIt.registerLazySingleton<NativeDownloadService>(
-      () => NativeDownloadService());
+    () => NativeDownloadService(),
+  );
 
   // History Cleanup Service
-  getIt
-      .registerLazySingleton<HistoryCleanupService>(() => HistoryCleanupService(
-            preferencesService: getIt<PreferencesService>(),
-            clearHistoryUseCase: getIt<ClearHistoryUseCase>(),
-            getHistoryCountUseCase: getIt<GetHistoryCountUseCase>(),
-            logger: getIt<Logger>(),
-          ));
+  getIt.registerLazySingleton<HistoryCleanupService>(
+    () => HistoryCleanupService(
+      preferencesService: getIt<PreferencesService>(),
+      clearHistoryUseCase: getIt<ClearHistoryUseCase>(),
+      getHistoryCountUseCase: getIt<GetHistoryCountUseCase>(),
+      logger: getIt<Logger>(),
+    ),
+  );
 
   // Analytics Service - Privacy-first local analytics tracking
   getIt.registerLazySingleton<AnalyticsService>(() => AnalyticsService());
@@ -384,7 +402,8 @@ void _setupServices() {
 
   // Request Deduplication Service - Prevents redundant API calls
   getIt.registerLazySingleton<RequestDeduplicationService>(
-      () => RequestDeduplicationService());
+    () => RequestDeduplicationService(),
+  );
 
   // App Update Service - Handles cache clearing on app updates
   getIt.registerLazySingleton<AppUpdateService>(() => AppUpdateService());
@@ -394,39 +413,43 @@ void _setupServices() {
 
   // Memory Budget Coordinator - Device-aware resource governor
   getIt.registerLazySingleton<MemoryBudgetCoordinator>(
-      () => MemoryBudgetCoordinator());
+    () => MemoryBudgetCoordinator(),
+  );
 
   // Header Inspector Service - centralized dedup + cache for file header inspect
   getIt.registerLazySingleton<HeaderInspectorService>(
-      () => HeaderInspectorService());
+    () => HeaderInspectorService(),
+  );
 
   // Global reader-active notifier — used by coordinator + DownloadManager
   getIt.registerLazySingleton<ValueNotifier<bool>>(
-      () => ValueNotifier<bool>(false),
-      instanceName: 'globalReaderActive');
+    () => ValueNotifier<bool>(false),
+    instanceName: 'globalReaderActive',
+  );
 
   // Global online reader-active notifier — used by coordinator + DownloadBloc
   getIt.registerLazySingleton<ValueNotifier<bool>>(
-      () => ValueNotifier<bool>(false),
-      instanceName: 'globalOnlineReaderActive');
+    () => ValueNotifier<bool>(false),
+    instanceName: 'globalOnlineReaderActive',
+  );
 
   // Github Update Service
-  getIt.registerLazySingleton<UpdateService>(() => UpdateService(
-        logger: getIt<Logger>(),
-      ));
+  getIt.registerLazySingleton<UpdateService>(
+    () => UpdateService(logger: getIt<Logger>()),
+  );
 
   // Github Release Download Counter (About screen)
   getIt.registerLazySingleton<GithubReleaseStatsService>(
-      () => GithubReleaseStatsService(
-            prefs: getIt<SharedPreferences>(),
-            logger: getIt<Logger>(),
-          ));
+    () => GithubReleaseStatsService(
+      prefs: getIt<SharedPreferences>(),
+      logger: getIt<Logger>(),
+    ),
+  );
 
   // Image Metadata Service - Handles image metadata generation and validation
-  getIt.registerLazySingleton<ImageMetadataService>(() => ImageMetadataService(
-        getIt<OfflineContentManager>(),
-        getIt<Logger>(),
-      ));
+  getIt.registerLazySingleton<ImageMetadataService>(
+    () => ImageMetadataService(getIt<OfflineContentManager>(), getIt<Logger>()),
+  );
 
   // Multi-layer Cache Manager for Content - Memory + Disk caching -- USING MAP to prevent serialization issues
   getIt.registerLazySingleton<multi_cache.CacheManager<Map<String, dynamic>>>(
@@ -451,60 +474,71 @@ void _setupServices() {
   );
 
   // Legal Content Service - Fetch legal docs from GitHub with local fallback
-  getIt.registerLazySingleton<LegalContentService>(() => LegalContentService(
-        dio: getIt<Dio>(),
-        prefs: getIt<SharedPreferences>(),
-      ));
+  getIt.registerLazySingleton<LegalContentService>(
+    () => LegalContentService(
+      dio: getIt<Dio>(),
+      prefs: getIt<SharedPreferences>(),
+    ),
+  );
 
   // Source Auth Service - Config-driven token API auth for generic sources
-  getIt.registerLazySingleton<SourceAuthService>(() => SourceAuthService(
-        configService: getIt<RemoteConfigService>(),
-        dio: getIt<Dio>(),
-        logger: getIt<Logger>(),
-      ));
+  getIt.registerLazySingleton<SourceAuthService>(
+    () => SourceAuthService(
+      configService: getIt<RemoteConfigService>(),
+      dio: getIt<Dio>(),
+      logger: getIt<Logger>(),
+    ),
+  );
 
-  getIt.registerLazySingleton<TagBlacklistService>(() => TagBlacklistService(
-        sourceAuthService: getIt<SourceAuthService>(),
-        logger: getIt<Logger>(),
-        prefs: getIt<SharedPreferences>(),
-      ));
+  getIt.registerLazySingleton<TagBlacklistService>(
+    () => TagBlacklistService(
+      sourceAuthService: getIt<SourceAuthService>(),
+      logger: getIt<Logger>(),
+      prefs: getIt<SharedPreferences>(),
+    ),
+  );
 
   // App Lock Repository
-  getIt.registerLazySingleton<AppLockRepository>(() => AppLockRepositoryImpl(
-        storage: const FlutterSecureStorage(),
-      ));
+  getIt.registerLazySingleton<AppLockRepository>(
+    () => AppLockRepositoryImpl(storage: const FlutterSecureStorage()),
+  );
 }
 
 // Setup data sources (Remote and Local)
 void _setupDataSources() {
   // Anti-Detection
-  getIt.registerLazySingleton<AntiDetection>(() => AntiDetection(
-        logger: getIt<Logger>(),
-      ));
+  getIt.registerLazySingleton<AntiDetection>(
+    () => AntiDetection(logger: getIt<Logger>()),
+  );
 
   // Cloudflare Bypass
   getIt.registerLazySingleton<CloudflareBypassNoWebView>(
-      () => CloudflareBypassNoWebView(
-            httpClient: getIt<Dio>(),
-            logger: getIt<Logger>(),
-          ));
+    () => CloudflareBypassNoWebView(
+      httpClient: getIt<Dio>(),
+      logger: getIt<Logger>(),
+    ),
+  );
 
   // Nhentai Scraper
-  getIt.registerLazySingleton<NhentaiScraper>(() => NhentaiScraper(
-        logger: getIt<Logger>(),
-        remoteConfigService: getIt<RemoteConfigService>(),
-      ));
+  getIt.registerLazySingleton<NhentaiScraper>(
+    () => NhentaiScraper(
+      logger: getIt<Logger>(),
+      remoteConfigService: getIt<RemoteConfigService>(),
+    ),
+  );
 
   // Remote Data Source (scraper-only — NhentaiApiClient removed in Step 3)
-  getIt.registerLazySingleton<RemoteDataSource>(() => RemoteDataSource(
-        httpClient: getIt<Dio>(),
-        scraper: getIt<NhentaiScraper>(),
-        cloudflareBypass: getIt<CloudflareBypassNoWebView>(),
-        antiDetection: getIt<AntiDetection>(),
-        rateManager: getIt<RequestRateManager>(),
-        remoteConfigService: getIt<RemoteConfigService>(),
-        logger: getIt<Logger>(),
-      ));
+  getIt.registerLazySingleton<RemoteDataSource>(
+    () => RemoteDataSource(
+      httpClient: getIt<Dio>(),
+      scraper: getIt<NhentaiScraper>(),
+      cloudflareBypass: getIt<CloudflareBypassNoWebView>(),
+      antiDetection: getIt<AntiDetection>(),
+      rateManager: getIt<RequestRateManager>(),
+      remoteConfigService: getIt<RemoteConfigService>(),
+      logger: getIt<Logger>(),
+    ),
+  );
 
   // Secure cookie jar wrapper: GenericCookieStorage backs onto
   // FlutterSecureValueStore (secure wrapper). Fire-and-forget migration of
@@ -541,9 +575,11 @@ void _setupDataSources() {
   getIt.registerLazySingleton<WebViewSessionAdapter>(() {
     final rawConfig =
         getIt<RemoteConfigService>().getRawConfig('crotpedia') ?? {};
-    final baseUrl = (rawConfig['api'] is Map<String, dynamic>
-            ? rawConfig['api'] as Map<String, dynamic>
-            : null)?['baseUrl'] as String? ??
+    final baseUrl =
+        (rawConfig['api'] is Map<String, dynamic>
+                ? rawConfig['api'] as Map<String, dynamic>
+                : null)?['baseUrl']
+            as String? ??
         rawConfig['baseUrl']?.toString() ??
         'https://crotpedia.net';
     final cookieJar = secureCookieJar('crotpedia');
@@ -608,7 +644,9 @@ void _setupDataSources() {
           );
           network['requiresBypass'] = true;
           siteProtection.putIfAbsent(
-              'autoCloseOnCookie', () => 'sucuri_cloudproxy_');
+            'autoCloseOnCookie',
+            () => 'sucuri_cloudproxy_',
+          );
           network['siteProtection'] = siteProtection;
           rawCopy['network'] = network;
           return rawCopy;
@@ -634,7 +672,9 @@ void _setupDataSources() {
       );
       network['requiresBypass'] = true;
       siteProtection.putIfAbsent(
-          'autoCloseOnCookie', () => 'sucuri_cloudproxy_');
+        'autoCloseOnCookie',
+        () => 'sucuri_cloudproxy_',
+      );
       network['siteProtection'] = siteProtection;
       rawConfig['network'] = network;
       final baseUrl =
@@ -666,13 +706,15 @@ void _setupDataSources() {
     // so WebView stays open until user solves the interactive challenge
     // and presses back.
     final network = Map<String, dynamic>.from(
-        (raw['network'] is Map ? raw['network'] as Map : null)
-                ?.cast<String, dynamic>() ??
-            {});
+      (raw['network'] is Map ? raw['network'] as Map : null)
+              ?.cast<String, dynamic>() ??
+          {},
+    );
     final cf = Map<String, dynamic>.from(
-        (network['cloudflare'] is Map ? network['cloudflare'] as Map : null)
-                ?.cast<String, dynamic>() ??
-            {});
+      (network['cloudflare'] is Map ? network['cloudflare'] as Map : null)
+              ?.cast<String, dynamic>() ??
+          {},
+    );
     cf['autoCloseOnCookie'] = '';
     network['cloudflare'] = cf;
     raw['network'] = network;
@@ -695,15 +737,15 @@ void _setupDataSources() {
           // auto-close so WebView stays open until user solves the
           // interactive challenge and presses back.
           final network = Map<String, dynamic>.from(
-              (rawCopy['network'] is Map ? rawCopy['network'] as Map : null)
-                      ?.cast<String, dynamic>() ??
-                  {});
+            (rawCopy['network'] is Map ? rawCopy['network'] as Map : null)
+                    ?.cast<String, dynamic>() ??
+                {},
+          );
           final cf = Map<String, dynamic>.from(
-              (network['cloudflare'] is Map
-                          ? network['cloudflare'] as Map
-                          : null)
-                      ?.cast<String, dynamic>() ??
-                  {});
+            (network['cloudflare'] is Map ? network['cloudflare'] as Map : null)
+                    ?.cast<String, dynamic>() ??
+                {},
+          );
           cf['autoCloseOnCookie'] = '';
           network['cloudflare'] = cf;
           rawCopy['network'] = network;
@@ -711,12 +753,12 @@ void _setupDataSources() {
         },
         bypassOptionsBuilder: (url, config) =>
             WebViewReaderSourceFactory.buildBypassOptions(
-          url,
-          config,
-          readerPagePattern: '/english/p/',
-          captureHost: 'henread.xyz',
-          previewHost: 'hencover.xyz',
-        ),
+              url,
+              config,
+              readerPagePattern: '/english/p/',
+              captureHost: 'henread.xyz',
+              previewHost: 'hencover.xyz',
+            ),
       );
       if (adapter != null) return adapter;
       // Fallback: configs not loaded yet (eager resolution during setup).
@@ -733,12 +775,12 @@ void _setupDataSources() {
         logger: getIt<Logger>(),
         bypassOptionsBuilder: (url, config) =>
             WebViewReaderSourceFactory.buildBypassOptions(
-          url,
-          config,
-          readerPagePattern: '/english/p/',
-          captureHost: 'henread.xyz',
-          previewHost: 'hencover.xyz',
-        ),
+              url,
+              config,
+              readerPagePattern: '/english/p/',
+              captureHost: 'henread.xyz',
+              previewHost: 'hencover.xyz',
+            ),
       );
     },
   );
@@ -758,12 +800,12 @@ void _setupDataSources() {
         logger: getIt<Logger>(),
         bypassOptionsBuilder: (url, config) =>
             WebViewReaderSourceFactory.buildBypassOptions(
-          url,
-          config,
-          readerPagePattern: '/chapter-',
-          captureHost: 'manread.xyz',
-          previewHost: 'mancover.xyz',
-        ),
+              url,
+              config,
+              readerPagePattern: '/chapter-',
+              captureHost: 'manread.xyz',
+              previewHost: 'mancover.xyz',
+            ),
       );
     },
   );
@@ -891,25 +933,26 @@ void _setupDataSources() {
   );
 
   // Generic Source Factory — catch-all factory for config-driven providers
-  getIt.registerLazySingleton<GenericSourceFactory>(() => GenericSourceFactory(
-        dio: getIt<Dio>(),
-        logger: getIt<Logger>(),
-        scopedClientProvider: HttpClientManager.scopedClientForSource,
-        videoStreamSniffer: Platform.isAndroid
-            ? ({
-                required String url,
-                Map<String, String>? headers,
-                int? timeoutMs,
-                List<String>? allowedHosts,
-              }) =>
-                KuronNative.instance.sniffVideoStreams(
-                  url: url,
-                  headers: headers ?? const {},
-                  timeoutMs: timeoutMs ?? 20000,
-                  allowedHosts: allowedHosts ?? const [],
-                )
-            : null,
-      ));
+  getIt.registerLazySingleton<GenericSourceFactory>(
+    () => GenericSourceFactory(
+      dio: getIt<Dio>(),
+      logger: getIt<Logger>(),
+      scopedClientProvider: HttpClientManager.scopedClientForSource,
+      videoStreamSniffer: Platform.isAndroid
+          ? ({
+              required String url,
+              Map<String, String>? headers,
+              int? timeoutMs,
+              List<String>? allowedHosts,
+            }) => KuronNative.instance.sniffVideoStreams(
+              url: url,
+              headers: headers ?? const {},
+              timeoutMs: timeoutMs ?? 20000,
+              allowedHosts: allowedHosts ?? const [],
+            )
+          : null,
+    ),
+  );
 
   // GenericHttpSource for nhentai — config-driven primary source.
   // Source ID is 'nhentai' (taken directly from nhentai-config.json, no override).
@@ -919,37 +962,39 @@ void _setupDataSources() {
   // this lazy singleton is first accessed.
   //
   // ANTI-DETECTION: HeadersGenerator + DelayApplier mirror NhentaiApiClient behavior.
-  getIt.registerLazySingleton<GenericHttpSource>(
-    () {
-      final logger = getIt<Logger>();
-      final rawConfig = getIt<RemoteConfigService>().getRawConfig('nhentai');
+  getIt.registerLazySingleton<GenericHttpSource>(() {
+    final logger = getIt<Logger>();
+    final rawConfig = getIt<RemoteConfigService>().getRawConfig('nhentai');
 
-      if (rawConfig == null || rawConfig.isEmpty) {
-        logger.e(
-            'nhentai generic DI: Config not ready! RemoteConfigService.smartInitialize() must be called first.');
-        throw StateError(
-            'nhentai config not loaded. Ensure RemoteConfigService.smartInitialize() completes before accessing sources.');
-      }
-
-      // Deep clone to avoid shared-reference mutations across the app.
-      final config = jsonDecode(jsonEncode(rawConfig)) as Map<String, dynamic>;
-
-      logger.d('nhentai generic DI: source=${config['source']}, '
-          'has_api=${config.containsKey('api')}');
-
-      // Get AntiDetection instance for header generation and rate limiting.
-      final antiDetection = getIt<AntiDetection>();
-
-      return GenericHttpSource(
-        rawConfig: config,
-        dio: HttpClientManager.scopedClientForSource('nhentai'),
-        logger: logger,
-        delayApplier: antiDetection.applyRandomDelay,
-        headersGenerator: ({String? referer}) =>
-            antiDetection.getRandomHeaders(referer: referer),
+    if (rawConfig == null || rawConfig.isEmpty) {
+      logger.e(
+        'nhentai generic DI: Config not ready! RemoteConfigService.smartInitialize() must be called first.',
       );
-    },
-  );
+      throw StateError(
+        'nhentai config not loaded. Ensure RemoteConfigService.smartInitialize() completes before accessing sources.',
+      );
+    }
+
+    // Deep clone to avoid shared-reference mutations across the app.
+    final config = jsonDecode(jsonEncode(rawConfig)) as Map<String, dynamic>;
+
+    logger.d(
+      'nhentai generic DI: source=${config['source']}, '
+      'has_api=${config.containsKey('api')}',
+    );
+
+    // Get AntiDetection instance for header generation and rate limiting.
+    final antiDetection = getIt<AntiDetection>();
+
+    return GenericHttpSource(
+      rawConfig: config,
+      dio: HttpClientManager.scopedClientForSource('nhentai'),
+      logger: logger,
+      delayApplier: antiDetection.applyRandomDelay,
+      headersGenerator: ({String? referer}) =>
+          antiDetection.getRandomHeaders(referer: referer),
+    );
+  });
 
   // Comix-family per-origin WebView proxy engines. One instance per
   // origin keeps cipher caches isolated (comix.to vs mangafire.to).
@@ -979,14 +1024,16 @@ void _setupDataSources() {
         ),
         DoujindesuSourceFactory(
           dio: getIt<Dio>(),
-          sessionAdapter:
-              getIt<WebViewSessionAdapter>(instanceName: 'doujindesuv2'),
+          sessionAdapter: getIt<WebViewSessionAdapter>(
+            instanceName: 'doujindesuv2',
+          ),
           logger: getIt<Logger>(),
         ),
         KomiktapSourceFactory(
           dio: getIt<Dio>(),
-          sessionAdapter:
-              getIt<WebViewSessionAdapter>(instanceName: 'komiktap'),
+          sessionAdapter: getIt<WebViewSessionAdapter>(
+            instanceName: 'komiktap',
+          ),
           logger: getIt<Logger>(),
         ),
         EHentaiSourceFactory(
@@ -994,68 +1041,70 @@ void _setupDataSources() {
           cookieJar: getIt<PersistCookieJar>(),
           logger: getIt<Logger>(),
         ),
-        HentaiNexusSourceFactory(
-          dio: getIt<Dio>(),
-          logger: getIt<Logger>(),
-        ),
-        HitomiSourceFactory(
-          dio: getIt<Dio>(),
-          logger: getIt<Logger>(),
-        ),
+        HentaiNexusSourceFactory(dio: getIt<Dio>(), logger: getIt<Logger>()),
+        HitomiSourceFactory(dio: getIt<Dio>(), logger: getIt<Logger>()),
         // CF-protected generic sources
         WebViewReaderSourceFactory(
           sourceId: 'hentairead',
           dio: getIt<Dio>(),
-          sessionAdapter:
-              getIt<WebViewSessionAdapter>(instanceName: 'cf_hentairead'),
+          sessionAdapter: getIt<WebViewSessionAdapter>(
+            instanceName: 'cf_hentairead',
+          ),
           logger: getIt<Logger>(),
         ),
         WebViewReaderSourceFactory(
           sourceId: 'manhwaread',
           dio: getIt<Dio>(),
-          sessionAdapter:
-              getIt<WebViewSessionAdapter>(instanceName: 'cf_manhwaread'),
+          sessionAdapter: getIt<WebViewSessionAdapter>(
+            instanceName: 'cf_manhwaread',
+          ),
           logger: getIt<Logger>(),
         ),
         GenericBypassSourceFactory(
           sourceId: 'hentaicosplay',
           dio: getIt<Dio>(),
-          sessionAdapter:
-              getIt<WebViewSessionAdapter>(instanceName: 'cf_hentaicosplay'),
+          sessionAdapter: getIt<WebViewSessionAdapter>(
+            instanceName: 'cf_hentaicosplay',
+          ),
           logger: getIt<Logger>(),
         ),
         GenericBypassSourceFactory(
           sourceId: 'spyfakku',
           dio: getIt<Dio>(),
-          sessionAdapter:
-              getIt<WebViewSessionAdapter>(instanceName: 'cf_spyfakku'),
+          sessionAdapter: getIt<WebViewSessionAdapter>(
+            instanceName: 'cf_spyfakku',
+          ),
           logger: getIt<Logger>(),
         ),
         GenericBypassSourceFactory(
           sourceId: 'mangaforfree',
           dio: getIt<Dio>(),
-          sessionAdapter:
-              getIt<WebViewSessionAdapter>(instanceName: 'cf_mangaforfree'),
+          sessionAdapter: getIt<WebViewSessionAdapter>(
+            instanceName: 'cf_mangaforfree',
+          ),
           logger: getIt<Logger>(),
         ),
         GenericBypassSourceFactory(
           sourceId: 'komiku',
           dio: getIt<Dio>(),
-          sessionAdapter:
-              getIt<WebViewSessionAdapter>(instanceName: 'cf_komiku'),
+          sessionAdapter: getIt<WebViewSessionAdapter>(
+            instanceName: 'cf_komiku',
+          ),
           logger: getIt<Logger>(),
         ),
         GenericBypassSourceFactory(
           sourceId: 'beauty3600000',
           dio: getIt<Dio>(),
-          sessionAdapter:
-              getIt<WebViewSessionAdapter>(instanceName: 'cf_beauty3600000'),
+          sessionAdapter: getIt<WebViewSessionAdapter>(
+            instanceName: 'cf_beauty3600000',
+          ),
           logger: getIt<Logger>(),
         ),
         ViHentaiSourceFactory(
           dio: getIt<Dio>(),
-          sessionAdapter:
-              getIt<WebViewSessionAdapter>(instanceName: 'cf_vihentai'),
+          sessionAdapter: getIt<WebViewSessionAdapter>(
+            instanceName: 'cf_vihentai',
+          ),
           logger: getIt<Logger>(),
           cookieJar: getIt<PersistCookieJar>(instanceName: 'vihentai_jar'),
         ),
@@ -1068,9 +1117,7 @@ void _setupDataSources() {
           // secure primary never throws so the fallback stays untouched.
           secureStorage: FallbackSecureValueStore(
             primary: const FlutterSecureValueStore(),
-            fallback: PreferencesValueStore(
-              prefs: getIt<SharedPreferences>(),
-            ),
+            fallback: PreferencesValueStore(prefs: getIt<SharedPreferences>()),
           ),
         ),
         SchaleSourceFactory(
@@ -1079,15 +1126,10 @@ void _setupDataSources() {
           logger: getIt<Logger>(),
           secureStorage: FallbackSecureValueStore(
             primary: const FlutterSecureValueStore(),
-            fallback: PreferencesValueStore(
-              prefs: getIt<SharedPreferences>(),
-            ),
+            fallback: PreferencesValueStore(prefs: getIt<SharedPreferences>()),
           ),
         ),
-        DoujinDesuXxxSourceFactory(
-          dio: getIt<Dio>(),
-          logger: getIt<Logger>(),
-        ),
+        DoujinDesuXxxSourceFactory(dio: getIt<Dio>(), logger: getIt<Logger>()),
         ComixSourceFactory(
           dio: getIt<Dio>(),
           engine: getIt<WebViewProxyEngine>(instanceName: 'comix'),
@@ -1105,16 +1147,17 @@ void _setupDataSources() {
 
   // Source installer (Batch 3.3: download/verify/write off-widget)
   getIt.registerLazySingleton<SourceInstallerService>(
-      () => SourceInstallerService(
-            dio: getIt<Dio>(),
-            remoteConfig: getIt<RemoteConfigService>(),
-            registry: getIt<ContentSourceRegistry>(),
-            resolver: getIt<SourceFactoryResolver>(),
-            genericFactory: getIt<GenericSourceFactory>(),
-            logger: getIt<Logger>(),
-            sessionRegistry: getIt<WebViewSessionRegistry>(),
-            cookieJarFactory: secureCookieJar,
-          ));
+    () => SourceInstallerService(
+      dio: getIt<Dio>(),
+      remoteConfig: getIt<RemoteConfigService>(),
+      registry: getIt<ContentSourceRegistry>(),
+      resolver: getIt<SourceFactoryResolver>(),
+      genericFactory: getIt<GenericSourceFactory>(),
+      logger: getIt<Logger>(),
+      sessionRegistry: getIt<WebViewSessionRegistry>(),
+      cookieJarFactory: secureCookieJar,
+    ),
+  );
 
   // Content Source Registry
   // GenericHttpSource (nhentai) registered first → primary source.
@@ -1146,17 +1189,17 @@ void _setupDataSources() {
         final resolved = resolver.resolve(config);
         if (resolved is GenericSourceFactory &&
             sourceRequiresBypass(rawConfig)) {
-          final adapter =
-              getIt<WebViewSessionRegistry>().get(source.source);
+          final adapter = getIt<WebViewSessionRegistry>().get(source.source);
           // Fallback: never throw during setup (Wave 1C alias pattern) —
           // replicate the session inline when the registry has none yet.
-          final sessionAdapter = adapter ??
+          final sessionAdapter =
+              adapter ??
               WebViewSessionAdapter(
                 dio: getIt<Dio>(),
                 cookieJar: secureCookieJar(source.source),
                 config: WebViewSessionConfig.fromJson(config),
-                baseUrl: config['baseUrl']?.toString() ??
-                    'https://${source.source}',
+                baseUrl:
+                    config['baseUrl']?.toString() ?? 'https://${source.source}',
                 logger: getIt<Logger>(),
               );
           final bypassFactory = GenericBypassSourceFactory(
@@ -1164,6 +1207,8 @@ void _setupDataSources() {
             dio: getIt<Dio>(),
             sessionAdapter: sessionAdapter,
             logger: getIt<Logger>(),
+            videoStreamSniffer:
+                getIt<GenericSourceFactory>().videoStreamSniffer,
           );
           registry.register(bypassFactory.create(config));
         } else {
@@ -1184,194 +1229,226 @@ void _setupDataSources() {
 
   // Local Data Source
   getIt.registerLazySingleton<LocalDataSource>(
-      () => LocalDataSource(getIt<DatabaseHelper>()));
+    () => LocalDataSource(getIt<DatabaseHelper>()),
+  );
 
   // Tag Data Source
   getIt.registerLazySingleton<TagDataSource>(
-      () => TagDataSource(logger: getIt<Logger>()));
+    () => TagDataSource(logger: getIt<Logger>()),
+  );
 
   // Crotpedia Doujin List DAO
   getIt.registerLazySingleton<DoujinListDao>(
-      () => DoujinListDao(getIt<DatabaseHelper>()));
+    () => DoujinListDao(getIt<DatabaseHelper>()),
+  );
 }
 
 // Setup repository implementations
 void _setupRepositories() {
   // Content Repository with multi-layer cache integration
-  getIt.registerLazySingleton<ContentRepository>(() => ContentRepositoryImpl(
-        contentSourceRegistry: getIt<ContentSourceRegistry>(),
-        remoteConfigService: getIt<RemoteConfigService>(),
-        remoteDataSource: getIt<RemoteDataSource>(),
-        detailCacheService: getIt<DetailCacheService>(),
-        requestDeduplicationService: getIt<RequestDeduplicationService>(),
-        contentCacheManager:
-            getIt<multi_cache.CacheManager<Map<String, dynamic>>>(),
-        tagCacheManager: getIt<multi_cache.CacheManager<List<Tag>>>(),
-        // localDataSource: getIt<LocalDataSource>(),
-        logger: getIt<Logger>(),
-      ));
+  getIt.registerLazySingleton<ContentRepository>(
+    () => ContentRepositoryImpl(
+      contentSourceRegistry: getIt<ContentSourceRegistry>(),
+      remoteConfigService: getIt<RemoteConfigService>(),
+      remoteDataSource: getIt<RemoteDataSource>(),
+      detailCacheService: getIt<DetailCacheService>(),
+      requestDeduplicationService: getIt<RequestDeduplicationService>(),
+      contentCacheManager:
+          getIt<multi_cache.CacheManager<Map<String, dynamic>>>(),
+      tagCacheManager: getIt<multi_cache.CacheManager<List<Tag>>>(),
+      // localDataSource: getIt<LocalDataSource>(),
+      logger: getIt<Logger>(),
+    ),
+  );
 
   // User Data Repository
-  getIt.registerLazySingleton<UserDataRepository>(() => UserDataRepositoryImpl(
-        localDataSource: getIt(),
-        logger: getIt(),
-      ));
+  getIt.registerLazySingleton<UserDataRepository>(
+    () => UserDataRepositoryImpl(localDataSource: getIt(), logger: getIt()),
+  );
 
   // Recommendation Repository (local content-based engine)
   getIt.registerLazySingleton<RecommendationRepository>(
-      () => RecommendationRepositoryImpl(
-            contentRepository: getIt<ContentRepository>(),
-            userDataRepository: getIt<UserDataRepository>(),
-            logger: getIt<Logger>(),
-          ));
+    () => RecommendationRepositoryImpl(
+      contentRepository: getIt<ContentRepository>(),
+      userDataRepository: getIt<UserDataRepository>(),
+      logger: getIt<Logger>(),
+    ),
+  );
 
   // Combined Home Repository (Home "Semua" ranked feed)
   getIt.registerLazySingleton<CombinedHomeRepository>(
-      () => CombinedHomeRepositoryImpl(
-            userDataRepository: getIt<UserDataRepository>(),
-            contentSourceRegistry: getIt<ContentSourceRegistry>(),
-            logger: getIt<Logger>(),
-          ));
+    () => CombinedHomeRepositoryImpl(
+      userDataRepository: getIt<UserDataRepository>(),
+      contentSourceRegistry: getIt<ContentSourceRegistry>(),
+      logger: getIt<Logger>(),
+    ),
+  );
 
   // Reader Settings Repository
   getIt.registerLazySingleton<ReaderSettingsEntityRepository>(
-      () => ReaderSettingsEntityRepositoryImpl(
-            getIt<SharedPreferences>(),
-          ));
+    () => ReaderSettingsEntityRepositoryImpl(getIt<SharedPreferences>()),
+  );
 
   // Reader Repository
-  getIt.registerLazySingleton<ReaderRepository>(() => ReaderRepositoryImpl(
-        localDataSource: getIt<LocalDataSource>(),
-      ));
+  getIt.registerLazySingleton<ReaderRepository>(
+    () => ReaderRepositoryImpl(localDataSource: getIt<LocalDataSource>()),
+  );
 
   // Reader Image Repository (download-first resolver)
   getIt.registerLazySingleton<ReaderImageRepository>(
-      () => ReaderImageRepositoryImpl(
-            logger: getIt<Logger>(),
-            dedup: getIt<RequestDeduplicationService>(),
-            registry: getIt<ContentSourceRegistry>(),
-          ));
+    () => ReaderImageRepositoryImpl(
+      logger: getIt<Logger>(),
+      dedup: getIt<RequestDeduplicationService>(),
+      registry: getIt<ContentSourceRegistry>(),
+    ),
+  );
 
   // Reader image pipeline (Batch 3.1: scraping/cache/convert off-widget)
   getIt.registerLazySingleton<EhentaiReaderDataSource>(
-      () => EhentaiReaderDataSource(
-            dio: getIt<Dio>(),
-            logger: getIt<Logger>(),
-          ));
-  getIt.registerLazySingleton<ReaderImagePipeline>(() => ReaderImagePipeline(
-        repository: getIt<ReaderImageRepository>(),
-        ehentaiDataSource: getIt<EhentaiReaderDataSource>(),
-        headerInspector: getIt<HeaderInspectorService>(),
-        offlineContentManager: getIt<OfflineContentManager>(),
-        logger: getIt<Logger>(),
-      ));
+    () => EhentaiReaderDataSource(dio: getIt<Dio>(), logger: getIt<Logger>()),
+  );
+  getIt.registerLazySingleton<ReaderImagePipeline>(
+    () => ReaderImagePipeline(
+      repository: getIt<ReaderImageRepository>(),
+      ehentaiDataSource: getIt<EhentaiReaderDataSource>(),
+      headerInspector: getIt<HeaderInspectorService>(),
+      offlineContentManager: getIt<OfflineContentManager>(),
+      logger: getIt<Logger>(),
+    ),
+  );
 
   // Settings Repository
   // Settings Repository
-  getIt.registerLazySingleton<SettingsRepository>(() => SettingsRepositoryImpl(
-        sharedPreferences: getIt(),
-        nativeBackupService: getIt(),
-        databaseHelper: DatabaseHelper.instance,
-        logger: getIt(),
-      ));
+  getIt.registerLazySingleton<SettingsRepository>(
+    () => SettingsRepositoryImpl(
+      sharedPreferences: getIt(),
+      nativeBackupService: getIt(),
+      databaseHelper: DatabaseHelper.instance,
+      logger: getIt(),
+    ),
+  );
 
   // Offline Content Manager (depends on UserDataRepository)
-  getIt
-      .registerLazySingleton<OfflineContentManager>(() => OfflineContentManager(
-            userDataRepository: getIt<UserDataRepository>(),
-            logger: getIt<Logger>(),
-          ));
+  getIt.registerLazySingleton<OfflineContentManager>(
+    () => OfflineContentManager(
+      userDataRepository: getIt<UserDataRepository>(),
+      logger: getIt<Logger>(),
+    ),
+  );
 
   // Export Service (depends on UserDataRepository, OfflineContentManager)
-  getIt.registerLazySingleton<ExportService>(() => ExportService(
-        userDataRepository: getIt<UserDataRepository>(),
-        offlineContentManager: getIt<OfflineContentManager>(),
-        logger: getIt<Logger>(),
-      ));
+  getIt.registerLazySingleton<ExportService>(
+    () => ExportService(
+      userDataRepository: getIt<UserDataRepository>(),
+      offlineContentManager: getIt<OfflineContentManager>(),
+      logger: getIt<Logger>(),
+    ),
+  );
 
   // Crotpedia Feature Repository
   getIt.registerLazySingleton<CrotpediaFeatureRepository>(
-      () => CrotpediaFeatureRepositoryImpl(
-            sessionAdapter: getIt<WebViewSessionAdapter>(),
-            remoteConfigService: getIt<RemoteConfigService>(),
-            doujinListDao: getIt<DoujinListDao>(),
-            sharedPreferences: getIt<SharedPreferences>(),
-            logger: getIt<Logger>(),
-          ));
+    () => CrotpediaFeatureRepositoryImpl(
+      sessionAdapter: getIt<WebViewSessionAdapter>(),
+      remoteConfigService: getIt<RemoteConfigService>(),
+      doujinListDao: getIt<DoujinListDao>(),
+      sharedPreferences: getIt<SharedPreferences>(),
+      logger: getIt<Logger>(),
+    ),
+  );
 
   // Tags Remote Data Source
-  getIt.registerLazySingleton<TagsRemoteDataSource>(() => TagsRemoteDataSource(
-        dio: getIt<Dio>(),
-        logger: getIt<Logger>(),
-        configService: getIt<RemoteConfigService>(),
-      ));
+  getIt.registerLazySingleton<TagsRemoteDataSource>(
+    () => TagsRemoteDataSource(
+      dio: getIt<Dio>(),
+      logger: getIt<Logger>(),
+      configService: getIt<RemoteConfigService>(),
+    ),
+  );
 
   // Tag Repository
-  getIt.registerLazySingleton<TagRepository>(() => TagRepositoryImpl(
-        remoteDataSource: getIt<TagsRemoteDataSource>(),
-        tagDataManager: getIt<TagDataManager>(),
-        configService: getIt<RemoteConfigService>(),
-        logger: getIt<Logger>(),
-      ));
+  getIt.registerLazySingleton<TagRepository>(
+    () => TagRepositoryImpl(
+      remoteDataSource: getIt<TagsRemoteDataSource>(),
+      tagDataManager: getIt<TagDataManager>(),
+      configService: getIt<RemoteConfigService>(),
+      logger: getIt<Logger>(),
+    ),
+  );
 
   // ── AI Translation (reader-ai-learning-mode) ────────────────────────
   getIt.registerLazySingleton<AiProviderRepository>(
-      () => AiProviderRepositoryImpl(
-            storage: const FlutterSecureStorage(),
-            logger: getIt<Logger>(),
-          ));
+    () => AiProviderRepositoryImpl(
+      storage: const FlutterSecureStorage(),
+      logger: getIt<Logger>(),
+    ),
+  );
   getIt.registerLazySingleton<TranslationCacheRepository>(
-      () => TranslationCacheRepositoryImpl(
-            databaseProvider: () => DatabaseHelper.instance.database,
-            logger: getIt<Logger>(),
-          ));
+    () => TranslationCacheRepositoryImpl(
+      databaseProvider: () => DatabaseHelper.instance.database,
+      logger: getIt<Logger>(),
+    ),
+  );
   getIt.registerLazySingleton<AiPreferencesRepository>(
-      () => AiPreferencesRepositoryImpl(prefs: getIt<SharedPreferences>()));
+    () => AiPreferencesRepositoryImpl(prefs: getIt<SharedPreferences>()),
+  );
   getIt.registerLazySingleton<GlossaryRepository>(
-      () => GlossaryRepositoryImpl(prefs: getIt<SharedPreferences>()));
+    () => GlossaryRepositoryImpl(prefs: getIt<SharedPreferences>()),
+  );
   getIt.registerLazySingleton<SaveGlossaryEntryUsecase>(
-      () => SaveGlossaryEntryUsecase(getIt<GlossaryRepository>()));
+    () => SaveGlossaryEntryUsecase(getIt<GlossaryRepository>()),
+  );
 
   // Provider factory: builds the right provider implementation for a config.
-  getIt.registerLazySingleton<AiProviderFactory>(() => AiProviderFactoryImpl(
-        dio: getIt<Dio>(instanceName: 'aiDio'),
-        logger: getIt<Logger>(),
-      ));
+  getIt.registerLazySingleton<AiProviderFactory>(
+    () => AiProviderFactoryImpl(
+      dio: getIt<Dio>(instanceName: 'aiDio'),
+      logger: getIt<Logger>(),
+    ),
+  );
   // Model catalog: live GET /models LOV for the provider settings form.
   getIt.registerLazySingleton<AiModelCatalogRepository>(
-      () => AiModelCatalogRepositoryImpl(
-            dio: getIt<Dio>(instanceName: 'aiDio'),
-            logger: getIt<Logger>(),
-          ));
+    () => AiModelCatalogRepositoryImpl(
+      dio: getIt<Dio>(instanceName: 'aiDio'),
+      logger: getIt<Logger>(),
+    ),
+  );
   getIt.registerLazySingleton<MosaicBuilder>(() => MosaicBuilder());
   getIt.registerLazySingleton<FallbackImageHandler>(
-      () => FallbackImageHandler());
-  getIt.registerFactory<ReaderTranslationCubit>(() => ReaderTranslationCubit(
-        providerRepository: getIt<AiProviderRepository>(),
-        providerFactory: getIt<AiProviderFactory>(),
-        preferencesRepository: getIt<AiPreferencesRepository>(),
-        cacheRepository: getIt<TranslationCacheRepository>(),
-        mosaicBuilder: getIt<MosaicBuilder>(),
-        fallbackHandler: getIt<FallbackImageHandler>(),
-        logger: getIt<Logger>(),
-      ));
+    () => FallbackImageHandler(),
+  );
+  getIt.registerFactory<ReaderTranslationCubit>(
+    () => ReaderTranslationCubit(
+      providerRepository: getIt<AiProviderRepository>(),
+      providerFactory: getIt<AiProviderFactory>(),
+      preferencesRepository: getIt<AiPreferencesRepository>(),
+      cacheRepository: getIt<TranslationCacheRepository>(),
+      mosaicBuilder: getIt<MosaicBuilder>(),
+      fallbackHandler: getIt<FallbackImageHandler>(),
+      logger: getIt<Logger>(),
+    ),
+  );
 }
 
 // Setup use cases
 void _setupUseCases() {
   // Settings Use Cases
   getIt.registerLazySingleton<GetUserPreferencesUseCase>(
-      () => GetUserPreferencesUseCase(getIt<SettingsRepository>()));
+    () => GetUserPreferencesUseCase(getIt<SettingsRepository>()),
+  );
   getIt.registerLazySingleton<SaveUserPreferencesUseCase>(
-      () => SaveUserPreferencesUseCase(getIt<SettingsRepository>()));
+    () => SaveUserPreferencesUseCase(getIt<SettingsRepository>()),
+  );
 
   // Crotpedia Use Cases
   getIt.registerLazySingleton<GetGenreListUseCase>(
-      () => GetGenreListUseCase(getIt<CrotpediaFeatureRepository>()));
+    () => GetGenreListUseCase(getIt<CrotpediaFeatureRepository>()),
+  );
   getIt.registerLazySingleton<GetDoujinListUseCase>(
-      () => GetDoujinListUseCase(getIt<CrotpediaFeatureRepository>()));
+    () => GetDoujinListUseCase(getIt<CrotpediaFeatureRepository>()),
+  );
   getIt.registerLazySingleton<GetRequestListUseCase>(
-      () => GetRequestListUseCase(getIt<CrotpediaFeatureRepository>()));
+    () => GetRequestListUseCase(getIt<CrotpediaFeatureRepository>()),
+  );
 
   // Import Use Cases
   getIt.registerLazySingleton<ImportZipUseCase>(
@@ -1403,182 +1480,233 @@ void _setupUseCases() {
       settingsRepository: getIt<SettingsRepository>(),
     ),
   );
-  getIt.registerLazySingleton<KuronBackupParser>(
-    () => KuronBackupParser(),
-  );
+  getIt.registerLazySingleton<KuronBackupParser>(() => KuronBackupParser());
 
   // Tag Use Cases
   getIt.registerLazySingleton<GetTagsByTypeUseCase>(
-      () => GetTagsByTypeUseCase(getIt<TagRepository>()));
+    () => GetTagsByTypeUseCase(getIt<TagRepository>()),
+  );
   getIt.registerLazySingleton<GetTagAutocompleteUseCase>(
-      () => GetTagAutocompleteUseCase(getIt<TagRepository>()));
+    () => GetTagAutocompleteUseCase(getIt<TagRepository>()),
+  );
   getIt.registerLazySingleton<GetTagDetailUseCase>(
-      () => GetTagDetailUseCase(getIt<TagRepository>()));
+    () => GetTagDetailUseCase(getIt<TagRepository>()),
+  );
 
   // Content Use Cases
   getIt.registerLazySingleton<GetContentListUseCase>(
-      () => GetContentListUseCase(getIt()));
+    () => GetContentListUseCase(getIt()),
+  );
   getIt.registerLazySingleton<GetContentDetailUseCase>(
-      () => GetContentDetailUseCase(getIt()));
+    () => GetContentDetailUseCase(getIt()),
+  );
   getIt.registerLazySingleton<SearchContentUseCase>(
-      () => SearchContentUseCase(getIt()));
+    () => SearchContentUseCase(getIt()),
+  );
   getIt.registerLazySingleton<GetChapterImagesUseCase>(
-      () => GetChapterImagesUseCase(getIt()));
+    () => GetChapterImagesUseCase(getIt()),
+  );
   getIt.registerLazySingleton<GetCommentsUseCase>(
-      () => GetCommentsUseCase(getIt()));
+    () => GetCommentsUseCase(getIt()),
+  );
   getIt.registerLazySingleton<GetRandomGalleriesUseCase>(
-      () => GetRandomGalleriesUseCase(contentRepository: getIt()));
+    () => GetRandomGalleriesUseCase(contentRepository: getIt()),
+  );
   getIt.registerLazySingleton<GetContentByTagUseCase>(
-      () => GetContentByTagUseCase(contentRepository: getIt()));
+    () => GetContentByTagUseCase(contentRepository: getIt()),
+  );
   getIt.registerLazySingleton<GetContentChaptersUseCase>(
-      () => GetContentChaptersUseCase(contentRepository: getIt()));
+    () => GetContentChaptersUseCase(contentRepository: getIt()),
+  );
   getIt.registerLazySingleton<GetRelatedContentUseCase>(
-      () => GetRelatedContentUseCase(contentRepository: getIt()));
+    () => GetRelatedContentUseCase(contentRepository: getIt()),
+  );
   getIt.registerLazySingleton<GetPopularContentUseCase>(
-      () => GetPopularContentUseCase(contentRepository: getIt()));
+    () => GetPopularContentUseCase(contentRepository: getIt()),
+  );
   // Reader Use Cases
   getIt.registerLazySingleton<GetReaderPositionUseCase>(
-      () => GetReaderPositionUseCase(readerRepository: getIt()));
+    () => GetReaderPositionUseCase(readerRepository: getIt()),
+  );
   getIt.registerLazySingleton<SaveReaderPositionUseCase>(
-      () => SaveReaderPositionUseCase(getIt<ReaderRepository>()));
+    () => SaveReaderPositionUseCase(getIt<ReaderRepository>()),
+  );
   getIt.registerLazySingleton<ClearAllReaderPositionsUseCase>(
-      () => ClearAllReaderPositionsUseCase(getIt<ReaderRepository>()));
+    () => ClearAllReaderPositionsUseCase(getIt<ReaderRepository>()),
+  );
   getIt.registerLazySingleton<GetReaderSettingsUseCase>(
-      () => GetReaderSettingsUseCase(getIt<ReaderSettingsEntityRepository>()));
+    () => GetReaderSettingsUseCase(getIt<ReaderSettingsEntityRepository>()),
+  );
   getIt.registerLazySingleton<SaveReaderSettingsUseCase>(
-      () => SaveReaderSettingsUseCase(getIt<ReaderSettingsEntityRepository>()));
+    () => SaveReaderSettingsUseCase(getIt<ReaderSettingsEntityRepository>()),
+  );
 
   // Favorites Use Cases
   getIt.registerLazySingleton<AddToFavoritesUseCase>(
-      () => AddToFavoritesUseCase(getIt()));
+    () => AddToFavoritesUseCase(getIt()),
+  );
   getIt.registerLazySingleton<RemoveFromFavoritesUseCase>(
-      () => RemoveFromFavoritesUseCase(getIt()));
+    () => RemoveFromFavoritesUseCase(getIt()),
+  );
   getIt.registerLazySingleton<GetFavoritesUseCase>(
-      () => GetFavoritesUseCase(getIt(), getIt()));
+    () => GetFavoritesUseCase(getIt(), getIt()),
+  );
   getIt.registerLazySingleton<GetFavoriteCollectionsUseCase>(
-      () => GetFavoriteCollectionsUseCase(getIt()));
+    () => GetFavoriteCollectionsUseCase(getIt()),
+  );
   getIt.registerLazySingleton<CreateFavoriteCollectionUseCase>(
-      () => CreateFavoriteCollectionUseCase(getIt()));
+    () => CreateFavoriteCollectionUseCase(getIt()),
+  );
   getIt.registerLazySingleton<RenameFavoriteCollectionUseCase>(
-      () => RenameFavoriteCollectionUseCase(getIt()));
+    () => RenameFavoriteCollectionUseCase(getIt()),
+  );
   getIt.registerLazySingleton<DeleteFavoriteCollectionUseCase>(
-      () => DeleteFavoriteCollectionUseCase(getIt()));
+    () => DeleteFavoriteCollectionUseCase(getIt()),
+  );
   getIt.registerLazySingleton<AddToFavoriteCollectionUseCase>(
-      () => AddToFavoriteCollectionUseCase(getIt()));
+    () => AddToFavoriteCollectionUseCase(getIt()),
+  );
   getIt.registerLazySingleton<AddBatchToFavoriteCollectionsUseCase>(
-      () => AddBatchToFavoriteCollectionsUseCase(getIt()));
+    () => AddBatchToFavoriteCollectionsUseCase(getIt()),
+  );
   getIt.registerLazySingleton<RemoveBatchFromFavoriteCollectionUseCase>(
-      () => RemoveBatchFromFavoriteCollectionUseCase(getIt()));
+    () => RemoveBatchFromFavoriteCollectionUseCase(getIt()),
+  );
 
   // Download Use Cases
   getIt.registerLazySingleton<DownloadContentUseCase>(
-      () => DownloadContentUseCase(
-            getIt<UserDataRepository>(),
-            getIt<NativeDownloadService>(),
-            logger: getIt<Logger>(),
-          ));
+    () => DownloadContentUseCase(
+      getIt<UserDataRepository>(),
+      getIt<NativeDownloadService>(),
+      logger: getIt<Logger>(),
+    ),
+  );
   getIt.registerLazySingleton<GetDownloadStatusUseCase>(
-      () => GetDownloadStatusUseCase(getIt()));
+    () => GetDownloadStatusUseCase(getIt()),
+  );
   getIt.registerLazySingleton<GetAllDownloadsUseCase>(
-      () => GetAllDownloadsUseCase(getIt()));
+    () => GetAllDownloadsUseCase(getIt()),
+  );
 
   // History Use Cases
   getIt.registerLazySingleton<AddToHistoryUseCase>(
-      () => AddToHistoryUseCase(getIt()));
+    () => AddToHistoryUseCase(getIt()),
+  );
   getIt.registerLazySingleton<GetHistoryUseCase>(
-      () => GetHistoryUseCase(getIt()));
+    () => GetHistoryUseCase(getIt()),
+  );
   getIt.registerLazySingleton<GetAllChapterHistoryUseCase>(
-      () => GetAllChapterHistoryUseCase(getIt()));
+    () => GetAllChapterHistoryUseCase(getIt()),
+  );
   getIt.registerLazySingleton<ClearHistoryUseCase>(
-      () => ClearHistoryUseCase(getIt()));
+    () => ClearHistoryUseCase(getIt()),
+  );
   getIt.registerLazySingleton<RemoveHistoryItemUseCase>(
-      () => RemoveHistoryItemUseCase(getIt()));
+    () => RemoveHistoryItemUseCase(getIt()),
+  );
   getIt.registerLazySingleton<GetHistoryCountUseCase>(
-      () => GetHistoryCountUseCase(getIt()));
+    () => GetHistoryCountUseCase(getIt()),
+  );
 
   // Recommendation Use Cases
   getIt.registerLazySingleton<GetRecommendationsUseCase>(
-      () => GetRecommendationsUseCase(getIt()));
+    () => GetRecommendationsUseCase(getIt()),
+  );
   getIt.registerLazySingleton<GetSimilarContentUseCase>(
-      () => GetSimilarContentUseCase(getIt()));
+    () => GetSimilarContentUseCase(getIt()),
+  );
   getIt.registerLazySingleton<RecordRecommendationEventUseCase>(
-      () => RecordRecommendationEventUseCase(getIt()));
+    () => RecordRecommendationEventUseCase(getIt()),
+  );
 
   // Combined Home Use Case (Home "Semua" feed)
   getIt.registerLazySingleton<GetCombinedHomeUseCase>(
-      () => GetCombinedHomeUseCase(getIt<CombinedHomeRepository>()));
+    () => GetCombinedHomeUseCase(getIt<CombinedHomeRepository>()),
+  );
 
   // Reader Identity Use Case
-  getIt
-      .registerLazySingleton<GetReaderBadgeUseCase>(() => GetReaderBadgeUseCase(
-            userDataRepository: getIt(),
-            sourceRegistry: getIt(),
-          ));
+  getIt.registerLazySingleton<GetReaderBadgeUseCase>(
+    () => GetReaderBadgeUseCase(
+      userDataRepository: getIt(),
+      sourceRegistry: getIt(),
+    ),
+  );
 
   // Reading Streak Use Case — streak card + launcher widget share one read path
   getIt.registerLazySingleton<GetReadingStreakUseCase>(
-      () => GetReadingStreakUseCase(userDataRepository: getIt()));
+    () => GetReadingStreakUseCase(userDataRepository: getIt()),
+  );
 }
 
 // Setup BLoCs
 void _setupBlocs() {
   // Splash BLoC
-  getIt.registerFactory<SplashBloc>(() => SplashBloc(
-        remoteConfigService: getIt<RemoteConfigService>(),
-        remoteDataSource: getIt<RemoteDataSource>(),
-        userDataRepository: getIt<UserDataRepository>(),
-        logger: getIt<Logger>(),
-        connectivity: getIt<Connectivity>(),
-        tagDataManager: getIt<TagDataManager>(),
-        // REMOVED: contentSourceRegistry - accessed via getIt after config loads
-      ));
+  getIt.registerFactory<SplashBloc>(
+    () => SplashBloc(
+      remoteConfigService: getIt<RemoteConfigService>(),
+      remoteDataSource: getIt<RemoteDataSource>(),
+      userDataRepository: getIt<UserDataRepository>(),
+      logger: getIt<Logger>(),
+      connectivity: getIt<Connectivity>(),
+      tagDataManager: getIt<TagDataManager>(),
+      // REMOVED: contentSourceRegistry - accessed via getIt after config loads
+    ),
+  );
 
   // Home BLoC
-  getIt.registerFactory<HomeBloc>(() => HomeBloc(
-        service: getIt<DownloadService>(),
-      ));
+  getIt.registerFactory<HomeBloc>(
+    () => HomeBloc(service: getIt<DownloadService>()),
+  );
 
   // Register ContentBloc as singleton to preserve state across widget rebuilds
   // IMPORTANT: Changed from registerFactory to registerLazySingleton
   // to fix pagination retry bug where state was reset on widget rebuild
-  getIt.registerLazySingleton<ContentBloc>(() => ContentBloc(
-        getContentListUseCase: getIt<GetContentListUseCase>(),
-        searchContentUseCase: getIt<SearchContentUseCase>(),
-        getContentByTagUseCase: getIt<GetContentByTagUseCase>(),
-        getPopularContentUseCase: getIt<GetPopularContentUseCase>(),
-        logger: getIt<Logger>(),
-      ));
+  getIt.registerLazySingleton<ContentBloc>(
+    () => ContentBloc(
+      getContentListUseCase: getIt<GetContentListUseCase>(),
+      searchContentUseCase: getIt<SearchContentUseCase>(),
+      getContentByTagUseCase: getIt<GetContentByTagUseCase>(),
+      getPopularContentUseCase: getIt<GetPopularContentUseCase>(),
+      logger: getIt<Logger>(),
+    ),
+  );
 
   // Register SearchBloc
-  getIt.registerFactory<SearchBloc>(() => SearchBloc(
-        searchContentUseCase: getIt<SearchContentUseCase>(),
-        userDataRepository: getIt<UserDataRepository>(),
-        tagRepository: getIt<TagRepository>(),
-        logger: getIt<Logger>(),
-      ));
+  getIt.registerFactory<SearchBloc>(
+    () => SearchBloc(
+      searchContentUseCase: getIt<SearchContentUseCase>(),
+      userDataRepository: getIt<UserDataRepository>(),
+      tagRepository: getIt<TagRepository>(),
+      logger: getIt<Logger>(),
+    ),
+  );
 
   // Register DownloadBloc
-  getIt.registerLazySingleton<DownloadBloc>(() => DownloadBloc(
-        downloadContentUseCase: getIt<DownloadContentUseCase>(),
-        getContentDetailUseCase: getIt<GetContentDetailUseCase>(),
-        getChapterImagesUseCase: getIt<GetChapterImagesUseCase>(),
-        userDataRepository: getIt<UserDataRepository>(),
-        offlineContentManager: getIt<OfflineContentManager>(),
-        logger: getIt<Logger>(),
-        connectivity: getIt<Connectivity>(),
-        networkCubit: getIt<NetworkCubit>(),
-        notificationService: getIt<NotificationService>(),
-        pdfConversionService: getIt<PdfConversionService>(),
-        pdfConversionQueueManager: getIt<PdfConversionQueueManager>(),
-        remoteConfigService: getIt<RemoteConfigService>(),
-        appLocalizations: null, // Initialized during main setup
-        readerActiveNotifier:
-            getIt<ValueNotifier<bool>>(instanceName: 'globalReaderActive'),
-        onlineReaderActiveNotifier:
-            getIt<ValueNotifier<bool>>(instanceName: 'globalOnlineReaderActive'),
-        sourceRegistry: getIt<ContentSourceRegistry>(),
-        pdfReaderService: getIt<NativePdfReaderService>(),
-      ));
+  getIt.registerLazySingleton<DownloadBloc>(
+    () => DownloadBloc(
+      downloadContentUseCase: getIt<DownloadContentUseCase>(),
+      getContentDetailUseCase: getIt<GetContentDetailUseCase>(),
+      getChapterImagesUseCase: getIt<GetChapterImagesUseCase>(),
+      userDataRepository: getIt<UserDataRepository>(),
+      offlineContentManager: getIt<OfflineContentManager>(),
+      logger: getIt<Logger>(),
+      connectivity: getIt<Connectivity>(),
+      networkCubit: getIt<NetworkCubit>(),
+      notificationService: getIt<NotificationService>(),
+      pdfConversionService: getIt<PdfConversionService>(),
+      pdfConversionQueueManager: getIt<PdfConversionQueueManager>(),
+      remoteConfigService: getIt<RemoteConfigService>(),
+      appLocalizations: null, // Initialized during main setup
+      readerActiveNotifier: getIt<ValueNotifier<bool>>(
+        instanceName: 'globalReaderActive',
+      ),
+      onlineReaderActiveNotifier: getIt<ValueNotifier<bool>>(
+        instanceName: 'globalOnlineReaderActive',
+      ),
+      sourceRegistry: getIt<ContentSourceRegistry>(),
+      pdfReaderService: getIt<NativePdfReaderService>(),
+    ),
+  );
 
   // Register other BLoCs when implemented
   // getIt.registerFactory<FavoriteBloc>(() => FavoriteBloc(getIt()));
@@ -1588,202 +1716,242 @@ void _setupBlocs() {
 // Setup Cubits (Simple State Management)
 void _setupCubits() {
   // NetworkCubit - App-wide connectivity monitoring
-  getIt.registerLazySingleton<NetworkCubit>(() => NetworkCubit(
-        connectivity: getIt<Connectivity>(),
-        logger: getIt<Logger>(),
-      ));
+  getIt.registerLazySingleton<NetworkCubit>(
+    () => NetworkCubit(
+      connectivity: getIt<Connectivity>(),
+      logger: getIt<Logger>(),
+    ),
+  );
 
   // SourceCubit - Content Source Management (app-wide state = singleton)
-  getIt.registerLazySingleton<SourceCubit>(() => SourceCubit(
-        registry: getIt<ContentSourceRegistry>(),
-        prefs: getIt<SharedPreferences>(),
-        logger: getIt<Logger>(),
-      ));
+  getIt.registerLazySingleton<SourceCubit>(
+    () => SourceCubit(
+      registry: getIt<ContentSourceRegistry>(),
+      prefs: getIt<SharedPreferences>(),
+      logger: getIt<Logger>(),
+    ),
+  );
 
   // SettingsCubit - App-wide settings management
-  getIt.registerLazySingleton<SettingsCubit>(() => SettingsCubit(
-        preferencesService: getIt<PreferencesService>(),
-        logger: getIt<Logger>(),
-      ));
+  getIt.registerLazySingleton<SettingsCubit>(
+    () => SettingsCubit(
+      preferencesService: getIt<PreferencesService>(),
+      logger: getIt<Logger>(),
+    ),
+  );
   // Source-anomaly diagnostics (Grup 6 integration): UI contracts bound to
   // real stores. Screens resolve these via GetIt with NoOp fallback.
   getIt.registerLazySingleton<AnomalyStoreContract>(
-      () => AnomalyStoreAdapter(AnomalyStore.instance));
+    () => AnomalyStoreAdapter(AnomalyStore.instance),
+  );
   getIt.registerLazySingleton<ErrorLogContract>(() => ErrorLogAdapter());
   // kuron_generic fetch failures arrive here as empty results (UI stays
   // stable); report the real error to the log. Exclusions (CF/403/login)
   // are enforced inside ErrorLog.record. Anomaly stays silent: a dead host
   // is a network outage, not a config bug.
-  FetchErrorReporter.onError =
-      (error, {sourceId, feature, url, statusCode}) {
-    unawaited(ErrorLog.record(
-      sourceId: sourceId ?? 'unknown',
-      feature: feature ?? 'list',
-      statusCode: statusCode,
-      message: error.toString(),
-      urlPath: url,
-    ));
+  FetchErrorReporter.onError = (error, {sourceId, feature, url, statusCode}) {
+    unawaited(
+      ErrorLog.record(
+        sourceId: sourceId ?? 'unknown',
+        feature: feature ?? 'list',
+        statusCode: statusCode,
+        message: error.toString(),
+        urlPath: url,
+      ),
+    );
   };
 
   // ThemeCubit - App-wide theme management
-  getIt.registerLazySingleton<ThemeCubit>(() => ThemeCubit(
-        settingsCubit: getIt<SettingsCubit>(),
-        logger: getIt<Logger>(),
-      ));
+  getIt.registerLazySingleton<ThemeCubit>(
+    () => ThemeCubit(
+      settingsCubit: getIt<SettingsCubit>(),
+      logger: getIt<Logger>(),
+    ),
+  );
 
   // DetailCubit - Content detail management
-  getIt.registerFactory<DetailCubit>(() => DetailCubit(
-        getContentDetailUseCase: getIt<GetContentDetailUseCase>(),
-        getRelatedContentUseCase: getIt<GetRelatedContentUseCase>(),
-        getContentChaptersUseCase: getIt<GetContentChaptersUseCase>(),
-        addToFavoritesUseCase: getIt<AddToFavoritesUseCase>(),
-        removeFromFavoritesUseCase: getIt<RemoveFromFavoritesUseCase>(),
-        userDataRepository: getIt<UserDataRepository>(),
-        imageMetadataService: getIt<ImageMetadataService>(),
-        contentSourceRegistry: getIt<ContentSourceRegistry>(),
-        offlineContentManager: getIt<OfflineContentManager>(),
-        sourceAuthService: getIt<SourceAuthService>(),
-        remoteConfigService: getIt<RemoteConfigService>(),
-        languageService: getIt<LanguageService>(),
-        commentsCubitFactory: () => getIt<CommentsCubit>(),
-        logger: getIt<Logger>(),
-      ));
+  getIt.registerFactory<DetailCubit>(
+    () => DetailCubit(
+      getContentDetailUseCase: getIt<GetContentDetailUseCase>(),
+      getRelatedContentUseCase: getIt<GetRelatedContentUseCase>(),
+      getContentChaptersUseCase: getIt<GetContentChaptersUseCase>(),
+      addToFavoritesUseCase: getIt<AddToFavoritesUseCase>(),
+      removeFromFavoritesUseCase: getIt<RemoveFromFavoritesUseCase>(),
+      userDataRepository: getIt<UserDataRepository>(),
+      imageMetadataService: getIt<ImageMetadataService>(),
+      contentSourceRegistry: getIt<ContentSourceRegistry>(),
+      offlineContentManager: getIt<OfflineContentManager>(),
+      sourceAuthService: getIt<SourceAuthService>(),
+      remoteConfigService: getIt<RemoteConfigService>(),
+      languageService: getIt<LanguageService>(),
+      commentsCubitFactory: () => getIt<CommentsCubit>(),
+      logger: getIt<Logger>(),
+    ),
+  );
 
   // CrotpediaAuthCubit - Crotpedia login management
-  getIt.registerLazySingleton<CrotpediaAuthCubit>(() => CrotpediaAuthCubit(
-        adapter: getIt<WebViewSessionAdapter>(),
-        logger: getIt<Logger>(),
-      ));
+  getIt.registerLazySingleton<CrotpediaAuthCubit>(
+    () => CrotpediaAuthCubit(
+      adapter: getIt<WebViewSessionAdapter>(),
+      logger: getIt<Logger>(),
+    ),
+  );
 
   // SourceAuthCubit - Generic config-driven source login management
-  getIt.registerFactory<SourceAuthCubit>(() => SourceAuthCubit(
-        sourceAuthService: getIt<SourceAuthService>(),
-        logger: getIt<Logger>(),
-      ));
+  getIt.registerFactory<SourceAuthCubit>(
+    () => SourceAuthCubit(
+      sourceAuthService: getIt<SourceAuthService>(),
+      logger: getIt<Logger>(),
+    ),
+  );
 
   // CrotpediaFeatureCubit - Crotpedia features (Genre, Doujin, Request lists)
-  getIt.registerFactory<CrotpediaFeatureCubit>(() => CrotpediaFeatureCubit(
-        getGenreListUseCase: getIt<GetGenreListUseCase>(),
-        getDoujinListUseCase: getIt<GetDoujinListUseCase>(),
-        getRequestListUseCase: getIt<GetRequestListUseCase>(),
-        logger: getIt<Logger>(),
-      ));
+  getIt.registerFactory<CrotpediaFeatureCubit>(
+    () => CrotpediaFeatureCubit(
+      getGenreListUseCase: getIt<GetGenreListUseCase>(),
+      getDoujinListUseCase: getIt<GetDoujinListUseCase>(),
+      getRequestListUseCase: getIt<GetRequestListUseCase>(),
+      logger: getIt<Logger>(),
+    ),
+  );
 
   // FilterDataCubit - Filter data screen management
-  getIt.registerFactory<FilterDataCubit>(() => FilterDataCubit(
-        tagDataManager: getIt<TagDataManager>(),
-        getTagsByTypeUseCase: getIt<GetTagsByTypeUseCase>(),
-        getTagAutocompleteUseCase: getIt<GetTagAutocompleteUseCase>(),
-        logger: getIt<Logger>(),
-      ));
+  getIt.registerFactory<FilterDataCubit>(
+    () => FilterDataCubit(
+      tagDataManager: getIt<TagDataManager>(),
+      getTagsByTypeUseCase: getIt<GetTagsByTypeUseCase>(),
+      getTagAutocompleteUseCase: getIt<GetTagAutocompleteUseCase>(),
+      logger: getIt<Logger>(),
+    ),
+  );
 
   // ReaderCubit - Reader screen management
-  getIt.registerFactory<ReaderCubit>(() => ReaderCubit(
-        getContentDetailUseCase: getIt<GetContentDetailUseCase>(),
-        getChapterImagesUseCase: getIt<GetChapterImagesUseCase>(),
-        addToHistoryUseCase: getIt<AddToHistoryUseCase>(),
-        getReaderSettingsUseCase: getIt<GetReaderSettingsUseCase>(),
-        saveReaderSettingsUseCase: getIt<SaveReaderSettingsUseCase>(),
-        saveReaderPositionUseCase: getIt<SaveReaderPositionUseCase>(),
-        clearAllReaderPositionsUseCase: getIt<ClearAllReaderPositionsUseCase>(),
-        getReaderPositionUseCase: getIt<GetReaderPositionUseCase>(),
-        readerSettingsEntityRepository: getIt<ReaderSettingsEntityRepository>(),
-        readerRepository: getIt<ReaderRepository>(),
-        offlineContentManager: getIt<OfflineContentManager>(),
-        networkCubit: getIt<NetworkCubit>(),
-        imageMetadataService: getIt<ImageMetadataService>(),
-        httpClient: getIt<Dio>(),
-        contentSourceRegistry: getIt<ContentSourceRegistry>(),
-        ehentaiCookieJar: getIt<PersistCookieJar>(),
-        remoteConfigService: getIt<RemoteConfigService>(),
-        logger: getIt<Logger>(),
-      ));
+  getIt.registerFactory<ReaderCubit>(
+    () => ReaderCubit(
+      getContentDetailUseCase: getIt<GetContentDetailUseCase>(),
+      getChapterImagesUseCase: getIt<GetChapterImagesUseCase>(),
+      addToHistoryUseCase: getIt<AddToHistoryUseCase>(),
+      getReaderSettingsUseCase: getIt<GetReaderSettingsUseCase>(),
+      saveReaderSettingsUseCase: getIt<SaveReaderSettingsUseCase>(),
+      saveReaderPositionUseCase: getIt<SaveReaderPositionUseCase>(),
+      clearAllReaderPositionsUseCase: getIt<ClearAllReaderPositionsUseCase>(),
+      getReaderPositionUseCase: getIt<GetReaderPositionUseCase>(),
+      readerSettingsEntityRepository: getIt<ReaderSettingsEntityRepository>(),
+      readerRepository: getIt<ReaderRepository>(),
+      offlineContentManager: getIt<OfflineContentManager>(),
+      networkCubit: getIt<NetworkCubit>(),
+      imageMetadataService: getIt<ImageMetadataService>(),
+      httpClient: getIt<Dio>(),
+      contentSourceRegistry: getIt<ContentSourceRegistry>(),
+      ehentaiCookieJar: getIt<PersistCookieJar>(),
+      remoteConfigService: getIt<RemoteConfigService>(),
+      logger: getIt<Logger>(),
+    ),
+  );
 
   // ReaderPrefetchCubit - prefetch download engine
-  getIt.registerFactory<ReaderPrefetchCubit>(() => ReaderPrefetchCubit(
-        logger: getIt<Logger>(),
-        repository: getIt<ReaderImageRepository>(),
-      ));
+  getIt.registerFactory<ReaderPrefetchCubit>(
+    () => ReaderPrefetchCubit(
+      logger: getIt<Logger>(),
+      repository: getIt<ReaderImageRepository>(),
+    ),
+  );
 
   // OfflineSearchCubit - Offline content search (Singleton to persist state)
-  getIt.registerLazySingleton<OfflineSearchCubit>(() => OfflineSearchCubit(
-        offlineContentManager: getIt<OfflineContentManager>(),
-        userDataRepository: getIt<UserDataRepository>(),
-        prefs: getIt<SharedPreferences>(),
-        logger: getIt<Logger>(),
-      ));
+  getIt.registerLazySingleton<OfflineSearchCubit>(
+    () => OfflineSearchCubit(
+      offlineContentManager: getIt<OfflineContentManager>(),
+      userDataRepository: getIt<UserDataRepository>(),
+      prefs: getIt<SharedPreferences>(),
+      logger: getIt<Logger>(),
+    ),
+  );
 
   // FavoriteCubit - Favorites management
-  getIt.registerFactory<FavoriteCubit>(() => FavoriteCubit(
-        addToFavoritesUseCase: getIt<AddToFavoritesUseCase>(),
-        getFavoritesUseCase: getIt<GetFavoritesUseCase>(),
-        removeFromFavoritesUseCase: getIt<RemoveFromFavoritesUseCase>(),
-        getFavoriteCollectionsUseCase: getIt<GetFavoriteCollectionsUseCase>(),
-        createFavoriteCollectionUseCase:
-            getIt<CreateFavoriteCollectionUseCase>(),
-        renameFavoriteCollectionUseCase:
-            getIt<RenameFavoriteCollectionUseCase>(),
-        deleteFavoriteCollectionUseCase:
-            getIt<DeleteFavoriteCollectionUseCase>(),
-        addToFavoriteCollectionUseCase: getIt<AddToFavoriteCollectionUseCase>(),
-        addBatchToFavoriteCollectionsUseCase:
-            getIt<AddBatchToFavoriteCollectionsUseCase>(),
-        removeBatchFromFavoriteCollectionUseCase:
-            getIt<RemoveBatchFromFavoriteCollectionUseCase>(),
-        userDataRepository: getIt<UserDataRepository>(),
-        logger: getIt<Logger>(),
-      ));
+  getIt.registerFactory<FavoriteCubit>(
+    () => FavoriteCubit(
+      addToFavoritesUseCase: getIt<AddToFavoritesUseCase>(),
+      getFavoritesUseCase: getIt<GetFavoritesUseCase>(),
+      removeFromFavoritesUseCase: getIt<RemoveFromFavoritesUseCase>(),
+      getFavoriteCollectionsUseCase: getIt<GetFavoriteCollectionsUseCase>(),
+      createFavoriteCollectionUseCase: getIt<CreateFavoriteCollectionUseCase>(),
+      renameFavoriteCollectionUseCase: getIt<RenameFavoriteCollectionUseCase>(),
+      deleteFavoriteCollectionUseCase: getIt<DeleteFavoriteCollectionUseCase>(),
+      addToFavoriteCollectionUseCase: getIt<AddToFavoriteCollectionUseCase>(),
+      addBatchToFavoriteCollectionsUseCase:
+          getIt<AddBatchToFavoriteCollectionsUseCase>(),
+      removeBatchFromFavoriteCollectionUseCase:
+          getIt<RemoveBatchFromFavoriteCollectionUseCase>(),
+      userDataRepository: getIt<UserDataRepository>(),
+      logger: getIt<Logger>(),
+    ),
+  );
 
   // HistoryCubit - History management (using static factory)
   getIt.registerFactory<HistoryCubit>(() => HistoryCubitFactory.create());
 
   // Recommendation refresh bus (app-wide singleton signal)
   getIt.registerLazySingleton<RecommendationRefreshBus>(
-      () => RecommendationRefreshBus());
+    () => RecommendationRefreshBus(),
+  );
 
   // RecommendationCubit - one instance per screen (home + detail separate)
-  getIt.registerFactory<RecommendationCubit>(() => RecommendationCubit(
-        getRecommendationsUseCase: getIt<GetRecommendationsUseCase>(),
-        getSimilarContentUseCase: getIt<GetSimilarContentUseCase>(),
-        recordEventUseCase: getIt<RecordRecommendationEventUseCase>(),
-        logger: getIt<Logger>(),
-      ));
+  getIt.registerFactory<RecommendationCubit>(
+    () => RecommendationCubit(
+      getRecommendationsUseCase: getIt<GetRecommendationsUseCase>(),
+      getSimilarContentUseCase: getIt<GetSimilarContentUseCase>(),
+      recordEventUseCase: getIt<RecordRecommendationEventUseCase>(),
+      logger: getIt<Logger>(),
+    ),
+  );
 
   // CombinedHomeCubit - Home "Semua" combined feed (one per Home screen)
-  getIt.registerFactory<CombinedHomeCubit>(() => CombinedHomeCubit(
-        getCombinedHomeUseCase: getIt<GetCombinedHomeUseCase>(),
-        logger: getIt<Logger>(),
-      ));
+  getIt.registerFactory<CombinedHomeCubit>(
+    () => CombinedHomeCubit(
+      getCombinedHomeUseCase: getIt<GetCombinedHomeUseCase>(),
+      logger: getIt<Logger>(),
+    ),
+  );
 
   // UpdateCubit - App update checking
-  getIt.registerFactory<UpdateCubit>(() => UpdateCubit(
-        updateService: getIt<UpdateService>(),
-        logger: getIt<Logger>(),
-      ));
+  getIt.registerFactory<UpdateCubit>(
+    () => UpdateCubit(
+      updateService: getIt<UpdateService>(),
+      logger: getIt<Logger>(),
+    ),
+  );
 
   // CommentsCubit
-  getIt.registerFactory<CommentsCubit>(() => CommentsCubit(
-        getCommentsUseCase: getIt<GetCommentsUseCase>(),
-        sourceAuthService: getIt<SourceAuthService>(),
-        logger: getIt<Logger>(),
-      ));
+  getIt.registerFactory<CommentsCubit>(
+    () => CommentsCubit(
+      getCommentsUseCase: getIt<GetCommentsUseCase>(),
+      sourceAuthService: getIt<SourceAuthService>(),
+      logger: getIt<Logger>(),
+    ),
+  );
 
   // TagDetailCubit
-  getIt.registerFactory<TagDetailCubit>(() => TagDetailCubit(
-        logger: getIt<Logger>(),
-        getTagDetail: getIt<GetTagDetailUseCase>(),
-      ));
+  getIt.registerFactory<TagDetailCubit>(
+    () => TagDetailCubit(
+      logger: getIt<Logger>(),
+      getTagDetail: getIt<GetTagDetailUseCase>(),
+    ),
+  );
 
   // AppLockCubit — init() runs from AppLockGate after splash.
-  getIt.registerLazySingleton<AppLockCubit>(() => AppLockCubit(
-        appLockRepository: getIt<AppLockRepository>(),
-        logger: getIt<Logger>(),
-      ));
+  getIt.registerLazySingleton<AppLockCubit>(
+    () => AppLockCubit(
+      appLockRepository: getIt<AppLockRepository>(),
+      logger: getIt<Logger>(),
+    ),
+  );
   // StreakCubit — per-StreakCard instance (card owns and closes it)
-  getIt.registerFactory<StreakCubit>(() => StreakCubit(
-        getReadingStreakUseCase: getIt<GetReadingStreakUseCase>(),
-        logger: getIt<Logger>(),
-      ));
+  getIt.registerFactory<StreakCubit>(
+    () => StreakCubit(
+      getReadingStreakUseCase: getIt<GetReadingStreakUseCase>(),
+      logger: getIt<Logger>(),
+    ),
+  );
 }
 
 // Clean up all registered dependencies
