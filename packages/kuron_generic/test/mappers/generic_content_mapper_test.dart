@@ -18,15 +18,12 @@ void main() {
 
   group('GenericContentMapper.toListItem', () {
     test('maps basic scalar fields correctly', () {
-      final result = GenericContentMapper.toListItem(
-        {
-          'id': 'manga-slug-1',
-          'title': 'Great Manga',
-          'coverUrl': 'https://cdn.example.com/cover.jpg',
-          'language': 'indonesian',
-        },
-        sourceId: sourceId,
-      );
+      final result = GenericContentMapper.toListItem({
+        'id': 'manga-slug-1',
+        'title': 'Great Manga',
+        'coverUrl': 'https://cdn.example.com/cover.jpg',
+        'language': 'indonesian',
+      }, sourceId: sourceId);
 
       expect(result.id, 'manga-slug-1');
       expect(result.sourceId, sourceId);
@@ -36,18 +33,17 @@ void main() {
     });
 
     test('uses "Unknown" as title fallback when title is missing', () {
-      final result = GenericContentMapper.toListItem(
-        {'id': 'slug', 'coverUrl': ''},
-        sourceId: sourceId,
-      );
+      final result = GenericContentMapper.toListItem({
+        'id': 'slug',
+        'coverUrl': '',
+      }, sourceId: sourceId);
       expect(result.title, 'Unknown');
     });
 
     test('uses "unknown" as language fallback when language is missing', () {
-      final result = GenericContentMapper.toListItem(
-        {'id': 'slug'},
-        sourceId: sourceId,
-      );
+      final result = GenericContentMapper.toListItem({
+        'id': 'slug',
+      }, sourceId: sourceId);
       expect(result.language, 'unknown');
     });
 
@@ -61,55 +57,52 @@ void main() {
     });
 
     test('maps pageCount from int', () {
-      final result = GenericContentMapper.toListItem(
-        {'id': 'x', 'pageCount': 24},
-        sourceId: sourceId,
-      );
+      final result = GenericContentMapper.toListItem({
+        'id': 'x',
+        'pageCount': 24,
+      }, sourceId: sourceId);
       expect(result.pageCount, 24);
     });
 
     test('maps favorites from int', () {
-      final result = GenericContentMapper.toListItem(
-        {'id': 'x', 'favorites': 123},
-        sourceId: sourceId,
-      );
+      final result = GenericContentMapper.toListItem({
+        'id': 'x',
+        'favorites': 123,
+      }, sourceId: sourceId);
       expect(result.favorites, 123);
     });
 
     test('maps pageCount from numeric string', () {
-      final result = GenericContentMapper.toListItem(
-        {'id': 'x', 'pageCount': '48'},
-        sourceId: sourceId,
-      );
+      final result = GenericContentMapper.toListItem({
+        'id': 'x',
+        'pageCount': '48',
+      }, sourceId: sourceId);
       expect(result.pageCount, 48);
     });
 
     test('pageCount is 0 when not parseable', () {
-      final result = GenericContentMapper.toListItem(
-        {'id': 'x', 'pageCount': 'unknown'},
-        sourceId: sourceId,
-      );
+      final result = GenericContentMapper.toListItem({
+        'id': 'x',
+        'pageCount': 'unknown',
+      }, sourceId: sourceId);
       expect(result.pageCount, 0);
     });
 
     test('maps uploadDate from unix timestamp string', () {
       // 2024-01-01T00:00:00Z in seconds
       const ts = 1704067200;
-      final result = GenericContentMapper.toListItem(
-        {'id': 'x', 'uploadDate': ts.toString()},
-        sourceId: sourceId,
-      );
-      expect(
-        result.uploadDate,
-        DateTime.fromMillisecondsSinceEpoch(ts * 1000),
-      );
+      final result = GenericContentMapper.toListItem({
+        'id': 'x',
+        'uploadDate': ts.toString(),
+      }, sourceId: sourceId);
+      expect(result.uploadDate, DateTime.fromMillisecondsSinceEpoch(ts * 1000));
     });
 
     test('maps uploadDate from ISO 8601 string', () {
-      final result = GenericContentMapper.toListItem(
-        {'id': 'x', 'uploadDate': '2024-06-15T00:00:00Z'},
-        sourceId: sourceId,
-      );
+      final result = GenericContentMapper.toListItem({
+        'id': 'x',
+        'uploadDate': '2024-06-15T00:00:00Z',
+      }, sourceId: sourceId);
       expect(result.uploadDate.year, 2024);
       expect(result.uploadDate.month, 6);
       expect(result.uploadDate.day, 15);
@@ -117,10 +110,10 @@ void main() {
 
     test('maps uploadDate from relative string', () {
       final before = DateTime.now();
-      final result = GenericContentMapper.toListItem(
-        {'id': 'x', 'uploadDate': '19 days ago'},
-        sourceId: sourceId,
-      );
+      final result = GenericContentMapper.toListItem({
+        'id': 'x',
+        'uploadDate': '19 days ago',
+      }, sourceId: sourceId);
       final after = DateTime.now();
 
       final minExpected = before.subtract(const Duration(days: 19, minutes: 1));
@@ -132,10 +125,10 @@ void main() {
 
     test('maps uploadDate from posted relative label', () {
       final before = DateTime.now();
-      final result = GenericContentMapper.toListItem(
-        {'id': 'x', 'uploadDate': 'Posted: 2 months ago'},
-        sourceId: sourceId,
-      );
+      final result = GenericContentMapper.toListItem({
+        'id': 'x',
+        'uploadDate': 'Posted: 2 months ago',
+      }, sourceId: sourceId);
       final after = DateTime.now();
 
       final minExpected = before.subtract(const Duration(days: 61));
@@ -146,13 +139,10 @@ void main() {
     });
 
     test('maps tags as List<String> to List<Tag> with type "tag"', () {
-      final result = GenericContentMapper.toListItem(
-        {
-          'id': 'x',
-          'tags': ['shounen', 'action', 'comedy'],
-        },
-        sourceId: sourceId,
-      );
+      final result = GenericContentMapper.toListItem({
+        'id': 'x',
+        'tags': ['shounen', 'action', 'comedy'],
+      }, sourceId: sourceId);
       expect(result.tags, hasLength(3));
       expect(result.tags[0].name, 'shounen');
       expect(result.tags[0].type, 'tag');
@@ -160,49 +150,44 @@ void main() {
     });
 
     test('maps genre alias to tags when tags key is absent', () {
-      final result = GenericContentMapper.toListItem(
-        {
-          'id': 'x',
-          'genre': ['isekai', 'fantasy'],
-        },
-        sourceId: sourceId,
-      );
+      final result = GenericContentMapper.toListItem({
+        'id': 'x',
+        'genre': ['isekai', 'fantasy'],
+      }, sourceId: sourceId);
       expect(result.tags, hasLength(2));
       expect(
-          result.tags.map((t) => t.name), containsAll(['isekai', 'fantasy']));
+        result.tags.map((t) => t.name),
+        containsAll(['isekai', 'fantasy']),
+      );
     });
 
     test('maps artists/characters/parodies/groups as plain string lists', () {
-      final result = GenericContentMapper.toListItem(
-        {
-          'id': 'x',
-          'artists': ['artist-a'],
-          'characters': ['char-b'],
-          'parodies': ['parody-c'],
-          'groups': ['group-d'],
-        },
-        sourceId: sourceId,
-      );
+      final result = GenericContentMapper.toListItem({
+        'id': 'x',
+        'artists': ['artist-a'],
+        'characters': ['char-b'],
+        'parodies': ['parody-c'],
+        'groups': ['group-d'],
+      }, sourceId: sourceId);
       expect(result.artists, ['artist-a']);
       expect(result.characters, ['char-b']);
       expect(result.parodies, ['parody-c']);
       expect(result.groups, ['group-d']);
     });
 
-    test('maps singular artist/publisher aliases and strips trailing counts',
-        () {
-      final result = GenericContentMapper.toListItem(
-        {
+    test(
+      'maps singular artist/publisher aliases and strips trailing counts',
+      () {
+        final result = GenericContentMapper.toListItem({
           'id': 'x',
           'artist': 'Satou Tomoyuki (6)',
           'publisher': 'Irodori Comics (2,622)',
-        },
-        sourceId: sourceId,
-      );
+        }, sourceId: sourceId);
 
-      expect(result.artists, ['Satou Tomoyuki']);
-      expect(result.groups, ['Irodori Comics']);
-    });
+        expect(result.artists, ['Satou Tomoyuki']);
+        expect(result.groups, ['Irodori Comics']);
+      },
+    );
 
     group('with tagObjects (nhentai-style)', () {
       final tagObjects = [
@@ -217,10 +202,10 @@ void main() {
 
       late Content result;
       setUp(() {
-        result = GenericContentMapper.toListItem(
-          {'id': 'x', 'tagObjects': tagObjects},
-          sourceId: sourceId,
-        );
+        result = GenericContentMapper.toListItem({
+          'id': 'x',
+          'tagObjects': tagObjects,
+        }, sourceId: sourceId);
       });
 
       test('picks language from tagObjects (excluding "translated")', () {
@@ -244,28 +229,22 @@ void main() {
       });
 
       test('includes all tags types in result.tags', () {
-        expect(result.tags,
-            hasLength(tagObjects.length - 1)); // excluding "translated"
+        expect(
+          result.tags,
+          hasLength(tagObjects.length - 1),
+        ); // excluding "translated"
         expect(result.tags.any((t) => t.name == 'school'), isTrue);
       });
 
       test('tagObjects override direct "artists" field', () {
         // Even if 'artists' field is set, tagObjects wins for artists list.
-        final r = GenericContentMapper.toListItem(
-          {
-            'id': 'x',
-            'artists': ['wrong-artist'],
-            'tagObjects': [
-              {
-                'id': 99,
-                'name': 'correct-artist',
-                'type': 'artist',
-                'count': 1
-              },
-            ],
-          },
-          sourceId: sourceId,
-        );
+        final r = GenericContentMapper.toListItem({
+          'id': 'x',
+          'artists': ['wrong-artist'],
+          'tagObjects': [
+            {'id': 99, 'name': 'correct-artist', 'type': 'artist', 'count': 1},
+          ],
+        }, sourceId: sourceId);
         expect(r.artists, ['correct-artist']);
         expect(r.artists, isNot(contains('wrong-artist')));
       });
@@ -278,20 +257,17 @@ void main() {
 
   group('GenericContentMapper.toDetail', () {
     test('uses contentId param as id when field id is empty', () {
-      final result = GenericContentMapper.toDetail(
-        'manga-slug-from-param',
-        {'title': 'A Title'},
-        sourceId: sourceId,
-      );
+      final result = GenericContentMapper.toDetail('manga-slug-from-param', {
+        'title': 'A Title',
+      }, sourceId: sourceId);
       expect(result.id, 'manga-slug-from-param');
     });
 
     test('uses field id when it is non-empty', () {
-      final result = GenericContentMapper.toDetail(
-        'param-id',
-        {'id': 'field-id', 'title': 'A Title'},
-        sourceId: sourceId,
-      );
+      final result = GenericContentMapper.toDetail('param-id', {
+        'id': 'field-id',
+        'title': 'A Title',
+      }, sourceId: sourceId);
       expect(result.id, 'field-id');
     });
 
@@ -343,23 +319,23 @@ void main() {
       expect(result.pageCount, 2); // chapters.length
     });
 
-    test('pageCount = imageUrls.length when no chapters and no field pageCount',
-        () {
-      final result = GenericContentMapper.toDetail(
-        'x',
-        {},
-        sourceId: sourceId,
-        imageUrls: List.generate(18, (i) => 'img-$i.jpg'),
-      );
-      expect(result.pageCount, 18);
-    });
+    test(
+      'pageCount = imageUrls.length when no chapters and no field pageCount',
+      () {
+        final result = GenericContentMapper.toDetail(
+          'x',
+          {},
+          sourceId: sourceId,
+          imageUrls: List.generate(18, (i) => 'img-$i.jpg'),
+        );
+        expect(result.pageCount, 18);
+      },
+    );
 
     test('pageCount from field when no chapters and no imageUrls', () {
-      final result = GenericContentMapper.toDetail(
-        'x',
-        {'pageCount': 42},
-        sourceId: sourceId,
-      );
+      final result = GenericContentMapper.toDetail('x', {
+        'pageCount': 42,
+      }, sourceId: sourceId);
       expect(result.pageCount, 42);
     });
 
@@ -377,37 +353,27 @@ void main() {
     });
 
     test('maps englishTitle and japaneseTitle', () {
-      final result = GenericContentMapper.toDetail(
-        'x',
-        {
-          'englishTitle': 'The English Title',
-          'japaneseTitle': '日本語タイトル',
-        },
-        sourceId: sourceId,
-      );
+      final result = GenericContentMapper.toDetail('x', {
+        'englishTitle': 'The English Title',
+        'japaneseTitle': '日本語タイトル',
+      }, sourceId: sourceId);
       expect(result.englishTitle, 'The English Title');
       expect(result.japaneseTitle, '日本語タイトル');
     });
 
     test('maps mediaId', () {
-      final result = GenericContentMapper.toDetail(
-        'x',
-        {'mediaId': '3456789'},
-        sourceId: sourceId,
-      );
+      final result = GenericContentMapper.toDetail('x', {
+        'mediaId': '3456789',
+      }, sourceId: sourceId);
       expect(result.mediaId, '3456789');
     });
 
     test('accepts object-based optional string fields without cast errors', () {
-      final result = GenericContentMapper.toDetail(
-        'x',
-        {
-          'mediaId': 3456789,
-          'englishTitle': {'en': 'The English Title'},
-          'japaneseTitle': {'jp': '日本語タイトル'},
-        },
-        sourceId: sourceId,
-      );
+      final result = GenericContentMapper.toDetail('x', {
+        'mediaId': 3456789,
+        'englishTitle': {'en': 'The English Title'},
+        'japaneseTitle': {'jp': '日本語タイトル'},
+      }, sourceId: sourceId);
 
       expect(result.mediaId, '3456789');
       expect(result.englishTitle, 'The English Title');
@@ -415,36 +381,26 @@ void main() {
     });
 
     test('maps favorites on detail', () {
-      final result = GenericContentMapper.toDetail(
-        'x',
-        {'favorites': '77'},
-        sourceId: sourceId,
-      );
+      final result = GenericContentMapper.toDetail('x', {
+        'favorites': '77',
+      }, sourceId: sourceId);
       expect(result.favorites, 77);
     });
 
     test('detail supports singular artist/publisher aliases', () {
-      final result = GenericContentMapper.toDetail(
-        'x',
-        {
-          'artist': 'Satou Tomoyuki (6)',
-          'publisher': 'Irodori Comics (2,622)',
-        },
-        sourceId: sourceId,
-      );
+      final result = GenericContentMapper.toDetail('x', {
+        'artist': 'Satou Tomoyuki (6)',
+        'publisher': 'Irodori Comics (2,622)',
+      }, sourceId: sourceId);
 
       expect(result.artists, ['Satou Tomoyuki']);
       expect(result.groups, ['Irodori Comics']);
     });
 
     test('detail maps genre alias into tags', () {
-      final result = GenericContentMapper.toDetail(
-        'x',
-        {
-          'genre': ['romance', 'drama'],
-        },
-        sourceId: sourceId,
-      );
+      final result = GenericContentMapper.toDetail('x', {
+        'genre': ['romance', 'drama'],
+      }, sourceId: sourceId);
       expect(result.tags, hasLength(2));
       expect(result.tags.map((t) => t.name), containsAll(['romance', 'drama']));
     });
@@ -497,10 +453,7 @@ void main() {
         'title': 'Ch 1',
         'date': ts.toString(),
       });
-      expect(
-        result.uploadDate,
-        DateTime.fromMillisecondsSinceEpoch(ts * 1000),
-      );
+      expect(result.uploadDate, DateTime.fromMillisecondsSinceEpoch(ts * 1000));
     });
 
     test('date from named month format', () {
@@ -526,13 +479,14 @@ void main() {
         'id': 'db996812-7984-4d1d-bd8b-af76c5b083b3',
         'title': 'Ch.1.5',
         'url': 'db996812-7984-4d1d-bd8b-af76c5b083b3',
-        'externalUrl':
-            'https://comikey.com/read/isekai-returnee-is-too-op-manga/kj2PPk/chapter-1-5/',
+        'externalUrl': 'https://comikey.com/read/isekai-returnee-is-too-op-manga/kj2PPk/chapter-1-5/',
         'pages': 0,
         'isUnavailable': false,
       });
-      expect(result.externalUrl,
-          'https://comikey.com/read/isekai-returnee-is-too-op-manga/kj2PPk/chapter-1-5/');
+      expect(
+        result.externalUrl,
+        'https://comikey.com/read/isekai-returnee-is-too-op-manga/kj2PPk/chapter-1-5/',
+      );
       expect(result.pages, isNull);
       expect(result.isUnavailable, isFalse);
       expect(result.isExternal, isTrue);
@@ -659,29 +613,23 @@ void main() {
 
   group('Tag resolution priority', () {
     test('tagObjects take priority over plain tags list', () {
-      final result = GenericContentMapper.toListItem(
-        {
-          'id': 'x',
-          // tagObjects should win
-          'tagObjects': [
-            {'id': 1, 'name': 'from-tagObjects', 'type': 'tag', 'count': 1},
-          ],
-          'tags': ['from-tags'],
-        },
-        sourceId: sourceId,
-      );
+      final result = GenericContentMapper.toListItem({
+        'id': 'x',
+        // tagObjects should win
+        'tagObjects': [
+          {'id': 1, 'name': 'from-tagObjects', 'type': 'tag', 'count': 1},
+        ],
+        'tags': ['from-tags'],
+      }, sourceId: sourceId);
       expect(result.tags.length, 1);
       expect(result.tags.first.name, 'from-tagObjects');
     });
 
     test('plain List<String> tags used when no tagObjects', () {
-      final result = GenericContentMapper.toListItem(
-        {
-          'id': 'x',
-          'tags': ['action', 'drama'],
-        },
-        sourceId: sourceId,
-      );
+      final result = GenericContentMapper.toListItem({
+        'id': 'x',
+        'tags': ['action', 'drama'],
+      }, sourceId: sourceId);
       expect(result.tags.map((t) => t.name), containsAll(['action', 'drama']));
       expect(result.tags.every((t) => t.type == 'tag'), isTrue);
     });
@@ -696,44 +644,39 @@ void main() {
     const clean = 'Komik Indo Chapter 1';
 
     test('scalar title via _str is normalized', () {
-      final item = GenericContentMapper.toListItem(
-        {'id': 'slug', 'title': dirty},
-        sourceId: sourceId,
-      );
+      final item = GenericContentMapper.toListItem({
+        'id': 'slug',
+        'title': dirty,
+      }, sourceId: sourceId);
       expect(item.title, clean);
     });
 
     test('API title map {en: ...} is normalized', () {
-      final item = GenericContentMapper.toListItem(
-        {'id': 'uuid', 'title': {'en': dirty}},
-        sourceId: sourceId,
-      );
+      final item = GenericContentMapper.toListItem({
+        'id': 'uuid',
+        'title': {'en': dirty},
+      }, sourceId: sourceId);
       expect(item.title, clean);
     });
 
     test('altTitles {en: ...} is normalized', () {
-      final item = GenericContentMapper.toListItem(
-        {
-          'id': 'uuid',
-          'title': {'ja': '日本語'},
-          'altTitles': [{'en': dirty}],
-        },
-        sourceId: sourceId,
-      );
+      final item = GenericContentMapper.toListItem({
+        'id': 'uuid',
+        'title': {'ja': '日本語'},
+        'altTitles': [
+          {'en': dirty},
+        ],
+      }, sourceId: sourceId);
       expect(item.title, clean);
     });
 
     test('detail englishTitle and japaneseTitle are normalized', () {
-      final detail = GenericContentMapper.toDetail(
-        'uuid',
-        {
-          'id': 'uuid',
-          'title': dirty,
-          'englishTitle': dirty,
-          'japaneseTitle': '  \n 日本語  \n ',
-        },
-        sourceId: sourceId,
-      );
+      final detail = GenericContentMapper.toDetail('uuid', {
+        'id': 'uuid',
+        'title': dirty,
+        'englishTitle': dirty,
+        'japaneseTitle': '  \n 日本語  \n ',
+      }, sourceId: sourceId);
       expect(detail.title, clean);
       expect(detail.englishTitle, clean);
       expect(detail.japaneseTitle, '日本語');
@@ -743,15 +686,142 @@ void main() {
       for (final id in [
         'one-piece-chapter-1',
         '1234567',
-        'f9c3d6a4-0000-4000-8000-000000000000'
+        'f9c3d6a4-0000-4000-8000-000000000000',
       ]) {
-        final item = GenericContentMapper.toListItem(
-          {'id': id, 'title': dirty},
-          sourceId: sourceId,
-        );
+        final item = GenericContentMapper.toListItem({
+          'id': id,
+          'title': dirty,
+        }, sourceId: sourceId);
         expect(item.title, clean, reason: 'id=$id');
         expect(item.id, id); // raw id must never be rewritten
       }
+    });
+  });
+
+  // ─────────────────────────────────────────────────────────────────────────
+  // Taxonomy coexistence (source-declared genre / category / generic tag)
+  // ─────────────────────────────────────────────────────────────────────────
+  //
+  // Sources with separate taxonomies (e.g. hentai4free `/hentai-genre/` vs
+  // `/hentai-tag/`) declare genre, category and tag fields independently.
+  // One label shared across all three must yield three distinct Tags —
+  // collapsing them (or dropping category) breaks tagQueryMapping routing.
+
+  group('taxonomy coexistence (genre / category / tag)', () {
+    test('shared label across genre, category and tag stays distinct', () {
+      final result = GenericContentMapper.toListItem({
+        'id': 'x',
+        'genres': ['Action'],
+        'categories': ['Action'],
+        'tags': ['Action'],
+      }, sourceId: sourceId);
+
+      expect(result.tags, hasLength(3));
+      final byType = <String, List<Tag>>{};
+      for (final tag in result.tags) {
+        byType.putIfAbsent(tag.type, () => []).add(tag);
+      }
+      expect(byType.keys, containsAll(['genre', 'category', 'tag']));
+      for (final type in ['genre', 'category', 'tag']) {
+        expect(byType[type]!.map((t) => t.name), [
+          'Action',
+        ], reason: 'type=$type must keep the shared label');
+      }
+    });
+
+    test('singular genre/category aliases are distinct taxonomies too', () {
+      final result = GenericContentMapper.toListItem({
+        'id': 'x',
+        'genre': 'Action',
+        'category': 'Action',
+        'tag': 'Action',
+      }, sourceId: sourceId);
+
+      expect(result.tags.map((t) => t.type), ['tag', 'genre', 'category']);
+    });
+
+    test('resolved Tag values keep slug/url navigation identity per type', () {
+      const genreTag = Tag(
+        id: 11,
+        name: 'Action',
+        type: 'genre',
+        count: 42,
+        slug: 'action',
+        url: '/genre/action/',
+      );
+      const categoryTag = Tag(
+        id: 22,
+        name: 'Action',
+        type: 'category',
+        count: 7,
+        slug: 'action',
+        url: '/category/action/',
+      );
+      const plainTag = Tag(
+        id: 33,
+        name: 'Action',
+        type: 'tag',
+        count: 99,
+        slug: 'action',
+        url: '/tag/action/',
+      );
+
+      final result = GenericContentMapper.toListItem({
+        'id': 'x',
+        'genres': [genreTag],
+        'categories': [categoryTag],
+        'tags': [plainTag],
+      }, sourceId: sourceId);
+
+      expect(result.tags, hasLength(3));
+      final genre = result.tags.singleWhere((t) => t.type == 'genre');
+      final category = result.tags.singleWhere((t) => t.type == 'category');
+      final tag = result.tags.singleWhere((t) => t.type == 'tag');
+      expect(genre.url, '/genre/action/');
+      expect(genre.slug, 'action');
+      expect(genre.id, 11);
+      expect(category.url, '/category/action/');
+      expect(category.slug, 'action');
+      expect(category.id, 22);
+      expect(tag.url, '/tag/action/');
+      expect(tag.slug, 'action');
+      expect(tag.id, 33);
+    });
+
+    test('tag-row maps keep navigation identity under their own type', () {
+      final result = GenericContentMapper.toListItem({
+        'id': 'x',
+        'genres': [
+          {
+            'id': 5,
+            'name': 'Action',
+            'type': 'genre',
+            'slug': 'action',
+            'url': '/genre/action/',
+            'count': 3,
+          },
+        ],
+      }, sourceId: sourceId);
+
+      expect(result.tags, hasLength(1));
+      expect(result.tags.single.type, 'genre');
+      expect(result.tags.single.url, '/genre/action/');
+      expect(result.tags.single.slug, 'action');
+    });
+
+    test('toDetail keeps the three taxonomies distinct', () {
+      final result = GenericContentMapper.toDetail('x', {
+        'title': 'T',
+        'genres': ['Action'],
+        'categories': ['Action'],
+        'tags': ['Action'],
+      }, sourceId: sourceId);
+
+      final taxonomy = result.tags
+          .where((t) => ['genre', 'category', 'tag'].contains(t.type))
+          .toList();
+      expect(taxonomy, hasLength(3));
+      expect(taxonomy.map((t) => t.type).toSet(), {'genre', 'category', 'tag'});
     });
   });
 }

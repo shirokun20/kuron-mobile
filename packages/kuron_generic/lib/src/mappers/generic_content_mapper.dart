@@ -13,7 +13,13 @@
 // String lists: `artists`, `characters`, `parodies`, `groups`.
 ///
 // Tag variants:
-// - `tags`       — `List<String>` of tag names → typed as `type: "tag"`.
+// - `tags`/`tag`           — `List<String>` of tag names → `type: "tag"`.
+// - `genre`/`genres`       — `List<String>` of genre names → `type: "genre"`.
+// - `category`/`categories` — `List<String>` of category names
+//                             → `type: "category"`.
+//   Each taxonomy keeps its own type, so one label shared across taxonomies
+//   yields distinct Tags. Values may also be resolved `Tag` objects (or
+//   tag-row maps) carrying slug/url navigation identity, which is kept.
 // - `tagObjects` — `List<Map<String, dynamic>>` of full nhentai tag objects
 //                  `{id, name, type, count}`.  Processed by [splitTagObjects].
 library;
@@ -265,13 +271,13 @@ class GenericContentMapper {
       final url = urlRaw is String ? urlRaw.trim() : '';
 
       Tag make() => Tag(
-            id: id,
-            name: name,
-            type: type,
-            count: count,
-            slug: slug,
-            url: url,
-          );
+        id: id,
+        name: name,
+        type: type,
+        count: count,
+        slug: slug,
+        url: url,
+      );
 
       switch (type) {
         case 'artist':
@@ -316,34 +322,82 @@ class GenericContentMapper {
       if (objects.isNotEmpty) return splitTagObjects(objects);
     }
 
-    // Priority 2: List<Tag> already resolved (e.g. from detail page)
-    final rawTags = fields['tags'];
-    if (rawTags is List<Tag>) {
-      return TagSplit(
-        tags: rawTags,
-        artists: const [],
-        characters: const [],
-        parodies: const [],
-        groups: const [],
-        language: '',
-      );
-    }
-
-    // Priority 3: List<String> tag names
-    final tagNames = _strListAny(
-      fields,
-      const ['tags', 'tag', 'genre', 'genres'],
-    );
+    // Priority 2+3: per-taxonomy keys, each keeping its own type so a
+    // label shared across taxonomies (e.g. "Action" as genre, category and
+    // tag — hentai4free serves /hentai-genre/ vs /hentai-tag/ archives)
+    // stays distinct instead of collapsing into a single "tag".
+    // `tags`/`tag` → "tag", `genre`/`genres` → "genre",
+    // `category`/`categories` → "category".
+    // Values may be plain strings (no navigation identity) or already
+    // resolved Tag / tag-row maps (slug + url kept verbatim, e.g. rebuilt
+    // from `extractTagObjects` rows by `_materializeTagRows`).
+    final typed = <Tag>[
+      ..._typedTags(fields, const ['tags', 'tag'], 'tag'),
+      ..._typedTags(fields, const ['genre', 'genres'], 'genre'),
+      ..._typedTags(fields, const ['category', 'categories'], 'category'),
+    ];
     return TagSplit(
-      tags: tagNames
-          .map((n) => Tag(id: 0, name: n, type: 'tag', count: 0))
-          .toList(),
+      tags: typed,
       artists: const [],
       characters: const [],
       parodies: const [],
       groups: const [],
       language: '',
     );
+  }
+
+  // Collects tags for one taxonomy: every [keys] entry contributes Tags
+  // typed as [type]. `Tag` values (and tag-row maps carrying slug/url) keep
+  // their source navigation identity; plain strings degrade to bare Tags.
+  static List<Tag> _typedTags(
+    Map<String, dynamic> fields,
+    List<String> keys,
+    String type,
+  ) {
+    final out = <Tag>[];
+    for (final key in keys) {
+      final value = fields[key];
+      if (value == null) continue;
+      if (value is List<Tag>) {
+        out.addAll(value);
+      } else if (value is List<String>) {
+        // Historical verbatim semantics for typed string lists.
+        out.addAll(value.map((n) => Tag(id: 0, name: n, type: type, count: 0)));
+      } else if (value is List) {
+        for (final entry in value) {
+          if (entry is Tag) {
+            out.add(entry);
+          } else if (entry is Map<String, dynamic>) {
+            final name = entry['name']?.toString().trim() ?? '';
+            if (name.isEmpty) continue;
+            final entryType = entry['type']?.toString().trim();
+            final urlValue = entry['url'];
+            out.add(
+              Tag(
+                id: (entry['id'] as num?)?.toInt() ?? 0,
+                name: name,
+                type: entryType != null && entryType.isNotEmpty
+                    ? entryType
+                    : type,
+                count: (entry['count'] as num?)?.toInt() ?? 0,
+                slug: _slugOf(entry['slug']),
+                url: urlValue is String ? urlValue : '',
+              ),
+            );
+          } else {
+            // Mirrors `_strList` normalization for non-String lists.
+            final name = _normalizeEntityName(entry.toString());
+            if (name.isNotEmpty) {
+              out.add(Tag(id: 0, name: name, type: type, count: 0));
+            }
+          }
+        }
+      } else {
+        final names = _strList(fields, key);
+        out.addAll(names.map((n) => Tag(id: 0, name: n, type: type, count: 0)));
+      }
+    }
+    return out;
   }
 
   static String _str(
@@ -672,7 +726,8 @@ class GenericContentMapper {
     if (idMatch != null) {
       final quantityRaw = idMatch.group(1) ?? '0';
       final unit = idMatch.group(2) ?? '';
-      final quantity = (quantityRaw == 'a' ||
+      final quantity =
+          (quantityRaw == 'a' ||
               quantityRaw == 'an' ||
               quantityRaw == 'satu' ||
               quantityRaw == 'se')

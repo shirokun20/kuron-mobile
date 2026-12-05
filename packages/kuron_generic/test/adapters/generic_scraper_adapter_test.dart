@@ -20,6 +20,7 @@
 library;
 
 import '../support/config_test_harness.dart';
+
 import 'dart:io';
 
 import 'package:dio/dio.dart';
@@ -51,7 +52,7 @@ const _config = {
             'id': {
               'selector': 'a.series',
               'attribute': 'href',
-              'transform': 'slug'
+              'transform': 'slug',
             },
             'title': {'selector': '.luf > a > h4'},
             'coverUrl': {'selector': 'img.ts-post-image', 'attribute': 'src'},
@@ -59,10 +60,7 @@ const _config = {
           'pagination': {'alt': '.hpage a.r'},
         },
       },
-      'homePage': {
-        'url': '/page/{page}/',
-        'inherits': 'home',
-      },
+      'homePage': {'url': '/page/{page}/', 'inherits': 'home'},
       'search': {
         'url': '/?s={query}&paged={page}',
         'list': {
@@ -71,7 +69,7 @@ const _config = {
             'id': {
               'selector': 'a[href]',
               'attribute': 'href',
-              'transform': 'slug'
+              'transform': 'slug',
             },
             'title': {'selector': '.tt'},
             'coverUrl': {'selector': '.limit img', 'attribute': 'src'},
@@ -79,10 +77,7 @@ const _config = {
           'pagination': {'next': '.pagination .next.page-numbers'},
         },
       },
-      'genreSearch': {
-        'url': '/genre/{tag}/page/{page}/',
-        'inherits': 'search',
-      },
+      'genreSearch': {'url': '/genre/{tag}/page/{page}/', 'inherits': 'search'},
       'detail': '/manga/{id}/',
       'chapter': '/{id}/',
     },
@@ -99,7 +94,7 @@ const _config = {
             'id': {
               'selector': '.chbox .eph-num a',
               'attribute': 'href',
-              'transform': 'slug'
+              'transform': 'slug',
             },
             'title': {'selector': '.chbox .chapternum'},
             'date': {'selector': '.chbox .chapterdate'},
@@ -110,10 +105,7 @@ const _config = {
         'tsReaderRegex': r'ts_reader\.run\((.*?)\);',
         'container': '#readerarea',
         'images': {'selector': 'img', 'attribute': 'src'},
-        'nav': {
-          'next': '.nextprev a.next',
-          'prev': '.nextprev a.prev',
-        },
+        'nav': {'next': '.nextprev a.next', 'prev': '.nextprev a.prev'},
       },
     },
   },
@@ -128,20 +120,14 @@ const _hentaiFoxConfig = {
   'source': 'hentaifox',
   'baseUrl': _hfBaseUrl,
   'scraper': {
-    'urlPatterns': {
-      'detail': '/gallery/{id}/',
-      'chapter': '/gallery/{id}/',
-    },
+    'urlPatterns': {'detail': '/gallery/{id}/', 'chapter': '/gallery/{id}/'},
     'selectors': {
       'comments': {
         'endpoint': '/includes/comments.php',
         'galleryIdParam': 'gallery_id',
         'container': '#comments_list .comment',
         'fields': {
-          'id': {
-            'selector': '.like_comment',
-            'attribute': 'comment_id',
-          },
+          'id': {'selector': '.like_comment', 'attribute': 'comment_id'},
           'username': {'selector': '.head span[id^="user_text_"] a'},
           'body': {'selector': '.comment_body .text'},
           'avatarUrl': {'selector': '.avatar img', 'attribute': 'src'},
@@ -154,7 +140,7 @@ const _hentaiFoxConfig = {
           'id': {
             'selector': '.inner_thumb a',
             'attribute': 'href',
-            'transform': 'slug'
+            'transform': 'slug',
           },
           'title': {'selector': '.g_title a'},
           'coverUrl': {'selector': '.inner_thumb img', 'attribute': 'data-src'},
@@ -190,7 +176,7 @@ const _hentaiNexusConfig = {
             'id': {
               'selector': 'a[href]',
               'attribute': 'href',
-              'transform': 'slug'
+              'transform': 'slug',
             },
             'title': {'selector': '.tt'},
             'coverUrl': {'selector': '.limit img', 'attribute': 'src'},
@@ -203,14 +189,8 @@ const _hentaiNexusConfig = {
   'searchForm': {
     'urlPattern': 'search',
     'params': {
-      'query': {
-        'queryParam': 'q',
-        'type': 'text',
-      },
-      'page': {
-        'queryParam': 'page',
-        'type': 'page',
-      },
+      'query': {'queryParam': 'q', 'type': 'text'},
+      'page': {'queryParam': 'page', 'type': 'page'},
     },
   },
 };
@@ -228,7 +208,7 @@ const _crotpediaRawConfig = {
             'id': {
               'selector': 'a[href]',
               'attribute': 'href',
-              'transform': 'slug'
+              'transform': 'slug',
             },
             'title': {'selector': '.tt'},
             'coverUrl': {'selector': '.limit img', 'attribute': 'src'},
@@ -244,7 +224,7 @@ const _crotpediaRawConfig = {
             'id': {
               'selector': 'a[href]',
               'attribute': 'href',
-              'transform': 'slug'
+              'transform': 'slug',
             },
             'title': {'selector': '.tt'},
             'coverUrl': {'selector': '.limit img', 'attribute': 'src'},
@@ -257,18 +237,9 @@ const _crotpediaRawConfig = {
   'searchForm': {
     'urlPattern': 'search',
     'params': {
-      'query': {
-        'queryParam': 'title',
-        'type': 'text',
-      },
-      'tag': {
-        'queryParam': 'genre[]',
-        'type': 'tag',
-      },
-      'page': {
-        'queryParam': 'page',
-        'type': 'page',
-      },
+      'query': {'queryParam': 'title', 'type': 'text'},
+      'tag': {'queryParam': 'genre[]', 'type': 'tag'},
+      'page': {'queryParam': 'page', 'type': 'page'},
     },
   },
 };
@@ -286,7 +257,7 @@ const _absoluteRawConfig = {
             'id': {
               'selector': 'a[href]',
               'attribute': 'href',
-              'transform': 'slug'
+              'transform': 'slug',
             },
             'title': {'selector': '.tt'},
             'coverUrl': {'selector': '.limit img', 'attribute': 'src'},
@@ -299,10 +270,7 @@ const _absoluteRawConfig = {
   'searchForm': {
     'urlPattern': 'search',
     'params': {
-      'query': {
-        'queryParam': 's',
-        'type': 'text',
-      },
+      'query': {'queryParam': 's', 'type': 'text'},
     },
   },
 };
@@ -320,7 +288,7 @@ const _rawQueryWithTemplatePageConfig = {
             'id': {
               'selector': 'a[href]',
               'attribute': 'href',
-              'transform': 'slug'
+              'transform': 'slug',
             },
             'title': {'selector': '.tt'},
             'coverUrl': {'selector': '.limit img', 'attribute': 'src'},
@@ -336,7 +304,7 @@ const _rawQueryWithTemplatePageConfig = {
             'id': {
               'selector': 'a[href]',
               'attribute': 'href',
-              'transform': 'slug'
+              'transform': 'slug',
             },
             'title': {'selector': '.tt'},
             'coverUrl': {'selector': '.limit img', 'attribute': 'src'},
@@ -349,14 +317,8 @@ const _rawQueryWithTemplatePageConfig = {
   'searchForm': {
     'urlPattern': 'search',
     'params': {
-      'query': {
-        'queryParam': 'n',
-        'type': 'text',
-      },
-      'page': {
-        'queryParam': 'p',
-        'type': 'page',
-      },
+      'query': {'queryParam': 'n', 'type': 'text'},
+      'page': {'queryParam': 'p', 'type': 'page'},
     },
   },
 };
@@ -374,7 +336,7 @@ const _standardSearchPageFallbackConfig = {
             'id': {
               'selector': 'a[href]',
               'attribute': 'href',
-              'transform': 'slug'
+              'transform': 'slug',
             },
             'title': {'selector': '.tt'},
             'coverUrl': {'selector': '.limit img', 'attribute': 'src'},
@@ -387,14 +349,8 @@ const _standardSearchPageFallbackConfig = {
   'searchForm': {
     'urlPattern': 'search',
     'params': {
-      'query': {
-        'queryParam': 'n',
-        'type': 'text',
-      },
-      'page': {
-        'queryParam': 'p',
-        'type': 'page',
-      },
+      'query': {'queryParam': 'n', 'type': 'text'},
+      'page': {'queryParam': 'p', 'type': 'page'},
     },
   },
 };
@@ -412,7 +368,7 @@ const _templateInferredRawPageConfig = {
             'id': {
               'selector': 'a[href]',
               'attribute': 'href',
-              'transform': 'slug'
+              'transform': 'slug',
             },
             'title': {'selector': '.tt'},
             'coverUrl': {'selector': '.limit img', 'attribute': 'src'},
@@ -428,7 +384,7 @@ const _templateInferredRawPageConfig = {
             'id': {
               'selector': 'a[href]',
               'attribute': 'href',
-              'transform': 'slug'
+              'transform': 'slug',
             },
             'title': {'selector': '.tt'},
             'coverUrl': {'selector': '.limit img', 'attribute': 'src'},
@@ -441,10 +397,7 @@ const _templateInferredRawPageConfig = {
   'searchForm': {
     'urlPattern': 'search',
     'params': {
-      'query': {
-        'queryParam': 'n',
-        'type': 'text',
-      },
+      'query': {'queryParam': 'n', 'type': 'text'},
     },
   },
 };
@@ -453,10 +406,7 @@ const _nicomangaDetailFixtureConfig = {
   'source': 'nicomanga',
   'baseUrl': _nicomangaBaseUrl,
   'scraper': {
-    'urlPatterns': {
-      'detail': '/manga/{id}.html',
-      'chapter': '{id}',
-    },
+    'urlPatterns': {'detail': '/manga/{id}.html', 'chapter': '{id}'},
     'selectors': {
       'detail': {
         'fields': {
@@ -465,33 +415,31 @@ const _nicomangaDetailFixtureConfig = {
             'selector':
                 '.info-field-label:contains(Genre) + .info-field-value a',
             'multi': true,
-            'transform': 'base64'
+            'transform': 'base64',
           },
           'status': {
-            'selector': '.info-field-label:contains(Status) + .info-field-value'
+            'selector':
+                '.info-field-label:contains(Status) + .info-field-value',
           },
           'author': {
             'selector': '.manga-info-item:nth-child(2) .info-field-value a',
-            'transform': 'base64'
+            'transform': 'base64',
           },
           'artist': {
             'selector': '.manga-info-item:nth-child(4) .info-field-value a',
-            'transform': 'base64'
+            'transform': 'base64',
           },
-        }
-      }
-    }
-  }
+        },
+      },
+    },
+  },
 };
 
 const _nicomangaChaoticConfig = {
   'source': 'nicomanga',
   'baseUrl': _nicomangaBaseUrl,
   'scraper': {
-    'urlPatterns': {
-      'detail': '/{id}',
-      'chapter': '{id}',
-    },
+    'urlPatterns': {'detail': '/{id}', 'chapter': '{id}'},
     'selectors': {
       'detail': {
         'chaoticKey': 'NicoMangaX2',
@@ -505,10 +453,7 @@ const _nicomangaChaoticConfig = {
           'status': 'status_text',
         },
       },
-      'reader': {
-        'mode': 'chaoticPayload',
-        'chaoticKey': 'NicoMangaX2',
-      },
+      'reader': {'mode': 'chaoticPayload', 'chaoticKey': 'NicoMangaX2'},
     },
   },
 };
@@ -517,9 +462,7 @@ const _scriptArrayReaderConfig = {
   'source': 'komiktap',
   'baseUrl': _baseUrl,
   'scraper': {
-    'urlPatterns': {
-      'chapter': '/{id}/',
-    },
+    'urlPatterns': {'chapter': '/{id}/'},
     'selectors': {
       'reader': {
         'container': '#reader',
@@ -545,7 +488,7 @@ const _komikuUnicodeConfig = {
             'id': {
               'selector': 'a.series',
               'attribute': 'href',
-              'transform': 'slug'
+              'transform': 'slug',
             },
             'title': {'selector': '.luf > a > h4'},
           },
@@ -564,10 +507,7 @@ const _komikuUnicodeConfig = {
         'tsReaderRegex': r'ts_reader\.run\((.*?)\);',
         'container': '#readerarea',
         'images': {'selector': 'img', 'attribute': 'src'},
-        'nav': {
-          'next': '.nextprev a.next',
-          'prev': '.nextprev a.prev',
-        },
+        'nav': {'next': '.nextprev a.next', 'prev': '.nextprev a.prev'},
       },
     },
   },
@@ -590,10 +530,7 @@ const _categoryRoutingConfig = {
           'firstPage': 'doujinHome',
           'paged': 'doujinHomePage',
         },
-        'Manhwa': {
-          'firstPage': 'manhwaHome',
-          'paged': 'manhwaHomePage',
-        },
+        'Manhwa': {'firstPage': 'manhwaHome', 'paged': 'manhwaHomePage'},
       },
     },
     'urlPatterns': {
@@ -605,7 +542,7 @@ const _categoryRoutingConfig = {
             'id': {
               'selector': 'a.series',
               'attribute': 'href',
-              'transform': 'slug'
+              'transform': 'slug',
             },
             'title': {'selector': '.luf > a > h4'},
             'coverUrl': {'selector': 'img.ts-post-image', 'attribute': 'src'},
@@ -613,38 +550,14 @@ const _categoryRoutingConfig = {
           'pagination': {'alt': '.hpage a.r'},
         },
       },
-      'homePage': {
-        'url': '/doujin/page/{page}/',
-        'inherits': 'home',
-      },
-      'doujinHome': {
-        'url': '/doujin/',
-        'inherits': 'home',
-      },
-      'doujinHomePage': {
-        'url': '/doujin/page/{page}/',
-        'inherits': 'home',
-      },
-      'manhwaHome': {
-        'url': '/manhwa/',
-        'inherits': 'home',
-      },
-      'manhwaHomePage': {
-        'url': '/manhwa/page/{page}/',
-        'inherits': 'home',
-      },
-      'search': {
-        'url': '/?s={query}',
-        'inherits': 'home',
-      },
-      'searchPage': {
-        'url': '/page/{page}/?s={query}',
-        'inherits': 'home',
-      },
-      'genreSearch': {
-        'url': '/genre/{tag}/',
-        'inherits': 'home',
-      },
+      'homePage': {'url': '/doujin/page/{page}/', 'inherits': 'home'},
+      'doujinHome': {'url': '/doujin/', 'inherits': 'home'},
+      'doujinHomePage': {'url': '/doujin/page/{page}/', 'inherits': 'home'},
+      'manhwaHome': {'url': '/manhwa/', 'inherits': 'home'},
+      'manhwaHomePage': {'url': '/manhwa/page/{page}/', 'inherits': 'home'},
+      'search': {'url': '/?s={query}', 'inherits': 'home'},
+      'searchPage': {'url': '/page/{page}/?s={query}', 'inherits': 'home'},
+      'genreSearch': {'url': '/genre/{tag}/', 'inherits': 'home'},
       'genreSearchPage': {
         'url': '/genre/{tag}/page/{page}/',
         'inherits': 'home',
@@ -664,9 +577,7 @@ const _ajaxHtmlReaderConfig = {
     },
   },
   'scraper': {
-    'urlPatterns': {
-      'chapter': '/{id}/',
-    },
+    'urlPatterns': {'chapter': '/{id}/'},
     'selectors': {
       'reader': {
         'mode': 'ajaxHtmlImages',
@@ -679,17 +590,11 @@ const _ajaxHtmlReaderConfig = {
             'X-Request-Header': 'request-value',
           },
           'body': {
-            'id': {
-              'selector': 'main#reader',
-              'attribute': 'data-id',
-            },
+            'id': {'selector': 'main#reader', 'attribute': 'data-id'},
           },
         },
         'response': {
-          'images': {
-            'selector': 'img',
-            'attribute': 'src',
-          },
+          'images': {'selector': 'img', 'attribute': 'src'},
         },
         'nav': {
           'prev': '.naveps .nvs:first-child a:not(.nonex)',
@@ -757,6 +662,48 @@ const _homeHtmlNoNext = '''
   </div>
   <img class="ts-post-image" src="https://cdn.example.com/cover-only.jpg">
 </div>
+</body></html>
+''';
+
+// Populated list with three items in a fixed document order.
+const _edgeOrderedListHtml = '''
+<html><body>
+<div class="utao">
+  <a class="series" href="https://komiktap.info/manga/alpha-first/"></a>
+  <div class="luf">
+    <a href="https://komiktap.info/manga/alpha-first/"><h4>Alpha First</h4></a>
+  </div>
+  <img class="ts-post-image" src="https://cdn.example.com/alpha.jpg">
+</div>
+<div class="utao">
+  <a class="series" href="https://komiktap.info/manga/beta-second/"></a>
+  <div class="luf">
+    <a href="https://komiktap.info/manga/beta-second/"><h4>Beta Second</h4></a>
+  </div>
+  <img class="ts-post-image" src="https://cdn.example.com/beta.jpg">
+</div>
+<div class="utao">
+  <a class="series" href="https://komiktap.info/manga/gamma-third/"></a>
+  <div class="luf">
+    <a href="https://komiktap.info/manga/gamma-third/"><h4>Gamma Third</h4></a>
+  </div>
+  <img class="ts-post-image" src="https://cdn.example.com/gamma.jpg">
+</div>
+</body></html>
+''';
+
+// Explicitly empty listing: valid page, zero `.utao` containers.
+const _edgeEmptyListHtml = '''
+<html><body>
+<div class="search-empty"><p>No results found for your query.</p></div>
+</body></html>
+''';
+
+// Wrong structure: bot-check page with none of the configured selectors.
+const _edgeNoStructureHtml = '''
+<html><body>
+<h1>Access Denied</h1>
+<p>Please verify you are human to continue.</p>
 </body></html>
 ''';
 
@@ -932,16 +879,14 @@ String _requireFixtureFile(String relativePath) {
   return html!;
 }
 
-String _buildDetailHtmlWithTitle(String title) => '''
+String _buildDetailHtmlWithTitle(String title) =>
+    '''
 <html><body>
 <h1 class="entry-title">$title</h1>
 </body></html>
 ''';
 
-String _buildTsReaderHtml({
-  required String prevUrl,
-  required String nextUrl,
-}) =>
+String _buildTsReaderHtml({required String prevUrl, required String nextUrl}) =>
     '''
 <html><body>
 <script>
@@ -1105,10 +1050,15 @@ void main() {
 
     test('returns correct number of items', () async {
       dioAdapter.onGet(
-          '$_baseUrl/',
-          (s) => s.reply(200, _homeHtml, headers: {
-                Headers.contentTypeHeader: ['text/html; charset=utf-8']
-              }));
+        '$_baseUrl/',
+        (s) => s.reply(
+          200,
+          _homeHtml,
+          headers: {
+            Headers.contentTypeHeader: ['text/html; charset=utf-8'],
+          },
+        ),
+      );
 
       final result = await adapter.search(
         const SearchFilter(query: '', page: 1),
@@ -1117,81 +1067,119 @@ void main() {
       expect(result.items, hasLength(2));
     });
 
-    test('id is the slug extracted from /manga/<slug>/ URL — not the raw URL',
-        () async {
-      dioAdapter.onGet(
+    test(
+      'id is the slug extracted from /manga/<slug>/ URL — not the raw URL',
+      () async {
+        dioAdapter.onGet(
           '$_baseUrl/',
-          (s) => s.reply(200, _homeHtml, headers: {
-                Headers.contentTypeHeader: ['text/html; charset=utf-8']
-              }));
+          (s) => s.reply(
+            200,
+            _homeHtml,
+            headers: {
+              Headers.contentTypeHeader: ['text/html; charset=utf-8'],
+            },
+          ),
+        );
 
-      final result = await adapter.search(
-        const SearchFilter(query: '', page: 1),
-        _config,
-      );
-      expect(result.items[0].id, 'manga-slug-one',
-          reason:
-              'transform:slug should strip /manga/<slug>/ to just the slug');
-      expect(result.items[1].id, 'manga-slug-two');
-    });
+        final result = await adapter.search(
+          const SearchFilter(query: '', page: 1),
+          _config,
+        );
+        expect(
+          result.items[0].id,
+          'manga-slug-one',
+          reason: 'transform:slug should strip /manga/<slug>/ to just the slug',
+        );
+        expect(result.items[1].id, 'manga-slug-two');
+      },
+    );
 
-    test('id does NOT contain "http" or slashes (raw URL not leaked)',
-        () async {
-      dioAdapter.onGet(
+    test(
+      'id does NOT contain "http" or slashes (raw URL not leaked)',
+      () async {
+        dioAdapter.onGet(
           '$_baseUrl/',
-          (s) => s.reply(200, _homeHtml, headers: {
-                Headers.contentTypeHeader: ['text/html; charset=utf-8']
-              }));
+          (s) => s.reply(
+            200,
+            _homeHtml,
+            headers: {
+              Headers.contentTypeHeader: ['text/html; charset=utf-8'],
+            },
+          ),
+        );
 
-      final result = await adapter.search(
-        const SearchFilter(query: '', page: 1),
-        _config,
-      );
-      for (final item in result.items) {
-        expect(item.id, isNot(contains('/')),
-            reason: 'id should be a slug, not a full URL');
-        expect(item.id, isNot(contains('http')));
-      }
-    });
+        final result = await adapter.search(
+          const SearchFilter(query: '', page: 1),
+          _config,
+        );
+        for (final item in result.items) {
+          expect(
+            item.id,
+            isNot(contains('/')),
+            reason: 'id should be a slug, not a full URL',
+          );
+          expect(item.id, isNot(contains('http')));
+        }
+      },
+    );
 
-    test('title is extracted from child .luf > a > h4 (not container text)',
-        () async {
-      dioAdapter.onGet(
+    test(
+      'title is extracted from child .luf > a > h4 (not container text)',
+      () async {
+        dioAdapter.onGet(
           '$_baseUrl/',
-          (s) => s.reply(200, _homeHtml, headers: {
-                Headers.contentTypeHeader: ['text/html; charset=utf-8']
-              }));
+          (s) => s.reply(
+            200,
+            _homeHtml,
+            headers: {
+              Headers.contentTypeHeader: ['text/html; charset=utf-8'],
+            },
+          ),
+        );
 
-      final result = await adapter.search(
-        const SearchFilter(query: '', page: 1),
-        _config,
-      );
-      expect(result.items[0].title, 'Manga Slug One');
-      expect(result.items[1].title, 'Manga Slug Two');
-    });
+        final result = await adapter.search(
+          const SearchFilter(query: '', page: 1),
+          _config,
+        );
+        expect(result.items[0].title, 'Manga Slug One');
+        expect(result.items[1].title, 'Manga Slug Two');
+      },
+    );
 
-    test('coverUrl is extracted from child img.ts-post-image src attribute',
-        () async {
-      dioAdapter.onGet(
+    test(
+      'coverUrl is extracted from child img.ts-post-image src attribute',
+      () async {
+        dioAdapter.onGet(
           '$_baseUrl/',
-          (s) => s.reply(200, _homeHtml, headers: {
-                Headers.contentTypeHeader: ['text/html; charset=utf-8']
-              }));
+          (s) => s.reply(
+            200,
+            _homeHtml,
+            headers: {
+              Headers.contentTypeHeader: ['text/html; charset=utf-8'],
+            },
+          ),
+        );
 
-      final result = await adapter.search(
-        const SearchFilter(query: '', page: 1),
-        _config,
-      );
-      expect(result.items[0].coverUrl, 'https://cdn.example.com/cover1.jpg');
-      expect(result.items[1].coverUrl, 'https://cdn.example.com/cover2.jpg');
-    });
+        final result = await adapter.search(
+          const SearchFilter(query: '', page: 1),
+          _config,
+        );
+        expect(result.items[0].coverUrl, 'https://cdn.example.com/cover1.jpg');
+        expect(result.items[1].coverUrl, 'https://cdn.example.com/cover2.jpg');
+      },
+    );
 
     test('sourceId is set correctly on all items', () async {
       dioAdapter.onGet(
-          '$_baseUrl/',
-          (s) => s.reply(200, _homeHtml, headers: {
-                Headers.contentTypeHeader: ['text/html; charset=utf-8']
-              }));
+        '$_baseUrl/',
+        (s) => s.reply(
+          200,
+          _homeHtml,
+          headers: {
+            Headers.contentTypeHeader: ['text/html; charset=utf-8'],
+          },
+        ),
+      );
 
       final result = await adapter.search(
         const SearchFilter(query: '', page: 1),
@@ -1202,10 +1190,15 @@ void main() {
 
     test('hasNextPage is true when alt pagination selector found', () async {
       dioAdapter.onGet(
-          '$_baseUrl/',
-          (s) => s.reply(200, _homeHtml, headers: {
-                Headers.contentTypeHeader: ['text/html; charset=utf-8']
-              }));
+        '$_baseUrl/',
+        (s) => s.reply(
+          200,
+          _homeHtml,
+          headers: {
+            Headers.contentTypeHeader: ['text/html; charset=utf-8'],
+          },
+        ),
+      );
 
       final result = await adapter.search(
         const SearchFilter(query: '', page: 1),
@@ -1216,10 +1209,15 @@ void main() {
 
     test('hasNextPage is false when pagination selector absent', () async {
       dioAdapter.onGet(
-          '$_baseUrl/',
-          (s) => s.reply(200, _homeHtmlNoNext, headers: {
-                Headers.contentTypeHeader: ['text/html; charset=utf-8']
-              }));
+        '$_baseUrl/',
+        (s) => s.reply(
+          200,
+          _homeHtmlNoNext,
+          headers: {
+            Headers.contentTypeHeader: ['text/html; charset=utf-8'],
+          },
+        ),
+      );
 
       final result = await adapter.search(
         const SearchFilter(query: '', page: 1),
@@ -1239,19 +1237,107 @@ void main() {
 </body></html>
 ''';
       dioAdapter.onGet(
-          '$_baseUrl/',
-          (s) => s.reply(200, badHtml, headers: {
-                Headers.contentTypeHeader: ['text/html; charset=utf-8']
-              }));
+        '$_baseUrl/',
+        (s) => s.reply(
+          200,
+          badHtml,
+          headers: {
+            Headers.contentTypeHeader: ['text/html; charset=utf-8'],
+          },
+        ),
+      );
 
       final result = await adapter.search(
         const SearchFilter(query: '', page: 1),
         _config,
       );
       // Either empty (no a.series element with href) or filtered (empty slug)
-      expect(result.items.where((i) => i.id.isEmpty), isEmpty,
-          reason: 'items with empty id must be filtered');
+      expect(
+        result.items.where((i) => i.id.isEmpty),
+        isEmpty,
+        reason: 'items with empty id must be filtered',
+      );
     });
+  });
+
+  group('GenericScraperAdapter.search() — list edge fixtures', () {
+    late Dio dio;
+    late DioAdapter dioAdapter;
+    late GenericScraperAdapter adapter;
+
+    setUp(() {
+      dio = _buildDio();
+      dioAdapter = DioAdapter(dio: dio, matcher: const UrlRequestMatcher());
+      adapter = _buildAdapter(dio);
+    });
+
+    void stubHome(String html) {
+      dioAdapter.onGet(
+        '$_baseUrl/',
+        (s) => s.reply(
+          200,
+          html,
+          headers: {
+            Headers.contentTypeHeader: ['text/html; charset=utf-8'],
+          },
+        ),
+      );
+    }
+
+    test('populated list preserves document order', () async {
+      stubHome(_edgeOrderedListHtml);
+
+      final result = await adapter.search(
+        const SearchFilter(query: '', page: 1),
+        _config,
+      );
+
+      expect(result.items.map((i) => i.id).toList(), [
+        'alpha-first',
+        'beta-second',
+        'gamma-third',
+      ]);
+      expect(result.items.map((i) => i.title).toList(), [
+        'Alpha First',
+        'Beta Second',
+        'Gamma Third',
+      ]);
+      expect(result.items.map((i) => i.coverUrl).toList(), [
+        'https://cdn.example.com/alpha.jpg',
+        'https://cdn.example.com/beta.jpg',
+        'https://cdn.example.com/gamma.jpg',
+      ]);
+    });
+
+    test('explicitly empty response is an empty success', () async {
+      stubHome(_edgeEmptyListHtml);
+
+      final result = await adapter.search(
+        const SearchFilter(query: '', page: 1),
+        _config,
+      );
+
+      expect(result.items, isEmpty);
+      expect(result.hasNextPage, isFalse);
+    });
+
+    test(
+      'HTML missing the listing structure resolves to empty, not an error',
+      () async {
+        // Challenge/error page: none of the configured selectors match, so
+        // the parser anomaly path must degrade to an empty success instead
+        // of throwing.
+        stubHome(_edgeNoStructureHtml);
+
+        final result = await adapter.search(
+          const SearchFilter(query: '', page: 1),
+          _config,
+        );
+
+        expect(result.items, isEmpty);
+        expect(result.hasNextPage, isFalse);
+      },
+    );
   });
 
   group('GenericScraperAdapter.search() — Unicode and edge-case slugs', () {
@@ -1268,21 +1354,20 @@ void main() {
     Future<AdapterSearchResult> runHomeSearch(List<String> hrefs) async {
       dioAdapter.onGet(
         '$_baseUrl/',
-        (s) => s.reply(200, _buildHomeHtmlWithLinks(hrefs), headers: {
-          Headers.contentTypeHeader: ['text/html; charset=utf-8']
-        }),
+        (s) => s.reply(
+          200,
+          _buildHomeHtmlWithLinks(hrefs),
+          headers: {
+            Headers.contentTypeHeader: ['text/html; charset=utf-8'],
+          },
+        ),
       );
 
-      return adapter.search(
-        const SearchFilter(query: '', page: 1),
-        _config,
-      );
+      return adapter.search(const SearchFilter(query: '', page: 1), _config);
     }
 
     test('extracts wave dash slug from manga URL', () async {
-      final result = await runHomeSearch([
-        _komikuWaveDashUrl,
-      ]);
+      final result = await runHomeSearch([_komikuWaveDashUrl]);
 
       expect(result.items, hasLength(1));
       expect(result.items.first.id, _komikuWaveDashSlug);
@@ -1290,28 +1375,24 @@ void main() {
 
     test('extracts long dash slug from manga URL', () async {
       const slug = 'one-piece-ー-new-world';
-      final result = await runHomeSearch([
-        'https://komiku.org/manga/$slug/',
-      ]);
+      final result = await runHomeSearch(['https://komiku.org/manga/$slug/']);
 
       expect(result.items.first.id, slug);
     });
 
-    test('extracts multiple special characters from a single manga URL',
-        () async {
-      const slug = 'title-〜-part-ー-final';
-      final result = await runHomeSearch([
-        'https://komiku.org/manga/$slug/',
-      ]);
+    test(
+      'extracts multiple special characters from a single manga URL',
+      () async {
+        const slug = 'title-〜-part-ー-final';
+        final result = await runHomeSearch(['https://komiku.org/manga/$slug/']);
 
-      expect(result.items.first.id, slug);
-    });
+        expect(result.items.first.id, slug);
+      },
+    );
 
     test('extracts mixed ASCII and Unicode slug from manga URL', () async {
       const slug = 'one-piece-〜-arc-42';
-      final result = await runHomeSearch([
-        'https://komiku.org/manga/$slug/',
-      ]);
+      final result = await runHomeSearch(['https://komiku.org/manga/$slug/']);
 
       expect(result.items.first.id, slug);
     });
@@ -1342,9 +1423,7 @@ void main() {
 
     test('preserves ASCII-only slugs with numbers and hyphens', () async {
       const slug = 'attack-on-titan-chapter-139';
-      final result = await runHomeSearch([
-        'https://komiku.org/manga/$slug/',
-      ]);
+      final result = await runHomeSearch(['https://komiku.org/manga/$slug/']);
 
       expect(result.items.first.id, slug);
     });
@@ -1355,18 +1434,20 @@ void main() {
         'https://komiku.org/manga/one-piece/?ref=home&utm_source=test',
       ]);
 
-      expect(result.items.map((item) => item.id).toList(),
-          ['one-piece', 'one-piece']);
-    });
-
-    test('falls back to the last valid segment when /manga/ is absent',
-        () async {
-      final result = await runHomeSearch([
-        'https://komiku.org/about/',
+      expect(result.items.map((item) => item.id).toList(), [
+        'one-piece',
+        'one-piece',
       ]);
-
-      expect(result.items.first.id, 'about');
     });
+
+    test(
+      'falls back to the last valid segment when /manga/ is absent',
+      () async {
+        final result = await runHomeSearch(['https://komiku.org/about/']);
+
+        expect(result.items.first.id, 'about');
+      },
+    );
 
     test('filters out empty URL strings', () async {
       final result = await runHomeSearch(['']);
@@ -1375,9 +1456,7 @@ void main() {
     });
 
     test('filters out domain-only URLs', () async {
-      final result = await runHomeSearch([
-        'https://komiku.org/',
-      ]);
+      final result = await runHomeSearch(['https://komiku.org/']);
 
       expect(result.items, isEmpty);
     });
@@ -1390,16 +1469,22 @@ void main() {
   group('GenericScraperAdapter.search() — inherits (homePage)', () {
     test('page > 1 uses homePage URL and inherits home list config', () async {
       final dio = _buildDio();
-      final dioAdapter =
-          DioAdapter(dio: dio, matcher: const UrlRequestMatcher());
+      final dioAdapter = DioAdapter(
+        dio: dio,
+        matcher: const UrlRequestMatcher(),
+      );
       final adapter = _buildAdapter(dio);
 
       // Page 2 → homePage URL → /page/2/
       dioAdapter.onGet(
         '$_baseUrl/page/2/',
-        (s) => s.reply(200, _homeHtml, headers: {
-          Headers.contentTypeHeader: ['text/html; charset=utf-8']
-        }),
+        (s) => s.reply(
+          200,
+          _homeHtml,
+          headers: {
+            Headers.contentTypeHeader: ['text/html; charset=utf-8'],
+          },
+        ),
       );
 
       final result = await adapter.search(
@@ -1432,9 +1517,13 @@ void main() {
       // search URL: /?s={query}&paged={page}
       dioAdapter.onGet(
         '$_baseUrl/?s=test&paged=1',
-        (s) => s.reply(200, _searchHtml, headers: {
-          Headers.contentTypeHeader: ['text/html; charset=utf-8']
-        }),
+        (s) => s.reply(
+          200,
+          _searchHtml,
+          headers: {
+            Headers.contentTypeHeader: ['text/html; charset=utf-8'],
+          },
+        ),
       );
 
       final result = await adapter.search(
@@ -1449,9 +1538,13 @@ void main() {
     test('search result ids are slug-transformed', () async {
       dioAdapter.onGet(
         '$_baseUrl/?s=test&paged=1',
-        (s) => s.reply(200, _searchHtml, headers: {
-          Headers.contentTypeHeader: ['text/html; charset=utf-8']
-        }),
+        (s) => s.reply(
+          200,
+          _searchHtml,
+          headers: {
+            Headers.contentTypeHeader: ['text/html; charset=utf-8'],
+          },
+        ),
       );
 
       final result = await adapter.search(
@@ -1462,21 +1555,27 @@ void main() {
       expect(result.items[1].id, 'search-result-two');
     });
 
-    test('search hasNextPage is true when next pagination element present',
-        () async {
-      dioAdapter.onGet(
-        '$_baseUrl/?s=test&paged=1',
-        (s) => s.reply(200, _searchHtml, headers: {
-          Headers.contentTypeHeader: ['text/html; charset=utf-8']
-        }),
-      );
+    test(
+      'search hasNextPage is true when next pagination element present',
+      () async {
+        dioAdapter.onGet(
+          '$_baseUrl/?s=test&paged=1',
+          (s) => s.reply(
+            200,
+            _searchHtml,
+            headers: {
+              Headers.contentTypeHeader: ['text/html; charset=utf-8'],
+            },
+          ),
+        );
 
-      final result = await adapter.search(
-        const SearchFilter(query: 'test', page: 1),
-        _config,
-      );
-      expect(result.hasNextPage, isTrue);
-    });
+        final result = await adapter.search(
+          const SearchFilter(query: 'test', page: 1),
+          _config,
+        );
+        expect(result.hasNextPage, isTrue);
+      },
+    );
   });
 
   group('GenericScraperAdapter.search() — HentaiNexus raw q encoding', () {
@@ -1490,48 +1589,64 @@ void main() {
       adapter = _buildHentaiNexusAdapter(dio);
     });
 
-    test('keeps space semantics as + for q value from detail-tag mapping',
-        () async {
-      dioAdapter.onGet(
-        '$_hentaiNexusBaseUrl/?q=tag%3A%22first+time%22',
-        (s) => s.reply(200, _searchHtml, headers: {
-          Headers.contentTypeHeader: ['text/html; charset=utf-8']
-        }),
-      );
+    test(
+      'keeps space semantics as + for q value from detail-tag mapping',
+      () async {
+        dioAdapter.onGet(
+          '$_hentaiNexusBaseUrl/?q=tag%3A%22first+time%22',
+          (s) => s.reply(
+            200,
+            _searchHtml,
+            headers: {
+              Headers.contentTypeHeader: ['text/html; charset=utf-8'],
+            },
+          ),
+        );
 
-      final result = await adapter.search(
-        const SearchFilter(query: 'raw:q=tag:"first time"', page: 1),
-        _hentaiNexusConfig,
-      );
+        final result = await adapter.search(
+          const SearchFilter(query: 'raw:q=tag:"first time"', page: 1),
+          _hentaiNexusConfig,
+        );
 
-      expect(result.items, hasLength(2));
-      expect(result.items.first.id, 'search-result-one');
-    });
+        expect(result.items, hasLength(2));
+        expect(result.items.first.id, 'search-result-one');
+      },
+    );
 
-    test('normalizes encoded plus (%2B) to + for HentaiNexus q value',
-        () async {
-      dioAdapter.onGet(
-        '$_hentaiNexusBaseUrl/?q=tag%3A%22first+time%22',
-        (s) => s.reply(200, _searchHtml, headers: {
-          Headers.contentTypeHeader: ['text/html; charset=utf-8']
-        }),
-      );
+    test(
+      'normalizes encoded plus (%2B) to + for HentaiNexus q value',
+      () async {
+        dioAdapter.onGet(
+          '$_hentaiNexusBaseUrl/?q=tag%3A%22first+time%22',
+          (s) => s.reply(
+            200,
+            _searchHtml,
+            headers: {
+              Headers.contentTypeHeader: ['text/html; charset=utf-8'],
+            },
+          ),
+        );
 
-      final result = await adapter.search(
-        const SearchFilter(query: 'raw:q=tag%3A%22first%2Btime%22', page: 1),
-        _hentaiNexusConfig,
-      );
+        final result = await adapter.search(
+          const SearchFilter(query: 'raw:q=tag%3A%22first%2Btime%22', page: 1),
+          _hentaiNexusConfig,
+        );
 
-      expect(result.items, hasLength(2));
-      expect(result.items.first.title, 'Search Result One');
-    });
+        expect(result.items, hasLength(2));
+        expect(result.items.first.title, 'Search Result One');
+      },
+    );
 
     test('tolerates malformed percent sequences in raw q value', () async {
       dioAdapter.onGet(
         '$_hentaiNexusBaseUrl/?q=%25E7%25B1%25B3%25ZZ',
-        (s) => s.reply(200, _searchHtml, headers: {
-          Headers.contentTypeHeader: ['text/html; charset=utf-8']
-        }),
+        (s) => s.reply(
+          200,
+          _searchHtml,
+          headers: {
+            Headers.contentTypeHeader: ['text/html; charset=utf-8'],
+          },
+        ),
       );
 
       final result = await adapter.search(
@@ -1558,15 +1673,23 @@ void main() {
     test('empty query and tag do not leak encoded placeholders', () async {
       dioAdapter.onGet(
         'https://crotpedia.net/',
-        (s) => s.reply(200, _searchHtml, headers: {
-          Headers.contentTypeHeader: ['text/html; charset=utf-8']
-        }),
+        (s) => s.reply(
+          200,
+          _searchHtml,
+          headers: {
+            Headers.contentTypeHeader: ['text/html; charset=utf-8'],
+          },
+        ),
       );
       dioAdapter.onGet(
         'https://crotpedia.net/advanced-search/?title=&order=latest&genre[]=',
-        (s) => s.reply(200, _searchHtml, headers: {
-          Headers.contentTypeHeader: ['text/html; charset=utf-8']
-        }),
+        (s) => s.reply(
+          200,
+          _searchHtml,
+          headers: {
+            Headers.contentTypeHeader: ['text/html; charset=utf-8'],
+          },
+        ),
       );
 
       final result = await adapter.search(
@@ -1592,9 +1715,13 @@ void main() {
     test('preserves absolute template URL in raw search mode', () async {
       dioAdapter.onGet(
         'https://api.komiku.org/?post_type=manga&s=the',
-        (s) => s.reply(200, _searchHtml, headers: {
-          Headers.contentTypeHeader: ['text/html; charset=utf-8']
-        }),
+        (s) => s.reply(
+          200,
+          _searchHtml,
+          headers: {
+            Headers.contentTypeHeader: ['text/html; charset=utf-8'],
+          },
+        ),
       );
 
       final result = await adapter.search(
@@ -1606,23 +1733,23 @@ void main() {
       expect(result.items.first.id, 'search-result-one');
     });
 
-    test('raw mode with prefix-like value routes to search, not prefix pattern',
-        () async {
+    test('raw mode with prefix-like value routes to search, not prefix pattern', () async {
       // Regression: "raw:f_search=parody:azur lane" must go through _searchRaw,
       // not the parody:/genre:/... prefix routing (which would look up
       // "parodySearch" and return empty when the source lacks that pattern).
       dioAdapter.onGet(
         'https://api.komiku.org/?post_type=manga&s=parody%3Aazur%20lane',
-        (s) => s.reply(200, _searchHtml, headers: {
-          Headers.contentTypeHeader: ['text/html; charset=utf-8']
-        }),
+        (s) => s.reply(
+          200,
+          _searchHtml,
+          headers: {
+            Headers.contentTypeHeader: ['text/html; charset=utf-8'],
+          },
+        ),
       );
 
       final result = await adapter.search(
-        const SearchFilter(
-          query: 'raw:s=parody:azur lane',
-          page: 1,
-        ),
+        const SearchFilter(query: 'raw:s=parody:azur lane', page: 1),
         _absoluteRawConfig,
       );
 
@@ -1631,33 +1758,40 @@ void main() {
     });
 
     test(
-        'replaces {page} in template query without appending default paged param',
-        () async {
+      'replaces {page} in template query without appending default paged param',
+      () async {
+        dioAdapter.onGet(
+          '$_nicomangaBaseUrl/manga-list.html?n=isekai&p=2',
+          (s) => s.reply(
+            200,
+            _searchHtml,
+            headers: {
+              Headers.contentTypeHeader: ['text/html; charset=utf-8'],
+            },
+          ),
+          headers: {'Referer': '$_nicomangaBaseUrl/manga-list.html?n=isekai'},
+        );
+
+        final result = await adapter.search(
+          const SearchFilter(query: 'raw:n=isekai', page: 2),
+          _rawQueryWithTemplatePageConfig,
+        );
+
+        expect(result.items, hasLength(2));
+        expect(result.items.first.id, 'search-result-one');
+      },
+    );
+
+    test('appends configured page query param for non-raw search when template has no {page}', () async {
       dioAdapter.onGet(
         '$_nicomangaBaseUrl/manga-list.html?n=isekai&p=2',
-        (s) => s.reply(200, _searchHtml, headers: {
-          Headers.contentTypeHeader: ['text/html; charset=utf-8']
-        }),
-        headers: {'Referer': '$_nicomangaBaseUrl/manga-list.html?n=isekai'},
-      );
-
-      final result = await adapter.search(
-        const SearchFilter(query: 'raw:n=isekai', page: 2),
-        _rawQueryWithTemplatePageConfig,
-      );
-
-      expect(result.items, hasLength(2));
-      expect(result.items.first.id, 'search-result-one');
-    });
-
-    test(
-        'appends configured page query param for non-raw search when template has no {page}',
-        () async {
-      dioAdapter.onGet(
-        '$_nicomangaBaseUrl/manga-list.html?n=isekai&p=2',
-        (s) => s.reply(200, _searchHtml, headers: {
-          Headers.contentTypeHeader: ['text/html; charset=utf-8']
-        }),
+        (s) => s.reply(
+          200,
+          _searchHtml,
+          headers: {
+            Headers.contentTypeHeader: ['text/html; charset=utf-8'],
+          },
+        ),
         headers: {'Referer': '$_nicomangaBaseUrl/manga-list.html?n=isekai'},
       );
 
@@ -1682,24 +1816,30 @@ void main() {
       adapter = _buildNicomangaAdapter(dio);
     });
 
-    test('infers page key from template when searchForm omits page param',
-        () async {
-      dioAdapter.onGet(
-        '$_nicomangaBaseUrl/manga-list.html?n=isekai&p=2',
-        (s) => s.reply(200, _searchHtml, headers: {
-          Headers.contentTypeHeader: ['text/html; charset=utf-8']
-        }),
-        headers: {'Referer': '$_nicomangaBaseUrl/manga-list.html?n=isekai'},
-      );
+    test(
+      'infers page key from template when searchForm omits page param',
+      () async {
+        dioAdapter.onGet(
+          '$_nicomangaBaseUrl/manga-list.html?n=isekai&p=2',
+          (s) => s.reply(
+            200,
+            _searchHtml,
+            headers: {
+              Headers.contentTypeHeader: ['text/html; charset=utf-8'],
+            },
+          ),
+          headers: {'Referer': '$_nicomangaBaseUrl/manga-list.html?n=isekai'},
+        );
 
-      final result = await adapter.search(
-        const SearchFilter(query: 'raw:n=isekai', page: 2),
-        _templateInferredRawPageConfig,
-      );
+        final result = await adapter.search(
+          const SearchFilter(query: 'raw:n=isekai', page: 2),
+          _templateInferredRawPageConfig,
+        );
 
-      expect(result.items, hasLength(2));
-      expect(result.items.first.id, 'search-result-one');
-    });
+        expect(result.items, hasLength(2));
+        expect(result.items.first.id, 'search-result-one');
+      },
+    );
   });
 
   group('GenericScraperAdapter — Komiku Unicode slug integration', () {
@@ -1713,73 +1853,92 @@ void main() {
       adapter = _buildAbsoluteRawAdapter(dio);
     });
 
-    test('navigates from a real Komiku URL with 〜 to the detail request',
-        () async {
-      const detailUrl = 'https://komiku.org/manga/$_komikuWaveDashSlug/';
-      final encodedDetailUrl = Uri.encodeFull(detailUrl);
-      final detailHtml = _buildDetailHtmlWithTitle('Komiku Unicode Detail');
+    test(
+      'navigates from a real Komiku URL with 〜 to the detail request',
+      () async {
+        const detailUrl = 'https://komiku.org/manga/$_komikuWaveDashSlug/';
+        final encodedDetailUrl = Uri.encodeFull(detailUrl);
+        final detailHtml = _buildDetailHtmlWithTitle('Komiku Unicode Detail');
 
-      dioAdapter.onGet(
-        'https://komiku.org/',
-        (s) => s.reply(200, _buildHomeHtmlWithLinks([_komikuWaveDashUrl]),
-            headers: {
-              Headers.contentTypeHeader: ['text/html; charset=utf-8']
-            }),
-      );
-      dioAdapter.onGet(
-        detailUrl,
-        (s) => s.reply(200, detailHtml, headers: {
-          Headers.contentTypeHeader: ['text/html; charset=utf-8']
-        }),
-      );
-      if (encodedDetailUrl != detailUrl) {
         dioAdapter.onGet(
-          encodedDetailUrl,
-          (s) => s.reply(200, detailHtml, headers: {
-            Headers.contentTypeHeader: ['text/html; charset=utf-8']
-          }),
-        );
-      }
-
-      final searchResult = await adapter.search(
-        const SearchFilter(query: '', page: 1),
-        _komikuUnicodeConfig,
-      );
-      expect(searchResult.items, hasLength(1));
-      expect(searchResult.items.first.id, _komikuWaveDashSlug);
-
-      final detail = await adapter.fetchDetail(
-          searchResult.items.first.id, _komikuUnicodeConfig);
-      expect(detail.content.id, _komikuWaveDashSlug);
-      expect(detail.content.title, 'Komiku Unicode Detail');
-    });
-
-    test('extracts Unicode and standard chapter slugs from reader navigation',
-        () async {
-      const readerSlug = 'reader-slug-chapter-2';
-      const prevSlug = 'nishuume-cheat-〜-chapter-1';
-      const nextSlug = 'one-piece-chapter-1000';
-
-      dioAdapter.onGet(
-        'https://komiku.org/$readerSlug/',
-        (s) => s.reply(
-          200,
-          _buildTsReaderHtml(
-            prevUrl: 'https://komiku.org/$prevSlug/',
-            nextUrl: 'https://komiku.org/$nextSlug/',
+          'https://komiku.org/',
+          (s) => s.reply(
+            200,
+            _buildHomeHtmlWithLinks([_komikuWaveDashUrl]),
+            headers: {
+              Headers.contentTypeHeader: ['text/html; charset=utf-8'],
+            },
           ),
-          headers: {
-            Headers.contentTypeHeader: ['text/html; charset=utf-8']
-          },
-        ),
-      );
+        );
+        dioAdapter.onGet(
+          detailUrl,
+          (s) => s.reply(
+            200,
+            detailHtml,
+            headers: {
+              Headers.contentTypeHeader: ['text/html; charset=utf-8'],
+            },
+          ),
+        );
+        if (encodedDetailUrl != detailUrl) {
+          dioAdapter.onGet(
+            encodedDetailUrl,
+            (s) => s.reply(
+              200,
+              detailHtml,
+              headers: {
+                Headers.contentTypeHeader: ['text/html; charset=utf-8'],
+              },
+            ),
+          );
+        }
 
-      final result =
-          await adapter.fetchChapterImages(readerSlug, _komikuUnicodeConfig);
-      expect(result, isNotNull);
-      expect(result!.prevChapterId, prevSlug);
-      expect(result.nextChapterId, nextSlug);
-    });
+        final searchResult = await adapter.search(
+          const SearchFilter(query: '', page: 1),
+          _komikuUnicodeConfig,
+        );
+        expect(searchResult.items, hasLength(1));
+        expect(searchResult.items.first.id, _komikuWaveDashSlug);
+
+        final detail = await adapter.fetchDetail(
+          searchResult.items.first.id,
+          _komikuUnicodeConfig,
+        );
+        expect(detail.content.id, _komikuWaveDashSlug);
+        expect(detail.content.title, 'Komiku Unicode Detail');
+      },
+    );
+
+    test(
+      'extracts Unicode and standard chapter slugs from reader navigation',
+      () async {
+        const readerSlug = 'reader-slug-chapter-2';
+        const prevSlug = 'nishuume-cheat-〜-chapter-1';
+        const nextSlug = 'one-piece-chapter-1000';
+
+        dioAdapter.onGet(
+          'https://komiku.org/$readerSlug/',
+          (s) => s.reply(
+            200,
+            _buildTsReaderHtml(
+              prevUrl: 'https://komiku.org/$prevSlug/',
+              nextUrl: 'https://komiku.org/$nextSlug/',
+            ),
+            headers: {
+              Headers.contentTypeHeader: ['text/html; charset=utf-8'],
+            },
+          ),
+        );
+
+        final result = await adapter.fetchChapterImages(
+          readerSlug,
+          _komikuUnicodeConfig,
+        );
+        expect(result, isNotNull);
+        expect(result!.prevChapterId, prevSlug);
+        expect(result.nextChapterId, nextSlug);
+      },
+    );
   });
 
   // ─────────────────────────────────────────────────────────────────────────
@@ -1787,34 +1946,42 @@ void main() {
   // ─────────────────────────────────────────────────────────────────────────
 
   group('GenericScraperAdapter.search() — genre search', () {
-    test('tag filter uses genreSearch URL and inherited search list config',
-        () async {
-      final dio = _buildDio();
-      final dioAdapter =
-          DioAdapter(dio: dio, matcher: const UrlRequestMatcher());
-      final adapter = _buildAdapter(dio);
+    test(
+      'tag filter uses genreSearch URL and inherited search list config',
+      () async {
+        final dio = _buildDio();
+        final dioAdapter = DioAdapter(
+          dio: dio,
+          matcher: const UrlRequestMatcher(),
+        );
+        final adapter = _buildAdapter(dio);
 
-      // genreSearch URL: /genre/{tag}/page/{page}/
-      dioAdapter.onGet(
-        '$_baseUrl/genre/action/page/1/',
-        (s) => s.reply(200, _searchHtml, headers: {
-          Headers.contentTypeHeader: ['text/html; charset=utf-8']
-        }),
-      );
+        // genreSearch URL: /genre/{tag}/page/{page}/
+        dioAdapter.onGet(
+          '$_baseUrl/genre/action/page/1/',
+          (s) => s.reply(
+            200,
+            _searchHtml,
+            headers: {
+              Headers.contentTypeHeader: ['text/html; charset=utf-8'],
+            },
+          ),
+        );
 
-      final result = await adapter.search(
-        const SearchFilter(
-          query: '',
-          page: 1,
-          includeTags: [FilterItem(id: 0, name: 'action', type: 'tag')],
-        ),
-        _config,
-      );
+        final result = await adapter.search(
+          const SearchFilter(
+            query: '',
+            page: 1,
+            includeTags: [FilterItem(id: 0, name: 'action', type: 'tag')],
+          ),
+          _config,
+        );
 
-      // Should use inherited .bsx containers from search pattern
-      expect(result.items, hasLength(2));
-      expect(result.items[0].title, 'Search Result One');
-    });
+        // Should use inherited .bsx containers from search pattern
+        expect(result.items, hasLength(2));
+        expect(result.items[0].title, 'Search Result One');
+      },
+    );
   });
 
   group('GenericScraperAdapter.search() — category routing', () {
@@ -1831,9 +1998,13 @@ void main() {
     test('category Manhwa page 1 uses manhwaHome pattern', () async {
       dioAdapter.onGet(
         '$_baseUrl/manhwa/',
-        (s) => s.reply(200, _homeHtml, headers: {
-          Headers.contentTypeHeader: ['text/html; charset=utf-8']
-        }),
+        (s) => s.reply(
+          200,
+          _homeHtml,
+          headers: {
+            Headers.contentTypeHeader: ['text/html; charset=utf-8'],
+          },
+        ),
       );
 
       final result = await adapter.search(
@@ -1848,9 +2019,13 @@ void main() {
     test('category Manhwa page 2 uses manhwaHomePage pattern', () async {
       dioAdapter.onGet(
         '$_baseUrl/manhwa/page/2/',
-        (s) => s.reply(200, _homeHtml, headers: {
-          Headers.contentTypeHeader: ['text/html; charset=utf-8']
-        }),
+        (s) => s.reply(
+          200,
+          _homeHtml,
+          headers: {
+            Headers.contentTypeHeader: ['text/html; charset=utf-8'],
+          },
+        ),
       );
 
       final result = await adapter.search(
@@ -1865,9 +2040,13 @@ void main() {
     test('text query keeps search priority over category browse', () async {
       dioAdapter.onGet(
         '$_baseUrl/?s=test',
-        (s) => s.reply(200, _homeHtml, headers: {
-          Headers.contentTypeHeader: ['text/html; charset=utf-8']
-        }),
+        (s) => s.reply(
+          200,
+          _homeHtml,
+          headers: {
+            Headers.contentTypeHeader: ['text/html; charset=utf-8'],
+          },
+        ),
       );
 
       final result = await adapter.search(
@@ -1881,9 +2060,13 @@ void main() {
     test('tag query keeps genreSearch priority over category browse', () async {
       dioAdapter.onGet(
         '$_baseUrl/genre/action/',
-        (s) => s.reply(200, _homeHtml, headers: {
-          Headers.contentTypeHeader: ['text/html; charset=utf-8']
-        }),
+        (s) => s.reply(
+          200,
+          _homeHtml,
+          headers: {
+            Headers.contentTypeHeader: ['text/html; charset=utf-8'],
+          },
+        ),
       );
 
       final result = await adapter.search(
@@ -1902,9 +2085,13 @@ void main() {
     test('unknown category falls back to home route', () async {
       dioAdapter.onGet(
         '$_baseUrl/doujin/',
-        (s) => s.reply(200, _homeHtml, headers: {
-          Headers.contentTypeHeader: ['text/html; charset=utf-8']
-        }),
+        (s) => s.reply(
+          200,
+          _homeHtml,
+          headers: {
+            Headers.contentTypeHeader: ['text/html; charset=utf-8'],
+          },
+        ),
       );
 
       final result = await adapter.search(
@@ -1935,9 +2122,13 @@ void main() {
 
       dioAdapter.onGet(
         '$_baseUrl/doujin/',
-        (s) => s.reply(200, _homeHtml, headers: {
-          Headers.contentTypeHeader: ['text/html; charset=utf-8']
-        }),
+        (s) => s.reply(
+          200,
+          _homeHtml,
+          headers: {
+            Headers.contentTypeHeader: ['text/html; charset=utf-8'],
+          },
+        ),
       );
 
       final result = await adapter.search(
@@ -1958,9 +2149,9 @@ void main() {
     test('returns empty when scraper block is missing', () async {
       final dio = _buildDio();
       DioAdapter(
-          dio: dio,
-          matcher:
-              const UrlRequestMatcher()); // no mock needed — should not hit network
+        dio: dio,
+        matcher: const UrlRequestMatcher(),
+      ); // no mock needed — should not hit network
       final adapter = _buildAdapter(dio);
 
       final result = await adapter.search(
@@ -2026,9 +2217,13 @@ void main() {
     test('maps title from .entry-title', () async {
       dioAdapter.onGet(
         '$_baseUrl/manga/manga-slug-one/',
-        (s) => s.reply(200, _detailHtml, headers: {
-          Headers.contentTypeHeader: ['text/html; charset=utf-8']
-        }),
+        (s) => s.reply(
+          200,
+          _detailHtml,
+          headers: {
+            Headers.contentTypeHeader: ['text/html; charset=utf-8'],
+          },
+        ),
       );
 
       final result = await adapter.fetchDetail('manga-slug-one', _config);
@@ -2038,22 +2233,32 @@ void main() {
     test('maps coverUrl from .thumb img[src]', () async {
       dioAdapter.onGet(
         '$_baseUrl/manga/manga-slug-one/',
-        (s) => s.reply(200, _detailHtml, headers: {
-          Headers.contentTypeHeader: ['text/html; charset=utf-8']
-        }),
+        (s) => s.reply(
+          200,
+          _detailHtml,
+          headers: {
+            Headers.contentTypeHeader: ['text/html; charset=utf-8'],
+          },
+        ),
       );
 
       final result = await adapter.fetchDetail('manga-slug-one', _config);
       expect(
-          result.content.coverUrl, 'https://cdn.example.com/detail-cover.jpg');
+        result.content.coverUrl,
+        'https://cdn.example.com/detail-cover.jpg',
+      );
     });
 
     test('maps tags as List<Tag> with type "tag" (multi: true)', () async {
       dioAdapter.onGet(
         '$_baseUrl/manga/manga-slug-one/',
-        (s) => s.reply(200, _detailHtml, headers: {
-          Headers.contentTypeHeader: ['text/html; charset=utf-8']
-        }),
+        (s) => s.reply(
+          200,
+          _detailHtml,
+          headers: {
+            Headers.contentTypeHeader: ['text/html; charset=utf-8'],
+          },
+        ),
       );
 
       final result = await adapter.fetchDetail('manga-slug-one', _config);
@@ -2071,15 +2276,21 @@ void main() {
       }
 
       final nicomangaDio = _buildNicomangaDio();
-      final nicomangaMock =
-          DioAdapter(dio: nicomangaDio, matcher: const UrlRequestMatcher());
+      final nicomangaMock = DioAdapter(
+        dio: nicomangaDio,
+        matcher: const UrlRequestMatcher(),
+      );
       final nicomangaAdapter = _buildNicomangaAdapter(nicomangaDio);
 
       nicomangaMock.onGet(
         '$_nicomangaBaseUrl/manga/test-slug.html',
-        (s) => s.reply(200, nicomangaHtml, headers: {
-          Headers.contentTypeHeader: ['text/html; charset=utf-8']
-        }),
+        (s) => s.reply(
+          200,
+          nicomangaHtml,
+          headers: {
+            Headers.contentTypeHeader: ['text/html; charset=utf-8'],
+          },
+        ),
       );
 
       final result = await nicomangaAdapter.fetchDetail(
@@ -2092,43 +2303,58 @@ void main() {
       expect(tagNames.length, greaterThan(3));
     });
 
-    test('nicomanga chaotic_payload detail decodes title/tags/chapters',
-        () async {
-      final nicomangaDio = _buildNicomangaDio();
-      final nicomangaMock =
-          DioAdapter(dio: nicomangaDio, matcher: const UrlRequestMatcher());
-      final nicomangaAdapter = _buildNicomangaAdapter(nicomangaDio);
-      final html =
-          _readFixtureFile('test/fixtures/nicomanga_chaotic_detail.html');
+    test(
+      'nicomanga chaotic_payload detail decodes title/tags/chapters',
+      () async {
+        final nicomangaDio = _buildNicomangaDio();
+        final nicomangaMock = DioAdapter(
+          dio: nicomangaDio,
+          matcher: const UrlRequestMatcher(),
+        );
+        final nicomangaAdapter = _buildNicomangaAdapter(nicomangaDio);
+        final html = _readFixtureFile(
+          'test/fixtures/nicomanga_chaotic_detail.html',
+        );
 
-      nicomangaMock.onGet(
-        '$_nicomangaBaseUrl/manga2122/a189649f.html',
-        (s) => s.reply(200, html, headers: {
-          Headers.contentTypeHeader: ['text/html; charset=utf-8']
-        }),
-      );
+        nicomangaMock.onGet(
+          '$_nicomangaBaseUrl/manga2122/a189649f.html',
+          (s) => s.reply(
+            200,
+            html,
+            headers: {
+              Headers.contentTypeHeader: ['text/html; charset=utf-8'],
+            },
+          ),
+        );
 
-      final result = await nicomangaAdapter.fetchDetail(
-        'manga2122/a189649f.html',
-        _nicomangaChaoticConfig,
-      );
+        final result = await nicomangaAdapter.fetchDetail(
+          'manga2122/a189649f.html',
+          _nicomangaChaoticConfig,
+        );
 
-      expect(result.content.title, contains('WARE NI CHEAT O'));
-      expect(result.content.coverUrl, startsWith('https://s4.ihlv1.xyz/'));
-      final tagNames = result.content.tags.map((t) => t.name).toList();
-      expect(tagNames, containsAll(['Adult', 'Fantasy', 'Seinen']));
-      expect(result.content.chapters, isNotNull);
-      expect(result.content.chapters!.length, greaterThan(50));
-      expect(result.content.chapters!.first.url,
-          'https://nicomanga.com/manga2122/a189649f/chapter-c75.3i301466.html');
-    });
+        expect(result.content.title, contains('WARE NI CHEAT O'));
+        expect(result.content.coverUrl, startsWith('https://s4.ihlv1.xyz/'));
+        final tagNames = result.content.tags.map((t) => t.name).toList();
+        expect(tagNames, containsAll(['Adult', 'Fantasy', 'Seinen']));
+        expect(result.content.chapters, isNotNull);
+        expect(result.content.chapters!.length, greaterThan(50));
+        expect(
+          result.content.chapters!.first.url,
+          'https://nicomanga.com/manga2122/a189649f/chapter-c75.3i301466.html',
+        );
+      },
+    );
 
     test('extracts chapters with correct count', () async {
       dioAdapter.onGet(
         '$_baseUrl/manga/manga-slug-one/',
-        (s) => s.reply(200, _detailHtml, headers: {
-          Headers.contentTypeHeader: ['text/html; charset=utf-8']
-        }),
+        (s) => s.reply(
+          200,
+          _detailHtml,
+          headers: {
+            Headers.contentTypeHeader: ['text/html; charset=utf-8'],
+          },
+        ),
       );
 
       final result = await adapter.fetchDetail('manga-slug-one', _config);
@@ -2136,22 +2362,30 @@ void main() {
       expect(result.content.chapters, hasLength(2));
     });
 
-    test(
-        'does not treat detail-page img tags as reader images when chapters exist',
-        () async {
+    test('does not treat detail-page img tags as reader images when chapters exist', () async {
       dioAdapter.onGet(
         '$_baseUrl/manga/manga-slug-one/',
-        (s) => s.reply(200, _detailHtmlWithUnrelatedImages, headers: {
-          Headers.contentTypeHeader: ['text/html; charset=utf-8']
-        }),
+        (s) => s.reply(
+          200,
+          _detailHtmlWithUnrelatedImages,
+          headers: {
+            Headers.contentTypeHeader: ['text/html; charset=utf-8'],
+          },
+        ),
       );
 
       final result = await adapter.fetchDetail('manga-slug-one', _config);
       expect(result.content.chapters, hasLength(2));
-      expect(result.content.pageCount, 2,
-          reason: 'chapter-based detail should keep pageCount from chapters');
-      expect(result.content.imageUrls, isEmpty,
-          reason: 'reader.images belongs to chapter pages, not detail pages');
+      expect(
+        result.content.pageCount,
+        2,
+        reason: 'chapter-based detail should keep pageCount from chapters',
+      );
+      expect(
+        result.content.imageUrls,
+        isEmpty,
+        reason: 'reader.images belongs to chapter pages, not detail pages',
+      );
       expect(result.imageUrls, isEmpty);
     });
 
@@ -2162,9 +2396,13 @@ void main() {
 
       dioAdapter.onGet(
         '$_baseUrl/manga/you-wont-break-me/',
-        (s) => s.reply(200, liveHtml, headers: {
-          Headers.contentTypeHeader: ['text/html; charset=utf-8']
-        }),
+        (s) => s.reply(
+          200,
+          liveHtml,
+          headers: {
+            Headers.contentTypeHeader: ['text/html; charset=utf-8'],
+          },
+        ),
       );
 
       final result = await adapter.fetchDetail('you-wont-break-me', _config);
@@ -2179,15 +2417,22 @@ void main() {
     test('chapter id is slug (not raw URL)', () async {
       dioAdapter.onGet(
         '$_baseUrl/manga/manga-slug-one/',
-        (s) => s.reply(200, _detailHtml, headers: {
-          Headers.contentTypeHeader: ['text/html; charset=utf-8']
-        }),
+        (s) => s.reply(
+          200,
+          _detailHtml,
+          headers: {
+            Headers.contentTypeHeader: ['text/html; charset=utf-8'],
+          },
+        ),
       );
 
       final result = await adapter.fetchDetail('manga-slug-one', _config);
       final chapters = result.content.chapters!;
-      expect(chapters[0].id, isNot(contains('http')),
-          reason: 'chapter id should be a slug, not a full URL');
+      expect(
+        chapters[0].id,
+        isNot(contains('http')),
+        reason: 'chapter id should be a slug, not a full URL',
+      );
       expect(chapters[0].id, isNot(contains('/')));
       // slug: last non-empty path segment of the href
       expect(chapters[0].id, 'manga-slug-one-chapter-5');
@@ -2196,9 +2441,13 @@ void main() {
     test('chapter title extracted from .chapternum', () async {
       dioAdapter.onGet(
         '$_baseUrl/manga/manga-slug-one/',
-        (s) => s.reply(200, _detailHtml, headers: {
-          Headers.contentTypeHeader: ['text/html; charset=utf-8']
-        }),
+        (s) => s.reply(
+          200,
+          _detailHtml,
+          headers: {
+            Headers.contentTypeHeader: ['text/html; charset=utf-8'],
+          },
+        ),
       );
 
       final result = await adapter.fetchDetail('manga-slug-one', _config);
@@ -2207,30 +2456,38 @@ void main() {
       expect(chapters[1].title, 'Chapter 1');
     });
 
-    test('content id falls back to contentId param when field id is empty',
-        () async {
-      dioAdapter.onGet(
-        '$_baseUrl/manga/manga-slug-one/',
-        (s) => s.reply(200, _detailHtml, headers: {
-          Headers.contentTypeHeader: ['text/html; charset=utf-8']
-        }),
-      );
+    test(
+      'content id falls back to contentId param when field id is empty',
+      () async {
+        dioAdapter.onGet(
+          '$_baseUrl/manga/manga-slug-one/',
+          (s) => s.reply(
+            200,
+            _detailHtml,
+            headers: {
+              Headers.contentTypeHeader: ['text/html; charset=utf-8'],
+            },
+          ),
+        );
 
-      final result = await adapter.fetchDetail('manga-slug-one', _config);
-      // Detail HTML has no "id" field — should fall back to param
-      expect(result.content.id, 'manga-slug-one');
-    });
+        final result = await adapter.fetchDetail('manga-slug-one', _config);
+        // Detail HTML has no "id" field — should fall back to param
+        expect(result.content.id, 'manga-slug-one');
+      },
+    );
 
-    test('returns empty content (not throw) when scraper block missing',
-        () async {
-      DioAdapter(dio: dio, matcher: const UrlRequestMatcher());
-      final result = await adapter.fetchDetail(
-        'manga-slug-one',
-        {'source': 'komiktap'}, // no scraper
-      );
-      expect(result.content.id, 'manga-slug-one');
-      expect(result.content.title, ''); // empty — graceful degradation
-    });
+    test(
+      'returns empty content (not throw) when scraper block missing',
+      () async {
+        DioAdapter(dio: dio, matcher: const UrlRequestMatcher());
+        final result = await adapter.fetchDetail(
+          'manga-slug-one',
+          {'source': 'komiktap'}, // no scraper
+        );
+        expect(result.content.id, 'manga-slug-one');
+        expect(result.content.title, ''); // empty — graceful degradation
+      },
+    );
   });
 
   //  doujindesu sedang maintenance — enable when site recovers
@@ -2253,9 +2510,13 @@ void main() {
     test('home list requests v=grid and parses grid cards', () async {
       dioAdapter.onGet(
         '$_nicomangaBaseUrl/manga-list.html?p=1&v=grid',
-        (s) => s.reply(200, gridHtml, headers: {
-          Headers.contentTypeHeader: ['text/html; charset=utf-8']
-        }),
+        (s) => s.reply(
+          200,
+          gridHtml,
+          headers: {
+            Headers.contentTypeHeader: ['text/html; charset=utf-8'],
+          },
+        ),
       );
 
       final result = await adapter.search(const SearchFilter(page: 1), config);
@@ -2270,9 +2531,13 @@ void main() {
     test('search requests v=grid with query and page', () async {
       dioAdapter.onGet(
         '$_nicomangaBaseUrl/manga-list.html?n=isekai&p=1&v=grid',
-        (s) => s.reply(200, gridHtml, headers: {
-          Headers.contentTypeHeader: ['text/html; charset=utf-8']
-        }),
+        (s) => s.reply(
+          200,
+          gridHtml,
+          headers: {
+            Headers.contentTypeHeader: ['text/html; charset=utf-8'],
+          },
+        ),
       );
 
       final result = await adapter.search(
@@ -2287,9 +2552,13 @@ void main() {
     test('genre search requests ?g= slug with v=grid', () async {
       dioAdapter.onGet(
         '$_nicomangaBaseUrl/manga-list.html?g=action&v=grid',
-        (s) => s.reply(200, gridHtml, headers: {
-          Headers.contentTypeHeader: ['text/html; charset=utf-8']
-        }),
+        (s) => s.reply(
+          200,
+          gridHtml,
+          headers: {
+            Headers.contentTypeHeader: ['text/html; charset=utf-8'],
+          },
+        ),
       );
 
       final result = await adapter.search(
@@ -2304,7 +2573,6 @@ void main() {
     });
   });
 
-
   // ─────────────────────────────────────────────────────────────────────────
   // fetchChapterImages() — nicomanga chaoticPayload
   // ─────────────────────────────────────────────────────────────────────────
@@ -2312,17 +2580,24 @@ void main() {
   group('GenericScraperAdapter.fetchChapterImages() — chaoticPayload', () {
     test('decodes reader payload images', () async {
       final nicomangaDio = _buildNicomangaDio();
-      final nicomangaMock =
-          DioAdapter(dio: nicomangaDio, matcher: const UrlRequestMatcher());
+      final nicomangaMock = DioAdapter(
+        dio: nicomangaDio,
+        matcher: const UrlRequestMatcher(),
+      );
       final nicomangaAdapter = _buildNicomangaAdapter(nicomangaDio);
-      final html =
-          _readFixtureFile('test/fixtures/nicomanga_chaotic_reader.html');
+      final html = _readFixtureFile(
+        'test/fixtures/nicomanga_chaotic_reader.html',
+      );
 
       nicomangaMock.onGet(
         '$_nicomangaBaseUrl/manga2122/a189649f/chapter-c75.3i301466.html',
-        (s) => s.reply(200, html, headers: {
-          Headers.contentTypeHeader: ['text/html; charset=utf-8']
-        }),
+        (s) => s.reply(
+          200,
+          html,
+          headers: {
+            Headers.contentTypeHeader: ['text/html; charset=utf-8'],
+          },
+        ),
       );
 
       final chapter = await nicomangaAdapter.fetchChapterImages(
@@ -2332,10 +2607,7 @@ void main() {
 
       expect(chapter, isNotNull);
       expect(chapter!.images, isNotEmpty);
-      expect(
-        chapter.images.first,
-        startsWith('https://s4.ihlv1.xyz/'),
-      );
+      expect(chapter.images.first, startsWith('https://s4.ihlv1.xyz/'));
       expect(chapter.images.length, greaterThanOrEqualTo(9));
     });
   });
@@ -2358,13 +2630,19 @@ void main() {
     test('extracts image URLs from ts_reader JSON', () async {
       dioAdapter.onGet(
         '$_baseUrl/manga-slug-one-chapter-5/',
-        (s) => s.reply(200, _chapterHtml, headers: {
-          Headers.contentTypeHeader: ['text/html; charset=utf-8']
-        }),
+        (s) => s.reply(
+          200,
+          _chapterHtml,
+          headers: {
+            Headers.contentTypeHeader: ['text/html; charset=utf-8'],
+          },
+        ),
       );
 
-      final result =
-          await adapter.fetchChapterImages('manga-slug-one-chapter-5', _config);
+      final result = await adapter.fetchChapterImages(
+        'manga-slug-one-chapter-5',
+        _config,
+      );
       expect(result, isNotNull);
       expect(result!.images, [
         'https://img.example.com/1.jpg',
@@ -2376,26 +2654,38 @@ void main() {
     test('extracts prevChapterId as slug from ts_reader prevUrl', () async {
       dioAdapter.onGet(
         '$_baseUrl/manga-slug-one-chapter-5/',
-        (s) => s.reply(200, _chapterHtml, headers: {
-          Headers.contentTypeHeader: ['text/html; charset=utf-8']
-        }),
+        (s) => s.reply(
+          200,
+          _chapterHtml,
+          headers: {
+            Headers.contentTypeHeader: ['text/html; charset=utf-8'],
+          },
+        ),
       );
 
-      final result =
-          await adapter.fetchChapterImages('manga-slug-one-chapter-5', _config);
+      final result = await adapter.fetchChapterImages(
+        'manga-slug-one-chapter-5',
+        _config,
+      );
       expect(result!.prevChapterId, 'manga-slug-one-chapter-4');
     });
 
     test('extracts nextChapterId as slug from ts_reader nextUrl', () async {
       dioAdapter.onGet(
         '$_baseUrl/manga-slug-one-chapter-5/',
-        (s) => s.reply(200, _chapterHtml, headers: {
-          Headers.contentTypeHeader: ['text/html; charset=utf-8']
-        }),
+        (s) => s.reply(
+          200,
+          _chapterHtml,
+          headers: {
+            Headers.contentTypeHeader: ['text/html; charset=utf-8'],
+          },
+        ),
       );
 
-      final result =
-          await adapter.fetchChapterImages('manga-slug-one-chapter-5', _config);
+      final result = await adapter.fetchChapterImages(
+        'manga-slug-one-chapter-5',
+        _config,
+      );
       expect(result!.nextChapterId, 'manga-slug-one-chapter-6');
     });
   });
@@ -2415,46 +2705,57 @@ void main() {
       adapter = _buildAdapter(dio);
     });
 
-    test('falls back to DOM image extraction when no ts_reader script',
-        () async {
-      dioAdapter.onGet(
-        '$_baseUrl/manga-slug-one-chapter-5/',
-        (s) => s.reply(200, _chapterHtmlNoTsReader, headers: {
-          Headers.contentTypeHeader: ['text/html; charset=utf-8']
-        }),
-      );
+    test(
+      'falls back to DOM image extraction when no ts_reader script',
+      () async {
+        dioAdapter.onGet(
+          '$_baseUrl/manga-slug-one-chapter-5/',
+          (s) => s.reply(
+            200,
+            _chapterHtmlNoTsReader,
+            headers: {
+              Headers.contentTypeHeader: ['text/html; charset=utf-8'],
+            },
+          ),
+        );
 
-      final result =
-          await adapter.fetchChapterImages('manga-slug-one-chapter-5', _config);
-      expect(result, isNotNull);
-      expect(result!.images, [
-        'https://img.example.com/dom-1.jpg',
-        'https://img.example.com/dom-2.jpg',
-      ]);
-    });
+        final result = await adapter.fetchChapterImages(
+          'manga-slug-one-chapter-5',
+          _config,
+        );
+        expect(result, isNotNull);
+        expect(result!.images, [
+          'https://img.example.com/dom-1.jpg',
+          'https://img.example.com/dom-2.jpg',
+        ]);
+      },
+    );
 
     test('extracts nav prev/next from DOM when ts_reader absent', () async {
       dioAdapter.onGet(
         '$_baseUrl/manga-slug-one-chapter-5/',
-        (s) => s.reply(200, _chapterHtmlNoTsReader, headers: {
-          Headers.contentTypeHeader: ['text/html; charset=utf-8']
-        }),
+        (s) => s.reply(
+          200,
+          _chapterHtmlNoTsReader,
+          headers: {
+            Headers.contentTypeHeader: ['text/html; charset=utf-8'],
+          },
+        ),
       );
 
-      final result =
-          await adapter.fetchChapterImages('manga-slug-one-chapter-5', _config);
+      final result = await adapter.fetchChapterImages(
+        'manga-slug-one-chapter-5',
+        _config,
+      );
       expect(result!.nextChapterId, 'manga-slug-one-chapter-6');
       expect(result.prevChapterId, 'manga-slug-one-chapter-4');
     });
 
     test('returns null when chapter URL pattern is not configured', () async {
-      final result = await adapter.fetchChapterImages(
-        'some-chapter',
-        {
-          'source': 'komiktap',
-          'scraper': {'urlPatterns': {}}, // no 'chapter' key
-        },
-      );
+      final result = await adapter.fetchChapterImages('some-chapter', {
+        'source': 'komiktap',
+        'scraper': {'urlPatterns': {}}, // no 'chapter' key
+      });
       expect(result, isNull);
     });
   });
@@ -2468,9 +2769,7 @@ void main() {
       'source': 'nicomanga',
       'baseUrl': _nicomangaBaseUrl,
       'scraper': {
-        'urlPatterns': {
-          'chapter': '/{id}',
-        },
+        'urlPatterns': {'chapter': '/{id}'},
         'selectors': {
           'reader': {
             'mode': 'parseChapterApi',
@@ -2496,26 +2795,35 @@ void main() {
           'https://nicomanga.com/manga7786/a76abcab/chapter-c56i300110.html';
       dioAdapter.onGet(
         chapterId,
-        (s) =>
-            s.reply(200, '<html><body>Next.js reader</body></html>', headers: {
-          Headers.contentTypeHeader: ['text/html; charset=utf-8']
-        }),
+        (s) => s.reply(
+          200,
+          '<html><body>Next.js reader</body></html>',
+          headers: {
+            Headers.contentTypeHeader: ['text/html; charset=utf-8'],
+          },
+        ),
       );
       dioAdapter.onPost(
         '$_nicomangaBaseUrl/api/parse-chapter',
-        (s) => s.reply(200, {
-          'success': true,
-          'images': [
-            'https://ihlv1.xyz/images4/20260802/page1.jpg',
-            'https://ihlv1.xyz/images4/20260802/page2.jpg',
-          ],
-        }, headers: {
-          Headers.contentTypeHeader: ['application/json']
-        }),
+        (s) => s.reply(
+          200,
+          {
+            'success': true,
+            'images': [
+              'https://ihlv1.xyz/images4/20260802/page1.jpg',
+              'https://ihlv1.xyz/images4/20260802/page2.jpg',
+            ],
+          },
+          headers: {
+            Headers.contentTypeHeader: ['application/json'],
+          },
+        ),
       );
 
-      final result =
-          await adapter.fetchChapterImages(chapterId, parseChapterConfig);
+      final result = await adapter.fetchChapterImages(
+        chapterId,
+        parseChapterConfig,
+      );
       expect(result, isNotNull);
       expect(result!.images, [
         'https://ihlv1.xyz/images4/20260802/page1.jpg',
@@ -2528,21 +2836,29 @@ void main() {
           'https://nicomanga.com/manga7786/a76abcab/chapter-c56i300110.html';
       dioAdapter.onGet(
         chapterId,
-        (s) => s.reply(200, _chapterHtmlNoTsReader, headers: {
-          Headers.contentTypeHeader: ['text/html; charset=utf-8']
-        }),
+        (s) => s.reply(
+          200,
+          _chapterHtmlNoTsReader,
+          headers: {
+            Headers.contentTypeHeader: ['text/html; charset=utf-8'],
+          },
+        ),
       );
       dioAdapter.onPost(
         '$_nicomangaBaseUrl/api/parse-chapter',
-        (s) => s.reply(500, {
-          'error': 'boom'
-        }, headers: {
-          Headers.contentTypeHeader: ['application/json']
-        }),
+        (s) => s.reply(
+          500,
+          {'error': 'boom'},
+          headers: {
+            Headers.contentTypeHeader: ['application/json'],
+          },
+        ),
       );
 
-      final result =
-          await adapter.fetchChapterImages(chapterId, parseChapterConfig);
+      final result = await adapter.fetchChapterImages(
+        chapterId,
+        parseChapterConfig,
+      );
       expect(result, isNotNull);
       expect(result!.images, isNotEmpty);
     });
@@ -2562,9 +2878,13 @@ void main() {
     test('expands JSON array capture into normalized image URLs', () async {
       dioAdapter.onGet(
         '$_baseUrl/chapter-array-test/',
-        (s) => s.reply(200, _chapterHtmlScriptArray, headers: {
-          Headers.contentTypeHeader: ['text/html; charset=utf-8']
-        }),
+        (s) => s.reply(
+          200,
+          _chapterHtmlScriptArray,
+          headers: {
+            Headers.contentTypeHeader: ['text/html; charset=utf-8'],
+          },
+        ),
       );
 
       final result = await adapter.fetchChapterImages(
@@ -2625,54 +2945,72 @@ void main() {
       return true;
     }
 
-    test('extracts POST body from reader DOM and resolves normalized images',
-        () async {
-      if (!loadFixtures()) return;
-      dioAdapter.onGet(
-        '$_doujindesuBaseUrl/kyuukyoku-ni-kimochii-sex/',
-        (s) => s.reply(200, readerHtml, headers: {
-          Headers.contentTypeHeader: ['text/html; charset=utf-8']
-        }),
-      );
-      dioAdapter.onPost(
-        '$_doujindesuBaseUrl/themes/ajax/ch.php',
-        (s) => s.reply(200, ajaxHtml, headers: {
-          Headers.contentTypeHeader: ['text/html; charset=utf-8']
-        }),
-      );
+    test(
+      'extracts POST body from reader DOM and resolves normalized images',
+      () async {
+        if (!loadFixtures()) return;
+        dioAdapter.onGet(
+          '$_doujindesuBaseUrl/kyuukyoku-ni-kimochii-sex/',
+          (s) => s.reply(
+            200,
+            readerHtml,
+            headers: {
+              Headers.contentTypeHeader: ['text/html; charset=utf-8'],
+            },
+          ),
+        );
+        dioAdapter.onPost(
+          '$_doujindesuBaseUrl/themes/ajax/ch.php',
+          (s) => s.reply(
+            200,
+            ajaxHtml,
+            headers: {
+              Headers.contentTypeHeader: ['text/html; charset=utf-8'],
+            },
+          ),
+        );
 
-      final result = await adapter.fetchChapterImages(
-        'kyuukyoku-ni-kimochii-sex',
-        _ajaxHtmlReaderConfig,
-      );
+        final result = await adapter.fetchChapterImages(
+          'kyuukyoku-ni-kimochii-sex',
+          _ajaxHtmlReaderConfig,
+        );
 
-      expect(result, isNotNull);
-      expect(result!.images, [
-        'https://doujindesu.tv/uploads/kyuukyoku-ni-kimochii-sex/1.jpg',
-        'https://doujindesu.tv/uploads/kyuukyoku-ni-kimochii-sex/2.jpg',
-        'https://doujindesu.tv/uploads/kyuukyoku-ni-kimochii-sex/3.jpg',
-      ]);
+        expect(result, isNotNull);
+        expect(result!.images, [
+          'https://doujindesu.tv/uploads/kyuukyoku-ni-kimochii-sex/1.jpg',
+          'https://doujindesu.tv/uploads/kyuukyoku-ni-kimochii-sex/2.jpg',
+          'https://doujindesu.tv/uploads/kyuukyoku-ni-kimochii-sex/3.jpg',
+        ]);
 
-      final ajaxRequest = capturedRequests.lastWhere(
-        (request) => request.path.contains('/themes/ajax/ch.php'),
-      );
-      expect(ajaxRequest.method, 'POST');
-      expect((ajaxRequest.data as Map)['id'], '46177');
-    });
+        final ajaxRequest = capturedRequests.lastWhere(
+          (request) => request.path.contains('/themes/ajax/ch.php'),
+        );
+        expect(ajaxRequest.method, 'POST');
+        expect((ajaxRequest.data as Map)['id'], '46177');
+      },
+    );
 
     test('merges network headers + request headers + referer/origin', () async {
       if (!loadFixtures()) return;
       dioAdapter.onGet(
         '$_doujindesuBaseUrl/kyuukyoku-ni-kimochii-sex/',
-        (s) => s.reply(200, readerHtml, headers: {
-          Headers.contentTypeHeader: ['text/html; charset=utf-8']
-        }),
+        (s) => s.reply(
+          200,
+          readerHtml,
+          headers: {
+            Headers.contentTypeHeader: ['text/html; charset=utf-8'],
+          },
+        ),
       );
       dioAdapter.onPost(
         '$_doujindesuBaseUrl/themes/ajax/ch.php',
-        (s) => s.reply(200, ajaxHtml, headers: {
-          Headers.contentTypeHeader: ['text/html; charset=utf-8']
-        }),
+        (s) => s.reply(
+          200,
+          ajaxHtml,
+          headers: {
+            Headers.contentTypeHeader: ['text/html; charset=utf-8'],
+          },
+        ),
       );
 
       await adapter.fetchChapterImages(
@@ -2687,8 +3025,10 @@ void main() {
       expect(ajaxRequest.headers['X-Network-Header'], 'network-value');
       expect(ajaxRequest.headers['X-Requested-With'], 'XMLHttpRequest');
       expect(ajaxRequest.headers['X-Request-Header'], 'request-value');
-      expect(ajaxRequest.headers['Referer'],
-          'https://doujindesu.tv/kyuukyoku-ni-kimochii-sex/');
+      expect(
+        ajaxRequest.headers['Referer'],
+        'https://doujindesu.tv/kyuukyoku-ni-kimochii-sex/',
+      );
       expect(ajaxRequest.headers['Origin'], 'https://doujindesu.tv');
     });
 
@@ -2699,19 +3039,24 @@ void main() {
 
       dioAdapter.onGet(
         '$_doujindesuBaseUrl/kyuukyoku-ni-kimochii-sex/',
-        (s) => s.reply(200, readerWithoutId, headers: {
-          Headers.contentTypeHeader: ['text/html; charset=utf-8']
-        }),
+        (s) => s.reply(
+          200,
+          readerWithoutId,
+          headers: {
+            Headers.contentTypeHeader: ['text/html; charset=utf-8'],
+          },
+        ),
       );
-      dioAdapter.onPost(
-        '$_doujindesuBaseUrl/themes/ajax/ch.php',
-        (s) {
-          ajaxCalled = true;
-          return s.reply(200, ajaxHtml, headers: {
-            Headers.contentTypeHeader: ['text/html; charset=utf-8']
-          });
-        },
-      );
+      dioAdapter.onPost('$_doujindesuBaseUrl/themes/ajax/ch.php', (s) {
+        ajaxCalled = true;
+        return s.reply(
+          200,
+          ajaxHtml,
+          headers: {
+            Headers.contentTypeHeader: ['text/html; charset=utf-8'],
+          },
+        );
+      });
 
       final result = await adapter.fetchChapterImages(
         'kyuukyoku-ni-kimochii-sex',
@@ -2727,15 +3072,23 @@ void main() {
       if (!loadFixtures()) return;
       dioAdapter.onGet(
         '$_doujindesuBaseUrl/kyuukyoku-ni-kimochii-sex/',
-        (s) => s.reply(200, readerHtml, headers: {
-          Headers.contentTypeHeader: ['text/html; charset=utf-8']
-        }),
+        (s) => s.reply(
+          200,
+          readerHtml,
+          headers: {
+            Headers.contentTypeHeader: ['text/html; charset=utf-8'],
+          },
+        ),
       );
       dioAdapter.onPost(
         '$_doujindesuBaseUrl/themes/ajax/ch.php',
-        (s) => s.reply(200, '<div id="anu"></div>', headers: {
-          Headers.contentTypeHeader: ['text/html; charset=utf-8']
-        }),
+        (s) => s.reply(
+          200,
+          '<div id="anu"></div>',
+          headers: {
+            Headers.contentTypeHeader: ['text/html; charset=utf-8'],
+          },
+        ),
       );
 
       final result = await adapter.fetchChapterImages(
@@ -2747,42 +3100,52 @@ void main() {
       expect(result!.images, isEmpty);
     });
 
-    test('resolved AJAX images are download-ready in page-resolution pipeline',
-        () async {
-      if (!loadFixtures()) return;
-      dioAdapter.onGet(
-        '$_doujindesuBaseUrl/kyuukyoku-ni-kimochii-sex/',
-        (s) => s.reply(200, readerHtml, headers: {
-          Headers.contentTypeHeader: ['text/html; charset=utf-8']
-        }),
-      );
-      dioAdapter.onPost(
-        '$_doujindesuBaseUrl/themes/ajax/ch.php',
-        (s) => s.reply(200, ajaxHtml, headers: {
-          Headers.contentTypeHeader: ['text/html; charset=utf-8']
-        }),
-      );
+    test(
+      'resolved AJAX images are download-ready in page-resolution pipeline',
+      () async {
+        if (!loadFixtures()) return;
+        dioAdapter.onGet(
+          '$_doujindesuBaseUrl/kyuukyoku-ni-kimochii-sex/',
+          (s) => s.reply(
+            200,
+            readerHtml,
+            headers: {
+              Headers.contentTypeHeader: ['text/html; charset=utf-8'],
+            },
+          ),
+        );
+        dioAdapter.onPost(
+          '$_doujindesuBaseUrl/themes/ajax/ch.php',
+          (s) => s.reply(
+            200,
+            ajaxHtml,
+            headers: {
+              Headers.contentTypeHeader: ['text/html; charset=utf-8'],
+            },
+          ),
+        );
 
-      final chapter = await adapter.fetchChapterImages(
-        'kyuukyoku-ni-kimochii-sex',
-        _ajaxHtmlReaderConfig,
-      );
-      expect(chapter, isNotNull);
+        final chapter = await adapter.fetchChapterImages(
+          'kyuukyoku-ni-kimochii-sex',
+          _ajaxHtmlReaderConfig,
+        );
+        expect(chapter, isNotNull);
 
-      final pipelineResult = const PageResolutionPipeline().resolve(
-        PageResolutionInput(
-          sourceId: 'doujindesuv2',
-          contentId: 'kyuukyoku-ni-kimochii-sex',
-          chapterId: 'kyuukyoku-ni-kimochii-sex',
-          imageUrls: chapter!.images,
-        ),
-      );
-      expect(pipelineResult.isDownloadReady, isTrue);
-      expect(
-        const PageResolutionPipeline().toDownloadUrls(pipelineResult.pages),
-        hasLength(3),
-      );
-    });
+        final pipelineResult = const PageResolutionPipeline().resolve(
+          PageResolutionInput(
+            sourceId: 'doujindesuv2',
+            contentId: 'kyuukyoku-ni-kimochii-sex',
+            chapterId: 'kyuukyoku-ni-kimochii-sex',
+            imageUrls: chapter!.images,
+          ),
+        );
+        expect(pipelineResult.isDownloadReady, isTrue);
+        expect(
+          const PageResolutionPipeline().toDownloadUrls(pipelineResult.pages),
+          hasLength(3),
+        );
+      },
+    );
   });
 
   group('GenericScraperAdapter.fetchChapterImages() — HentaiFox CDN', () {
@@ -2799,19 +3162,29 @@ void main() {
     test('uses full-res extension from reader page (non-webp)', () async {
       dioAdapter.onGet(
         '$_hfBaseUrl/gallery/159323/',
-        (s) => s.reply(200, _hfDetailHtml, headers: {
-          Headers.contentTypeHeader: ['text/html; charset=utf-8']
-        }),
+        (s) => s.reply(
+          200,
+          _hfDetailHtml,
+          headers: {
+            Headers.contentTypeHeader: ['text/html; charset=utf-8'],
+          },
+        ),
       );
       dioAdapter.onGet(
         '$_hfBaseUrl/g/159323/1/',
-        (s) => s.reply(200, _hfReaderHtmlJpg, headers: {
-          Headers.contentTypeHeader: ['text/html; charset=utf-8']
-        }),
+        (s) => s.reply(
+          200,
+          _hfReaderHtmlJpg,
+          headers: {
+            Headers.contentTypeHeader: ['text/html; charset=utf-8'],
+          },
+        ),
       );
 
-      final result =
-          await adapter.fetchChapterImages('159323', _hentaiFoxConfig);
+      final result = await adapter.fetchChapterImages(
+        '159323',
+        _hentaiFoxConfig,
+      );
       expect(result, isNotNull);
       expect(result!.images, [
         'https://i3.hentaifox.com/004/3837511/1.jpg',
@@ -2823,19 +3196,29 @@ void main() {
     test('supports mixed per-page extensions from g_th map', () async {
       dioAdapter.onGet(
         '$_hfBaseUrl/gallery/159186/',
-        (s) => s.reply(200, _hfDetailHtml, headers: {
-          Headers.contentTypeHeader: ['text/html; charset=utf-8']
-        }),
+        (s) => s.reply(
+          200,
+          _hfDetailHtml,
+          headers: {
+            Headers.contentTypeHeader: ['text/html; charset=utf-8'],
+          },
+        ),
       );
       dioAdapter.onGet(
         '$_hfBaseUrl/g/159186/1/',
-        (s) => s.reply(200, _hfReaderHtmlMixedExt, headers: {
-          Headers.contentTypeHeader: ['text/html; charset=utf-8']
-        }),
+        (s) => s.reply(
+          200,
+          _hfReaderHtmlMixedExt,
+          headers: {
+            Headers.contentTypeHeader: ['text/html; charset=utf-8'],
+          },
+        ),
       );
 
-      final result =
-          await adapter.fetchChapterImages('159186', _hentaiFoxConfig);
+      final result = await adapter.fetchChapterImages(
+        '159186',
+        _hentaiFoxConfig,
+      );
       expect(result, isNotNull);
       expect(result!.images, [
         'https://i3.hentaifox.com/004/3834485/1.webp',
@@ -2859,9 +3242,13 @@ void main() {
     test('extracts related galleries from detail page', () async {
       dioAdapter.onGet(
         '$_hfBaseUrl/gallery/154991/',
-        (s) => s.reply(200, _hfDetailHtmlWithRelated, headers: {
-          Headers.contentTypeHeader: ['text/html; charset=utf-8']
-        }),
+        (s) => s.reply(
+          200,
+          _hfDetailHtmlWithRelated,
+          headers: {
+            Headers.contentTypeHeader: ['text/html; charset=utf-8'],
+          },
+        ),
       );
 
       final result = await adapter.fetchRelated('154991', _hentaiFoxConfig);
@@ -2870,12 +3257,16 @@ void main() {
       expect(result[0].id, '151266');
       expect(result[0].title, 'OS Asuna-san Book');
       expect(
-          result[0].coverUrl, 'https://i3.hentaifox.com/004/3598674/thumb.jpg');
+        result[0].coverUrl,
+        'https://i3.hentaifox.com/004/3598674/thumb.jpg',
+      );
 
       expect(result[1].id, '150653');
       expect(result[1].title, 'Home Sweet Home 2');
       expect(
-          result[1].coverUrl, 'https://i3.hentaifox.com/004/3577428/thumb.jpg');
+        result[1].coverUrl,
+        'https://i3.hentaifox.com/004/3577428/thumb.jpg',
+      );
     });
   });
 
@@ -2893,29 +3284,37 @@ void main() {
     test('extracts comments from comments.php API', () async {
       dioAdapter.onGet(
         '$_hfBaseUrl/gallery/158214/',
-        (s) => s.reply(200, _hfDetailHtmlWithComments, headers: {
-          Headers.contentTypeHeader: ['text/html; charset=utf-8'],
-          'set-cookie': ['PHPSESSID=test-session; path=/; HttpOnly']
-        }),
+        (s) => s.reply(
+          200,
+          _hfDetailHtmlWithComments,
+          headers: {
+            Headers.contentTypeHeader: ['text/html; charset=utf-8'],
+            'set-cookie': ['PHPSESSID=test-session; path=/; HttpOnly'],
+          },
+        ),
       );
       dioAdapter.onPost(
         '$_hfBaseUrl/includes/comments.php',
-        (s) => s.reply(200, [
-          {
-            'comment_id': 1169016,
-            'user_id': 425882,
-            'user_name': 'Yunex13',
-            'is_retired': 0,
-            'user_avatar': 'f7c22f028e78ffeb7223fe9a423db3c5.jpg',
-            'parent': 0,
-            'likes': 2,
-            'dislikes': 0,
-            'comment': ':e_heart_eyes::e_heart_eyes:',
-            'posted': '19 days ago',
-          }
-        ], headers: {
-          Headers.contentTypeHeader: ['application/json']
-        }),
+        (s) => s.reply(
+          200,
+          [
+            {
+              'comment_id': 1169016,
+              'user_id': 425882,
+              'user_name': 'Yunex13',
+              'is_retired': 0,
+              'user_avatar': 'f7c22f028e78ffeb7223fe9a423db3c5.jpg',
+              'parent': 0,
+              'likes': 2,
+              'dislikes': 0,
+              'comment': ':e_heart_eyes::e_heart_eyes:',
+              'posted': '19 days ago',
+            },
+          ],
+          headers: {
+            Headers.contentTypeHeader: ['application/json'],
+          },
+        ),
       );
 
       final result = await adapter.fetchComments('158214', _hentaiFoxConfig);
@@ -2924,24 +3323,34 @@ void main() {
       expect(result.first.id, '1169016');
       expect(result.first.username, 'Yunex13');
       expect(result.first.body, ':e_heart_eyes::e_heart_eyes:');
-      expect(result.first.avatarUrl,
-          'https://hentaifox.com/uploads/f7c22f028e78ffeb7223fe9a423db3c5.jpg');
+      expect(
+        result.first.avatarUrl,
+        'https://hentaifox.com/uploads/f7c22f028e78ffeb7223fe9a423db3c5.jpg',
+      );
       expect(result.first.postDate, isNotNull);
     });
 
     test('falls back to detail HTML parsing when API fails', () async {
       dioAdapter.onGet(
         '$_hfBaseUrl/gallery/154991/',
-        (s) => s.reply(200, _hfDetailHtmlWithComments, headers: {
-          Headers.contentTypeHeader: ['text/html; charset=utf-8'],
-          'set-cookie': ['PHPSESSID=test-session; path=/; HttpOnly']
-        }),
+        (s) => s.reply(
+          200,
+          _hfDetailHtmlWithComments,
+          headers: {
+            Headers.contentTypeHeader: ['text/html; charset=utf-8'],
+            'set-cookie': ['PHPSESSID=test-session; path=/; HttpOnly'],
+          },
+        ),
       );
       dioAdapter.onPost(
         '$_hfBaseUrl/includes/comments.php',
-        (s) => s.reply(500, 'error', headers: {
-          Headers.contentTypeHeader: ['text/plain']
-        }),
+        (s) => s.reply(
+          500,
+          'error',
+          headers: {
+            Headers.contentTypeHeader: ['text/plain'],
+          },
+        ),
       );
 
       final result = await adapter.fetchComments('154991', _hentaiFoxConfig);
@@ -2964,15 +3373,9 @@ void main() {
               'list': {
                 'container': '.manga-card',
                 'fields': {
-                  'id': {
-                    'selector': 'a.manga-title',
-                    'attribute': 'href',
-                  },
+                  'id': {'selector': 'a.manga-title', 'attribute': 'href'},
                   'title': {'selector': '.manga-title'},
-                  'coverUrl': {
-                    'selector': 'img.manga-img',
-                    'attribute': 'src',
-                  },
+                  'coverUrl': {'selector': 'img.manga-img', 'attribute': 'src'},
                 },
               },
             },
@@ -3001,13 +3404,19 @@ void main() {
 
       // ecchi base64 = ZWNjaGk=
       const expectedUrl = 'https://nicomanga/g/ZWNjaGk=.html';
-      final dioAdapter =
-          DioAdapter(dio: dio, matcher: const UrlRequestMatcher());
+      final dioAdapter = DioAdapter(
+        dio: dio,
+        matcher: const UrlRequestMatcher(),
+      );
       dioAdapter.onGet(
         expectedUrl,
-        (s) => s.reply(200, '<html><body>empty</body></html>', headers: {
-          Headers.contentTypeHeader: ['text/html; charset=utf-8'],
-        }),
+        (s) => s.reply(
+          200,
+          '<html><body>empty</body></html>',
+          headers: {
+            Headers.contentTypeHeader: ['text/html; charset=utf-8'],
+          },
+        ),
       );
 
       final result = await adapter.search(
@@ -3035,30 +3444,32 @@ void main() {
       adapter = _buildAbsoluteRawAdapter(dio);
     });
 
-    test('redirect to foreign host is rejected without fetching target',
-        () async {
-      const searchUrl = 'https://api.komiku.org/?post_type=manga&s=bleach';
-      dioAdapter.onGet(
-        searchUrl,
-        (s) => s.reply(
-          302,
-          '',
-          headers: {
-            'Location': ['https://evil.example.com/bleach']
-          },
-        ),
-      );
+    test(
+      'redirect to foreign host is rejected without fetching target',
+      () async {
+        const searchUrl = 'https://api.komiku.org/?post_type=manga&s=bleach';
+        dioAdapter.onGet(
+          searchUrl,
+          (s) => s.reply(
+            302,
+            '',
+            headers: {
+              'Location': ['https://evil.example.com/bleach'],
+            },
+          ),
+        );
 
-      // Guard throws DioException inside search(); the adapter swallows it
-      // into an empty result — assert the foreign target was never fetched
-      // (no onGet stub for it → fetch would throw) and search fails empty.
-      final result = await adapter.search(
-        const SearchFilter(query: 'raw:s=bleach', page: 1),
-        _absoluteRawConfig,
-      );
+        // Guard throws DioException inside search(); the adapter swallows it
+        // into an empty result — assert the foreign target was never fetched
+        // (no onGet stub for it → fetch would throw) and search fails empty.
+        final result = await adapter.search(
+          const SearchFilter(query: 'raw:s=bleach', page: 1),
+          _absoluteRawConfig,
+        );
 
-      expect(result.items, isEmpty);
-    });
+        expect(result.items, isEmpty);
+      },
+    );
 
     test('redirect within same registrable domain is followed', () async {
       const searchUrl = 'https://api.komiku.org/?post_type=manga&s=bleach';
@@ -3068,7 +3479,7 @@ void main() {
           302,
           '',
           headers: {
-            'Location': ['https://komiku.org/result/bleach']
+            'Location': ['https://komiku.org/result/bleach'],
           },
         ),
       );
@@ -3078,7 +3489,7 @@ void main() {
           200,
           '<html><body><div class="bsx"><a href="/manga/x/"><div class="tt">X</div></a></div></body></html>',
           headers: {
-            'content-type': ['text/html; charset=utf-8']
+            'content-type': ['text/html; charset=utf-8'],
           },
         ),
       );
@@ -3099,7 +3510,7 @@ void main() {
           302,
           '',
           headers: {
-            'Location': ['http://api.komiku.org/result/bleach']
+            'Location': ['http://api.komiku.org/result/bleach'],
           },
         ),
       );
@@ -3126,9 +3537,7 @@ void main() {
       'source': 'octopusmanga',
       'baseUrl': protectorBase,
       'scraper': {
-        'urlPatterns': {
-          'chapter': protectorChapter,
-        },
+        'urlPatterns': {'chapter': protectorChapter},
         'selectors': {
           'reader': {
             'mode': 'chapterDataScript',
@@ -3142,90 +3551,99 @@ void main() {
     };
 
     GenericScraperAdapter protectorAdapter(Dio dio) => GenericScraperAdapter(
+      dio: dio,
+      urlBuilder: const GenericUrlBuilder(baseUrl: protectorBase),
+      parser: GenericHtmlParser(logger: Logger(level: Level.off)),
+      logger: Logger(level: Level.off),
+      sourceId: 'octopusmanga',
+    );
+
+    test(
+      'decrypts the real octopusmanga payload when scraping finds 0 images',
+      () async {
+        final html = _readFixtureFile(
+          'test/fixtures/octopusmanga_chapter_protector.html',
+        );
+        if (html == null) {
+          markTestSkipped(
+            _missingFixtureReason(
+              'test/fixtures/octopusmanga_chapter_protector.html',
+            ),
+          );
+          return;
+        }
+
+        final dio = Dio(BaseOptions(baseUrl: protectorBase));
+        final dioAdapter = DioAdapter(
           dio: dio,
-          urlBuilder: const GenericUrlBuilder(baseUrl: protectorBase),
-          parser: GenericHtmlParser(logger: Logger(level: Level.off)),
-          logger: Logger(level: Level.off),
-          sourceId: 'octopusmanga',
+          matcher: const UrlRequestMatcher(),
+        );
+        dioAdapter.onGet(
+          '$protectorBase/manga/alphas-trauma/chapter-48/',
+          (s) => s.reply(
+            200,
+            html,
+            headers: {
+              Headers.contentTypeHeader: ['text/html; charset=utf-8'],
+            },
+          ),
         );
 
-    test('decrypts the real octopusmanga payload when scraping finds 0 images',
-        () async {
-      final html =
-          _readFixtureFile('test/fixtures/octopusmanga_chapter_protector.html');
-      if (html == null) {
-        markTestSkipped(_missingFixtureReason(
-            'test/fixtures/octopusmanga_chapter_protector.html'));
-        return;
-      }
+        final chapter = await protectorAdapter(dio)
+            .fetchChapterImages('alphas-trauma/chapter-48', protectorConfig);
 
-      final dio = Dio(BaseOptions(baseUrl: protectorBase));
-      final dioAdapter =
-          DioAdapter(dio: dio, matcher: const UrlRequestMatcher());
-      dioAdapter.onGet(
-        '$protectorBase/manga/alphas-trauma/chapter-48/',
-        (s) => s.reply(
-          200,
-          html,
-          headers: {
-            Headers.contentTypeHeader: ['text/html; charset=utf-8'],
-          },
-        ),
-      );
+        expect(chapter, isNotNull);
+        expect(chapter!.images, hasLength(15));
+        expect(
+          chapter.images.first,
+          'https://octopusmanga.com/wp-content/uploads/WP-manga/data/'
+          'manga_670dc3a015b3a/feb8d921babcd999796788e7e907aedf/1-(1).jpg',
+        );
+        expect(chapter.images.last, endsWith('/1-(15).jpg'));
+      },
+    );
 
-      final chapter = await protectorAdapter(dio).fetchChapterImages(
-        'alphas-trauma/chapter-48',
-        protectorConfig,
-      );
+    test(
+      'chapter without the protector falls through to normal scraping',
+      () async {
+        // Same page shape, but plain <img> tags and no #chapter-protector-data.
+        const plainHtml =
+            '<html><body><div class="reading-content">'
+            '<div class="page-break"><div class="theimage">'
+            '<img class="wp-manga-chapter-img" data-src="https://cdn.example.com/p1.jpg"/>'
+            '</div></div>'
+            '<div class="page-break"><div class="theimage">'
+            '<img class="wp-manga-chapter-img" data-src="https://cdn.example.com/p2.jpg"/>'
+            '</div></div>'
+            '</div></body></html>';
 
-      expect(chapter, isNotNull);
-      expect(chapter!.images, hasLength(15));
-      expect(
-        chapter.images.first,
-        'https://octopusmanga.com/wp-content/uploads/WP-manga/data/'
-        'manga_670dc3a015b3a/feb8d921babcd999796788e7e907aedf/1-(1).jpg',
-      );
-      expect(chapter.images.last, endsWith('/1-(15).jpg'));
-    });
+        final dio = Dio(BaseOptions(baseUrl: protectorBase));
+        final dioAdapter = DioAdapter(
+          dio: dio,
+          matcher: const UrlRequestMatcher(),
+        );
+        // Distinct chapter URL: the mock client keeps the protector handler
+        // registered for chapter-48.
+        dioAdapter.onGet(
+          '$protectorBase/manga/alphas-trauma/chapter-49/',
+          (s) => s.reply(
+            200,
+            plainHtml,
+            headers: {
+              Headers.contentTypeHeader: ['text/html; charset=utf-8'],
+            },
+          ),
+        );
 
-    test('chapter without the protector falls through to normal scraping',
-        () async {
-      // Same page shape, but plain <img> tags and no #chapter-protector-data.
-      const plainHtml = '<html><body><div class="reading-content">'
-          '<div class="page-break"><div class="theimage">'
-          '<img class="wp-manga-chapter-img" data-src="https://cdn.example.com/p1.jpg"/>'
-          '</div></div>'
-          '<div class="page-break"><div class="theimage">'
-          '<img class="wp-manga-chapter-img" data-src="https://cdn.example.com/p2.jpg"/>'
-          '</div></div>'
-          '</div></body></html>';
+        final chapter = await protectorAdapter(dio)
+            .fetchChapterImages('alphas-trauma/chapter-49', protectorConfig);
 
-      final dio = Dio(BaseOptions(baseUrl: protectorBase));
-      final dioAdapter =
-          DioAdapter(dio: dio, matcher: const UrlRequestMatcher());
-      // Distinct chapter URL: the mock client keeps the protector handler
-      // registered for chapter-48.
-      dioAdapter.onGet(
-        '$protectorBase/manga/alphas-trauma/chapter-49/',
-        (s) => s.reply(
-          200,
-          plainHtml,
-          headers: {
-            Headers.contentTypeHeader: ['text/html; charset=utf-8'],
-          },
-        ),
-      );
-
-      final chapter = await protectorAdapter(dio).fetchChapterImages(
-        'alphas-trauma/chapter-49',
-        protectorConfig,
-      );
-
-      expect(chapter, isNotNull);
-      expect(chapter!.images, [
-        'https://cdn.example.com/p1.jpg',
-        'https://cdn.example.com/p2.jpg',
-      ]);
-    });
+        expect(chapter, isNotNull);
+        expect(chapter!.images, [
+          'https://cdn.example.com/p1.jpg',
+          'https://cdn.example.com/p2.jpg',
+        ]);
+      },
+    );
   });
 }
