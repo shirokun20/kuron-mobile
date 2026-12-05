@@ -68,14 +68,14 @@ class DownloadLoaded extends DownloadBlocState {
 
   @override
   List<Object?> get props => [
-        downloads,
-        settings,
-        lastUpdated,
-        isProcessing,
-        isSelectionMode,
-        selectedItems,
-        isBulkDeleting,
-      ];
+    downloads,
+    settings,
+    lastUpdated,
+    isProcessing,
+    isSelectionMode,
+    selectedItems,
+    isBulkDeleting,
+  ];
 
   // Get download by content ID
   @override
@@ -94,26 +94,30 @@ class DownloadLoaded extends DownloadBlocState {
 
   // Check if content is being downloaded
   bool isDownloading(String contentId) {
-    return downloads.any((d) =>
-        d.contentId == contentId && d.state == DownloadState.downloading);
+    return downloads.any(
+      (d) => d.contentId == contentId && d.state == DownloadState.downloading,
+    );
   }
 
   // Check if content is queued for download
   bool isQueued(String contentId) {
     return downloads.any(
-        (d) => d.contentId == contentId && d.state == DownloadState.queued);
+      (d) => d.contentId == contentId && d.state == DownloadState.queued,
+    );
   }
 
   // Check if content is downloaded
   bool isDownloaded(String contentId) {
     return downloads.any(
-        (d) => d.contentId == contentId && d.state == DownloadState.completed);
+      (d) => d.contentId == contentId && d.state == DownloadState.completed,
+    );
   }
 
   // Check if download failed
   bool isFailed(String contentId) {
     return downloads.any(
-        (d) => d.contentId == contentId && d.state == DownloadState.failed);
+      (d) => d.contentId == contentId && d.state == DownloadState.failed,
+    );
   }
 
   // Copy with updated values
@@ -154,15 +158,15 @@ class DownloadProcessing extends DownloadLoaded {
 
   @override
   List<Object?> get props => [
-        downloads,
-        settings,
-        lastUpdated,
-        isProcessing,
-        operation,
-        isSelectionMode,
-        selectedItems,
-        isBulkDeleting,
-      ];
+    downloads,
+    settings,
+    lastUpdated,
+    isProcessing,
+    operation,
+    isSelectionMode,
+    selectedItems,
+    isBulkDeleting,
+  ];
 
   @override
   DownloadProcessing copyWith({
@@ -205,12 +209,12 @@ class DownloadError extends DownloadBlocState {
 
   @override
   List<Object?> get props => [
-        message,
-        errorType,
-        canRetry,
-        previousState,
-        stackTrace,
-      ];
+    message,
+    errorType,
+    canRetry,
+    previousState,
+    stackTrace,
+  ];
 
   // Keeps access to downloads from previous state
   @override
@@ -264,17 +268,17 @@ class DownloadSettings extends Equatable {
 
   @override
   List<Object?> get props => [
-        maxConcurrentDownloads,
-        imageQuality,
-        autoRetry,
-        retryAttempts,
-        retryDelay,
-        timeoutDuration,
-        enableNotifications,
-        wifiOnly,
-        customStorageRoot,
-        pauseOnOnlineReaderOnly,
-      ];
+    maxConcurrentDownloads,
+    imageQuality,
+    autoRetry,
+    retryAttempts,
+    retryDelay,
+    timeoutDuration,
+    enableNotifications,
+    wifiOnly,
+    customStorageRoot,
+    pauseOnOnlineReaderOnly,
+  ];
 
   // Copy with updated values
   DownloadSettings copyWith({
