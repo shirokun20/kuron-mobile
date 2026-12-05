@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:convert';
+import 'dart:io';
 import 'dart:isolate';
 import 'dart:typed_data';
 import 'dart:ui';
@@ -678,6 +679,10 @@ class ReaderTranslationCubit extends BaseCubit<ReaderTranslationState> {
     // otherwise scrolling to a new position and translating again returns the
     // stale bubbles from the previous crop (misaligned with the new viewport).
     int cropYTop = 0,
+    // On-disk path of the page image when the reader loaded it from local
+    // storage (offline/downloaded content). On Android the native image ops
+    // run straight off this file; otherwise the in-memory bytes are used.
+    String? imagePath,
   }) async {
     // Keep page context for flat-bubble detection even when called without
     // capturePage (tests, direct callers).
@@ -838,6 +843,7 @@ class ReaderTranslationCubit extends BaseCubit<ReaderTranslationState> {
           glossaryContext: glossaryContext,
           mosaicQuality: mosaicQuality,
           epoch: epoch,
+          imagePath: imagePath,
         );
         if (_isStale(epoch)) return;
         _finish(
@@ -928,6 +934,7 @@ class ReaderTranslationCubit extends BaseCubit<ReaderTranslationState> {
         glossaryContext: glossaryContext,
         mosaicQuality: mosaicQuality,
         epoch: epoch,
+        imagePath: imagePath,
       );
       if (_isStale(epoch)) return;
       // Diagnostic: AI merging/skipping chips (or fallback full-image when
@@ -994,6 +1001,53 @@ class ReaderTranslationCubit extends BaseCubit<ReaderTranslationState> {
     });
   }
 
+  /// Full-page bytes for the no-bubble fallback upload. On Android with an
+  /// on-disk page image, the native op runs straight off the file
+  /// (`Dispatchers.IO` — no Dart decode); otherwise the CPU-bound Dart
+  /// compress runs via [_heavyRunner] so unit tests stay channel-free.
+  Future<Uint8List> _compressPageForUpload({
+    required Uint8List pageBytes,
+    required String? imagePath,
+  }) async {
+    final fallback = _fallbackHandler;
+    if (imagePath != null && imagePath.isNotEmpty && Platform.isAndroid) {
+      return fallback.compressPageFile(imagePath, fallbackBytes: pageBytes);
+    }
+    // Full-page compress (decode + resize + JPEG85) is CPU-bound — run
+    // on a background isolate so the loading frame renders immediately.
+    // Isolate.run cannot be cancelled once started; epoch gate discards
+    // the result if the page/cubit changed.
+    return _heavyRunner(() => fallback.compressPage(pageBytes));
+  }
+
+  /// Mosaic bytes for the bubble upload. Same native-first/file-path policy
+  /// as [_compressPageForUpload]; tier [quality] is honored on both paths.
+  Future<Uint8List> _buildMosaicForUpload({
+    required Uint8List pageBytes,
+    required List<BubbleBoxLike> boxes,
+    required MosaicQuality quality,
+    required String? imagePath,
+  }) async {
+    final mosaicBuilder = _mosaicBuilder;
+    if (imagePath != null && imagePath.isNotEmpty && Platform.isAndroid) {
+      return mosaicBuilder.buildMosaicFromFile(
+        imagePath,
+        boxes,
+        quality: quality,
+        fallbackBytes: pageBytes,
+      );
+    }
+    // Mosaic build (decode page, crop each bubble, 2× scale, composite,
+    // JPEG85 + downscale loop) is CPU-bound — run on a background
+    // isolate so the spinner appears right away instead of after the
+    // bubble cuts finish. Only sendable locals are captured.
+    // Isolate.run cannot be cancelled once started; epoch gate discards
+    // the result if the page/cubit changed.
+    return _heavyRunner(
+      () => mosaicBuilder.buildMosaic(pageBytes, boxes, quality: quality),
+    );
+  }
+
   Future<PageTranslation> _translateWithBubbles({
     required Uint8List imageBytes,
     required int imageWidth,
@@ -1005,6 +1059,7 @@ class ReaderTranslationCubit extends BaseCubit<ReaderTranslationState> {
     String? glossaryContext,
     MosaicQuality mosaicQuality = MosaicQuality.high,
     required int epoch,
+    String? imagePath,
   }) async {
     var provider =
         providers.where((p) => p.isDefault).firstOrNull ??
@@ -1039,14 +1094,9 @@ class ReaderTranslationCubit extends BaseCubit<ReaderTranslationState> {
             'translatePage: FALLBACK full-image (0 bubble) — posisi ditentukan model, bukan bubble detector',
           );
           emit(const ReaderTranslationBuildingMosaic());
-          final fallback = _fallbackHandler;
-          final pageBytes = imageBytes;
-          // Full-page compress (decode + resize + JPEG85) is CPU-bound — run
-          // on a background isolate so the loading frame renders immediately.
-          // Isolate.run cannot be cancelled once started; epoch gate discards
-          // the result if the page/cubit changed.
-          final compressed = await _heavyRunner(
-            () => fallback.compressPage(pageBytes),
+          final compressed = await _compressPageForUpload(
+            pageBytes: imageBytes,
+            imagePath: imagePath,
           );
           if (_isStale(epoch)) throw const _TranslationCancelled();
           result = await impl.translatePage(
@@ -1062,21 +1112,12 @@ class ReaderTranslationCubit extends BaseCubit<ReaderTranslationState> {
           if (_isStale(epoch)) throw const _TranslationCancelled();
         } else {
           emit(const ReaderTranslationBuildingMosaic());
-          // Mosaic build (decode page, crop each bubble, 2× scale, composite,
-          // JPEG85 + downscale loop) is CPU-bound — run on a background
-          // isolate so the spinner appears right away instead of after the
-          // bubble cuts finish. Only sendable locals are captured.
-          // Isolate.run cannot be cancelled once started; epoch gate discards
-          // the result if the page/cubit changed.
-          final mosaicBuilder = _mosaicBuilder;
-          final pageBytes = imageBytes;
           final likeBoxes = boxes.map(_toLike).toList();
-          final mosaic = await _heavyRunner(
-            () => mosaicBuilder.buildMosaic(
-              pageBytes,
-              likeBoxes,
-              quality: mosaicQuality,
-            ),
+          final mosaic = await _buildMosaicForUpload(
+            pageBytes: imageBytes,
+            boxes: likeBoxes,
+            quality: mosaicQuality,
+            imagePath: imagePath,
           );
           if (_isStale(epoch)) throw const _TranslationCancelled();
           emit(ReaderTranslationTranslating(total: boxes.length));
@@ -1428,7 +1469,7 @@ class ReaderTranslationCubit extends BaseCubit<ReaderTranslationState> {
 
   /// Re-translate a single failed bubble (spec 3.2). Builds a 1-chip mosaic
   /// for that bubble, calls the AI provider, and merges the result back.
-  Future<void> retryBubble(int index) async {
+  Future<void> retryBubble(int index, {String? imagePath}) async {
     final result = _currentResult;
     if (result == null || index < 0 || index >= result.bubbles.length) return;
     final epoch = _epoch;
@@ -1465,12 +1506,11 @@ class ReaderTranslationCubit extends BaseCubit<ReaderTranslationState> {
     // against it so the retry reuses the user's saved terminology.
     final glossaryContext = await _glossaryContextFor([bubble.original]);
     if (_isStale(epoch)) return;
-    // Isolate.run cannot be cancelled once started; epoch gate discards
-    // the result if the page/cubit changed.
-    final mosaic = await _heavyRunner(
-      () => _mosaicBuilder.buildMosaic(pageBytes, [
-        singleBox,
-      ], quality: mosaicQuality),
+    final mosaic = await _buildMosaicForUpload(
+      pageBytes: pageBytes,
+      boxes: [singleBox],
+      quality: mosaicQuality,
+      imagePath: imagePath,
     );
     if (_isStale(epoch)) return;
     try {

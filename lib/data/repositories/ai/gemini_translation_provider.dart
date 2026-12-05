@@ -41,13 +41,20 @@ class GeminiTranslationProvider implements AiTranslationProvider {
     final isMosaic = bubbles.isNotEmpty;
     final hasGlossary =
         glossaryContext != null && glossaryContext.trim().isNotEmpty;
-    _logger.d('${config.displayName}: translate start '
-        '(model=${config.model}, mosaic=$isMosaic, bubbles=${bubbles.length}, '
-        'image=${image.length}B, glossary=$hasGlossary)');
+    _logger.d(
+      '${config.displayName}: translate start '
+      '(model=${config.model}, mosaic=$isMosaic, bubbles=${bubbles.length}, '
+      'image=${image.length}B, glossary=$hasGlossary)',
+    );
     final sw = Stopwatch()..start();
     final prompt = isMosaic
         ? _mosaicPrompt(
-            targetLang, style, skipSfx, readingDirection, glossaryContext)
+            targetLang,
+            style,
+            skipSfx,
+            readingDirection,
+            glossaryContext,
+          )
         : _fullImagePrompt(targetLang, style, skipSfx);
 
     final base64 = base64Encode(image);
@@ -56,10 +63,7 @@ class GeminiTranslationProvider implements AiTranslationProvider {
         {
           'parts': [
             {
-              'inline_data': {
-                'mime_type': 'image/jpeg',
-                'data': base64,
-              },
+              'inline_data': {'mime_type': 'image/jpeg', 'data': base64},
             },
             {'text': prompt},
           ],
@@ -70,9 +74,7 @@ class GeminiTranslationProvider implements AiTranslationProvider {
 
     final url =
         '$_baseUrl/${config.model}:generateContent?key=${config.apiKey ?? ''}';
-    final headers = {
-      'Content-Type': 'application/json',
-    };
+    final headers = {'Content-Type': 'application/json'};
 
     try {
       final res = await _dio.post(
@@ -90,26 +92,41 @@ class GeminiTranslationProvider implements AiTranslationProvider {
       }
       final data = Map<String, dynamic>.from(res.data as Map);
       final text = _extractText(data);
-      _logger.d('${config.displayName}: raw response '
-          '(${text.length} chars, ${sw.elapsedMilliseconds}ms): '
-          '${ModelJsonParser.preview(text)}');
+      _logger.d(
+        '${config.displayName}: raw response '
+        '(${text.length} chars, ${sw.elapsedMilliseconds}ms): '
+        '${ModelJsonParser.preview(text)}',
+      );
 
       try {
         if (isMosaic) {
-          final result =
-              _mapMosaicResult(_parseJson(text), bubbles, targetLang);
-          _logger.i('${config.displayName}: mapped '
-              '${result.bubbles.length}/${bubbles.length} bubbles');
+          final result = _mapMosaicResult(
+            _parseJson(text),
+            bubbles,
+            targetLang,
+          );
+          _logger.i(
+            '${config.displayName}: mapped '
+            '${result.bubbles.length}/${bubbles.length} bubbles',
+          );
           return result;
         }
-        final result =
-            _mapFullImageResult(text, imageWidth, imageHeight, targetLang);
-        _logger.i('${config.displayName}: mapped '
-            '${result.bubbles.length} full-image bubbles');
+        final result = _mapFullImageResult(
+          text,
+          imageWidth,
+          imageHeight,
+          targetLang,
+        );
+        _logger.i(
+          '${config.displayName}: mapped '
+          '${result.bubbles.length} full-image bubbles',
+        );
         return result;
       } on AiTranslationException catch (e) {
-        _logger.e('${config.displayName}: translate failed: ${e.message} '
-            '| raw(${text.length}): ${ModelJsonParser.preview(text)}');
+        _logger.e(
+          '${config.displayName}: translate failed: ${e.message} '
+          '| raw(${text.length}): ${ModelJsonParser.preview(text)}',
+        );
         rethrow;
       }
     } on DioException catch (e) {
@@ -132,7 +149,8 @@ class GeminiTranslationProvider implements AiTranslationProvider {
     final sfxRule = skipSfx
         ? 'Return "SKIP" for any bubble containing only sound effects (ドドド, バキ, ガシャン, etc.).'
         : 'Translate ALL bubbles including sound effects (no SKIP for SFX).';
-    final prompt = '''
+    final prompt =
+        '''
 Translate the manga image. Each bubble has a red number ID on its left.
 Reading order: bubbles numbered $readingDirection, top-to-bottom.
 Return STRICT JSON (no markdown, no comments) with numeric string keys:
@@ -173,8 +191,9 @@ ${skipSfx ? 'Return "SKIP" for any bubble containing only sound effects.' : 'Tra
   String _extractText(Map<String, dynamic> data) {
     final candidates = data['candidates'] as List<dynamic>? ?? [];
     if (candidates.isEmpty) return '';
-    final parts = (candidates.first as Map<String, dynamic>)['content']
-            ?['parts'] as List<dynamic>? ??
+    final parts =
+        (candidates.first as Map<String, dynamic>)['content']?['parts']
+            as List<dynamic>? ??
         [];
     return parts
         .map((p) => (p as Map<String, dynamic>)['text'])
@@ -209,14 +228,19 @@ ${skipSfx ? 'Return "SKIP" for any bubble containing only sound effects.' : 'Tra
       final y = (item['y'] as num).toDouble() / 100.0 * imageHeight;
       final w = (item['w'] as num).toDouble() / 100.0 * imageWidth;
       final h = (item['h'] as num).toDouble() / 100.0 * imageHeight;
-      out.add(BubbleTranslation(
-        rect: Rect.fromLTWH(x, y, w, h),
-        original: '',
-        translated: translated,
-      ));
+      out.add(
+        BubbleTranslation(
+          rect: Rect.fromLTWH(x, y, w, h),
+          original: '',
+          translated: translated,
+        ),
+      );
     }
     return PageTranslation(
-        bubbles: out, detectedLang: lang, usedFallback: true);
+      bubbles: out,
+      detectedLang: lang,
+      usedFallback: true,
+    );
   }
 
   PageTranslation _mapMosaicResult(
@@ -251,21 +275,25 @@ ${skipSfx ? 'Return "SKIP" for any bubble containing only sound effects.' : 'Tra
         placeholderSkips++;
         continue;
       }
-      out.add(BubbleTranslation(
-        rect: Rect.fromLTWH(
-          box.x.toDouble(),
-          box.y.toDouble(),
-          box.w.toDouble(),
-          box.h.toDouble(),
+      out.add(
+        BubbleTranslation(
+          rect: Rect.fromLTWH(
+            box.x.toDouble(),
+            box.y.toDouble(),
+            box.w.toDouble(),
+            box.h.toDouble(),
+          ),
+          original: original,
+          translated: translated,
+          reading: reading,
         ),
-        original: original,
-        translated: translated,
-        reading: reading,
-      ));
+      );
     }
     if (placeholderSkips > 0) {
-      _logger.w('${config.displayName}: skipped $placeholderSkips '
-          'placeholder echo(s)');
+      _logger.w(
+        '${config.displayName}: skipped $placeholderSkips '
+        'placeholder echo(s)',
+      );
     }
     if (out.isEmpty && placeholderSkips > 0) {
       throw const AiTranslationException(
@@ -286,8 +314,8 @@ ${skipSfx ? 'Return "SKIP" for any bubble containing only sound effects.' : 'Tra
           'contents': [
             {
               'parts': [
-                {'text': 'ping'}
-              ]
+                {'text': 'ping'},
+              ],
             },
           ],
         },
@@ -301,7 +329,8 @@ ${skipSfx ? 'Return "SKIP" for any bubble containing only sound effects.' : 'Tra
         throw const AiTranslationException('Rate limited', isRateLimited: true);
       }
       throw AiTranslationException(
-          'Gemini validation failed: ${e.response?.data?.toString() ?? e.message}');
+        'Gemini validation failed: ${e.response?.data?.toString() ?? e.message}',
+      );
     }
   }
 }

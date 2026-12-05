@@ -72,6 +72,7 @@ class KuronNativePlugin :
     private val avifConverter = AvifConverter()
     private var bubbleDetector: BubbleDetector? = null
     private var onnxModelManager: OnnxModelManager? = null
+    private val imageOpsHandler = ImageOpsHandler()
     // Single ProxyWebViewHandler so cancelProxyWebView reaches the same
     // active-request map that runProxyWebView registers into.
     private var proxyWebViewHandler: ProxyWebViewHandler? = null
@@ -543,6 +544,15 @@ class KuronNativePlugin :
                     bubbleDetector = null
                 }
                 result.success(removed)
+            }
+            "compressImageFile" -> {
+                imageOpsHandler.handleCompressImageFile(call, result)
+            }
+            "buildBubbleMosaicFile" -> {
+                imageOpsHandler.handleBuildBubbleMosaicFile(call, result)
+            }
+            "decodeStaticPreviewFile" -> {
+                imageOpsHandler.handleDecodeStaticPreviewFile(call, result)
             }
             else -> {
                 result.notImplemented()
@@ -1457,6 +1467,7 @@ class KuronNativePlugin :
         pdfCancelRequested.clear()
         pdfExecutor.shutdownNow()
         networkExecutor.shutdownNow()
+        imageOpsHandler.dispose()
     }
 
     // ActivityAware Implementation

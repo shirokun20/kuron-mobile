@@ -1,11 +1,15 @@
 import 'dart:async';
 import 'dart:io';
 import 'dart:convert';
+
 import 'package:crypto/crypto.dart';
+import 'package:flutter/services.dart';
+import 'package:kuron_native/kuron_native.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:logger/logger.dart';
 import 'package:nhasixapp/core/di/service_locator.dart';
+import 'package:nhasixapp/core/utils/native_temp_file.dart';
 import 'package:flutter/foundation.dart';
 import 'package:image/image.dart' as img;
 import 'package:dio/dio.dart';
@@ -26,6 +30,13 @@ class _CachedImageData {
 // Service for caching images to improve loading performance and reduce network usage
 // Provides memory and disk caching with TTL (Time To Live) support
 class ImageCacheService {
+  ImageCacheService({bool Function()? isAndroid})
+    : _isAndroid = isAndroid ?? (() => Platform.isAndroid);
+
+  /// Android gate, injectable so unit tests can drive the native path on a
+  /// host VM (where `Platform.isAndroid` is always false).
+  final bool Function() _isAndroid;
+
   static const String _cacheMetadataKey = 'image_cache_metadata';
   static const String _cacheVersion = '1.0.0';
   static const Duration _defaultCacheDuration = Duration(hours: 24); // 24 hours
@@ -84,10 +95,13 @@ class ImageCacheService {
     }
     return data is Uint8List ? data : Uint8List.fromList(data);
   }
+
   // Get cached image data by URL
   // If [isStaticGif] is true, it looks for the processed static version of the GIF
-  Future<File?> getCachedImage(String imageUrl,
-      {bool isStaticGif = false}) async {
+  Future<File?> getCachedImage(
+    String imageUrl, {
+    bool isStaticGif = false,
+  }) async {
     try {
       final cacheKey = _generateCacheKey(imageUrl, isStaticGif: isStaticGif);
 
@@ -137,7 +151,9 @@ class ImageCacheService {
   // Get or process a static image from a GIF URL
   // Returns a cached File of the static JPG
   Future<File?> getOrProcessStaticGif(
-      String url, Map<String, String>? headers) async {
+    String url,
+    Map<String, String>? headers,
+  ) async {
     return getOrProcessStaticImage(url, headers: headers);
   }
 
@@ -154,8 +170,11 @@ class ImageCacheService {
     return _staticDecodeInFlight.putIfAbsent(key, () async {
       await _acquireStaticDecodeSlot();
       try {
-        return await _processStaticImage(source,
-            headers: headers, isLocalFile: isLocalFile);
+        return await _processStaticImage(
+          source,
+          headers: headers,
+          isLocalFile: isLocalFile,
+        );
       } finally {
         _releaseStaticDecodeSlot();
         _staticDecodeInFlight.remove(key);
@@ -199,18 +218,68 @@ class ImageCacheService {
         bytes = await _fetchNetworkBytes(source, headers);
       }
 
-      // 3. Convert to a static JPG in isolate
+      // 3. Android native fast-path: decode frame 0 straight to JPEG without
+      // spawning a Dart `compute` isolate that inflates every animated frame.
+      final nativePreview = await _tryNativeStaticPreview(
+        bytes: bytes,
+        isLocalFile: isLocalFile,
+        localPath: isLocalFile ? source : null,
+      );
+      if (nativePreview != null) {
+        await cacheImage(source, nativePreview, isStaticGif: true);
+        return await getCachedImage(source, isStaticGif: true);
+      }
+
+      // 4. Convert to a static JPG in isolate
       final staticBytes = await compute(_decodeImageToStaticImage, bytes);
       if (staticBytes == null) return null;
 
-      // 4. Cache the result
+      // 5. Cache the result
       await cacheImage(source, staticBytes, isStaticGif: true);
 
-      // 5. Return the newly cached file
+      // 6. Return the newly cached file
       return await getCachedImage(source, isStaticGif: true);
     } catch (e) {
       _logger.e('Error processing static image preview: $e');
       return null;
+    }
+  }
+
+  /// Native fast-path for the static preview: decode frame 0 via Kotlin
+  /// (`BitmapFactory`/`ImageDecoder`) into a temp JPEG and return its bytes.
+  /// Local files are handed over by path; network bytes are staged to a temp
+  /// file first. Returns null when off-Android, when native returns `false`,
+  /// or when the channel is unavailable/throws — the caller then falls back
+  /// to the `compute` isolate path. Temp files are always cleaned up.
+  Future<Uint8List?> _tryNativeStaticPreview({
+    required Uint8List bytes,
+    required bool isLocalFile,
+    required String? localPath,
+  }) async {
+    if (!_isAndroid()) return null;
+    File? tempInput;
+    File? tempOut;
+    try {
+      final inputPath = isLocalFile && localPath != null
+          ? localPath
+          : (tempInput = await writeNativeTempInput(bytes, 'preview_in')).path;
+      tempOut = nativeTempOutput('preview');
+      final ok = await KuronNative.instance.decodeStaticPreviewFile(
+        inputPath: inputPath,
+        outputPath: tempOut.path,
+        quality: 85,
+      );
+      if (!ok || !await tempOut.exists()) return null;
+      return await tempOut.readAsBytes();
+    } on MissingPluginException {
+      // No native channel (unit tests, non-Android embedder) → fallback.
+      return null;
+    } catch (_) {
+      // Any native failure → `compute` fallback in the caller.
+      return null;
+    } finally {
+      await deleteNativeTempFile(tempInput);
+      await deleteNativeTempFile(tempOut);
     }
   }
 
@@ -231,8 +300,11 @@ class ImageCacheService {
   }
 
   // Cache image data
-  Future<void> cacheImage(String imageUrl, List<int> imageData,
-      {bool isStaticGif = false}) async {
+  Future<void> cacheImage(
+    String imageUrl,
+    List<int> imageData, {
+    bool isStaticGif = false,
+  }) async {
     try {
       final cacheKey = _generateCacheKey(imageUrl, isStaticGif: isStaticGif);
       final cacheDir = await _getCacheDirectory();
@@ -296,7 +368,8 @@ class ImageCacheService {
       }
 
       _logger.i(
-          'Cleared image cache for content: $contentId (${keysToRemove.length} files)');
+        'Cleared image cache for content: $contentId (${keysToRemove.length} files)',
+      );
     } catch (e) {
       _logger.w('Error clearing content cache for $contentId: $e');
     }
@@ -398,7 +471,10 @@ class ImageCacheService {
 
   // Add entry to metadata
   Future<void> _addToMetadata(
-      String cacheKey, DateTime cachedAt, int size) async {
+    String cacheKey,
+    DateTime cachedAt,
+    int size,
+  ) async {
     final metadata = await _getCacheMetadata();
     metadata[cacheKey] = {
       'cachedAt': cachedAt.toIso8601String(),
@@ -434,7 +510,8 @@ class ImageCacheService {
 
       if (totalSize > maxSizeBytes) {
         _logger.i(
-            'Cache size exceeded limit (${_formatBytes(totalSize)}), cleaning up...');
+          'Cache size exceeded limit (${_formatBytes(totalSize)}), cleaning up...',
+        );
 
         // Sort by cached date (oldest first)
         final sortedEntries = metadata.entries.toList()

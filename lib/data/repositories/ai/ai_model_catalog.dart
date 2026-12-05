@@ -31,11 +31,13 @@ class OpenAICompatibleCatalog {
       final id = item['id']?.toString();
       if (id == null || id.isEmpty) continue;
       final name = item['name']?.toString();
-      options.add(AiModelOption(
-        id: id,
-        label: (name != null && name.isNotEmpty && name != id) ? name : null,
-        isVision: _isVision(item, type),
-      ));
+      options.add(
+        AiModelOption(
+          id: id,
+          label: (name != null && name.isNotEmpty && name != id) ? name : null,
+          isVision: _isVision(item, type),
+        ),
+      );
     }
     if (options.isEmpty) {
       throw const AiTranslationException('Empty model list');
@@ -82,7 +84,8 @@ class OpenAICompatibleCatalog {
         continue;
       }
       final features = item['features'];
-      final isVision = features is List &&
+      final isVision =
+          features is List &&
           features.map((e) => e.toString()).contains('vision');
       options.add(AiModelOption(id: id, isVision: isVision));
     }
@@ -110,23 +113,29 @@ class GeminiCatalogParser {
     for (final item in models) {
       if (item is! Map<String, dynamic>) continue;
       final name = item['name']?.toString() ?? '';
-      final id =
-          name.startsWith('models/') ? name.substring('models/'.length) : name;
+      final id = name.startsWith('models/')
+          ? name.substring('models/'.length)
+          : name;
       if (id.isEmpty) continue;
       final methods = item['supportedGenerationMethods'];
-      final supportsGenerate = methods is List &&
+      final supportsGenerate =
+          methods is List &&
           methods.map((e) => e.toString()).contains('generateContent');
       if (!supportsGenerate) continue;
       if (id.toLowerCase().contains('embedding')) continue;
       final displayName = item['displayName']?.toString();
-      options.add(AiModelOption(
-        id: id,
-        label:
-            (displayName != null && displayName.isNotEmpty && displayName != id)
-                ? displayName
-                : null,
-        isVision: true,
-      ));
+      options.add(
+        AiModelOption(
+          id: id,
+          label:
+              (displayName != null &&
+                  displayName.isNotEmpty &&
+                  displayName != id)
+              ? displayName
+              : null,
+          isVision: true,
+        ),
+      );
     }
     if (options.isEmpty) {
       throw const AiTranslationException('Empty model list');
@@ -142,10 +151,7 @@ class GeminiCatalogParser {
 /// Results cached in memory per `type + key-hash`. Nothing persisted,
 /// API keys never logged.
 class AiModelCatalogRepositoryImpl implements AiModelCatalogRepository {
-  AiModelCatalogRepositoryImpl({
-    required this._dio,
-    required this._logger,
-  });
+  AiModelCatalogRepositoryImpl({required this._dio, required this._logger});
 
   final Dio _dio;
   final Logger _logger;

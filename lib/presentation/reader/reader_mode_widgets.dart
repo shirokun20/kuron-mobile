@@ -866,16 +866,18 @@ class _ReaderContentWidgetState extends State<_ReaderContentWidget> {
     );
     if (page == null || !mounted) return;
 
+    final imageUrl = urls[pageIndex];
     cubit.translatePage(
       imageBytes: page.bytes,
       imageWidth: page.size.width.round(),
       imageHeight: page.size.height.round(),
       contentId: widget.contentId,
       pageIndex: pageIndex,
-      imageUrl: urls[pageIndex],
+      imageUrl: imageUrl,
       readingMode: state.readingMode ?? ReadingMode.singlePage,
       imageUrlCount: urls.length,
       cropYTop: page.cropYTop,
+      imagePath: _localImagePath(imageUrl),
     );
   }
 
@@ -1137,6 +1139,15 @@ class _ReaderContentWidgetState extends State<_ReaderContentWidget> {
   Size? _currentViewportSize() {
     final renderObject = _viewportKey.currentContext?.findRenderObject();
     return renderObject is RenderRepaintBoundary ? renderObject.size : null;
+  }
+
+  /// On-disk path backing [url] when the reader loaded it from local storage
+  /// (offline/downloaded content) — mirrors [_fetchPageBytes]. Null for
+  /// remote URLs, which have no file for the native image ops to read.
+  String? _localImagePath(String url) {
+    if (url.startsWith('/')) return url;
+    if (url.startsWith('file://')) return url.replaceFirst('file://', '');
+    return null;
   }
 
   Future<Uint8List?> _fetchPageBytes(String url) async {

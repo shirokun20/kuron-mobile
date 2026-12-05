@@ -45,13 +45,20 @@ class CohereTranslationProvider implements AiTranslationProvider {
     final isMosaic = bubbles.isNotEmpty;
     final hasGlossary =
         glossaryContext != null && glossaryContext.trim().isNotEmpty;
-    _logger.d('${config.displayName}: translate start '
-        '(model=${config.model}, mosaic=$isMosaic, bubbles=${bubbles.length}, '
-        'image=${image.length}B, glossary=$hasGlossary)');
+    _logger.d(
+      '${config.displayName}: translate start '
+      '(model=${config.model}, mosaic=$isMosaic, bubbles=${bubbles.length}, '
+      'image=${image.length}B, glossary=$hasGlossary)',
+    );
     final sw = Stopwatch()..start();
     final prompt = isMosaic
         ? _mosaicPrompt(
-            targetLang, style, skipSfx, readingDirection, glossaryContext)
+            targetLang,
+            style,
+            skipSfx,
+            readingDirection,
+            glossaryContext,
+          )
         : _fullImagePrompt(targetLang, style, skipSfx);
 
     final base64 = base64Encode(image);
@@ -95,26 +102,41 @@ class CohereTranslationProvider implements AiTranslationProvider {
       }
       final data = Map<String, dynamic>.from(res.data as Map);
       final text = _extractText(data);
-      _logger.d('${config.displayName}: raw response '
-          '(${text.length} chars, ${sw.elapsedMilliseconds}ms): '
-          '${ModelJsonParser.preview(text)}');
+      _logger.d(
+        '${config.displayName}: raw response '
+        '(${text.length} chars, ${sw.elapsedMilliseconds}ms): '
+        '${ModelJsonParser.preview(text)}',
+      );
 
       try {
         if (isMosaic) {
-          final result =
-              _mapMosaicResult(_parseJson(text), bubbles, targetLang);
-          _logger.i('${config.displayName}: mapped '
-              '${result.bubbles.length}/${bubbles.length} bubbles');
+          final result = _mapMosaicResult(
+            _parseJson(text),
+            bubbles,
+            targetLang,
+          );
+          _logger.i(
+            '${config.displayName}: mapped '
+            '${result.bubbles.length}/${bubbles.length} bubbles',
+          );
           return result;
         }
-        final result =
-            _mapFullImageResult(text, imageWidth, imageHeight, targetLang);
-        _logger.i('${config.displayName}: mapped '
-            '${result.bubbles.length} full-image bubbles');
+        final result = _mapFullImageResult(
+          text,
+          imageWidth,
+          imageHeight,
+          targetLang,
+        );
+        _logger.i(
+          '${config.displayName}: mapped '
+          '${result.bubbles.length} full-image bubbles',
+        );
         return result;
       } on AiTranslationException catch (e) {
-        _logger.e('${config.displayName}: translate failed: ${e.message} '
-            '| raw(${text.length}): ${ModelJsonParser.preview(text)}');
+        _logger.e(
+          '${config.displayName}: translate failed: ${e.message} '
+          '| raw(${text.length}): ${ModelJsonParser.preview(text)}',
+        );
         rethrow;
       }
     } on DioException catch (e) {
@@ -137,7 +159,8 @@ class CohereTranslationProvider implements AiTranslationProvider {
     final sfxRule = skipSfx
         ? 'Return "SKIP" for any bubble containing only sound effects (ドドド, バキ, ガシャン, etc.).'
         : 'Translate ALL bubbles including sound effects (no SKIP for SFX).';
-    final prompt = '''
+    final prompt =
+        '''
 Translate the text in this image. Each bubble has a red number ID on its left.
 Reading order: bubbles numbered $readingDirection, top-to-bottom.
 Return STRICT JSON (no markdown, no comments) with numeric string keys:
@@ -224,21 +247,25 @@ ${skipSfx ? 'Return "SKIP" for any bubble containing only sound effects.' : 'Tra
         placeholderSkips++;
         continue;
       }
-      out.add(BubbleTranslation(
-        rect: Rect.fromLTWH(
-          box.x.toDouble(),
-          box.y.toDouble(),
-          box.w.toDouble(),
-          box.h.toDouble(),
+      out.add(
+        BubbleTranslation(
+          rect: Rect.fromLTWH(
+            box.x.toDouble(),
+            box.y.toDouble(),
+            box.w.toDouble(),
+            box.h.toDouble(),
+          ),
+          original: original,
+          translated: translated,
+          reading: reading,
         ),
-        original: original,
-        translated: translated,
-        reading: reading,
-      ));
+      );
     }
     if (placeholderSkips > 0) {
-      _logger.w('${config.displayName}: skipped $placeholderSkips '
-          'placeholder echo(s)');
+      _logger.w(
+        '${config.displayName}: skipped $placeholderSkips '
+        'placeholder echo(s)',
+      );
     }
     if (out.isEmpty && placeholderSkips > 0) {
       throw const AiTranslationException(
@@ -267,14 +294,19 @@ ${skipSfx ? 'Return "SKIP" for any bubble containing only sound effects.' : 'Tra
       final y = (item['y'] as num).toDouble() / 100.0 * imageHeight;
       final w = (item['w'] as num).toDouble() / 100.0 * imageWidth;
       final h = (item['h'] as num).toDouble() / 100.0 * imageHeight;
-      out.add(BubbleTranslation(
-        rect: Rect.fromLTWH(x, y, w, h),
-        original: '',
-        translated: translated,
-      ));
+      out.add(
+        BubbleTranslation(
+          rect: Rect.fromLTWH(x, y, w, h),
+          original: '',
+          translated: translated,
+        ),
+      );
     }
     return PageTranslation(
-        bubbles: out, detectedLang: lang, usedFallback: true);
+      bubbles: out,
+      detectedLang: lang,
+      usedFallback: true,
+    );
   }
 
   @override
@@ -306,7 +338,8 @@ ${skipSfx ? 'Return "SKIP" for any bubble containing only sound effects.' : 'Tra
         throw const AiTranslationException('Rate limited', isRateLimited: true);
       }
       throw AiTranslationException(
-          'Cohere validation failed: ${e.response?.data?.toString() ?? e.message}');
+        'Cohere validation failed: ${e.response?.data?.toString() ?? e.message}',
+      );
     }
   }
 }

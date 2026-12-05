@@ -20,8 +20,7 @@ class MockKuronNativePlatform
     required String captureScript,
     int pollIntervalMs = 100,
     bool extendDeadlineOnApiTraffic = false,
-  }) =>
-      Future.value('{"payload":"{}","material":null}');
+  }) => Future.value('{"payload":"{}","material":null}');
 
   String? lastCancelledBridge;
 
@@ -49,7 +48,6 @@ class MockKuronNativePlatform
   @override
   Future<Map<Object?, Object?>?> getSystemInfo(String type) =>
       Future.value({'ram': 100});
-
 
   @override
   Future<String?> pickDirectory() => Future.value('picked_path');
@@ -191,11 +189,11 @@ class MockKuronNativePlatform
   }
 
   @override
-  Future<String?> headlessGetClearance(
-          {required String url,
-          required String script,
-          int timeoutMs = 10000}) async =>
-      null;
+  Future<String?> headlessGetClearance({
+    required String url,
+    required String script,
+    int timeoutMs = 10000,
+  }) async => null;
   @override
   Future<Map<String, dynamic>?> showCaptchaWebView({
     required String provider,
@@ -214,8 +212,7 @@ class MockKuronNativePlatform
   Future<bool?> setCookies({
     required String url,
     required String cookies,
-  }) async =>
-      true;
+  }) async => true;
 
   @override
   Future<String?> getCookies({required String url}) async => 'a=b';
@@ -243,13 +240,12 @@ class MockKuronNativePlatform
     required String contentUri,
     required String destinationPath,
     Function(int processed, int total, int imageCount, String currentFile)?
-        onProgress,
-  }) async =>
-      {
-        'success': true,
-        'imageCount': 0,
-        'destinationPath': destinationPath,
-      };
+    onProgress,
+  }) async => {
+    'success': true,
+    'imageCount': 0,
+    'destinationPath': destinationPath,
+  };
 
   @override
   Future<bool> setDohProvider(int provider) async => true;
@@ -263,28 +259,26 @@ class MockKuronNativePlatform
     String method = 'GET',
     Map<String, String>? headers,
     String? body,
-  }) async =>
-      {'statusCode': 200, 'body': '{"mock": true}', 'headers': {}};
+  }) async => {'statusCode': 200, 'body': '{"mock": true}', 'headers': {}};
 
   @override
   Future<Uint8List> downloadBinary({
     required String url,
     Map<String, String>? headers,
-  }) async =>
-      Uint8List.fromList([1, 2, 3, 4, 5]);
+  }) async => Uint8List.fromList([1, 2, 3, 4, 5]);
 
   @override
   Future<Map<String, dynamic>> getDnsProviderState() async => {
-        'currentProvider': -1,
-        'providerName': 'Disabled',
-        'isEnabled': false,
-      };
+    'currentProvider': -1,
+    'providerName': 'Disabled',
+    'isEnabled': false,
+  };
 
   @override
   Future<Map<String, dynamic>?> getPrivateDnsDiagnostics() async => {
-        'isActive': false,
-        'serverName': null,
-      };
+    'isActive': false,
+    'serverName': null,
+  };
 
   @override
   Future<bool> openDnsSettings() async => true;
@@ -294,25 +288,46 @@ class MockKuronNativePlatform
     required Uint8List imageBytes,
     required int imageWidth,
     required int imageHeight,
-  }) async =>
-      null;
+  }) async => null;
 
   @override
-  Future<Map<String, dynamic>?> getModelStatus({String? version}) async =>
-      null;
+  Future<Map<String, dynamic>?> getModelStatus({String? version}) async => null;
 
   @override
   Future<bool> startModelDownload({
     required String url,
     required String sha256,
-  }) async =>
-      true;
+  }) async => true;
 
   @override
   Future<bool> cancelModelDownload() async => true;
 
   @override
   Future<bool> deleteModel() async => true;
+
+  @override
+  Future<bool> compressImageFile({
+    required String inputPath,
+    required String outputPath,
+    int maxDimension = 1600,
+    int quality = 85,
+  }) async => true;
+
+  @override
+  Future<bool> buildBubbleMosaicFile({
+    required String inputPath,
+    required String outputPath,
+    required List<Map<String, int>> boxes,
+    int quality = 85,
+    int capBytes = 1024 * 1024,
+  }) async => true;
+
+  @override
+  Future<bool> decodeStaticPreviewFile({
+    required String inputPath,
+    required String outputPath,
+    int quality = 85,
+  }) async => true;
 }
 
 void main() {
@@ -363,21 +378,21 @@ void main() {
     expect(provider, equals(DohProvider.disabled)); // mock returns -1
   });
 
-  test('cancelProxyWebView invokes method channel with bridgeName',
-      () async {
+  test('cancelProxyWebView invokes method channel with bridgeName', () async {
     TestWidgetsFlutterBinding.ensureInitialized();
     const channel = MethodChannel('kuron_native');
     String? calledMethod;
     Map<dynamic, dynamic>? calledArgs;
     TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
         .setMockMethodCallHandler(channel, (call) async {
-      calledMethod = call.method;
-      calledArgs = Map<dynamic, dynamic>.from(call.arguments as Map);
-      return null;
-    });
+          calledMethod = call.method;
+          calledArgs = Map<dynamic, dynamic>.from(call.arguments as Map);
+          return null;
+        });
     try {
-      await MethodChannelKuronNative()
-          .cancelProxyWebView(bridgeName: 'bridgeA');
+      await MethodChannelKuronNative().cancelProxyWebView(
+        bridgeName: 'bridgeA',
+      );
       expect(calledMethod, 'cancelProxyWebView');
       expect(calledArgs?['bridgeName'], 'bridgeA');
     } finally {
@@ -386,8 +401,7 @@ void main() {
     }
   });
 
-  test('cancelProxyWebView delegates through the platform interface',
-      () async {
+  test('cancelProxyWebView delegates through the platform interface', () async {
     final fakePlatform = MockKuronNativePlatform();
     KuronNativePlatform.instance = fakePlatform;
     await KuronNative().cancelProxyWebView(bridgeName: 'bridgeB');
@@ -401,22 +415,18 @@ void main() {
     Map<dynamic, dynamic>? calledArgs;
     TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
         .setMockMethodCallHandler(channel, (call) async {
-      calledMethod = call.method;
-      calledArgs = Map<dynamic, dynamic>.from(call.arguments as Map);
-      return true;
-    });
+          calledMethod = call.method;
+          calledArgs = Map<dynamic, dynamic>.from(call.arguments as Map);
+          return true;
+        });
     try {
-      final dismissed = await MethodChannelKuronNative()
-          .openInteractiveWebView(
-            url: 'https://comix.to/@waf/challenge',
-            userAgent: 'comix-proxy-ua',
-            title: 'Verify',
-          );
-      expect(calledMethod, 'openInteractiveWebView');
-      expect(
-        calledArgs?['url'],
-        'https://comix.to/@waf/challenge',
+      final dismissed = await MethodChannelKuronNative().openInteractiveWebView(
+        url: 'https://comix.to/@waf/challenge',
+        userAgent: 'comix-proxy-ua',
+        title: 'Verify',
       );
+      expect(calledMethod, 'openInteractiveWebView');
+      expect(calledArgs?['url'], 'https://comix.to/@waf/challenge');
       expect(calledArgs?['userAgent'], 'comix-proxy-ua');
       expect(calledArgs?['title'], 'Verify');
       expect(dismissed, isTrue);
@@ -426,14 +436,19 @@ void main() {
     }
   });
 
-  test('openInteractiveWebView delegates through the platform interface',
-      () async {
-    final fakePlatform = MockKuronNativePlatform();
-    KuronNativePlatform.instance = fakePlatform;
-    final dismissed = await KuronNative().openInteractiveWebView(
-      url: 'https://comix.to/@waf/challenge',
-    );
-    expect(dismissed, isTrue);
-    expect(fakePlatform.lastInteractiveUrl, 'https://comix.to/@waf/challenge');
-  });
+  test(
+    'openInteractiveWebView delegates through the platform interface',
+    () async {
+      final fakePlatform = MockKuronNativePlatform();
+      KuronNativePlatform.instance = fakePlatform;
+      final dismissed = await KuronNative().openInteractiveWebView(
+        url: 'https://comix.to/@waf/challenge',
+      );
+      expect(dismissed, isTrue);
+      expect(
+        fakePlatform.lastInteractiveUrl,
+        'https://comix.to/@waf/challenge',
+      );
+    },
+  );
 }

@@ -51,17 +51,24 @@ Rules:
     final isMosaic = bubbles.isNotEmpty;
     final hasGlossary =
         glossaryContext != null && glossaryContext.trim().isNotEmpty;
-    _logger.d('${config.displayName}: translate start '
-        '(model=${config.model}, mosaic=$isMosaic, bubbles=${bubbles.length}, '
-        'image=${image.length}B, glossary=$hasGlossary)');
+    _logger.d(
+      '${config.displayName}: translate start '
+      '(model=${config.model}, mosaic=$isMosaic, bubbles=${bubbles.length}, '
+      'image=${image.length}B, glossary=$hasGlossary)',
+    );
     final sw = Stopwatch()..start();
     final prompt = isMosaic
         ? buildMosaicPrompt(
-            targetLang, style, skipSfx, readingDirection, glossaryContext)
+            targetLang,
+            style,
+            skipSfx,
+            readingDirection,
+            glossaryContext,
+          )
         : fullImagePrompt
-            .replaceAll('{lang}', targetLang)
-            .replaceAll('{style}', style.instruction)
-            .replaceAll('{sfxRule}', sfxRule(skipSfx));
+              .replaceAll('{lang}', targetLang)
+              .replaceAll('{style}', style.instruction)
+              .replaceAll('{sfxRule}', sfxRule(skipSfx));
 
     final base64 = base64Encode(image);
     final payload = {
@@ -84,26 +91,38 @@ Rules:
     final response = await _post(payload);
 
     final content = _extractContent(response);
-    _logger.d('${config.displayName}: raw response '
-        '(${content.length} chars, ${sw.elapsedMilliseconds}ms): '
-        '${ModelJsonParser.preview(content)}');
+    _logger.d(
+      '${config.displayName}: raw response '
+      '(${content.length} chars, ${sw.elapsedMilliseconds}ms): '
+      '${ModelJsonParser.preview(content)}',
+    );
 
     try {
       if (isMosaic) {
         final parsed = _parseJson(content);
         final result = _mapMosaicResult(parsed, bubbles, targetLang);
-        _logger.i('${config.displayName}: mapped '
-            '${result.bubbles.length}/${bubbles.length} bubbles');
+        _logger.i(
+          '${config.displayName}: mapped '
+          '${result.bubbles.length}/${bubbles.length} bubbles',
+        );
         return result;
       }
-      final result =
-          _mapFullImageResult(content, imageWidth, imageHeight, targetLang);
-      _logger.i('${config.displayName}: mapped '
-          '${result.bubbles.length} full-image bubbles');
+      final result = _mapFullImageResult(
+        content,
+        imageWidth,
+        imageHeight,
+        targetLang,
+      );
+      _logger.i(
+        '${config.displayName}: mapped '
+        '${result.bubbles.length} full-image bubbles',
+      );
       return result;
     } on AiTranslationException catch (e) {
-      _logger.e('${config.displayName}: translate failed: ${e.message} '
-          '| raw(${content.length}): ${ModelJsonParser.preview(content)}');
+      _logger.e(
+        '${config.displayName}: translate failed: ${e.message} '
+        '| raw(${content.length}): ${ModelJsonParser.preview(content)}',
+      );
       rethrow;
     }
   }
@@ -141,7 +160,8 @@ Rules:
     String readingDirection,
     String? glossaryContext,
   ) {
-    final prompt = '''
+    final prompt =
+        '''
 Translate the manga/manhwa image. Each bubble has a red number ID on its left.
 Reading order: bubbles numbered $readingDirection, top-to-bottom.
 Return STRICT JSON (no markdown, no comments) with numeric string keys:
@@ -172,9 +192,7 @@ ${sfxRule(skipSfx)}
     if (baseUrl == null) {
       throw const AiTranslationException('No base URL configured');
     }
-    final headers = <String, String>{
-      'Content-Type': 'application/json',
-    };
+    final headers = <String, String>{'Content-Type': 'application/json'};
     if (config.apiKey != null && config.apiKey!.isNotEmpty) {
       headers['Authorization'] = 'Bearer ${config.apiKey}';
     }
@@ -265,21 +283,25 @@ ${sfxRule(skipSfx)}
         placeholderSkips++;
         continue;
       }
-      out.add(BubbleTranslation(
-        rect: Rect.fromLTWH(
-          box.x.toDouble(),
-          box.y.toDouble(),
-          box.w.toDouble(),
-          box.h.toDouble(),
+      out.add(
+        BubbleTranslation(
+          rect: Rect.fromLTWH(
+            box.x.toDouble(),
+            box.y.toDouble(),
+            box.w.toDouble(),
+            box.h.toDouble(),
+          ),
+          original: original,
+          translated: translated,
+          reading: reading,
         ),
-        original: original,
-        translated: translated,
-        reading: reading,
-      ));
+      );
     }
     if (placeholderSkips > 0) {
-      _logger.w('${config.displayName}: skipped $placeholderSkips '
-          'placeholder echo(s)');
+      _logger.w(
+        '${config.displayName}: skipped $placeholderSkips '
+        'placeholder echo(s)',
+      );
     }
     if (out.isEmpty && placeholderSkips > 0) {
       throw const AiTranslationException(
@@ -308,14 +330,19 @@ ${sfxRule(skipSfx)}
       final y = (item['y'] as num).toDouble() / 100.0 * imageHeight;
       final w = (item['w'] as num).toDouble() / 100.0 * imageWidth;
       final h = (item['h'] as num).toDouble() / 100.0 * imageHeight;
-      out.add(BubbleTranslation(
-        rect: Rect.fromLTWH(x, y, w, h),
-        original: '',
-        translated: translated,
-      ));
+      out.add(
+        BubbleTranslation(
+          rect: Rect.fromLTWH(x, y, w, h),
+          original: '',
+          translated: translated,
+        ),
+      );
     }
     return PageTranslation(
-        bubbles: out, detectedLang: lang, usedFallback: true);
+      bubbles: out,
+      detectedLang: lang,
+      usedFallback: true,
+    );
   }
 
   @override

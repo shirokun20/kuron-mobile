@@ -1,4 +1,5 @@
 import 'kuron_native_platform_interface.dart';
+
 import 'dart:typed_data';
 
 import 'src/bubble_box.dart';
@@ -74,7 +75,7 @@ class KuronNative {
     required String contentUri,
     required String destinationPath,
     Function(int processed, int total, int imageCount, String currentFile)?
-        onProgress,
+    onProgress,
   }) {
     return KuronNativePlatform.instance.extractZipFile(
       contentUri: contentUri,
@@ -249,8 +250,10 @@ class KuronNative {
     required String url,
     String? userAgent,
   }) {
-    return KuronNativePlatform.instance
-        .getHeadlessClearance(url: url, userAgent: userAgent);
+    return KuronNativePlatform.instance.getHeadlessClearance(
+      url: url,
+      userAgent: userAgent,
+    );
   }
 
   Future<Map<String, dynamic>?> showCaptchaWebView({
@@ -300,10 +303,7 @@ class KuronNative {
   /// Writes cookies into the native WebView cookie store (shared with
   /// headless loads) so JS-rendered pages pass Cloudflare with the same
   /// clearance the Dart cookie jar already holds.
-  Future<bool?> setCookies({
-    required String url,
-    required String cookies,
-  }) {
+  Future<bool?> setCookies({required String url, required String cookies}) {
     return KuronNativePlatform.instance.setCookies(url: url, cookies: cookies);
   }
 
@@ -478,5 +478,52 @@ class KuronNative {
   /// Delete the downloaded model file. Returns true when removed.
   Future<bool> deleteModel() {
     return KuronNativePlatform.instance.deleteModel();
+  }
+
+  /// Compress [inputPath] to JPEG at [outputPath], downscaling the longest side
+  /// to [maxDimension] if larger. Returns true on success.
+  Future<bool> compressImageFile({
+    required String inputPath,
+    required String outputPath,
+    int maxDimension = 1600,
+    int quality = 85,
+  }) {
+    return KuronNativePlatform.instance.compressImageFile(
+      inputPath: inputPath,
+      outputPath: outputPath,
+      maxDimension: maxDimension,
+      quality: quality,
+    );
+  }
+
+  /// Crop and stack [boxes] from [inputPath] into a labeled JPEG mosaic at
+  /// [outputPath], downscaling iteratively if output exceeds [capBytes].
+  Future<bool> buildBubbleMosaicFile({
+    required String inputPath,
+    required String outputPath,
+    required List<Map<String, int>> boxes,
+    int quality = 85,
+    int capBytes = 1024 * 1024,
+  }) {
+    return KuronNativePlatform.instance.buildBubbleMosaicFile(
+      inputPath: inputPath,
+      outputPath: outputPath,
+      boxes: boxes,
+      quality: quality,
+      capBytes: capBytes,
+    );
+  }
+
+  /// Decode frame 0 of [inputPath] and write a JPEG preview to [outputPath].
+  Future<bool> decodeStaticPreviewFile({
+    required String inputPath,
+    required String outputPath,
+    int quality = 85,
+  }) {
+    return KuronNativePlatform.instance.decodeStaticPreviewFile(
+      inputPath: inputPath,
+      outputPath: outputPath,
+      quality: quality,
+    );
   }
 }

@@ -11,8 +11,8 @@ void main() {
   setUp(() {
     TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
         .setMockMethodCallHandler(channel, (MethodCall methodCall) async {
-      return '42';
-    });
+          return '42';
+        });
   });
 
   tearDown(() {
@@ -28,15 +28,18 @@ void main() {
     test('resets onPdfProgress callback to null on success', () async {
       TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
           .setMockMethodCallHandler(channel, (MethodCall methodCall) async {
-        if (methodCall.method == 'convertImagesToPdf') {
-          // Send progress
-          await platform.handleMethodCallForTest(
-            const MethodCall('onProgress', {'progress': 50, 'message': 'Halfway'}),
-          );
-          return {'success': true, 'pdfPath': '/out.pdf'};
-        }
-        return null;
-      });
+            if (methodCall.method == 'convertImagesToPdf') {
+              // Send progress
+              await platform.handleMethodCallForTest(
+                const MethodCall('onProgress', {
+                  'progress': 50,
+                  'message': 'Halfway',
+                }),
+              );
+              return {'success': true, 'pdfPath': '/out.pdf'};
+            }
+            return null;
+          });
 
       int progressCount = 0;
       await platform.convertImagesToPdf(
@@ -58,11 +61,14 @@ void main() {
     test('resets onPdfProgress callback to null on error', () async {
       TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
           .setMockMethodCallHandler(channel, (MethodCall methodCall) async {
-        if (methodCall.method == 'convertImagesToPdf') {
-          throw PlatformException(code: 'PDF_CONVERSION_FAILED', message: 'OOM');
-        }
-        return null;
-      });
+            if (methodCall.method == 'convertImagesToPdf') {
+              throw PlatformException(
+                code: 'PDF_CONVERSION_FAILED',
+                message: 'OOM',
+              );
+            }
+            return null;
+          });
 
       int progressCount = 0;
       await expectLater(
@@ -80,5 +86,91 @@ void main() {
       );
       expect(progressCount, 0);
     });
+  });
+
+  group('Native Bitmap Image Ops', () {
+    test('compressImageFile forwards arguments and returns boolean', () async {
+      MethodCall? capturedCall;
+      TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+          .setMockMethodCallHandler(channel, (MethodCall methodCall) async {
+            capturedCall = methodCall;
+            return true;
+          });
+
+      final result = await platform.compressImageFile(
+        inputPath: '/in.png',
+        outputPath: '/out.jpg',
+        maxDimension: 1200,
+        quality: 80,
+      );
+
+      expect(result, isTrue);
+      expect(capturedCall?.method, 'compressImageFile');
+      expect(capturedCall?.arguments, {
+        'inputPath': '/in.png',
+        'outputPath': '/out.jpg',
+        'maxDimension': 1200,
+        'quality': 80,
+      });
+    });
+
+    test(
+      'buildBubbleMosaicFile forwards arguments and returns boolean',
+      () async {
+        MethodCall? capturedCall;
+        TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+            .setMockMethodCallHandler(channel, (MethodCall methodCall) async {
+              capturedCall = methodCall;
+              return true;
+            });
+
+        final boxes = [
+          {'x': 10, 'y': 20, 'w': 100, 'h': 50},
+        ];
+        final result = await platform.buildBubbleMosaicFile(
+          inputPath: '/page.jpg',
+          outputPath: '/mosaic.jpg',
+          boxes: boxes,
+          quality: 82,
+          capBytes: 512000,
+        );
+
+        expect(result, isTrue);
+        expect(capturedCall?.method, 'buildBubbleMosaicFile');
+        expect(capturedCall?.arguments, {
+          'inputPath': '/page.jpg',
+          'outputPath': '/mosaic.jpg',
+          'boxes': boxes,
+          'quality': 82,
+          'capBytes': 512000,
+        });
+      },
+    );
+
+    test(
+      'decodeStaticPreviewFile forwards arguments and defaults null to false',
+      () async {
+        MethodCall? capturedCall;
+        TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+            .setMockMethodCallHandler(channel, (MethodCall methodCall) async {
+              capturedCall = methodCall;
+              return null;
+            });
+
+        final result = await platform.decodeStaticPreviewFile(
+          inputPath: '/anim.webp',
+          outputPath: '/preview.jpg',
+          quality: 75,
+        );
+
+        expect(result, isFalse);
+        expect(capturedCall?.method, 'decodeStaticPreviewFile');
+        expect(capturedCall?.arguments, {
+          'inputPath': '/anim.webp',
+          'outputPath': '/preview.jpg',
+          'quality': 75,
+        });
+      },
+    );
   });
 }

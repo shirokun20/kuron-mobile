@@ -78,7 +78,7 @@ class ReaderPrefetchCubit extends BaseCubit<ReaderPrefetchState> {
   final ReaderImageRepository? repository;
 
   ReaderPrefetchCubit({required super.logger, this.repository})
-      : super(initialState: const ReaderPrefetchState());
+    : super(initialState: const ReaderPrefetchState());
 
   /// Number of pages ahead (+1) and behind (−1) that are currently prefetched
   /// or in-flight — exposed for tests/config.
@@ -107,13 +107,32 @@ class ReaderPrefetchCubit extends BaseCubit<ReaderPrefetchState> {
       // Only back-prefetch (recent pages) for heavy sources — forward would
       // saturate GPU.
       await _prefetchBack(
-          currentPage, imageUrls, contentId, headers, sourceId, cancelToken);
+        currentPage,
+        imageUrls,
+        contentId,
+        headers,
+        sourceId,
+        cancelToken,
+      );
     } else {
       await Future.wait([
         _prefetchBack(
-            currentPage, imageUrls, contentId, headers, sourceId, cancelToken),
-        _prefetchForward(currentPage, imageUrls, imageMetadata, sourceId,
-            contentId, headers, cancelToken),
+          currentPage,
+          imageUrls,
+          contentId,
+          headers,
+          sourceId,
+          cancelToken,
+        ),
+        _prefetchForward(
+          currentPage,
+          imageUrls,
+          imageMetadata,
+          sourceId,
+          contentId,
+          headers,
+          cancelToken,
+        ),
       ]);
     }
   }
@@ -173,8 +192,16 @@ class ReaderPrefetchCubit extends BaseCubit<ReaderPrefetchState> {
     for (int i = 1; i <= _prefetchBackCount; i++) {
       final targetPage = currentPage - i;
       if (targetPage >= 1 && !_isPrefetched(targetPage)) {
-        futures.add(_downloadPage(targetPage, imageUrls[targetPage - 1],
-            contentId, headers, sourceId, cancelToken));
+        futures.add(
+          _downloadPage(
+            targetPage,
+            imageUrls[targetPage - 1],
+            contentId,
+            headers,
+            sourceId,
+            cancelToken,
+          ),
+        );
       }
     }
     await Future.wait(futures);
@@ -216,15 +243,28 @@ class ReaderPrefetchCubit extends BaseCubit<ReaderPrefetchState> {
           (imageUrl.startsWith('/') || imageUrl.startsWith('file://'))) {
         continue;
       }
-      futures.add(_downloadPage(
-          targetPage, imageUrl, contentId, headers, sourceId, cancelToken));
+      futures.add(
+        _downloadPage(
+          targetPage,
+          imageUrl,
+          contentId,
+          headers,
+          sourceId,
+          cancelToken,
+        ),
+      );
     }
     await Future.wait(futures);
   }
 
-  Future<void> _downloadPage(int targetPage, String imageUrl, String contentId,
-      Map<String, String>? headers,
-      [String? sourceId, CancelToken? cancelToken]) async {
+  Future<void> _downloadPage(
+    int targetPage,
+    String imageUrl,
+    String contentId,
+    Map<String, String>? headers, [
+    String? sourceId,
+    CancelToken? cancelToken,
+  ]) async {
     if (!_isHttp(imageUrl)) {
       // non-http (local/file) — nothing to download; mark prefetched.
       _markPrefetched(targetPage);
@@ -258,8 +298,9 @@ class ReaderPrefetchCubit extends BaseCubit<ReaderPrefetchState> {
           _markPrefetched(targetPage);
         } else {
           // FailedPage — allow retry later.
-          final reason =
-              result is FailedPage ? result.reason.toString() : 'unknown';
+          final reason = result is FailedPage
+              ? result.reason.toString()
+              : 'unknown';
           logDebug('prefetch fail page $targetPage: $reason');
           _unmarkPrefetched(targetPage);
         }
@@ -303,19 +344,24 @@ class ReaderPrefetchCubit extends BaseCubit<ReaderPrefetchState> {
 
   void _markPrefetched(int page) {
     if (isClosed) return;
-    emit(state._mutate(
-      prefetchedPages: {...state.prefetchedPages, page},
-      totalPrefetched: state.totalPrefetched + 1,
-    ));
+    emit(
+      state._mutate(
+        prefetchedPages: {...state.prefetchedPages, page},
+        totalPrefetched: state.totalPrefetched + 1,
+      ),
+    );
   }
 
   void _unmarkPrefetched(int page) {
     if (isClosed) return;
-    emit(state._mutate(
-      prefetchedPages: {...state.prefetchedPages}..remove(page),
-      totalPrefetched:
-          state.totalPrefetched > 0 ? state.totalPrefetched - 1 : 0,
-    ));
+    emit(
+      state._mutate(
+        prefetchedPages: {...state.prefetchedPages}..remove(page),
+        totalPrefetched: state.totalPrefetched > 0
+            ? state.totalPrefetched - 1
+            : 0,
+      ),
+    );
   }
 
   void _setInflight(int page, bool v) {

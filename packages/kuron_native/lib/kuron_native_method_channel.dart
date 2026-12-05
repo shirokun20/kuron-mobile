@@ -14,18 +14,17 @@ class MethodChannelKuronNative extends KuronNativePlatform {
 
   // Progress callback for ZIP extraction
   Function(int processed, int total, int imageCount, String currentFile)?
-      _onZipExtractionProgress;
+  _onZipExtractionProgress;
 
   // Progress callbacks for native animated-WebP thumbnail preparation.
   final Map<String, Function(int receivedBytes, int? totalBytes)>
-      _onWebPThumbnailProgress =
+  _onWebPThumbnailProgress =
       <String, Function(int receivedBytes, int? totalBytes)>{};
   // Progress callbacks for AVIF→WebP conversion, keyed by output path.
   // A list (not single) because the reader dedupes concurrent conversions
   // of the same file: every waiter gets progress events.
   final Map<String, List<void Function(double progress)>>
-      _onAvifConvertProgress =
-      <String, List<void Function(double progress)>>{};
+  _onAvifConvertProgress = <String, List<void Function(double progress)>>{};
   // In-flight native conversions keyed by output path. Concurrent callers
   // share one run (see convertAvifToWebP).
   final Map<String, Future<String?>> _inflightAvifConverts =
@@ -81,8 +80,9 @@ class MethodChannelKuronNative extends KuronNativePlatform {
 
         final receivedBytes = (args['receivedBytes'] as num?)?.toInt() ?? 0;
         final totalRaw = args['totalBytes'];
-        final totalBytes =
-            totalRaw is num && totalRaw > 0 ? totalRaw.toInt() : null;
+        final totalBytes = totalRaw is num && totalRaw > 0
+            ? totalRaw.toInt()
+            : null;
 
         callback(receivedBytes, totalBytes);
       } catch (e) {
@@ -186,7 +186,7 @@ class MethodChannelKuronNative extends KuronNativePlatform {
     required String contentUri,
     required String destinationPath,
     Function(int processed, int total, int imageCount, String currentFile)?
-        onProgress,
+    onProgress,
   }) async {
     _onZipExtractionProgress = onProgress;
     try {
@@ -212,18 +212,20 @@ class MethodChannelKuronNative extends KuronNativePlatform {
     String? cookie,
     String? userAgent,
   }) async {
-    final downloadId =
-        await methodChannel.invokeMethod<String>('startDownload', {
-      'url': url,
-      'fileName': fileName,
-      'destinationDir': destinationDir,
-      'savePath': savePath,
-      'title': title,
-      'description': description,
-      'mimeType': mimeType,
-      'cookie': cookie,
-      'userAgent': userAgent,
-    });
+    final downloadId = await methodChannel.invokeMethod<String>(
+      'startDownload',
+      {
+        'url': url,
+        'fileName': fileName,
+        'destinationDir': destinationDir,
+        'savePath': savePath,
+        'title': title,
+        'description': description,
+        'mimeType': mimeType,
+        'cookie': cookie,
+        'userAgent': userAgent,
+      },
+    );
     return downloadId;
   }
 
@@ -338,8 +340,9 @@ class MethodChannelKuronNative extends KuronNativePlatform {
     }
     Future<String?> outcome;
     try {
-      final existing =
-          progressKey != null ? _inflightAvifConverts[progressKey] : null;
+      final existing = progressKey != null
+          ? _inflightAvifConverts[progressKey]
+          : null;
       if (existing != null) {
         outcome = existing;
       } else {
@@ -386,8 +389,7 @@ class MethodChannelKuronNative extends KuronNativePlatform {
     Future<String?>? owned,
   ) {
     if (progressKey == null) return;
-    if (owned != null &&
-        identical(_inflightAvifConverts[progressKey], owned)) {
+    if (owned != null && identical(_inflightAvifConverts[progressKey], owned)) {
       _inflightAvifConverts.remove(progressKey);
     }
     if (onProgress != null) {
@@ -417,10 +419,12 @@ class MethodChannelKuronNative extends KuronNativePlatform {
     String? requestId,
     Function(int receivedBytes, int? totalBytes)? onProgress,
   }) async {
-    final resolvedRequestId = requestId ??
+    final resolvedRequestId =
+        requestId ??
         'webp_thumb_${DateTime.now().microsecondsSinceEpoch}_${_nextWebPThumbnailRequestId++}';
-    final filePathPayload =
-        filePath != null ? <String, Object>{'filePath': filePath} : null;
+    final filePathPayload = filePath != null
+        ? <String, Object>{'filePath': filePath}
+        : null;
 
     if (onProgress != null) {
       _onWebPThumbnailProgress[resolvedRequestId] = onProgress;
@@ -458,26 +462,28 @@ class MethodChannelKuronNative extends KuronNativePlatform {
     String? backgroundColor,
     String? textColor,
   }) async {
-    final result = await methodChannel
-        .invokeMapMethod<String, dynamic>('showLoginWebView', {
-      'url': url,
-      'successUrlFilters': successUrlFilters,
-      'initialCookie': initialCookie,
-      'userAgent': userAgent,
-      'autoCloseOnCookie': autoCloseOnCookie,
-      'ssoRedirectUrl': ssoRedirectUrl,
-      'domImageSelectors': domImageSelectors,
-      'domImageAttributes': domImageAttributes,
-      'domLinkSelectors': domLinkSelectors,
-      'captureRequestPatterns': captureRequestPatterns,
-      'allowRequestPatterns': allowRequestPatterns,
-      'pageFinishedScript': pageFinishedScript,
-      'blockNetworkImages': blockNetworkImages,
-      'enableAdBlock': enableAdBlock,
-      'clearCookies': clearCookies,
-      'backgroundColor': backgroundColor,
-      'textColor': textColor,
-    });
+    final result = await methodChannel.invokeMapMethod<String, dynamic>(
+      'showLoginWebView',
+      {
+        'url': url,
+        'successUrlFilters': successUrlFilters,
+        'initialCookie': initialCookie,
+        'userAgent': userAgent,
+        'autoCloseOnCookie': autoCloseOnCookie,
+        'ssoRedirectUrl': ssoRedirectUrl,
+        'domImageSelectors': domImageSelectors,
+        'domImageAttributes': domImageAttributes,
+        'domLinkSelectors': domLinkSelectors,
+        'captureRequestPatterns': captureRequestPatterns,
+        'allowRequestPatterns': allowRequestPatterns,
+        'pageFinishedScript': pageFinishedScript,
+        'blockNetworkImages': blockNetworkImages,
+        'enableAdBlock': enableAdBlock,
+        'clearCookies': clearCookies,
+        'backgroundColor': backgroundColor,
+        'textColor': textColor,
+      },
+    );
     return result;
   }
 
@@ -486,11 +492,10 @@ class MethodChannelKuronNative extends KuronNativePlatform {
     required String url,
     String? userAgent,
   }) async {
-    final result = await methodChannel
-        .invokeMapMethod<String, dynamic>('getHeadlessClearance', {
-      'url': url,
-      'userAgent': userAgent,
-    });
+    final result = await methodChannel.invokeMapMethod<String, dynamic>(
+      'getHeadlessClearance',
+      {'url': url, 'userAgent': userAgent},
+    );
     return result;
   }
 
@@ -521,10 +526,11 @@ class MethodChannelKuronNative extends KuronNativePlatform {
     required String script,
     int timeoutMs = 10000,
   }) async {
-    return await methodChannel.invokeMethod<String>(
-      'headlessGetClearance',
-      {'url': url, 'script': script, 'timeoutMs': timeoutMs},
-    );
+    return await methodChannel.invokeMethod<String>('headlessGetClearance', {
+      'url': url,
+      'script': script,
+      'timeoutMs': timeoutMs,
+    });
   }
 
   @override
@@ -532,18 +538,15 @@ class MethodChannelKuronNative extends KuronNativePlatform {
     required String url,
     required String cookies,
   }) async {
-    return await methodChannel.invokeMethod<bool>(
-      'setCookies',
-      {'url': url, 'cookies': cookies},
-    );
+    return await methodChannel.invokeMethod<bool>('setCookies', {
+      'url': url,
+      'cookies': cookies,
+    });
   }
 
   @override
   Future<String?> getCookies({required String url}) async {
-    return await methodChannel.invokeMethod<String>(
-      'getCookies',
-      {'url': url},
-    );
+    return await methodChannel.invokeMethod<String>('getCookies', {'url': url});
   }
 
   @override
@@ -559,21 +562,18 @@ class MethodChannelKuronNative extends KuronNativePlatform {
     int pollIntervalMs = 100,
     bool extendDeadlineOnApiTraffic = false,
   }) async {
-    final result = await methodChannel.invokeMethod<String>(
-      'runProxyWebView',
-      {
-        'pageUrl': pageUrl,
-        'html': html,
-        'userAgent': userAgent,
-        'allowedHosts': allowedHosts,
-        'bridgeName': bridgeName,
-        'errorBridgeName': errorBridgeName,
-        'bootstrapScript': bootstrapScript,
-        'captureScript': captureScript,
-        'pollIntervalMs': pollIntervalMs,
-        'extendDeadlineOnApiTraffic': extendDeadlineOnApiTraffic,
-      },
-    );
+    final result = await methodChannel.invokeMethod<String>('runProxyWebView', {
+      'pageUrl': pageUrl,
+      'html': html,
+      'userAgent': userAgent,
+      'allowedHosts': allowedHosts,
+      'bridgeName': bridgeName,
+      'errorBridgeName': errorBridgeName,
+      'bootstrapScript': bootstrapScript,
+      'captureScript': captureScript,
+      'pollIntervalMs': pollIntervalMs,
+      'extendDeadlineOnApiTraffic': extendDeadlineOnApiTraffic,
+    });
     if (result == null) {
       throw StateError('runProxyWebView returned null');
     }
@@ -582,10 +582,9 @@ class MethodChannelKuronNative extends KuronNativePlatform {
 
   @override
   Future<void> cancelProxyWebView({required String bridgeName}) async {
-    await methodChannel.invokeMethod<void>(
-      'cancelProxyWebView',
-      {'bridgeName': bridgeName},
-    );
+    await methodChannel.invokeMethod<void>('cancelProxyWebView', {
+      'bridgeName': bridgeName,
+    });
   }
 
   @override
@@ -663,14 +662,11 @@ class MethodChannelKuronNative extends KuronNativePlatform {
     required int imageWidth,
     required int imageHeight,
   }) async {
-    final raw = await methodChannel.invokeMethod(
-      'detectBubbles',
-      {
-        'imageBytes': imageBytes,
-        'imageWidth': imageWidth,
-        'imageHeight': imageHeight,
-      },
-    );
+    final raw = await methodChannel.invokeMethod('detectBubbles', {
+      'imageBytes': imageBytes,
+      'imageWidth': imageWidth,
+      'imageHeight': imageHeight,
+    });
     if (raw == null) return null;
     final list = raw as List<dynamic>;
     return list.map((e) => Map<String, dynamic>.from(e as Map)).toList();
@@ -678,10 +674,9 @@ class MethodChannelKuronNative extends KuronNativePlatform {
 
   @override
   Future<Map<String, dynamic>?> getModelStatus({String? version}) async {
-    final raw = await methodChannel.invokeMethod(
-      'getModelStatus',
-      {'version': version},
-    );
+    final raw = await methodChannel.invokeMethod('getModelStatus', {
+      'version': version,
+    });
     if (raw == null) return null;
     return Map<String, dynamic>.from(raw as Map);
   }
@@ -700,14 +695,65 @@ class MethodChannelKuronNative extends KuronNativePlatform {
 
   @override
   Future<bool> cancelModelDownload() async {
-    final result =
-        await methodChannel.invokeMethod<bool>('cancelModelDownload');
+    final result = await methodChannel.invokeMethod<bool>(
+      'cancelModelDownload',
+    );
     return result ?? false;
   }
 
   @override
   Future<bool> deleteModel() async {
     final result = await methodChannel.invokeMethod<bool>('deleteModel');
+    return result ?? false;
+  }
+
+  @override
+  Future<bool> compressImageFile({
+    required String inputPath,
+    required String outputPath,
+    int maxDimension = 1600,
+    int quality = 85,
+  }) async {
+    final result = await methodChannel.invokeMethod<bool>('compressImageFile', {
+      'inputPath': inputPath,
+      'outputPath': outputPath,
+      'maxDimension': maxDimension,
+      'quality': quality,
+    });
+    return result ?? false;
+  }
+
+  @override
+  Future<bool> buildBubbleMosaicFile({
+    required String inputPath,
+    required String outputPath,
+    required List<Map<String, int>> boxes,
+    int quality = 85,
+    int capBytes = 1024 * 1024,
+  }) async {
+    final result = await methodChannel.invokeMethod<bool>(
+      'buildBubbleMosaicFile',
+      {
+        'inputPath': inputPath,
+        'outputPath': outputPath,
+        'boxes': boxes,
+        'quality': quality,
+        'capBytes': capBytes,
+      },
+    );
+    return result ?? false;
+  }
+
+  @override
+  Future<bool> decodeStaticPreviewFile({
+    required String inputPath,
+    required String outputPath,
+    int quality = 85,
+  }) async {
+    final result = await methodChannel.invokeMethod<bool>(
+      'decodeStaticPreviewFile',
+      {'inputPath': inputPath, 'outputPath': outputPath, 'quality': quality},
+    );
     return result ?? false;
   }
 }

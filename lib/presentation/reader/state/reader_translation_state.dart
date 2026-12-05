@@ -112,15 +112,15 @@ class ReaderTranslationTranslated extends ReaderTranslationState {
 
   @override
   List<Object?> get props => [
-        result,
-        imageWidth,
-        imageHeight,
-        pageIndex,
-        contentId,
-        imageUrl,
-        failedBubbles,
-        uiVersion,
-      ];
+    result,
+    imageWidth,
+    imageHeight,
+    pageIndex,
+    contentId,
+    imageUrl,
+    failedBubbles,
+    uiVersion,
+  ];
 }
 
 class ReaderTranslationRateLimited extends ReaderTranslationState {

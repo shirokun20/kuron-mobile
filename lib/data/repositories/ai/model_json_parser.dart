@@ -40,15 +40,18 @@ class ModelJsonParser {
         final decoded = jsonDecode(candidates[i]);
         if (decoded is Map && _looksLikeMosaicRoot(decoded)) {
           logger?.d(
-              '$tag: mosaic JSON decoded via candidate #$i${i == 0 ? '' : ' (repaired)'}');
+            '$tag: mosaic JSON decoded via candidate #$i${i == 0 ? '' : ' (repaired)'}',
+          );
           return Map<String, dynamic>.from(decoded);
         }
       } catch (_) {
         // try next candidate
       }
     }
-    logger?.w('$tag: mosaic JSON unrecoverable '
-        '(${candidates.length} candidates, ${content.length} chars)');
+    logger?.w(
+      '$tag: mosaic JSON unrecoverable '
+      '(${candidates.length} candidates, ${content.length} chars)',
+    );
     throw const AiTranslationException(
       'Model returned an unusable response. Retry, or switch to a stronger vision model.',
     );
@@ -74,15 +77,18 @@ class ModelJsonParser {
         final decoded = jsonDecode(candidates[i]);
         if (decoded is List) {
           logger?.d(
-              '$tag: coordinate array decoded via candidate #$i${i == 0 ? '' : ' (repaired)'}');
+            '$tag: coordinate array decoded via candidate #$i${i == 0 ? '' : ' (repaired)'}',
+          );
           return decoded;
         }
       } catch (_) {
         // try next candidate
       }
     }
-    logger?.w('$tag: coordinate array unrecoverable '
-        '(${candidates.length} candidates, ${content.length} chars)');
+    logger?.w(
+      '$tag: coordinate array unrecoverable '
+      '(${candidates.length} candidates, ${content.length} chars)',
+    );
     throw const AiTranslationException(
       'Model returned an unusable response. Retry, or switch to a stronger vision model.',
     );
@@ -131,7 +137,10 @@ class ModelJsonParser {
   }
 
   static List<String> _balancedCandidates(
-      String text, String open, String close) {
+    String text,
+    String open,
+    String close,
+  ) {
     final out = <String>[];
     var from = 0;
     while (out.length < 8) {
@@ -148,7 +157,11 @@ class ModelJsonParser {
   /// ignoring brackets inside double-quoted strings. Null when unbalanced
   /// (e.g. truncated response).
   static String? _extractBalanced(
-      String text, int start, String open, String close) {
+    String text,
+    int start,
+    String open,
+    String close,
+  ) {
     var depth = 0;
     var inString = false;
     var escaped = false;

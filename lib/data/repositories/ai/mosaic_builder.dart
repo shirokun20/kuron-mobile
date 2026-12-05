@@ -1,14 +1,22 @@
-import 'dart:typed_data';
+import 'dart:io';
 
+import 'package:flutter/services.dart';
 import 'package:image/image.dart' as img;
+import 'package:kuron_native/kuron_native.dart';
 
+import '../../../core/utils/native_temp_file.dart';
 import '../../../domain/entities/ai_translation.dart';
 
 /// Builds a vertical mosaic image of cropped speech bubbles with red numeric
 /// labels, for AI vision translation. Pure Dart (`package:image`).
 /// Output semantics: mosaic cap 2MB (1MB low-tier), JPEG 85%/75%.
 class MosaicBuilder {
-  MosaicBuilder();
+  MosaicBuilder({bool Function()? isAndroid})
+    : _isAndroid = isAndroid ?? (() => Platform.isAndroid);
+
+  /// Android gate, injectable so unit tests can drive the native path on a
+  /// host VM (where `Platform.isAndroid` is always false).
+  final bool Function() _isAndroid;
 
   /// Crops each bubble (20% extra padding each side), scales 2×, stacks
   /// vertically with 10px gaps, and draws a red numeric label beside each
@@ -22,8 +30,9 @@ class MosaicBuilder {
     MosaicQuality quality = MosaicQuality.high,
   }) {
     final jpegQuality = quality == MosaicQuality.low ? 75 : 85;
-    final capBytes =
-        quality == MosaicQuality.low ? 1 * 1024 * 1024 : 2 * 1024 * 1024;
+    final capBytes = quality == MosaicQuality.low
+        ? 1 * 1024 * 1024
+        : 2 * 1024 * 1024;
     // Pure Dart path (sole implementation — no native fast path).
     final decoded = img.decodeImage(pageImage);
     if (decoded == null || bubbles.isEmpty) {
@@ -59,8 +68,10 @@ class MosaicBuilder {
       chips.add(scaled);
     }
 
-    final totalWidth =
-        chips.fold(0, (maxW, c) => c.width > maxW ? c.width : maxW);
+    final totalWidth = chips.fold(
+      0,
+      (maxW, c) => c.width > maxW ? c.width : maxW,
+    );
     final totalHeight =
         chips.fold(0, (sum, c) => sum + c.height + gap) - gap + labelHeight;
 
@@ -96,10 +107,55 @@ class MosaicBuilder {
     var width = mosaic.width;
     while (jpeg.length > capBytes && width > 64) {
       width = (width * 0.75).round();
-      jpeg = img.encodeJpg(img.copyResize(mosaic, width: width),
-          quality: jpegQuality);
+      jpeg = img.encodeJpg(
+        img.copyResize(mosaic, width: width),
+        quality: jpegQuality,
+      );
     }
 
     return jpeg;
+  }
+
+  /// Native fast-path for [buildMosaic]: hands [inputPath] plus the bubble
+  /// boxes to Kotlin (`BitmapRegionDecoder`, `Dispatchers.IO`) and reads back
+  /// the labeled JPEG mosaic. Falls back to [buildMosaic] when off-Android,
+  /// when native returns `false`, or when the channel throws.
+  /// Tier quality/cap mapping matches [buildMosaic] (high: 85%/2MB,
+  /// low: 75%/1MB). [fallbackBytes] avoids re-reading the file on fallback.
+  Future<Uint8List> buildMosaicFromFile(
+    String inputPath,
+    List<BubbleBoxLike> bubbles, {
+    MosaicQuality quality = MosaicQuality.high,
+    Uint8List? fallbackBytes,
+  }) async {
+    if (_isAndroid()) {
+      File? tempOut;
+      try {
+        tempOut = nativeTempOutput('mosaic');
+        final ok = await KuronNative.instance.buildBubbleMosaicFile(
+          inputPath: inputPath,
+          outputPath: tempOut.path,
+          boxes: [
+            for (final box in bubbles)
+              {'x': box.x, 'y': box.y, 'w': box.w, 'h': box.h},
+          ],
+          quality: quality == MosaicQuality.low ? 75 : 85,
+          capBytes: quality == MosaicQuality.low
+              ? 1 * 1024 * 1024
+              : 2 * 1024 * 1024,
+        );
+        if (ok && await tempOut.exists()) {
+          return await tempOut.readAsBytes();
+        }
+      } on MissingPluginException {
+        // No native channel (unit tests, non-Android embedder) → fallback.
+      } catch (_) {
+        // Any native failure → pure-Dart fallback below.
+      } finally {
+        await deleteNativeTempFile(tempOut);
+      }
+    }
+    final bytes = fallbackBytes ?? await File(inputPath).readAsBytes();
+    return buildMosaic(bytes, bubbles, quality: quality);
   }
 }

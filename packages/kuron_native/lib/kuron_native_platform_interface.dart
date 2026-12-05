@@ -184,9 +184,7 @@ abstract class KuronNativePlatform extends PlatformInterface {
   /// [bridgeName], destroying its WebView. Unknown or already-settled
   /// bridge names are ignored.
   Future<void> cancelProxyWebView({required String bridgeName}) {
-    throw UnimplementedError(
-      'cancelProxyWebView() has not been implemented.',
-    );
+    throw UnimplementedError('cancelProxyWebView() has not been implemented.');
   }
 
   Future<void> clearAnimatedWebPCache() {
@@ -243,7 +241,9 @@ abstract class KuronNativePlatform extends PlatformInterface {
   // Best-effort: no-op when nothing is running. Pending convert calls
   // settle with null so their waiters clean up normally.
   Future<void> cancelAllAvifConverts() {
-    throw UnimplementedError('cancelAllAvifConverts() has not been implemented.');
+    throw UnimplementedError(
+      'cancelAllAvifConverts() has not been implemented.',
+    );
   }
 
   /// Open a native WebView Activity for login/verification
@@ -315,13 +315,8 @@ abstract class KuronNativePlatform extends PlatformInterface {
 
   // Write cookies into the native WebView cookie store (shared with
   // headless loads).
-  Future<bool?> setCookies({
-    required String url,
-    required String cookies,
-  }) {
-    throw UnimplementedError(
-      'setCookies() has not been implemented.',
-    );
+  Future<bool?> setCookies({required String url, required String cookies}) {
+    throw UnimplementedError('setCookies() has not been implemented.');
   }
 
   // Read cookies from the native WebView cookie store for [url].
@@ -330,9 +325,7 @@ abstract class KuronNativePlatform extends PlatformInterface {
   // the proxied WebView already holds (e.g. comix `/api/v1/manga`
   // answers 403 `missing_token` without it).
   Future<String?> getCookies({required String url}) {
-    throw UnimplementedError(
-      'getCookies() has not been implemented.',
-    );
+    throw UnimplementedError('getCookies() has not been implemented.');
   }
 
   // Get current DNS over HTTPS provider.
@@ -430,5 +423,41 @@ abstract class KuronNativePlatform extends PlatformInterface {
   /// Delete the downloaded model file. Returns true when a file was removed.
   Future<bool> deleteModel() {
     throw UnimplementedError('deleteModel() has not been implemented.');
+  }
+
+  /// Compress [inputPath] to JPEG at [outputPath], downscaling the longest side
+  /// to [maxDimension] if larger. Returns true on success.
+  Future<bool> compressImageFile({
+    required String inputPath,
+    required String outputPath,
+    int maxDimension = 1600,
+    int quality = 85,
+  }) {
+    throw UnimplementedError('compressImageFile() has not been implemented.');
+  }
+
+  /// Crop and stack [boxes] from [inputPath] into a labeled JPEG mosaic at
+  /// [outputPath], downscaling iteratively if output exceeds [capBytes].
+  Future<bool> buildBubbleMosaicFile({
+    required String inputPath,
+    required String outputPath,
+    required List<Map<String, int>> boxes,
+    int quality = 85,
+    int capBytes = 1024 * 1024,
+  }) {
+    throw UnimplementedError(
+      'buildBubbleMosaicFile() has not been implemented.',
+    );
+  }
+
+  /// Decode frame 0 of [inputPath] and write a JPEG preview to [outputPath].
+  Future<bool> decodeStaticPreviewFile({
+    required String inputPath,
+    required String outputPath,
+    int quality = 85,
+  }) {
+    throw UnimplementedError(
+      'decodeStaticPreviewFile() has not been implemented.',
+    );
   }
 }
