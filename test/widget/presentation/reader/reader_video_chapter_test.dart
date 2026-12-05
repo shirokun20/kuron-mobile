@@ -283,6 +283,85 @@ void main() {
       expect(name.length, lessThanOrEqualTo(64));
     });
   });
+
+  group('isMagnetStream()', () {
+    const magnet = 'magnet:?xt=urn:btih:ABCDEF1234567890&dn=episode+12';
+
+    test('accepts a sukebei-style magnet link', () {
+      expect(isMagnetStream(magnet), isTrue);
+    });
+
+    test('tolerates case and surrounding whitespace', () {
+      expect(isMagnetStream('  MAGNET:?xt=urn:btih:abc'), isTrue);
+    });
+
+    test('rejects playable and embed URLs', () {
+      expect(isMagnetStream('https://cdn.example.com/clip.mp4'), isFalse);
+      expect(
+        isMagnetStream('https://cdn.example.com/hls/master.m3u8'),
+        isFalse,
+      );
+      expect(isMagnetStream(''), isFalse);
+    });
+  });
+
+  group('magnet handoff card', () {
+    const magnet = 'magnet:?xt=urn:btih:ABCDEF1234567890&dn=episode+12';
+
+    testWidgets('offers torrent handoff and copy instead of save', (
+      tester,
+    ) async {
+      var copied = false;
+      await tester.pumpWidget(
+        _app(
+          VideoPosterCard(
+            streamCount: 1,
+            onPlay: _noop,
+            isMagnet: true,
+            onCopyMagnet: () async => copied = true,
+          ),
+        ),
+      );
+
+      expect(find.text('Open in torrent app'), findsOneWidget);
+      expect(find.text('Copy magnet'), findsOneWidget);
+      expect(find.byIcon(Icons.copy_rounded), findsOneWidget);
+      expect(find.text('Save video'), findsNothing);
+      expect(find.byIcon(Icons.download_rounded), findsNothing);
+
+      await tester.tap(find.text('Copy magnet'));
+      expect(copied, isTrue);
+    });
+
+    testWidgets('hides copy when no copy action is supplied', (tester) async {
+      await tester.pumpWidget(
+        _app(const VideoPosterCard(streamCount: 1, onPlay: _noop)),
+      );
+      expect(find.text('Play video'), findsOneWidget);
+      expect(find.text('Copy magnet'), findsNothing);
+      expect(tester.takeException(), isNull);
+    });
+
+    testWidgets('strip labels a magnet stream for the torrent app', (
+      tester,
+    ) async {
+      await tester.pumpWidget(
+        _app(
+          const ReaderVideoStrip(
+            chapterData: ChapterData(
+              images: ['https://a/1.jpg'],
+              videoUrls: [magnet],
+            ),
+          ),
+        ),
+      );
+
+      expect(find.text('Open in torrent app'), findsOneWidget);
+      expect(find.byIcon(Icons.copy_rounded), findsOneWidget);
+      expect(find.byIcon(Icons.download_rounded), findsNothing);
+      expect(tester.takeException(), isNull);
+    });
+  });
 }
 
 Future<void> _noop() async {}

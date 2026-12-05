@@ -6,11 +6,11 @@ import 'package:logger/logger.dart';
 import 'package:test/test.dart';
 
 ReaderImageResolver _resolver() => ReaderImageResolver(
-      urlBuilder: const GenericUrlBuilder(baseUrl: 'https://example.com'),
-      parser: GenericHtmlParser(logger: Logger(level: Level.off)),
-      logger: Logger(level: Level.off),
-      sourceId: 'test',
-    );
+  urlBuilder: const GenericUrlBuilder(baseUrl: 'https://example.com'),
+  parser: GenericHtmlParser(logger: Logger(level: Level.off)),
+  logger: Logger(level: Level.off),
+  sourceId: 'test',
+);
 
 void main() {
   group('ReaderImageResolver pure modes', () {
@@ -20,13 +20,9 @@ void main() {
       expect(r.decodeBase64('!!!not-base64!!!'), isNull);
     });
 
-    test('decodeMaybeBase64Url passes https through, decodes, drops junk',
-        () {
+    test('decodeMaybeBase64Url passes https through, decodes, drops junk', () {
       final r = _resolver();
-      expect(
-        r.decodeMaybeBase64Url('https://a/1.jpg'),
-        'https://a/1.jpg',
-      );
+      expect(r.decodeMaybeBase64Url('https://a/1.jpg'), 'https://a/1.jpg');
       expect(r.decodeMaybeBase64Url('aGVsbG8='), isNull);
       expect(r.decodeMaybeBase64Url('!!!'), isNull);
     });
@@ -86,22 +82,19 @@ void main() {
 
     test('preview CDN scan dedups hencover urls', () {
       final r = _resolver();
-      const html = 'a https://hencover.xyz/preview/x.jpg b '
+      const html =
+          'a https://hencover.xyz/preview/x.jpg b '
           'https://hencover.xyz/preview/x.jpg';
-      expect(
-        r.extractPreviewCdnImageUrls(html),
-        ['https://hencover.xyz/preview/x.jpg'],
-      );
+      expect(r.extractPreviewCdnImageUrls(html), [
+        'https://hencover.xyz/preview/x.jpg',
+      ]);
       expect(r.extractPreviewCdnImageUrls('nothing'), isEmpty);
     });
 
     test('sanitize strips quotes, fixes hosts, resolves, upgrades', () {
       final r = _resolver();
       expect(r.sanitizeImageUrl('"https://a/1.jpg"'), 'https://a/1.jpg');
-      expect(
-        r.sanitizeImageUrl(r'https:\/\/a\/1.jpg'),
-        'https://a/1.jpg',
-      );
+      expect(r.sanitizeImageUrl(r'https:\/\/a\/1.jpg'), 'https://a/1.jpg');
       expect(
         r.sanitizeImageUrl('//cdn.example.com/1.jpg'),
         'https://cdn.example.com/1.jpg',
@@ -124,12 +117,44 @@ void main() {
     test('normalize expands json arrays and dedups', () {
       final r = _resolver();
       expect(
-        r.normalizeChapterImageUrls(
-          ['["https://a/1.jpg"]', 'https://a/1.jpg', ''],
-        ),
+        r.normalizeChapterImageUrls([
+          '["https://a/1.jpg"]',
+          'https://a/1.jpg',
+          '',
+        ]),
         ['https://a/1.jpg'],
       );
       expect(r.normalizeChapterImageUrls([]), isEmpty);
+    });
+
+    test('magnet links extract as stream targets, never page images', () {
+      final r = _resolver();
+      const magnet = 'magnet:?xt=urn:btih:ABCDEF1234567890&dn=episode+12';
+      expect(
+        r.extractChapterVideoUrls(
+          '<a href="$magnet">torrent</a> '
+          '<video><source src="https://a/v/clip.mp4"></video>',
+        ),
+        ['https://a/v/clip.mp4', magnet],
+      );
+      expect(r.extractChapterVideoUrls('no streams here'), isEmpty);
+      // A magnet harvested by a broad image selector is not a page image.
+      expect(r.normalizeChapterImageUrls([magnet]), isEmpty);
+      // Sanitizing never rewrites the magnet scheme or host.
+      expect(r.sanitizeImageUrl(magnet), magnet);
+    });
+
+    test('isMagnetUri matches scheme only, tolerates case and space', () {
+      expect(
+        ReaderImageResolver.isMagnetUri('magnet:?xt=urn:btih:ABCDEF1234567890'),
+        isTrue,
+      );
+      expect(
+        ReaderImageResolver.isMagnetUri('  MAGNET:?xt=urn:btih:abc'),
+        isTrue,
+      );
+      expect(ReaderImageResolver.isMagnetUri('https://a/v/clip.mp4'), isFalse);
+      expect(ReaderImageResolver.isMagnetUri(''), isFalse);
     });
 
     test('decodeChaoticPayload null without key or push', () {
@@ -168,11 +193,7 @@ void main() {
           readerDocument: doc,
           requestConfig: {
             'cap': {
-              'cap': {
-                'selector': '#cap',
-                'attribute': 'src',
-                'required': true,
-              },
+              'cap': {'selector': '#cap', 'attribute': 'src', 'required': true},
               'fixed': 'const-value',
             },
           },

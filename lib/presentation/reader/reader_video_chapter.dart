@@ -1,3 +1,4 @@
+import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:kuron_core/kuron_core.dart' show ChapterData;
 import 'package:kuron_native/kuron_native.dart';
@@ -73,6 +74,12 @@ Future<void> openChapterStream(
   String? title,
   String? referer,
 }) async {
+  // A magnet link is not playable in-app — hand it to the torrent client
+  // instead of the native video player.
+  if (isMagnetStream(url)) {
+    await openMagnetLink(context, url);
+    return;
+  }
   final logger = Logger();
   final l10n = AppLocalizations.of(context);
   try {
@@ -93,6 +100,43 @@ Future<void> openChapterStream(
     if (uri != null && await canLaunchUrl(uri)) {
       await launchUrl(uri, mode: LaunchMode.externalApplication);
     }
+  }
+}
+
+/// Whether [url] is a `magnet:?xt=urn:btih:…` link (e.g. sukebei.nyaa.si)
+/// for external-torrent handoff instead of in-app playback.
+bool isMagnetStream(String url) =>
+    url.trim().toLowerCase().startsWith('magnet:');
+
+/// Hand a magnet link to the system's torrent client.
+///
+/// Shows an error when no app handles `magnet:` (or the launch fails)
+/// instead of dead-ending on the tap.
+Future<void> openMagnetLink(BuildContext context, String url) async {
+  final uri = Uri.tryParse(url.trim());
+  if (uri == null) {
+    if (context.mounted) {
+      CoreSnackbar.showError(context, 'Invalid magnet link');
+    }
+    return;
+  }
+  try {
+    final launched = await launchUrl(uri, mode: LaunchMode.externalApplication);
+    if (!launched && context.mounted) {
+      CoreSnackbar.showError(context, 'No torrent app installed');
+    }
+  } catch (_) {
+    if (context.mounted) {
+      CoreSnackbar.showError(context, 'No torrent app installed');
+    }
+  }
+}
+
+/// Copy a magnet link to the clipboard with a confirmation.
+Future<void> copyMagnetLink(BuildContext context, String url) async {
+  await Clipboard.setData(ClipboardData(text: url));
+  if (context.mounted) {
+    CoreSnackbar.show(context, 'Magnet link copied');
   }
 }
 
@@ -182,6 +226,10 @@ class ReaderVideoChapter extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    // A magnet target opens in the torrent client and is copied — never
+    // played in-app or saved as a file.
+    final firstStream = chapterData.videoUrls.first;
+    final magnet = isMagnetStream(firstStream);
     return Column(
       children: [
         Expanded(
@@ -189,18 +237,22 @@ class ReaderVideoChapter extends StatelessWidget {
             child: VideoPosterCard(
               title: cubit.state.content?.title,
               streamCount: chapterData.videoUrls.length,
+              isMagnet: magnet,
               onPlay: () => openChapterStream(
                 context,
-                chapterData.videoUrls.first,
+                firstStream,
                 title: cubit.state.content?.title,
                 referer: chapterData.videoReferer,
               ),
-              onSave: isDirectFileStream(chapterData.videoUrls.first)
+              onSave: !magnet && isDirectFileStream(firstStream)
                   ? () => saveChapterVideo(
                       context,
-                      chapterData.videoUrls.first,
+                      firstStream,
                       title: cubit.state.content?.title,
                     )
+                  : null,
+              onCopyMagnet: magnet
+                  ? () => copyMagnetLink(context, firstStream)
                   : null,
             ),
           ),
@@ -232,6 +284,8 @@ class ReaderVideoStrip extends StatelessWidget {
     final cs = theme.colorScheme;
     final l10n = AppLocalizations.of(context);
     final streamCount = chapterData.videoUrls.length;
+    final firstStream = chapterData.videoUrls.first;
+    final magnet = isMagnetStream(firstStream);
 
     return Card(
       clipBehavior: Clip.antiAlias,
@@ -257,8 +311,9 @@ class ReaderVideoStrip extends StatelessWidget {
                   mainAxisSize: MainAxisSize.min,
                   children: [
                     Text(
-                      l10n?.readerVideoPlay ?? 'Play video',
-                      maxLines: 1,
+                      magnet
+                          ? 'Open in torrent app'
+                          : l10n?.readerVideoPlay ?? 'Play video',
                       overflow: TextOverflow.ellipsis,
                       style: TextStyleConst.contentTitle.copyWith(
                         color: cs.onSurface,
@@ -279,13 +334,17 @@ class ReaderVideoStrip extends StatelessWidget {
                   ],
                 ),
               ),
-              if (isDirectFileStream(chapterData.videoUrls.first))
+              if (magnet)
                 IconButton(
-                  onPressed: () => saveChapterVideo(
-                    context,
-                    chapterData.videoUrls.first,
-                    title: title,
-                  ),
+                  onPressed: () => copyMagnetLink(context, firstStream),
+                  icon: const Icon(Icons.copy_rounded, size: 20),
+                  color: cs.onSurfaceVariant,
+                  tooltip: 'Copy magnet',
+                )
+              else if (isDirectFileStream(firstStream))
+                IconButton(
+                  onPressed: () =>
+                      saveChapterVideo(context, firstStream, title: title),
                   icon: const Icon(Icons.download_rounded, size: 20),
                   color: cs.onSurfaceVariant,
                   tooltip: l10n?.readerVideoSave ?? 'Save video',
@@ -337,6 +396,8 @@ class VideoPosterCard extends StatelessWidget {
     required this.onPlay,
     this.title,
     this.onSave,
+    this.isMagnet = false,
+    this.onCopyMagnet,
   });
 
   final int streamCount;
@@ -350,6 +411,14 @@ class VideoPosterCard extends StatelessWidget {
   /// or an embed page has nothing to hand the downloader, so the caller passes
   /// null rather than the card pretending.
   final Future<void> Function()? onSave;
+
+  /// Magnet handoff mode: the stream is a `magnet:` link, so the primary
+  /// action opens the torrent client instead of the video player and the
+  /// secondary action copies the link instead of saving a file.
+  final bool isMagnet;
+
+  /// Copy action, shown only in magnet mode. Null otherwise.
+  final Future<void> Function()? onCopyMagnet;
 
   @override
   Widget build(BuildContext context) {
@@ -380,8 +449,16 @@ class VideoPosterCard extends StatelessWidget {
               ],
               FilledButton.icon(
                 onPressed: onPlay,
-                icon: const Icon(Icons.play_arrow_rounded),
-                label: Text(l10n?.readerVideoPlay ?? 'Play video'),
+                icon: Icon(
+                  isMagnet
+                      ? Icons.open_in_new_rounded
+                      : Icons.play_arrow_rounded,
+                ),
+                label: Text(
+                  isMagnet
+                      ? 'Open in torrent app'
+                      : l10n?.readerVideoPlay ?? 'Play video',
+                ),
                 style: FilledButton.styleFrom(
                   padding: const EdgeInsets.symmetric(
                     horizontal: DesignTokens.spaceXl,
@@ -389,7 +466,17 @@ class VideoPosterCard extends StatelessWidget {
                   ),
                 ),
               ),
-              if (onSave != null) ...[
+              if (isMagnet && onCopyMagnet != null) ...[
+                const SizedBox(height: DesignTokens.spaceSm),
+                TextButton.icon(
+                  onPressed: onCopyMagnet,
+                  icon: const Icon(Icons.copy_rounded, size: 20),
+                  label: const Text('Copy magnet'),
+                  style: TextButton.styleFrom(
+                    foregroundColor: cs.onSurfaceVariant,
+                  ),
+                ),
+              ] else if (onSave != null) ...[
                 const SizedBox(height: DesignTokens.spaceSm),
                 TextButton.icon(
                   onPressed: onSave,
