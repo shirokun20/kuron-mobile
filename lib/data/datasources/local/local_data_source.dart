@@ -147,6 +147,7 @@ class LocalDataSource {
             'name': tag.name,
             'type': tag.type,
             'origin': tag.origin,
+            'source_key': tag.sourceKey,
           },
           conflictAlgorithm: ConflictAlgorithm.replace,
         );

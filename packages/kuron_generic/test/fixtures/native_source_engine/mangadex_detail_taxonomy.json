@@ -1,0 +1,45 @@
+{
+  "data": {
+    "id": "11111111-2222-3333-4444-555555555555",
+    "type": "manga",
+    "attributes": {
+      "title": { "en": "Synthetic Taxonomy Case" },
+      "altTitles": [{ "ja": "Taxonomy Case JP" }],
+      "description": { "en": "A synthetic MangaDex-shaped payload for taxonomy parity." },
+      "originalLanguage": "ja",
+      "availableTranslatedLanguages": ["en"],
+      "status": "ongoing",
+      "contentRating": "suggestive",
+      "publicationDemographic": "seinen",
+      "tags": [
+        {
+          "id": "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee",
+          "type": "tag",
+          "attributes": { "name": { "en": "Action" }, "group": "genre" }
+        },
+        {
+          "id": "ffffffff-1111-2222-3333-444444444444",
+          "type": "tag",
+          "attributes": { "name": { "en": "Action" }, "group": "theme" }
+        },
+        {
+          "id": "99999999-8888-7777-6666-555555555555",
+          "type": "tag",
+          "attributes": { "name": { "en": "Drama" }, "group": "genre" }
+        }
+      ]
+    },
+    "relationships": [
+      {
+        "id": "12345678-1234-1234-1234-123456789012",
+        "type": "author",
+        "attributes": { "name": "Hanse" }
+      },
+      {
+        "id": "87654321-4321-4321-4321-210987654321",
+        "type": "artist",
+        "attributes": { "name": "Jungeon" }
+      }
+    ]
+  }
+}

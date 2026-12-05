@@ -15,6 +15,10 @@ import 'package:dio/dio.dart';
 import 'package:kuron_core/kuron_core.dart';
 import 'package:logger/logger.dart';
 
+import 'routing/native_detail_route.dart';
+import 'routing/native_home_route.dart';
+import 'routing/native_reader_route.dart';
+
 import 'generic_http_source.dart';
 
 /// Terminal adapter installed on a disposed scoped client so [Dio.close]
@@ -51,6 +55,16 @@ class GenericSourceFactory implements SourceFactory {
   final Logger _logger;
   final Dio Function(String sourceId)? scopedClientProvider;
 
+  /// Verification-only native Home route (OpenSpec `native-source-engine`
+  /// task 1.4). Null by default: created sources keep Dart behavior.
+  final NativeHomeExecutor? nativeHomeExecutor;
+  final NativeSearchExecutor? nativeSearchExecutor;
+  final NativeHomeRoutePolicy? nativeHomePolicy;
+  final NativeDetailExecutor? nativeDetailExecutor;
+  final NativeDetailRoutePolicy? nativeDetailPolicy;
+  final NativeReaderExecutor? nativeReaderExecutor;
+  final NativeReaderRoutePolicy? nativeReaderPolicy;
+
   /// Per-source scoped [Dio] clones, keyed by source ID (used when no external
   /// [scopedClientProvider] is supplied).
   ///
@@ -73,6 +87,13 @@ class GenericSourceFactory implements SourceFactory {
     required this._dio,
     required this._logger,
     this.scopedClientProvider,
+    this.nativeHomeExecutor,
+    this.nativeSearchExecutor,
+    this.nativeHomePolicy,
+    this.nativeDetailExecutor,
+    this.nativeDetailPolicy,
+    this.nativeReaderExecutor,
+    this.nativeReaderPolicy,
   });
 
   // Returns true for any source that does NOT require a custom Dart adapter
@@ -99,6 +120,13 @@ class GenericSourceFactory implements SourceFactory {
       dio: _scopedDioFor(sourceId),
       logger: _logger,
       rateLimiter: rateLimiter,
+      nativeHomeExecutor: nativeHomeExecutor,
+      nativeSearchExecutor: nativeSearchExecutor,
+      nativeHomePolicy: nativeHomePolicy,
+      nativeDetailExecutor: nativeDetailExecutor,
+      nativeDetailPolicy: nativeDetailPolicy,
+      nativeReaderExecutor: nativeReaderExecutor,
+      nativeReaderPolicy: nativeReaderPolicy,
     );
   }
 

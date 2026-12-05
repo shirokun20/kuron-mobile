@@ -26,6 +26,7 @@ class ContentModel extends Content {
     super.relatedContent = const [],
     super.chapters,
     super.mediaId,
+    super.preserveAbsentMetadata = false,
     this.cachedAt,
   });
 
@@ -53,6 +54,7 @@ class ContentModel extends Content {
       subTitle: content.subTitle,
       relatedContent: content.relatedContent,
       chapters: content.chapters,
+      preserveAbsentMetadata: content.preserveAbsentMetadata,
       cachedAt: DateTime.now(),
     );
   }
@@ -257,6 +259,7 @@ class ContentModel extends Content {
       subTitle: subTitle,
       relatedContent: relatedContent,
       chapters: chapters,
+      preserveAbsentMetadata: preserveAbsentMetadata,
     );
   }
 
@@ -300,6 +303,7 @@ class ContentModel extends Content {
       cachedAt: map['cached_at'] != null
           ? DateTime.fromMillisecondsSinceEpoch(map['cached_at'])
           : null,
+      preserveAbsentMetadata: map['preserve_absent_metadata'] == true,
     );
   }
 
@@ -329,8 +333,13 @@ class ContentModel extends Content {
                 'count': t.count,
                 'url': t.url,
                 'slug': t.slug,
+                if (t.sourceKey != null) 'source_key': t.sourceKey,
+                if (t.targetFilterKind != null)
+                  'target_filter_kind': t.targetFilterKind,
+                if (t.targetValue != null) 'target_value': t.targetValue,
               })
           .toList(),
+      if (preserveAbsentMetadata) 'preserve_absent_metadata': true,
       'chapters': chapters
           ?.map((c) => {
                 'id': c.id,
@@ -367,6 +376,9 @@ class ContentModel extends Content {
           count: t['count'] ?? 0,
           url: t['url'] ?? '',
           slug: t['slug'],
+          sourceKey: t['source_key'] as String?,
+          targetFilterKind: t['target_filter_kind'] as String?,
+          targetValue: t['target_value'] as String?,
         );
       }
       return const Tag(id: 0, name: 'unknown', type: 'tag', count: 0, url: '');
@@ -403,6 +415,7 @@ class ContentModel extends Content {
     ContentStatus? status,
     String? sourceUrl,
     int? totalChapters,
+    bool? preserveAbsentMetadata,
   }) {
     return ContentModel(
       id: id ?? this.id,
@@ -426,6 +439,8 @@ class ContentModel extends Content {
       cachedAt: cachedAt ?? this.cachedAt,
       chapters: chapters ?? this.chapters,
       mediaId: mediaId ?? this.mediaId,
+      preserveAbsentMetadata:
+          preserveAbsentMetadata ?? this.preserveAbsentMetadata,
     );
   }
 

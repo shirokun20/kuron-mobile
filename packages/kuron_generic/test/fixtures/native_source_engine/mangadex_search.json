@@ -1,0 +1,48 @@
+{
+  "result": "ok",
+  "response": "collection",
+  "total": 1,
+  "limit": 30,
+  "offset": 0,
+  "data": [
+    {
+      "id": "a1c7c817-4e59-43b7-936b-5967e81562c0",
+      "type": "manga",
+      "attributes": {
+        "title": {
+          "en": "Kingdom"
+        },
+        "status": "ongoing",
+        "originalLanguage": "ja",
+        "tags": [
+          {
+            "id": "391b0423-d847-456f-aff0-8b0cfc03066b",
+            "type": "tag",
+            "attributes": {
+              "name": {
+                "en": "Action"
+              },
+              "group": "genre"
+            }
+          }
+        ]
+      },
+      "relationships": [
+        {
+          "id": "cover-uuid-2",
+          "type": "cover_art",
+          "attributes": {
+            "fileName": "kingdom-cover.jpg"
+          }
+        },
+        {
+          "id": "author-uuid-2",
+          "type": "author",
+          "attributes": {
+            "name": "Hara Yasuhisa"
+          }
+        }
+      ]
+    }
+  ]
+}

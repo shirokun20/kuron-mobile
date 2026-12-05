@@ -1355,8 +1355,15 @@ class _DetailScreenState extends State<DetailScreen> {
     final tag = DetailScreen.resolveCreatorTagForTesting(content, name, type);
     final tagId = tag == null
         ? null
-        : (tag.id != 0 ? tag.id.toString() : tag.slug ?? tag.id.toString());
-    _searchByTag(name, tagId: tagId, tagType: type, sourceId: content.sourceId);
+        : (tag.targetValue ??
+            tag.sourceKey ??
+            (tag.id != 0 ? tag.id.toString() : tag.slug ?? tag.id.toString()));
+    _searchByTag(
+      name,
+      tagId: tagId,
+      tagType: tag?.targetFilterKind ?? type,
+      sourceId: content.sourceId,
+    );
   }
 
   List<Widget> _buildSynopsisSection(Content content) {
@@ -1375,7 +1382,10 @@ class _DetailScreenState extends State<DetailScreen> {
     final allTags = <Tag>[];
 
     void addTag(Tag tag) {
-      final key = '${tag.type}:${tag.name.toLowerCase()}';
+      final identity = (tag.sourceKey?.isNotEmpty == true)
+          ? tag.sourceKey!
+          : tag.name.toLowerCase();
+      final key = '${tag.type}:$identity';
       if (seen.add(key)) allTags.add(tag);
     }
 
@@ -1406,8 +1416,10 @@ class _DetailScreenState extends State<DetailScreen> {
       formatCount: _formatNumber,
       onTagTap: (tag) => _searchByTag(
         tag.name,
-        tagId: tag.id != 0 ? tag.id.toString() : tag.slug ?? tag.id.toString(),
-        tagType: tag.type,
+        tagId: tag.targetValue ??
+            tag.sourceKey ??
+            (tag.id != 0 ? tag.id.toString() : tag.slug ?? tag.id.toString()),
+        tagType: tag.targetFilterKind ?? tag.type,
         sourceId: content.sourceId,
       ),
     );

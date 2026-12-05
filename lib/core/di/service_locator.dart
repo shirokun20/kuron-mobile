@@ -49,6 +49,7 @@ import 'package:nhasixapp/core/network/source_health_monitor.dart';
 import 'package:nhasixapp/core/di/webview_session_registry.dart';
 
 // Data Sources
+import 'package:nhasixapp/data/datasources/remote/native_source_client.dart';
 import 'package:nhasixapp/data/datasources/remote/remote_data_source.dart';
 import 'package:nhasixapp/data/datasources/remote/anti_detection.dart';
 import 'package:nhasixapp/data/datasources/remote/nhentai_scraper.dart';
@@ -276,12 +277,16 @@ void _setupCore() {
             configService: getIt<RemoteConfigService>(),
             tagDataManager: getIt<TagDataManager>(),
           ));
-  getIt.registerFactory<DynamicFormSearchCubit>(() => DynamicFormSearchCubit(
-        remoteOptionDataSource: getIt<DynamicFormRemoteOptionDataSource>(),
-        userDataRepository: getIt<UserDataRepository>(),
-        remoteConfigService: getIt<RemoteConfigService>(),
-        logger: getIt<Logger>(),
-      ));
+  getIt.registerFactory<DynamicFormSearchCubit>(
+    () => DynamicFormSearchCubit(
+      remoteOptionDataSource: getIt<DynamicFormRemoteOptionDataSource>(),
+      userDataRepository: getIt<UserDataRepository>(),
+      remoteConfigService: getIt<RemoteConfigService>(),
+      logger: getIt<Logger>(),
+      nativeSearchExecutor: getIt<NativeSourceHomeClient>(),
+      nativeSearchPolicy: getIt<NativeHomeRoutePolicy>(),
+    ),
+  );
 
   // Language Service — loads language metadata from assets/configs/languages.json
   getIt.registerLazySingleton<LanguageService>(
@@ -889,12 +894,57 @@ void _setupDataSources() {
     },
   );
 
+  // Native source-engine Home verification route (OpenSpec
+  // `native-source-engine` task 1.4). Default-off explicit internal
+  // routing: enrolled keys are listed, but the master switch stays off so
+  // production keeps the Dart adapters until the integrated cutover.
+  getIt.registerLazySingleton<NativeHomeRoutePolicy>(
+    () => const NativeHomeRoutePolicy(
+      verificationEnabled:
+          kDebugMode && bool.fromEnvironment('KURON_VERIFY_NATIVE_HOME'),
+      enrolledHomeKeys: {'nicomanga@1.3.5:home', 'mangadex@1.1.14:home'},
+      enrolledSearchKeys: {'nicomanga@1.3.5:search', 'mangadex@1.1.14:search'},
+      enrolledTagFeedKeys: {
+        'nicomanga@1.3.5:tagFeed',
+        'mangadex@1.1.14:tagFeed',
+      },
+      enrolledSearchFormKeys: {'nicomanga@1.3.5:searchForm'},
+    ),
+  );
+  getIt.registerLazySingleton<NativeDetailRoutePolicy>(
+    () => const NativeDetailRoutePolicy(
+      verificationEnabled:
+          kDebugMode && bool.fromEnvironment('KURON_VERIFY_NATIVE_HOME'),
+      enrolledDetailKeys: {'nicomanga@1.3.5:detail', 'mangadex@1.1.14:detail'},
+      enrolledChaptersKeys: {'mangadex@1.1.14:chapters'},
+    ),
+  );
+  getIt.registerLazySingleton<NativeReaderRoutePolicy>(
+    () => const NativeReaderRoutePolicy(
+      verificationEnabled:
+          kDebugMode && bool.fromEnvironment('KURON_VERIFY_NATIVE_HOME'),
+      enrolledReaderKeys: {'nicomanga@1.3.5:reader', 'mangadex@1.1.14:reader'},
+    ),
+  );
+  getIt.registerLazySingleton<NativeSourceHomeClient>(
+    () => NativeSourceHomeClient(logger: getIt<Logger>()),
+  );
+
   // Generic Source Factory — catch-all factory for config-driven providers
-  getIt.registerLazySingleton<GenericSourceFactory>(() => GenericSourceFactory(
-        dio: getIt<Dio>(),
-        logger: getIt<Logger>(),
-        scopedClientProvider: HttpClientManager.scopedClientForSource,
-      ));
+  getIt.registerLazySingleton<GenericSourceFactory>(
+    () => GenericSourceFactory(
+      dio: getIt<Dio>(),
+      logger: getIt<Logger>(),
+      scopedClientProvider: HttpClientManager.scopedClientForSource,
+      nativeHomeExecutor: getIt<NativeSourceHomeClient>(),
+      nativeSearchExecutor: getIt<NativeSourceHomeClient>(),
+      nativeHomePolicy: getIt<NativeHomeRoutePolicy>(),
+      nativeDetailExecutor: getIt<NativeSourceHomeClient>(),
+      nativeDetailPolicy: getIt<NativeDetailRoutePolicy>(),
+      nativeReaderExecutor: getIt<NativeSourceHomeClient>(),
+      nativeReaderPolicy: getIt<NativeReaderRoutePolicy>(),
+    ),
+  );
 
   // GenericHttpSource for nhentai — config-driven primary source.
   // Source ID is 'nhentai' (taken directly from nhentai-config.json, no override).

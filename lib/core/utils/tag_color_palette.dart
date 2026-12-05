@@ -15,12 +15,15 @@ class TagColorPalette {
     'group': Color(0xFFA85A5A),
     'language': Color(0xFFB8873B),
     'category': Color(0xFF7D7269),
+    'genre': Color(0xFF8E6FB8),
     'uploader': Color(0xFF5FA383),
     'female': Color(0xFFB85F87),
     'male': Color(0xFF5A86C2),
     'other': Color(0xFF8A6B5C),
     'misc': Color(0xFF8B7C57),
     'tag': Color(0xFFBF6C63),
+    'unclassified': Color(0xFF9B9B9B),
+    'unknown': Color(0xFF9B9B9B),
   };
 
   static const Map<String, Color> _darkColors = <String, Color>{
@@ -30,12 +33,15 @@ class TagColorPalette {
     'group': Color(0xFFB77A74),
     'language': Color(0xFFC2A46E),
     'category': Color(0xFF8A847E),
+    'genre': Color(0xFFA98FD4),
     'uploader': Color(0xFF6F9F87),
     'female': Color(0xFFC98A9B),
     'male': Color(0xFF7FA5C9),
     'other': Color(0xFF7E726D),
     'misc': Color(0xFF9B8F67),
     'tag': Color(0xFFB8776D),
+    'unclassified': Color(0xFF8E8E93),
+    'unknown': Color(0xFF8E8E93),
   };
 
   static const List<Color> _lightFallbackColors = <Color>[

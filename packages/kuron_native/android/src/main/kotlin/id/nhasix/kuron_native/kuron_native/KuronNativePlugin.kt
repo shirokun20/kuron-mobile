@@ -44,6 +44,10 @@ import android.widget.Button
 import android.widget.LinearLayout
 import android.widget.TextView
 import java.util.concurrent.atomic.AtomicBoolean
+import id.nhasix.kuron_native.kuron_native.sourceengine.DefaultSourceEngine
+import id.nhasix.kuron_native.kuron_native.sourceengine.OkHttpSourceHttpTransport
+import id.nhasix.kuron_native.kuron_native.sourceengine.SourceEngineChannelHandler
+import id.nhasix.kuron_native.kuron_native.sourceengine.SourceEngineConstants
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.ConnectionPool
@@ -59,6 +63,8 @@ class KuronNativePlugin :
     PluginRegistry.ActivityResultListener {
     
     private lateinit var channel: MethodChannel
+    private var sourceEngineChannel: MethodChannel? = null
+    private var sourceEngineHandler: SourceEngineChannelHandler? = null
     private lateinit var downloadEventChannel: io.flutter.plugin.common.EventChannel
     private lateinit var context: Context
     private var activityBinding: ActivityPluginBinding? = null
@@ -266,13 +272,34 @@ class KuronNativePlugin :
         channel.setMethodCallHandler(this)
         context = flutterPluginBinding.applicationContext
 
-        // Initialize download event channel and handler
-        downloadEventChannel = io.flutter.plugin.common.EventChannel(flutterPluginBinding.binaryMessenger, "kuron_native/download_progress")
-        downloadHandler = id.nhasix.kuron_native.kuron_native.download.DownloadHandler(context, downloadEventChannel)
-
         // Initialize DNS resolver
         val prefs = context.getSharedPreferences("kuron_dns", Context.MODE_PRIVATE)
         dnsResolver = id.nhasix.kuron_native.kuron_native.network.DnsResolver(context, prefs)
+
+        val mainHandler = Handler(Looper.getMainLooper())
+        val sourceHttpTransport = OkHttpSourceHttpTransport(
+            clientProvider = { dnsResolver.getHttpClient() },
+            cookieProvider = { url ->
+                runCatching { CookieManager.getInstance().getCookie(url) }.getOrNull()
+            },
+            cookieSaver = { url, setCookies ->
+                runCatching {
+                    val manager = CookieManager.getInstance()
+                    for (cookie in setCookies) {
+                        manager.setCookie(url, cookie)
+                    }
+                    manager.flush()
+                }
+            },
+        )
+        sourceEngineHandler = SourceEngineChannelHandler(
+            engine = DefaultSourceEngine(httpTransport = sourceHttpTransport),
+            mainDispatcher = { runnable -> mainHandler.post(runnable) },
+        )
+        sourceEngineChannel = MethodChannel(
+            flutterPluginBinding.binaryMessenger,
+            SourceEngineConstants.CHANNEL_NAME,
+        ).also { it.setMethodCallHandler(sourceEngineHandler) }
 
         // Register native animated-WebP PlatformView.
         // AnimatedWebPView guards API level internally:
@@ -1449,6 +1476,10 @@ class KuronNativePlugin :
 
     override fun onDetachedFromEngine(binding: FlutterPlugin.FlutterPluginBinding) {
         channel.setMethodCallHandler(null)
+        sourceEngineChannel?.setMethodCallHandler(null)
+        sourceEngineChannel = null
+        sourceEngineHandler?.detach()
+        sourceEngineHandler = null
         downloadHandler.dispose()
         dnsResolver.clearCache()
         cancelledThumbnailRequests.clear()

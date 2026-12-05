@@ -372,27 +372,32 @@ class ContentRepositoryImpl implements ContentRepository {
       final List<FilterItem> parodies = [];
       final List<FilterItem> groups = [];
 
-      // The href slug is the exact archive key the site publishes
-      // (`/manga-author/hanse/`), so it wins over re-slugifying the display
-      // name. Only then fall back to the name. #69.
+      // Prefer explicit native targetFilterKind / targetValue, then sourceKey,
+      // then href slug, and finally display name. #69.
+      final effectiveKind = (tag.targetFilterKind?.trim().isNotEmpty == true)
+          ? tag.targetFilterKind!.trim()
+          : tag.type;
+      final explicitTarget = tag.targetValue?.trim();
+      final explicitKey = tag.sourceKey?.trim();
       final slug = tag.slug?.trim();
-      final rawValue = (slug != null && slug.isNotEmpty) ? slug : tag.name;
+      final rawValue = (explicitTarget != null && explicitTarget.isNotEmpty)
+          ? explicitTarget
+          : (explicitKey != null && explicitKey.isNotEmpty)
+              ? explicitKey
+              : (slug != null && slug.isNotEmpty)
+                  ? slug
+                  : tag.name;
 
-      // We pass the raw slug as well using a special prefix so the scraper knows the exact type if it needs it.
-      // E.g. 'artist:', 'magazine:'
       final mappedItem = FilterItem.include(
-        '${tag.type}:$rawValue',
-        tagType: tag.type,
+        '$effectiveKind:$rawValue',
+        tagType: effectiveKind,
         tagName: tag.name,
         tagSlug: rawValue == tag.name ? null : rawValue,
       );
 
-      // `author` has no dedicated bucket in the app filter; it rides the
-      // artist channel but must keep its own type so the scraper picks
-      // `authorSearch` instead of `artistSearch`.
       final filterItem = FilterItem.include(rawValue);
 
-      switch (tag.type) {
+      switch (effectiveKind) {
         case TagType.artist:
         case 'author':
           artists.add(mappedItem);
@@ -407,11 +412,14 @@ class ContentRepositoryImpl implements ContentRepository {
           groups.add(mappedItem);
           break;
         case 'magazine':
-          // Put magazine in tags but with a prefix
           tags.add(mappedItem);
           break;
         default:
-          tags.add(filterItem);
+          final hasTypedTarget = tag.targetFilterKind != null ||
+              tag.targetValue != null ||
+              tag.sourceKey != null ||
+              (effectiveKind != TagType.tag && effectiveKind.isNotEmpty);
+          tags.add(hasTypedTarget ? mappedItem : filterItem);
       }
 
       final filter = SearchFilter(
@@ -938,9 +946,13 @@ class ContentRepositoryImpl implements ContentRepository {
 
     void process(List<FilterItem> items, String type) {
       for (final item in items) {
-        // `author` shares the artist bucket with `artist`; keep the real tag
-        // type so the scraper can route to authorSearch vs artistSearch.
-        final resolvedType = item.tagType == 'author' ? 'author' : type;
+        // Preserve explicit tagType (e.g. author, genre, category, language,
+        // or distinct native targetFilterKind) before falling back to bucket.
+        final explicitTagType = item.tagType?.trim();
+        final resolvedType =
+            (explicitTagType != null && explicitTagType.isNotEmpty)
+                ? explicitTagType
+                : type;
         final coreItem = core.FilterItem(
           id: 0, // App doesn't store ID for filter items
           name: item.value,

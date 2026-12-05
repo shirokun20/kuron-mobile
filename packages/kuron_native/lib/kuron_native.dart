@@ -1,4 +1,5 @@
 import 'kuron_native_platform_interface.dart';
+
 import 'dart:typed_data';
 
 import 'src/bubble_box.dart';
@@ -10,6 +11,7 @@ export 'src/doh_provider.dart'; // Export DoH provider constants
 export 'src/native_download_payload.dart'; // v2 download payload model (§7)
 export 'src/bubble_box.dart'; // Export BubbleBox model
 export 'src/onnx_model_pin.dart'; // Export ONNX runtime-download pin loader
+export 'src/source_engine_channel.dart'; // Export native source-engine channel
 
 class KuronNative {
   // Singleton instance
@@ -74,7 +76,7 @@ class KuronNative {
     required String contentUri,
     required String destinationPath,
     Function(int processed, int total, int imageCount, String currentFile)?
-        onProgress,
+    onProgress,
   }) {
     return KuronNativePlatform.instance.extractZipFile(
       contentUri: contentUri,
@@ -249,8 +251,10 @@ class KuronNative {
     required String url,
     String? userAgent,
   }) {
-    return KuronNativePlatform.instance
-        .getHeadlessClearance(url: url, userAgent: userAgent);
+    return KuronNativePlatform.instance.getHeadlessClearance(
+      url: url,
+      userAgent: userAgent,
+    );
   }
 
   Future<Map<String, dynamic>?> showCaptchaWebView({
@@ -300,10 +304,7 @@ class KuronNative {
   /// Writes cookies into the native WebView cookie store (shared with
   /// headless loads) so JS-rendered pages pass Cloudflare with the same
   /// clearance the Dart cookie jar already holds.
-  Future<bool?> setCookies({
-    required String url,
-    required String cookies,
-  }) {
+  Future<bool?> setCookies({required String url, required String cookies}) {
     return KuronNativePlatform.instance.setCookies(url: url, cookies: cookies);
   }
 

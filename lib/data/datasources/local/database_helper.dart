@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:io';
+import 'package:flutter/foundation.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:sqflite/sqflite.dart';
 import 'package:logger/logger.dart';
@@ -9,7 +10,7 @@ import 'package:nhasixapp/core/di/service_locator.dart';
 class DatabaseHelper {
   static const String _databaseName = 'nhasix_app.db';
   static const int _databaseVersion =
-      17; // v17: anomaly_records + error_log (source-anomaly-report Grup 1)
+      18; // v18: content_tags identity includes type + source_key
 
   static Database? _database;
   static final Logger _logger = getIt<Logger>();
@@ -17,6 +18,10 @@ class DatabaseHelper {
   // Singleton pattern
   DatabaseHelper._privateConstructor();
   static final DatabaseHelper instance = DatabaseHelper._privateConstructor();
+
+  @visibleForTesting
+  Future<void> upgradeForTest(Database db, int oldVersion, int newVersion) =>
+      _onUpgrade(db, oldVersion, newVersion);
 
   // Get database instance
   Future<Database> get database async {
@@ -536,6 +541,39 @@ class DatabaseHelper {
       }
     }
 
+    if (oldVersion < 18 && newVersion >= 18) {
+      _logger.i(
+          'Upgrading to version 18: Preserving content_tags identity across type and source_key');
+      try {
+        await db.execute('''
+          CREATE TABLE content_tags_v18 (
+            content_id TEXT NOT NULL,
+            source_id TEXT NOT NULL DEFAULT 'nhentai',
+            name TEXT NOT NULL,
+            type TEXT NOT NULL DEFAULT 'tag',
+            origin TEXT NOT NULL DEFAULT 'history',
+            source_key TEXT NOT NULL DEFAULT '',
+            PRIMARY KEY (content_id, source_id, type, name, source_key)
+          )
+        ''');
+        await db.execute('''
+          INSERT OR IGNORE INTO content_tags_v18
+            (content_id, source_id, name, type, origin, source_key)
+          SELECT content_id, source_id, name, type, origin, ''
+          FROM content_tags
+        ''');
+        await db.execute('DROP TABLE content_tags');
+        await db.execute('ALTER TABLE content_tags_v18 RENAME TO content_tags');
+        await db.execute(
+            'CREATE INDEX idx_content_tags_name ON content_tags (name)');
+        await db.execute(
+            'CREATE INDEX idx_content_tags_content ON content_tags (content_id, source_id)');
+      } catch (e) {
+        _logger.e('Error upgrading content_tags to v18: $e');
+        rethrow;
+      }
+    }
+
     if (oldVersion < 13 && newVersion >= 13) {
       _logger.i('Upgrading to version 13: Adding favorite collections tables');
       try {
@@ -770,7 +808,8 @@ class DatabaseHelper {
         name TEXT NOT NULL,
         type TEXT NOT NULL DEFAULT 'tag',
         origin TEXT NOT NULL DEFAULT 'history',
-        PRIMARY KEY (content_id, source_id, name)
+        source_key TEXT NOT NULL DEFAULT '',
+        PRIMARY KEY (content_id, source_id, type, name, source_key)
       )
     ''');
     batch.execute(
