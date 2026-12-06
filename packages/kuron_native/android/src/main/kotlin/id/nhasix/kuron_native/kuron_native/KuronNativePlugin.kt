@@ -14,7 +14,10 @@ import android.os.Build
 import android.net.ConnectivityManager
 import android.net.Uri
 import android.os.Environment
+import android.provider.MediaStore
 import android.provider.Settings
+import android.content.ContentValues
+import android.media.MediaScannerConnection
 import android.os.Handler
 import android.os.Looper
 import java.io.File
@@ -254,6 +257,8 @@ class KuronNativePlugin :
     // AvifConverter's epoch/flag scheme.
     private val activePdfOutputs = ConcurrentHashMap.newKeySet<String>()
     private val pdfCancelRequested = ConcurrentHashMap.newKeySet<String>()
+    private val videoDownloadStates = ConcurrentHashMap<String, MutableMap<String, Any?>>()
+    private val videoDownloadCounter = java.util.concurrent.atomic.AtomicLong(1L)
     @Volatile
     private var pdfConvertEpoch = 0L
 
@@ -787,21 +792,26 @@ class KuronNativePlugin :
             val url = call.argument<String>("url")
             val fileName = call.argument<String>("fileName")
             val destinationDir = call.argument<String>("destinationDir")
-            val title = call.argument<String>("title")
-            val description = call.argument<String>("description")
             val mimeType = call.argument<String>("mimeType")
             val cookie = call.argument<String>("cookie")
             val userAgent = call.argument<String>("userAgent")
             val referer = call.argument<String>("referer")
 
-            if (url == null || fileName == null) {
+            if (url.isNullOrBlank() || fileName.isNullOrBlank()) {
                 result.error("INVALID_ARGS", "Url and fileName are required", null)
                 return
             }
 
-            val request = DownloadManager.Request(Uri.parse(url))
-            
-            // Set Headers (attach WebView cookies if caller didn't supply one)
+            val downloadId = "vid_${videoDownloadCounter.getAndIncrement()}"
+            videoDownloadStates[downloadId] = mutableMapOf(
+                "status" to "pending",
+                "bytesDownloaded" to 0L,
+                "totalBytes" to -1L,
+                "reason" to 0,
+                "localUri" to null,
+            )
+            result.success(downloadId)
+
             val effectiveCookie = if (!cookie.isNullOrBlank()) {
                 cookie
             } else {
@@ -811,62 +821,172 @@ class KuronNativePlugin :
                     null
                 }
             }
-            if (!effectiveCookie.isNullOrBlank()) {
-                request.addRequestHeader("Cookie", effectiveCookie)
-            }
-            if (!userAgent.isNullOrBlank()) {
-                request.addRequestHeader("User-Agent", userAgent)
-            }
-            if (!referer.isNullOrBlank()) {
-                request.addRequestHeader("Referer", referer)
-            }
 
-            // Set Details
-            if (title != null) {
-                request.setTitle(title)
-            }
-            if (description != null) {
-                request.setDescription(description)
-            }
-            if (mimeType != null) {
-                request.setMimeType(mimeType)
-            }
-
-            // Set Destination (scoped storage friendly)
-            if (destinationDir != null) {
-                 request.setDestinationInExternalProhibitedDir(
-                    context, 
-                    Environment.DIRECTORY_DOWNLOADS, 
-                    "$destinationDir/$fileName"
-                )
-            } else {
-                 request.setDestinationInExternalProhibitedDir(
-                    context, 
-                    Environment.DIRECTORY_DOWNLOADS, 
-                     fileName
+            networkExecutor.execute {
+                downloadVideoWithOkHttp(
+                    downloadId = downloadId,
+                    url = url,
+                    fileName = fileName,
+                    destinationDir = destinationDir,
+                    mimeType = mimeType ?: "video/mp4",
+                    cookie = effectiveCookie,
+                    userAgent = userAgent,
+                    referer = referer,
                 )
             }
-            
-            // A download the user cannot see finishing is indistinguishable
-            // from a button that did nothing.
-            request.setNotificationVisibility(
-                DownloadManager.Request.VISIBILITY_VISIBLE_NOTIFY_COMPLETED
-            )
-            
-            val manager = context.getSystemService(Context.DOWNLOAD_SERVICE) as DownloadManager
-            val downloadId = manager.enqueue(request)
-            
-            result.success(downloadId.toString())
-
         } catch (e: Exception) {
             result.error("DOWNLOAD_FAILED", e.message, null)
         }
     }
 
+    private fun downloadVideoWithOkHttp(
+        downloadId: String,
+        url: String,
+        fileName: String,
+        destinationDir: String?,
+        mimeType: String,
+        cookie: String?,
+        userAgent: String?,
+        referer: String?,
+    ) {
+        val state = videoDownloadStates[downloadId] ?: return
+        val client = OkHttpClient.Builder()
+            .connectTimeout(30, TimeUnit.SECONDS)
+            .readTimeout(120, TimeUnit.SECONDS)
+            .followRedirects(true)
+            .followSslRedirects(true)
+            .build()
+
+        val reqBuilder = okhttp3.Request.Builder()
+            .url(url)
+            .header(
+                "User-Agent",
+                if (!userAgent.isNullOrBlank()) userAgent
+                else "Mozilla/5.0 (Linux; Android 13) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/123.0.0.0 Mobile Safari/537.36",
+            )
+        if (!referer.isNullOrBlank()) {
+            reqBuilder.header("Referer", referer)
+        }
+        if (!cookie.isNullOrBlank()) {
+            reqBuilder.header("Cookie", cookie)
+        }
+
+        var mediaUri: Uri? = null
+        var legacyFile: File? = null
+        try {
+            client.newCall(reqBuilder.build()).execute().use { response ->
+                if (!response.isSuccessful) {
+                    state["status"] = "failed"
+                    state["reason"] = response.code
+                    return
+                }
+                val body = response.body ?: run {
+                    state["status"] = "failed"
+                    state["reason"] = 1
+                    return
+                }
+                val totalBytes = body.contentLength()
+                state["status"] = "running"
+                state["totalBytes"] = totalBytes
+
+                val outputStream = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                    val relativeDir = if (!destinationDir.isNullOrBlank()) {
+                        "${Environment.DIRECTORY_DOWNLOADS}/$destinationDir"
+                    } else {
+                        Environment.DIRECTORY_DOWNLOADS
+                    }
+                    val values = ContentValues().apply {
+                        put(MediaStore.Downloads.DISPLAY_NAME, fileName)
+                        put(MediaStore.Downloads.MIME_TYPE, mimeType)
+                        put(MediaStore.Downloads.RELATIVE_PATH, relativeDir)
+                        put(MediaStore.Downloads.IS_PENDING, 1)
+                    }
+                    val inserted = context.contentResolver.insert(
+                        MediaStore.Downloads.EXTERNAL_CONTENT_URI,
+                        values,
+                    ) ?: throw IllegalStateException("MediaStore insert returned null")
+                    mediaUri = inserted
+                    context.contentResolver.openOutputStream(inserted)
+                        ?: throw IllegalStateException("Cannot open MediaStore output stream")
+                } else {
+                    val baseDir = Environment.getExternalStoragePublicDirectory(
+                        Environment.DIRECTORY_DOWNLOADS,
+                    )
+                    val targetDir = if (!destinationDir.isNullOrBlank()) {
+                        File(baseDir, destinationDir)
+                    } else {
+                        baseDir
+                    }
+                    if (!targetDir.exists()) targetDir.mkdirs()
+                    val file = File(targetDir, fileName)
+                    legacyFile = file
+                    FileOutputStream(file)
+                }
+
+                var downloaded = 0L
+                val buffer = ByteArray(64 * 1024)
+                outputStream.use { out ->
+                    body.byteStream().use { input ->
+                        while (true) {
+                            val read = input.read(buffer)
+                            if (read == -1) break
+                            out.write(buffer, 0, read)
+                            downloaded += read
+                            state["bytesDownloaded"] = downloaded
+                        }
+                        out.flush()
+                    }
+                }
+
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q && mediaUri != null) {
+                    val doneValues = ContentValues().apply {
+                        put(MediaStore.Downloads.IS_PENDING, 0)
+                    }
+                    context.contentResolver.update(mediaUri!!, doneValues, null, null)
+                    state["localUri"] = mediaUri.toString()
+                } else if (legacyFile != null) {
+                    MediaScannerConnection.scanFile(
+                        context,
+                        arrayOf(legacyFile!!.absolutePath),
+                        arrayOf(mimeType),
+                        null,
+                    )
+                    state["localUri"] = Uri.fromFile(legacyFile).toString()
+                }
+                state["bytesDownloaded"] = downloaded
+                if (totalBytes <= 0L) {
+                    state["totalBytes"] = downloaded
+                }
+                state["status"] = "successful"
+            }
+        } catch (e: Exception) {
+            android.util.Log.w("KuronNative", "downloadVideoWithOkHttp failed: ${e.message}")
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q && mediaUri != null) {
+                try {
+                    context.contentResolver.delete(mediaUri!!, null, null)
+                } catch (_: Exception) {}
+            } else if (legacyFile != null && legacyFile!!.exists()) {
+                legacyFile!!.delete()
+            }
+            state["status"] = "failed"
+            state["reason"] = 1
+        }
+    }
+
     private fun handleGetDownloadStatus(call: MethodCall, result: Result) {
-        val downloadId = call.argument<String>("downloadId")?.toLongOrNull()
-        if (downloadId == null) {
+        val rawId = call.argument<String>("downloadId")
+        if (rawId.isNullOrBlank()) {
             result.error("INVALID_ARGS", "downloadId is required", null)
+            return
+        }
+        val activeState = videoDownloadStates[rawId]
+        if (activeState != null) {
+            result.success(HashMap(activeState))
+            return
+        }
+        val downloadId = rawId.toLongOrNull()
+        if (downloadId == null) {
+            result.success(null)
             return
         }
         try {

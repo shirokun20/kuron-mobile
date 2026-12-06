@@ -176,8 +176,9 @@ Future<void> saveChapterVideo(
   final l10n = AppLocalizations.of(context);
   final fileName = videoFileName(title: title, url: url);
   final relativePath = 'Download/Kuron/$fileName';
-  final displayTitle = (title?.trim().isNotEmpty ?? false)
-      ? title!.trim()
+  final rawTitle = title?.trim() ?? '';
+  final displayTitle = (rawTitle.isNotEmpty && rawTitle.toLowerCase() != 'unknown')
+      ? rawTitle
       : fileName;
   final nativeClient = native ?? KuronNative.instance;
   final mountedCheck = isMounted ?? () => context.mounted;
@@ -281,10 +282,11 @@ Future<void> saveChapterVideo(
 /// Filename for a saved video: the chapter title when it has one, the URL's own
 /// last segment otherwise — never a host's generic `video.mp4`.
 String videoFileName({String? title, required String url}) {
-  final heading = (title?.trim() ?? '').replaceAll(
+  final rawHeading = (title?.trim() ?? '').replaceAll(
     RegExp(r'[\\/:*?"<>|\r\n]'),
     '',
   );
+  final heading = rawHeading.toLowerCase() == 'unknown' ? '' : rawHeading;
   final base = heading.isEmpty ? 'video' : heading;
   final extension =
       Uri.tryParse(url)?.path.split('.').last.toLowerCase() ?? 'mp4';
