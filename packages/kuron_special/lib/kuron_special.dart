@@ -20,6 +20,7 @@ export 'src/generic_bypass/generic_bypass_source_factory.dart';
 export 'src/hentairead/hentairead_source_factory.dart'
     show WebViewReaderSourceFactory;
 export 'src/vihentai/vihentai_source_factory.dart';
+export 'src/hanime/hanime_source_factory.dart';
 export 'src/schale/schale_source_factory.dart';
 export 'src/comix/comix_cipher.dart';
 export 'src/comix/comix_dto.dart';

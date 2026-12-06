@@ -1043,6 +1043,7 @@ void _setupDataSources() {
         ),
         HentaiNexusSourceFactory(dio: getIt<Dio>(), logger: getIt<Logger>()),
         HitomiSourceFactory(dio: getIt<Dio>(), logger: getIt<Logger>()),
+        HanimeSourceFactory(dio: getIt<Dio>(), logger: getIt<Logger>()),
         // CF-protected generic sources
         WebViewReaderSourceFactory(
           sourceId: 'hentairead',
