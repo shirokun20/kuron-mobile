@@ -119,7 +119,51 @@ class HanimeAdapter implements GenericAdapter {
     Map<String, dynamic> rawConfig, {
     CancelToken? cancelToken,
   }) async {
-    return const [];
+    final slug = _normalizeSlug(contentId);
+    final records = await catalog.entries(cancelToken: cancelToken);
+    final target = _findBySlug(records, slug);
+    if (target == null) return const [];
+
+    final targetSlug = (target['slug'] as String).toLowerCase();
+    final targetBrand = (target['brand'] as String).trim().toLowerCase();
+    final targetTags = (target['tags'] as List)
+        .map((e) => e.toString().toLowerCase())
+        .toSet();
+
+    final scored = <({int score, int favorites, Map<String, Object?> record})>[];
+    for (final record in records) {
+      final candidateSlug = (record['slug'] as String).toLowerCase();
+      if (candidateSlug == targetSlug) continue;
+
+      var score = 0;
+      final brand = (record['brand'] as String).trim().toLowerCase();
+      if (targetBrand.isNotEmpty && brand == targetBrand) {
+        score += 3;
+      }
+      if (targetTags.isNotEmpty) {
+        for (final tag in (record['tags'] as List)) {
+          if (targetTags.contains(tag.toString().toLowerCase())) {
+            score += 2;
+          }
+        }
+      }
+      scored.add((
+        score: score,
+        favorites: record['favorites'] as int,
+        record: record,
+      ));
+    }
+
+    scored.sort((a, b) {
+      final byScore = b.score.compareTo(a.score);
+      if (byScore != 0) return byScore;
+      return b.favorites.compareTo(a.favorites);
+    });
+
+    return scored
+        .take(12)
+        .map((entry) => _toContent(entry.record))
+        .toList(growable: false);
   }
 
   @override

@@ -312,7 +312,10 @@ void main() {
         throwsA(isA<FormatException>()),
       );
       expect(await adapter.fetchChapterImages('', config), isNull);
-      expect(await adapter.fetchRelated('slug-1', config), isEmpty);
+      final related = await adapter.fetchRelated('slug-1', config);
+      expect(related.length, 12);
+      expect(related.any((c) => c.id == 'slug-1'), isFalse);
+      expect(await adapter.fetchRelated('no-such-slug', config), isEmpty);
       expect(await adapter.fetchComments('slug-1', config), isEmpty);
     });
 
