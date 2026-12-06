@@ -1034,12 +1034,25 @@ class ContentRepositoryImpl implements ContentRepository {
         ? (navigation['genreTagType'] as String? ?? 'genre')
         : 'genre';
 
+    final urlPatterns =
+        (rawConfig?['scraper'] as Map<String, dynamic>?)?['urlPatterns']
+            as Map<String, dynamic>?;
+    bool preservesRawTag(String patternKey) {
+      final pattern = urlPatterns?[patternKey];
+      final transform = pattern is Map
+          ? (pattern['tagTransform'] as String? ?? '').trim()
+          : '';
+      return transform == 'urlEncode' || transform == 'base64';
+    }
+
     if (mappedQuery.startsWith(genrePrefix)) {
       final rawSlug = mappedQuery.substring(genrePrefix.length).trim();
-      final normalizedSlug = rawSlug
-          .toLowerCase()
-          .replaceAll(RegExp(r'\s+'), '-')
-          .replaceAll(RegExp(r'^-|-$'), '');
+      final normalizedSlug = preservesRawTag('genreSearch')
+          ? rawSlug
+          : rawSlug
+                .toLowerCase()
+                .replaceAll(RegExp(r'\s+'), '-')
+                .replaceAll(RegExp(r'^-|-$'), '');
 
       if (normalizedSlug.isNotEmpty) {
         includeTags.add(
@@ -1061,10 +1074,12 @@ class ContentRepositoryImpl implements ContentRepository {
           : 'tag:';
       if (tagPrefix.isNotEmpty && mappedQuery.startsWith(tagPrefix)) {
         final rawSlug = mappedQuery.substring(tagPrefix.length).trim();
-        final normalizedSlug = rawSlug
-            .toLowerCase()
-            .replaceAll(RegExp(r'\s+'), '-')
-            .replaceAll(RegExp(r'^-|-$'), '');
+        final normalizedSlug = preservesRawTag('tagSearch')
+            ? rawSlug
+            : rawSlug
+                  .toLowerCase()
+                  .replaceAll(RegExp(r'\s+'), '-')
+                  .replaceAll(RegExp(r'^-|-$'), '');
 
         if (normalizedSlug.isNotEmpty) {
           includeTags.add(

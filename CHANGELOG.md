@@ -8,6 +8,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ## [Unreleased]
 
+ - 🐛 (search/tags): fall back to raw `q` query param in `GenericScraperAdapter._searchRaw` when a source has no `searchForm` and uses path `{query}` templates, and preserve raw tag case/spaces in `DetailTagQueryResolver` and `ContentRepositoryImpl` when `tagTransform` is `urlEncode` or `base64` (fixes MissAV search and artist/genre 404s).
  - 🔧 (reader/video,cli): extend `ProxyWebViewHandler.sniffVideoStreams` settle delay to 2500ms so late `.ass` subtitles are captured, skip ASS vector drawings and `crossorigin` blocking in `VideoPlayerActivity`, and add `--no-clean` to `./kuron build`.
  - 🆕 (reader/video): sniff `.ass`, `.vtt`, and `.srt` subtitle URLs in `ProxyWebViewHandler.sniffVideoStreams`, convert external subtitles to WebVTT `<track>` elements in `VideoPlayerActivity`, and use `chapters.defaultTitle` or detail `fields['title']` instead of `'1'` for sole-chapter `addCurrentPageAsChapter` entries.
  - 🐛 (reader/video): forward `videoStreamSniffer` through `GenericBypassSourceFactory` so `requiresBypass` video sources (such as MissAV) run `webviewSniff`, and let `addCurrentPageAsChapter` populate the current page as chapter `1` when a single-episode detail page yields zero chapters.

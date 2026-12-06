@@ -121,17 +121,18 @@ class DetailTagQueryResolver {
       return '$normalizedType:$tagName';
     }
 
-    final valueSource =
-        (mapping['valueSource'] as String? ?? 'tagIdOrName').trim();
+    final valueSource = (mapping['valueSource'] as String? ?? 'tagIdOrName')
+        .trim();
     final sameAsTypes =
         (mapping['sameAsTypes'] as List<dynamic>? ?? const <dynamic>[])
             .map((e) => e.toString().toLowerCase().trim())
             .where((e) => e.isNotEmpty)
             .toList();
 
-    final candidateTypes = <String>[normalizedType, ...sameAsTypes]
-        .where((e) => e.isNotEmpty)
-        .toList();
+    final candidateTypes = <String>[
+      normalizedType,
+      ...sameAsTypes,
+    ].where((e) => e.isNotEmpty).toList();
 
     var resolvedTagId = tagId?.trim();
     if ((resolvedTagId == null ||
@@ -164,8 +165,8 @@ class DetailTagQueryResolver {
     }
 
     final param = (mapping['param'] as String? ?? '').trim();
-    final requiredPattern =
-        (mapping['requiredPattern'] as String? ?? '').trim();
+    final requiredPattern = (mapping['requiredPattern'] as String? ?? '')
+        .trim();
 
     if (requiredPattern.isNotEmpty) {
       final regex = RegExp(requiredPattern);
@@ -252,28 +253,44 @@ class DetailTagQueryResolver {
       'author': 'authorSearch',
       'artist': 'artistSearch',
     };
-    final directPattern = directRoutes[normalizedTagType];
-    if (directPattern != null && urlPatterns.containsKey(directPattern)) {
-      var slug = tagName.toLowerCase().trim();
-      if (tagId != null && int.tryParse(tagId) == null) {
-        slug = tagId.toLowerCase().trim();
-      }
-      slug = slug
+    bool preservesRawTag(String patternKey) {
+      final pattern = _asMap(urlPatterns[patternKey]);
+      final transform = (pattern['tagTransform'] as String? ?? '').trim();
+      return transform == 'urlEncode' || transform == 'base64';
+    }
+
+    String formatTagSlug(String rawName, {required bool preserveRaw}) {
+      final candidate = (tagId != null && int.tryParse(tagId) == null)
+          ? tagId.trim()
+          : rawName.trim();
+      if (preserveRaw) return candidate;
+      return candidate
+          .toLowerCase()
           .replaceAll(RegExp(r'\s+'), '-')
           .replaceAll(RegExp(r'-+'), '-')
           .replaceAll(RegExp(r'^-|-$'), '');
+    }
+
+    final directPattern = directRoutes[normalizedTagType];
+    if (directPattern != null && urlPatterns.containsKey(directPattern)) {
+      final slug = formatTagSlug(
+        tagName,
+        preserveRaw: preservesRawTag(directPattern),
+      );
       return '$normalizedTagType:$slug';
     }
 
     final hasGenreSearch = urlPatterns.containsKey('genreSearch');
 
-    final genrePrefix =
-        (navigation['genreQueryPrefix'] as String? ?? 'genre:').trim();
+    final genrePrefix = (navigation['genreQueryPrefix'] as String? ?? 'genre:')
+        .trim();
     final tagPrefix = (navigation['tagQueryPrefix'] as String? ?? '').trim();
-    final genreTagType =
-        (navigation['genreTagType'] as String? ?? 'genre').trim().toLowerCase();
+    final genreTagType = (navigation['genreTagType'] as String? ?? 'genre')
+        .trim()
+        .toLowerCase();
 
-    final isGenreLikeTag = normalizedTagType.isEmpty ||
+    final isGenreLikeTag =
+        normalizedTagType.isEmpty ||
         normalizedTagType == 'tag' ||
         normalizedTagType == genreTagType;
 
@@ -281,17 +298,20 @@ class DetailTagQueryResolver {
       return null;
     }
 
-    var slug = tagName.toLowerCase().trim();
-    if (tagId != null && int.tryParse(tagId) == null) {
-      slug = tagId.toLowerCase().trim();
-    }
+    final targetPattern =
+        (tagPrefix.isNotEmpty &&
+            normalizedTagType.isNotEmpty &&
+            normalizedTagType != genreTagType &&
+            urlPatterns.containsKey('tagSearch'))
+        ? 'tagSearch'
+        : 'genreSearch';
+    final slug = formatTagSlug(
+      tagName,
+      preserveRaw: preservesRawTag(targetPattern),
+    );
 
-    slug = slug
-        .replaceAll(RegExp(r'\s+'), '-')
-        .replaceAll(RegExp(r'-+'), '-')
-        .replaceAll(RegExp(r'^-|-$'), '');
-
-    final actualPrefix = (tagPrefix.isNotEmpty &&
+    final actualPrefix =
+        (tagPrefix.isNotEmpty &&
             normalizedTagType.isNotEmpty &&
             normalizedTagType != genreTagType)
         ? tagPrefix

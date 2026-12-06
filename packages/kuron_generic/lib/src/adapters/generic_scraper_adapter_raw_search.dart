@@ -363,7 +363,9 @@ extension _GenericScraperRawSearch on GenericScraperAdapter {
         'category';
 
     final rawQueryValue =
-        firstRawValue(queryParamName) ?? firstRawValue('query');
+        firstRawValue(queryParamName) ??
+        firstRawValue('query') ??
+        (formParamsCfg.isEmpty ? firstRawValue('q') : null);
     final rawTagValue = firstRawValue(tagParamName) ?? firstRawValue('tag');
     final rawCategoryValue =
         firstRawValue(categoryParamName) ?? firstRawValue('category');
@@ -492,6 +494,7 @@ extension _GenericScraperRawSearch on GenericScraperAdapter {
     if (queryInPathTemplate) {
       rawMap.remove(queryParamName);
       rawMap.remove('query');
+      if (formParamsCfg.isEmpty) rawMap.remove('q');
     }
     if (tagInPathTemplate) {
       rawMap.remove(tagParamName);
@@ -555,7 +558,11 @@ extension _GenericScraperRawSearch on GenericScraperAdapter {
           // (leaving `?q=&query=maid` makes sites ignore the search text).
           final isQuery = decodedValue == '{query}';
           final sourceKeys = isQuery
-              ? <String>{queryParamName, 'query'}
+              ? <String>{
+                  queryParamName,
+                  'query',
+                  if (formParamsCfg.isEmpty) 'q',
+                }
               : <String>{tagParamName, 'tag'};
           final rawValues = <String>[];
           for (final k in sourceKeys) {
