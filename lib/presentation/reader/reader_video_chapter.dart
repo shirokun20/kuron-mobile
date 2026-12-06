@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:kuron_core/kuron_core.dart' show ChapterData;
@@ -7,6 +9,7 @@ import 'package:url_launcher/url_launcher.dart';
 
 import '../../core/constants/design_tokens.dart';
 import '../../core/constants/text_style_const.dart';
+import '../../core/services/notification_service.dart';
 import '../../core/utils/snackbar_utils.dart';
 import 'state/reader_cubit.dart';
 import '../../l10n/app_localizations.dart';
@@ -158,26 +161,111 @@ bool isDirectFileStream(String url) {
   ].any((extension) => path.endsWith(extension));
 }
 
-/// Save a chapter's video to the public Downloads folder.
-///
-/// Success is reported by the system download notification; only a refusal
-/// needs a message here, since a silent button looks broken.
+/// Save a chapter's video to `Download/Kuron/<fileName>` with request headers,
+/// inline progress polling, and app notification updates.
 Future<void> saveChapterVideo(
   BuildContext context,
   String url, {
   String? title,
+  String? referer,
+  NotificationService? notificationService,
+  KuronNative? native,
+  ValueChanged<double?>? onProgress,
+  bool Function()? isMounted,
 }) async {
   final l10n = AppLocalizations.of(context);
   final fileName = videoFileName(title: title, url: url);
+  final relativePath = 'Download/Kuron/$fileName';
+  final displayTitle = (title?.trim().isNotEmpty ?? false)
+      ? title!.trim()
+      : fileName;
+  final nativeClient = native ?? KuronNative.instance;
+  final mountedCheck = isMounted ?? () => context.mounted;
+
   try {
-    await KuronNative.instance.startDownload(
+    final downloadId = await nativeClient.startDownload(
       url: url,
       fileName: fileName,
-      title: title,
+      destinationDir: 'Kuron',
+      title: displayTitle,
       mimeType: mimeTypeForFileName(fileName),
+      referer: referer,
     );
     if (context.mounted) {
-      CoreSnackbar.show(context, 'Downloading $fileName');
+      CoreSnackbar.show(context, 'Saving to $relativePath');
+    }
+    if (downloadId == null || downloadId.isEmpty) {
+      return;
+    }
+
+    final notifId = 'video_$downloadId';
+    await notificationService?.showDownloadStarted(
+      contentId: notifId,
+      title: displayTitle,
+    );
+
+    var lastNotifiedPct = -1;
+    // Poll DownloadManager every 500ms while this reader widget remains active.
+    for (var tick = 0; tick < 3600; tick++) {
+      await Future<void>.delayed(const Duration(milliseconds: 500));
+      if (!mountedCheck()) return;
+
+      final info = await nativeClient.getDownloadStatus(downloadId);
+      if (info == null || !mountedCheck()) return;
+
+      final status = info['status'] as String? ?? 'unknown';
+      final bytes = (info['bytesDownloaded'] as num?)?.toInt() ?? 0;
+      final total = (info['totalBytes'] as num?)?.toInt() ?? -1;
+      final progress = total > 0 ? (bytes / total).clamp(0.0, 1.0) : null;
+      onProgress?.call(progress);
+
+      if (status == 'successful') {
+        await notificationService?.showDownloadCompleted(
+          contentId: notifId,
+          title: displayTitle,
+          downloadPath: relativePath,
+        );
+        if (context.mounted) {
+          CoreSnackbar.show(context, 'Saved to $relativePath');
+        }
+        return;
+      }
+
+      if (status == 'failed') {
+        final reason = (info['reason'] as num?)?.toInt() ?? 0;
+        final baseError = l10n?.downloadFailed ?? 'Download failed';
+        final errorMsg = (reason >= 400 && reason < 600)
+            ? '$baseError (HTTP $reason)'
+            : reason > 0
+                ? '$baseError ($reason)'
+                : baseError;
+        await notificationService?.showDownloadError(
+          contentId: notifId,
+          title: displayTitle,
+          error: errorMsg,
+        );
+        if (context.mounted) {
+          CoreSnackbar.showError(context, errorMsg);
+        }
+        return;
+      }
+
+      if (status == 'running' || status == 'pending' || status == 'paused') {
+        final pct = progress != null ? (progress * 100).round() : 0;
+        if (progress != null && (lastNotifiedPct < 0 || pct - lastNotifiedPct >= 5)) {
+          lastNotifiedPct = pct;
+          await notificationService?.updateDownloadProgress(
+            contentId: notifId,
+            progress: pct,
+            title: displayTitle,
+            isPaused: status == 'paused',
+            mbDownloaded: bytes / (1024 * 1024),
+            totalMb: total > 0 ? total / (1024 * 1024) : null,
+          );
+        }
+      } else {
+        return;
+      }
     }
   } catch (e) {
     Logger().w('video chapter download failed: $e');
@@ -235,6 +323,8 @@ class ReaderVideoChapter extends StatefulWidget {
 
 class _ReaderVideoChapterState extends State<ReaderVideoChapter> {
   int _selected = 0;
+  bool _saving = false;
+  double? _saveProgress;
 
   @override
   void didUpdateWidget(covariant ReaderVideoChapter oldWidget) {
@@ -244,6 +334,36 @@ class _ReaderVideoChapterState extends State<ReaderVideoChapter> {
       widget.chapterData.videoUrls,
     )) {
       _selected = 0;
+    }
+  }
+
+  Future<void> _handleSave(String stream) async {
+    if (_saving) return;
+    setState(() {
+      _saving = true;
+      _saveProgress = null;
+    });
+    try {
+      await saveChapterVideo(
+        context,
+        stream,
+        title: widget.cubit.state.content?.title,
+        referer: widget.chapterData.videoReferer,
+        notificationService: widget.cubit.notificationService,
+        isMounted: () => mounted,
+        onProgress: (p) {
+          if (mounted) {
+            setState(() => _saveProgress = p);
+          }
+        },
+      );
+    } finally {
+      if (mounted) {
+        setState(() {
+          _saving = false;
+          _saveProgress = null;
+        });
+      }
     }
   }
 
@@ -279,12 +399,10 @@ class _ReaderVideoChapterState extends State<ReaderVideoChapter> {
                 subtitles: widget.chapterData.videoSubtitles,
               ),
               onSave: !magnet && isDirectFileStream(stream)
-                  ? () => saveChapterVideo(
-                      context,
-                      stream,
-                      title: widget.cubit.state.content?.title,
-                    )
+                  ? () => _handleSave(stream)
                   : null,
+              isSaving: _saving,
+              saveProgress: _saveProgress,
               onCopyMagnet: magnet
                   ? () => copyMagnetLink(context, stream)
                   : null,
@@ -316,12 +434,18 @@ String videoServerLabel(int index) => 'Server ${index + 1}';
 /// `Server 1…N` chips that pick which stream the play and save actions use,
 /// defaulting to the first stream.
 class ReaderVideoStrip extends StatefulWidget {
-  const ReaderVideoStrip({super.key, required this.chapterData, this.title});
+  const ReaderVideoStrip({
+    super.key,
+    required this.chapterData,
+    this.title,
+    this.notificationService,
+  });
 
   final ChapterData chapterData;
 
   /// Chapter title, shown in the player header and used as the saved filename.
   final String? title;
+  final NotificationService? notificationService;
 
   @override
   State<ReaderVideoStrip> createState() => _ReaderVideoStripState();
@@ -329,6 +453,8 @@ class ReaderVideoStrip extends StatefulWidget {
 
 class _ReaderVideoStripState extends State<ReaderVideoStrip> {
   int _selected = 0;
+  bool _saving = false;
+  double? _saveProgress;
 
   @override
   void didUpdateWidget(covariant ReaderVideoStrip oldWidget) {
@@ -338,6 +464,36 @@ class _ReaderVideoStripState extends State<ReaderVideoStrip> {
       widget.chapterData.videoUrls,
     )) {
       _selected = 0;
+    }
+  }
+
+  Future<void> _handleSave(String stream) async {
+    if (_saving) return;
+    setState(() {
+      _saving = true;
+      _saveProgress = null;
+    });
+    try {
+      await saveChapterVideo(
+        context,
+        stream,
+        title: widget.title,
+        referer: widget.chapterData.videoReferer,
+        notificationService: widget.notificationService,
+        isMounted: () => mounted,
+        onProgress: (p) {
+          if (mounted) {
+            setState(() => _saveProgress = p);
+          }
+        },
+      );
+    } finally {
+      if (mounted) {
+        setState(() {
+          _saving = false;
+          _saveProgress = null;
+        });
+      }
     }
   }
 
@@ -422,14 +578,21 @@ class _ReaderVideoStripState extends State<ReaderVideoStrip> {
                     )
                   else if (isDirectFileStream(stream))
                     IconButton(
-                      onPressed: () => saveChapterVideo(
-                        context,
-                        stream,
-                        title: widget.title,
-                      ),
-                      icon: const Icon(Icons.download_rounded, size: 20),
+                      onPressed: _saving ? null : () => _handleSave(stream),
+                      icon: _saving
+                          ? SizedBox(
+                              width: 18,
+                              height: 18,
+                              child: CircularProgressIndicator(
+                                value: _saveProgress,
+                                strokeWidth: 2,
+                              ),
+                            )
+                          : const Icon(Icons.download_rounded, size: 20),
                       color: cs.onSurfaceVariant,
-                      tooltip: l10n?.readerVideoSave ?? 'Save video',
+                      tooltip: _saving && _saveProgress != null
+                          ? 'Saving ${(_saveProgress! * 100).round()}%'
+                          : (l10n?.readerVideoSave ?? 'Save video'),
                     ),
                   Icon(
                     Icons.chevron_right,
@@ -510,6 +673,8 @@ class VideoPosterCard extends StatelessWidget {
     this.onSelectStream,
     this.isMagnet = false,
     this.onCopyMagnet,
+    this.isSaving = false,
+    this.saveProgress,
   });
 
   final int streamCount;
@@ -535,6 +700,10 @@ class VideoPosterCard extends StatelessWidget {
 
   /// Copy action, shown only in magnet mode. Null otherwise.
   final Future<void> Function()? onCopyMagnet;
+
+  /// Active download state for the Save button.
+  final bool isSaving;
+  final double? saveProgress;
 
   @override
   Widget build(BuildContext context) {
@@ -595,9 +764,24 @@ class VideoPosterCard extends StatelessWidget {
               ] else if (onSave != null) ...[
                 const SizedBox(height: DesignTokens.spaceSm),
                 TextButton.icon(
-                  onPressed: onSave,
-                  icon: const Icon(Icons.download_rounded, size: 20),
-                  label: Text(l10n?.readerVideoSave ?? 'Save video'),
+                  onPressed: isSaving ? null : onSave,
+                  icon: isSaving
+                      ? SizedBox(
+                          width: 16,
+                          height: 16,
+                          child: CircularProgressIndicator(
+                            value: saveProgress,
+                            strokeWidth: 2,
+                          ),
+                        )
+                      : const Icon(Icons.download_rounded, size: 20),
+                  label: Text(
+                    isSaving
+                        ? (saveProgress != null
+                              ? 'Saving ${(saveProgress! * 100).round()}%'
+                              : 'Saving…')
+                        : (l10n?.readerVideoSave ?? 'Save video'),
+                  ),
                   style: TextButton.styleFrom(
                     foregroundColor: cs.onSurfaceVariant,
                   ),

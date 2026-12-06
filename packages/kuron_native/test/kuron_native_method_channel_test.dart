@@ -227,4 +227,57 @@ void main() {
       expect(streams, isEmpty);
     });
   });
+
+  group('startDownload & getDownloadStatus', () {
+    test('startDownload forwards referer and destinationDir', () async {
+      final calls = <MethodCall>[];
+      TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+          .setMockMethodCallHandler(channel, (MethodCall methodCall) async {
+            calls.add(methodCall);
+            return '99';
+          });
+
+      final id = await platform.startDownload(
+        url: 'https://cdn.example.com/v.mp4',
+        fileName: 'clip.mp4',
+        destinationDir: 'Kuron',
+        referer: 'https://oppai.stream/',
+      );
+
+      expect(id, '99');
+      expect(calls.single.method, 'startDownload');
+      expect(calls.single.arguments, {
+        'url': 'https://cdn.example.com/v.mp4',
+        'fileName': 'clip.mp4',
+        'destinationDir': 'Kuron',
+        'savePath': null,
+        'title': null,
+        'description': null,
+        'mimeType': null,
+        'cookie': null,
+        'userAgent': null,
+        'referer': 'https://oppai.stream/',
+      });
+    });
+
+    test('getDownloadStatus returns native status map', () async {
+      TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+          .setMockMethodCallHandler(channel, (MethodCall methodCall) async {
+            expect(methodCall.method, 'getDownloadStatus');
+            expect(methodCall.arguments, {'downloadId': '99'});
+            return {
+              'status': 'running',
+              'bytesDownloaded': 512,
+              'totalBytes': 1024,
+              'reason': 0,
+              'localUri': null,
+            };
+          });
+
+      final status = await platform.getDownloadStatus('99');
+      expect(status?['status'], 'running');
+      expect(status?['bytesDownloaded'], 512);
+      expect(status?['totalBytes'], 1024);
+    });
+  });
 }

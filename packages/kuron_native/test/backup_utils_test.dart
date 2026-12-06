@@ -98,7 +98,12 @@ class MockKuronNativePlatform
     String? mimeType,
     String? cookie,
     String? userAgent,
+    String? referer,
   }) => Future.value('download_id');
+
+  @override
+  Future<Map<String, dynamic>?> getDownloadStatus(String downloadId) =>
+      Future.value(null);
 
   @override
   Future<Map<String, dynamic>?> convertImagesToPdf({

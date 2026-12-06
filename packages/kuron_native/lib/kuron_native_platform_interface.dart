@@ -93,8 +93,14 @@ abstract class KuronNativePlatform extends PlatformInterface {
     String? mimeType,
     String? cookie,
     String? userAgent,
+    String? referer,
   }) {
     throw UnimplementedError('startDownload() has not been implemented.');
+  }
+
+  // Query status/progress of a system download started by [startDownload]
+  Future<Map<String, dynamic>?> getDownloadStatus(String downloadId) {
+    throw UnimplementedError('getDownloadStatus() has not been implemented.');
   }
 
   // Convert a list of images to a PDF file natively

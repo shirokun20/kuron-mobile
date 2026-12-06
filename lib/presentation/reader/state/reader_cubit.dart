@@ -34,6 +34,7 @@ import '../../../core/models/image_metadata.dart';
 import '../../../core/config/remote_config_service.dart';
 import '../../../core/services/image_metadata_service.dart';
 import '../../../core/services/local_image_preloader.dart';
+import '../../../core/services/notification_service.dart';
 import '../../widgets/content_list_widget.dart';
 import '../../utils/chapter_language_presenter.dart';
 import '../../utils/chapter_order_utils.dart';
@@ -83,6 +84,7 @@ class ReaderCubit extends BaseCubit<ReaderState> {
     required this.remoteConfigService,
     required super.logger,
     this.userDataRepository,
+    this.notificationService,
   }) : _logger = logger,
        super(initialState: const ReaderState());
 
@@ -113,6 +115,7 @@ class ReaderCubit extends BaseCubit<ReaderState> {
   final ContentSourceRegistry contentSourceRegistry;
   final PersistCookieJar ehentaiCookieJar;
   final RemoteConfigService remoteConfigService;
+  final NotificationService? notificationService;
   final UserDataRepository? userDataRepository;
   final Logger _logger;
 

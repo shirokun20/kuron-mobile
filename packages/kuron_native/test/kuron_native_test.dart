@@ -91,8 +91,14 @@ class MockKuronNativePlatform
     String? mimeType,
     String? cookie,
     String? userAgent,
+    String? referer,
   }) async {
     return 'mock_download_id';
+  }
+
+  @override
+  Future<Map<String, dynamic>?> getDownloadStatus(String downloadId) async {
+    return null;
   }
 
   @override

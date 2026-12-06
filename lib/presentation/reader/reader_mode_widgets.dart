@@ -568,6 +568,7 @@ class _ReaderContentWidgetState extends State<_ReaderContentWidget> {
                 child: ReaderVideoStrip(
                   chapterData: chapterData,
                   title: state.content?.title,
+                  notificationService: widget.cubit.notificationService,
                 ),
               );
             }
@@ -679,6 +680,7 @@ class _ReaderContentWidgetState extends State<_ReaderContentWidget> {
         child: ReaderVideoStrip(
           chapterData: chapterData,
           title: widget.state.content?.title,
+          notificationService: widget.cubit.notificationService,
         ),
       ),
     );

@@ -94,6 +94,7 @@ class KuronNative {
     String? mimeType,
     String? cookie,
     String? userAgent,
+    String? referer,
   }) {
     return KuronNativePlatform.instance.startDownload(
       url: url,
@@ -105,7 +106,12 @@ class KuronNative {
       mimeType: mimeType,
       cookie: cookie,
       userAgent: userAgent,
+      referer: referer,
     );
+  }
+
+  Future<Map<String, dynamic>?> getDownloadStatus(String downloadId) {
+    return KuronNativePlatform.instance.getDownloadStatus(downloadId);
   }
 
   Future<Map<String, dynamic>?> convertImagesToPdf({

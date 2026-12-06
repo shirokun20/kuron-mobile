@@ -8,6 +8,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ## [Unreleased]
 
+ - 🔧 (reader/video): forward `Referer` and WebView `Cookie` headers in `KuronNative.startDownload`, add `getDownloadStatus` (`DownloadManager.Query`) polling, save chapter videos to `Download/Kuron/<fileName>` with inline progress, and emit progress/completion/error updates via `NotificationService`.
  - 🆕 (hanime): add `HanimeCatalogCache`, `HanimeAdapter`, and `HanimeSourceFactory` wired in `service_locator.dart` using `search_hvs` catalog caching (TTL + ETag + `Isolate.run` filtering) and canonical `hanime.tv` WebView playback.
  - 🐛 (search/tags): fall back to raw `q` query param in `GenericScraperAdapter._searchRaw` when a source has no `searchForm` and uses path `{query}` templates, and preserve raw tag case/spaces in `DetailTagQueryResolver` and `ContentRepositoryImpl` when `tagTransform` is `urlEncode` or `base64` (fixes MissAV search and artist/genre 404s).
  - 🔧 (reader/video,cli): extend `ProxyWebViewHandler.sniffVideoStreams` settle delay to 2500ms so late `.ass` subtitles are captured, skip ASS vector drawings and `crossorigin` blocking in `VideoPlayerActivity`, and add `--no-clean` to `./kuron build`.

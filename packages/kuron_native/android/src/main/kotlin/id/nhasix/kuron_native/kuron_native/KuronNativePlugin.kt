@@ -302,6 +302,9 @@ class KuronNativePlugin :
             "startDownload" -> {
                 handleStartDownload(call, result)
             }
+            "getDownloadStatus" -> {
+                handleGetDownloadStatus(call, result)
+            }
             "convertImagesToPdf" -> {
                 handleConvertToPdf(call, result)
             }
@@ -789,6 +792,7 @@ class KuronNativePlugin :
             val mimeType = call.argument<String>("mimeType")
             val cookie = call.argument<String>("cookie")
             val userAgent = call.argument<String>("userAgent")
+            val referer = call.argument<String>("referer")
 
             if (url == null || fileName == null) {
                 result.error("INVALID_ARGS", "Url and fileName are required", null)
@@ -797,12 +801,24 @@ class KuronNativePlugin :
 
             val request = DownloadManager.Request(Uri.parse(url))
             
-            // Set Headers
-            if (cookie != null) {
-                request.addRequestHeader("Cookie", cookie)
+            // Set Headers (attach WebView cookies if caller didn't supply one)
+            val effectiveCookie = if (!cookie.isNullOrBlank()) {
+                cookie
+            } else {
+                try {
+                    CookieManager.getInstance().getCookie(url)
+                } catch (_: Exception) {
+                    null
+                }
             }
-            if (userAgent != null) {
+            if (!effectiveCookie.isNullOrBlank()) {
+                request.addRequestHeader("Cookie", effectiveCookie)
+            }
+            if (!userAgent.isNullOrBlank()) {
                 request.addRequestHeader("User-Agent", userAgent)
+            }
+            if (!referer.isNullOrBlank()) {
+                request.addRequestHeader("Referer", referer)
             }
 
             // Set Details
@@ -844,6 +860,55 @@ class KuronNativePlugin :
 
         } catch (e: Exception) {
             result.error("DOWNLOAD_FAILED", e.message, null)
+        }
+    }
+
+    private fun handleGetDownloadStatus(call: MethodCall, result: Result) {
+        val downloadId = call.argument<String>("downloadId")?.toLongOrNull()
+        if (downloadId == null) {
+            result.error("INVALID_ARGS", "downloadId is required", null)
+            return
+        }
+        try {
+            val manager = context.getSystemService(Context.DOWNLOAD_SERVICE) as DownloadManager
+            val query = DownloadManager.Query().setFilterById(downloadId)
+            manager.query(query)?.use { cursor ->
+                if (!cursor.moveToFirst()) {
+                    result.success(null)
+                    return
+                }
+                val statusCol = cursor.getColumnIndex(DownloadManager.COLUMN_STATUS)
+                val downloadedCol = cursor.getColumnIndex(DownloadManager.COLUMN_BYTES_DOWNLOADED_SO_FAR)
+                val totalCol = cursor.getColumnIndex(DownloadManager.COLUMN_TOTAL_SIZE_BYTES)
+                val reasonCol = cursor.getColumnIndex(DownloadManager.COLUMN_REASON)
+                val localUriCol = cursor.getColumnIndex(DownloadManager.COLUMN_LOCAL_URI)
+
+                val rawStatus = if (statusCol >= 0) cursor.getInt(statusCol) else -1
+                val statusName = when (rawStatus) {
+                    DownloadManager.STATUS_PENDING -> "pending"
+                    DownloadManager.STATUS_RUNNING -> "running"
+                    DownloadManager.STATUS_PAUSED -> "paused"
+                    DownloadManager.STATUS_SUCCESSFUL -> "successful"
+                    DownloadManager.STATUS_FAILED -> "failed"
+                    else -> "unknown"
+                }
+                val bytesDownloaded = if (downloadedCol >= 0) cursor.getLong(downloadedCol) else 0L
+                val totalBytes = if (totalCol >= 0) cursor.getLong(totalCol) else -1L
+                val reason = if (reasonCol >= 0) cursor.getInt(reasonCol) else 0
+                val localUri = if (localUriCol >= 0) cursor.getString(localUriCol) else null
+
+                result.success(
+                    mapOf(
+                        "status" to statusName,
+                        "bytesDownloaded" to bytesDownloaded,
+                        "totalBytes" to totalBytes,
+                        "reason" to reason,
+                        "localUri" to localUri,
+                    )
+                )
+            } ?: result.success(null)
+        } catch (e: Exception) {
+            result.error("DOWNLOAD_STATUS_FAILED", e.message, null)
         }
     }
     

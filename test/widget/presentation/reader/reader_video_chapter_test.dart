@@ -361,6 +361,25 @@ void main() {
       expect(find.byIcon(Icons.download_rounded), findsNothing);
       expect(tester.takeException(), isNull);
     });
+
+    testWidgets('shows saving progress label when isSaving is true', (
+      tester,
+    ) async {
+      await tester.pumpWidget(
+        _app(
+          const VideoPosterCard(
+            streamCount: 1,
+            onPlay: _noop,
+            onSave: _noop,
+            isSaving: true,
+            saveProgress: 0.42,
+          ),
+        ),
+      );
+
+      expect(find.text('Saving 42%'), findsOneWidget);
+      expect(find.byType(CircularProgressIndicator), findsOneWidget);
+    });
   });
 }
 

@@ -1846,6 +1846,7 @@ void _setupCubits() {
       contentSourceRegistry: getIt<ContentSourceRegistry>(),
       ehentaiCookieJar: getIt<PersistCookieJar>(),
       remoteConfigService: getIt<RemoteConfigService>(),
+      notificationService: getIt<NotificationService>(),
       logger: getIt<Logger>(),
     ),
   );

@@ -211,6 +211,7 @@ class MethodChannelKuronNative extends KuronNativePlatform {
     String? mimeType,
     String? cookie,
     String? userAgent,
+    String? referer,
   }) async {
     final downloadId = await methodChannel.invokeMethod<String>(
       'startDownload',
@@ -224,9 +225,18 @@ class MethodChannelKuronNative extends KuronNativePlatform {
         'mimeType': mimeType,
         'cookie': cookie,
         'userAgent': userAgent,
+        'referer': referer,
       },
     );
     return downloadId;
+  }
+
+  @override
+  Future<Map<String, dynamic>?> getDownloadStatus(String downloadId) async {
+    return await methodChannel.invokeMapMethod<String, dynamic>(
+      'getDownloadStatus',
+      {'downloadId': downloadId},
+    );
   }
 
   @override
