@@ -318,9 +318,26 @@ String videoFileName({String? title, required String url}) {
   final extension =
       Uri.tryParse(url)?.path.split('.').last.toLowerCase() ?? 'mp4';
   // Filesystem-safe on every Android volume: 255 bytes, and these titles are
-  // mostly CJK where a character is three bytes.
-  final maxBaseLength = 60;
-  return '${base.length > maxBaseLength ? base.substring(0, maxBaseLength) : base}.$extension';
+  // mostly CJK where a character is three bytes. Preserve a trailing
+  // ` - <episode>` suffix when truncating so episode numbers stay intact.
+  const maxBaseLength = 60;
+  String clipped;
+  if (base.length <= maxBaseLength) {
+    clipped = base;
+  } else {
+    final sep = base.lastIndexOf(' - ');
+    if (sep > 0) {
+      final suffix = base.substring(sep);
+      if (suffix.length < maxBaseLength - 3) {
+        clipped = '${base.substring(0, maxBaseLength - suffix.length)}$suffix';
+      } else {
+        clipped = base.substring(0, maxBaseLength);
+      }
+    } else {
+      clipped = base.substring(0, maxBaseLength);
+    }
+  }
+  return '$clipped.$extension';
 }
 
 String mimeTypeForFileName(String fileName) {

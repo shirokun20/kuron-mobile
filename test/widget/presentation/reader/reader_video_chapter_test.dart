@@ -282,6 +282,16 @@ void main() {
       );
       expect(name.length, lessThanOrEqualTo(64));
     });
+
+    test('preserves trailing episode suffix when truncating long title', () {
+      final name = videoFileName(
+        title:
+            'Very Long Series Title That Exceeds Sixty Characters Easily - Episode 12',
+        url: 'https://cdn.example.com/v/8891.mp4',
+      );
+      expect(name.length, lessThanOrEqualTo(64));
+      expect(name, endsWith(' - Episode 12.mp4'));
+    });
   });
 
   group('isMagnetStream()', () {
