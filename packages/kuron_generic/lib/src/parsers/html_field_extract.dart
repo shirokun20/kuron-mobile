@@ -468,7 +468,7 @@ Map<String, dynamic> extractDocumentFields(
             if (segments.length >= 2) {
               segmentType = segments[segments.length - 2].toLowerCase();
               slug = segments.last.toLowerCase();
-            } else if (segments.isNotEmpty) {
+            } else if (segments.isNotEmpty && uri.queryParameters.isEmpty) {
               slug = segments.last.toLowerCase();
             }
           }

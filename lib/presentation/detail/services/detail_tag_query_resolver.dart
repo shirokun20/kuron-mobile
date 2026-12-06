@@ -260,7 +260,9 @@ class DetailTagQueryResolver {
     }
 
     String formatTagSlug(String rawName, {required bool preserveRaw}) {
-      final candidate = (tagId != null && int.tryParse(tagId) == null)
+      final candidate = (tagId != null &&
+              tagId.trim().isNotEmpty &&
+              int.tryParse(tagId.trim()) == null)
           ? tagId.trim()
           : rawName.trim();
       if (preserveRaw) return candidate;
