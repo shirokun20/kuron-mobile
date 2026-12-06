@@ -206,7 +206,8 @@ Future<void> saveChapterVideo(
     );
 
     var lastNotifiedPct = -1;
-    // Poll DownloadManager every 500ms while this reader widget remains active.
+    var lastNotifiedMb = -1;
+    // Poll downloader every 500ms while this reader widget remains active.
     for (var tick = 0; tick < 3600; tick++) {
       await Future<void>.delayed(const Duration(milliseconds: 500));
       if (!mountedCheck()) return;
@@ -252,17 +253,33 @@ Future<void> saveChapterVideo(
       }
 
       if (status == 'running' || status == 'pending' || status == 'paused') {
-        final pct = progress != null ? (progress * 100).round() : 0;
-        if (progress != null && (lastNotifiedPct < 0 || pct - lastNotifiedPct >= 5)) {
-          lastNotifiedPct = pct;
-          await notificationService?.updateDownloadProgress(
-            contentId: notifId,
-            progress: pct,
-            title: displayTitle,
-            isPaused: status == 'paused',
-            mbDownloaded: bytes / (1024 * 1024),
-            totalMb: total > 0 ? total / (1024 * 1024) : null,
-          );
+        final mb = bytes / (1024 * 1024);
+        if (progress != null) {
+          final pct = (progress * 100).round();
+          if (lastNotifiedPct < 0 || pct - lastNotifiedPct >= 5) {
+            lastNotifiedPct = pct;
+            await notificationService?.updateDownloadProgress(
+              contentId: notifId,
+              progress: pct,
+              title: displayTitle,
+              isPaused: status == 'paused',
+              mbDownloaded: mb,
+              totalMb: total / (1024 * 1024),
+            );
+          }
+        } else if (bytes > 0) {
+          final wholeMb = mb.floor();
+          if (lastNotifiedMb < 0 || wholeMb > lastNotifiedMb) {
+            lastNotifiedMb = wholeMb;
+            await notificationService?.updateDownloadProgress(
+              contentId: notifId,
+              progress: 0,
+              title: displayTitle,
+              isPaused: status == 'paused',
+              mbDownloaded: mb,
+              activityText: '${mb.toStringAsFixed(1)} MB downloaded',
+            );
+          }
         }
       } else {
         return;

@@ -277,8 +277,10 @@ class ReaderCubit extends BaseCubit<ReaderState> {
 
       // Strategy A: Preloaded Content
       final hasPreloadedContent = preloadedContent != null;
+      final hasVideoStream = chapterData?.videoUrls.isNotEmpty ?? false;
       final shouldUseImagePreloaded =
-          hasPreloadedContent && preloadedContent.imageUrls.isNotEmpty;
+          hasPreloadedContent &&
+          (preloadedContent.imageUrls.isNotEmpty || hasVideoStream);
       final shouldUseNoChapterPreloaded =
           hasPreloadedContent &&
           preloadedContent.imageUrls.isEmpty &&
@@ -307,9 +309,9 @@ class ReaderCubit extends BaseCubit<ReaderState> {
               contentId,
             );
             isOfflineMode = true;
-          } else if (hasRemoteUrls) {
+          } else if (hasRemoteUrls || hasVideoStream) {
             _logger.i(
-              '✅ Strategy A3: Using preloaded content with remote URLs: $contentId',
+              '✅ Strategy A3: Using preloaded content (${hasVideoStream ? 'video stream' : 'remote URLs'}): $contentId',
             );
             content = preloadedContent;
             isOfflineMode = !isConnected;

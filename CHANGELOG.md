@@ -8,6 +8,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ## [Unreleased]
 
+ - 🐛 (reader/video): keep `preloadedContent` for video chapters (`chapterData.videoUrls.isNotEmpty`) in `ReaderCubit.initializeReader` instead of re-fetching detail by chapter ID (fixes `Unknown` title in AppBar, poster card, and saved filenames), and report MB-based progress to `NotificationService` when `Content-Length` is absent.
  - 🐛 (hanime): unwrap `raw:` query parameters (`q`, `sort`) emitted by `DynamicFormSearchUI` in `HanimeAdapter.search` so search submissions filter the catalog instead of matching the literal `raw:...` prefix.
  - 🔧 (hanime): populate `HanimeAdapter.fetchRelated` with up to 12 related items scored from the cached catalog by shared brand, overlapping tags, and favorites.
  - 🔧 (reader/video): forward `Referer` and WebView `Cookie` headers in `KuronNative.startDownload`, add `getDownloadStatus` (`DownloadManager.Query`) polling, save chapter videos to `Download/Kuron/<fileName>` with inline progress, and emit progress/completion/error updates via `NotificationService`.
