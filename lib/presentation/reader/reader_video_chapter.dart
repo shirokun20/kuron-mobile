@@ -171,6 +171,7 @@ Future<void> saveChapterVideo(
   NotificationService? notificationService,
   KuronNative? native,
   ValueChanged<double?>? onProgress,
+  ValueChanged<String?>? onProgressText,
   bool Function()? isMounted,
 }) async {
   final l10n = AppLocalizations.of(context);
@@ -182,8 +183,10 @@ Future<void> saveChapterVideo(
       : fileName;
   final nativeClient = native ?? KuronNative.instance;
   final mountedCheck = isMounted ?? () => context.mounted;
+  final log = Logger();
 
   try {
+    log.i('saveChapterVideo start: file=$fileName referer=$referer');
     final downloadId = await nativeClient.startDownload(
       url: url,
       fileName: fileName,
@@ -192,6 +195,7 @@ Future<void> saveChapterVideo(
       mimeType: mimeTypeForFileName(fileName),
       referer: referer,
     );
+    log.i('saveChapterVideo enqueued: downloadId=$downloadId');
     if (context.mounted) {
       CoreSnackbar.show(context, 'Saving to $relativePath');
     }
@@ -220,6 +224,12 @@ Future<void> saveChapterVideo(
       final total = (info['totalBytes'] as num?)?.toInt() ?? -1;
       final progress = total > 0 ? (bytes / total).clamp(0.0, 1.0) : null;
       onProgress?.call(progress);
+      if (progress != null) {
+        onProgressText?.call('Saving ${(progress * 100).round()}%');
+      } else if (bytes > 0) {
+        final mb = (bytes / (1024 * 1024)).toStringAsFixed(1);
+        onProgressText?.call('Saving $mb MB');
+      }
 
       if (status == 'successful') {
         await notificationService?.showDownloadCompleted(
@@ -344,6 +354,7 @@ class _ReaderVideoChapterState extends State<ReaderVideoChapter> {
   int _selected = 0;
   bool _saving = false;
   double? _saveProgress;
+  String? _saveProgressText;
 
   @override
   void didUpdateWidget(covariant ReaderVideoChapter oldWidget) {
@@ -361,6 +372,7 @@ class _ReaderVideoChapterState extends State<ReaderVideoChapter> {
     setState(() {
       _saving = true;
       _saveProgress = null;
+      _saveProgressText = null;
     });
     try {
       await saveChapterVideo(
@@ -375,12 +387,18 @@ class _ReaderVideoChapterState extends State<ReaderVideoChapter> {
             setState(() => _saveProgress = p);
           }
         },
+        onProgressText: (text) {
+          if (mounted) {
+            setState(() => _saveProgressText = text);
+          }
+        },
       );
     } finally {
       if (mounted) {
         setState(() {
           _saving = false;
           _saveProgress = null;
+          _saveProgressText = null;
         });
       }
     }
@@ -422,6 +440,7 @@ class _ReaderVideoChapterState extends State<ReaderVideoChapter> {
                   : null,
               isSaving: _saving,
               saveProgress: _saveProgress,
+              saveProgressText: _saveProgressText,
               onCopyMagnet: magnet
                   ? () => copyMagnetLink(context, stream)
                   : null,
@@ -694,6 +713,7 @@ class VideoPosterCard extends StatelessWidget {
     this.onCopyMagnet,
     this.isSaving = false,
     this.saveProgress,
+    this.saveProgressText,
   });
 
   final int streamCount;
@@ -723,6 +743,7 @@ class VideoPosterCard extends StatelessWidget {
   /// Active download state for the Save button.
   final bool isSaving;
   final double? saveProgress;
+  final String? saveProgressText;
 
   @override
   Widget build(BuildContext context) {
@@ -796,9 +817,10 @@ class VideoPosterCard extends StatelessWidget {
                       : const Icon(Icons.download_rounded, size: 20),
                   label: Text(
                     isSaving
-                        ? (saveProgress != null
-                              ? 'Saving ${(saveProgress! * 100).round()}%'
-                              : 'Saving…')
+                        ? (saveProgressText ??
+                              (saveProgress != null
+                                  ? 'Saving ${(saveProgress! * 100).round()}%'
+                                  : 'Saving…'))
                         : (l10n?.readerVideoSave ?? 'Save video'),
                   ),
                   style: TextButton.styleFrom(

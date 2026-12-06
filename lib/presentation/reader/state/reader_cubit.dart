@@ -341,6 +341,28 @@ class ReaderCubit extends BaseCubit<ReaderState> {
         }
       }
 
+      // Video chapter opened from Detail with parentContent (preloadedContent
+      // may be null when navigated with chapterData + parentContent).
+      if (content == null &&
+          parentContent != null &&
+          (chapterData?.videoUrls.isNotEmpty ?? false)) {
+        final chapterTitle = currentChapter?.title.trim() ?? '';
+        final resolvedTitle = chapterTitle.isNotEmpty
+            ? '${parentContent.title} - $chapterTitle'
+            : parentContent.title;
+        _logger.i(
+          '✅ Strategy A5: Using parentContent for video chapter: $resolvedTitle',
+        );
+        content = parentContent.copyWith(
+          id: contentId,
+          title: resolvedTitle,
+          imageUrls: chapterData!.images,
+          pageCount: chapterData.images.length,
+          chapters: allChapters ?? parentContent.chapters,
+        );
+        isOfflineMode = !isConnected;
+      }
+
       // Strategy B: Offline Content
       if (content == null && isOfflineAvailable == true) {
         _logger.i(
@@ -360,6 +382,15 @@ class ReaderCubit extends BaseCubit<ReaderState> {
           content = await getContentDetailUseCase(
             GetContentDetailParams.fromString(contentId, sourceId: sourceHint),
           );
+          if ((content.title.trim().isEmpty ||
+                  content.title.trim().toLowerCase() == 'unknown') &&
+              parentContent != null) {
+            final chapterTitle = currentChapter?.title.trim() ?? '';
+            final fallbackTitle = chapterTitle.isNotEmpty
+                ? '${parentContent.title} - $chapterTitle'
+                : parentContent.title;
+            content = content.copyWith(title: fallbackTitle);
+          }
           isOfflineMode = false;
         } catch (e) {
           _logger.w('Online fetch failed: $e');
