@@ -19,6 +19,7 @@ object AdBlocker {
         "outbrain.com",
         "popads.net",
         "propellerads.com",
+        "jads.co",
         "adroll.com",
         "adcolony.com",
         "unityads.unity3d.com",

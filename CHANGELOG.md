@@ -8,6 +8,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ## [Unreleased]
 
+ - 🆕 (reader/video): support `reader.video.mode: "page"` in `GenericScraperAdapter` so sources with custom in-page ASS/WASM players (such as Oppai.Stream) open their canonical watch page directly in `VideoPlayerActivity` with `AdBlocker` (including `jads.co`) active.
  - 🐛 (reader/video): keep `preloadedContent` for video chapters (`chapterData.videoUrls.isNotEmpty`) in `ReaderCubit.initializeReader` instead of re-fetching detail by chapter ID (fixes `Unknown` title in AppBar, poster card, and saved filenames), and report MB-based progress to `NotificationService` when `Content-Length` is absent.
  - 🐛 (hanime): unwrap `raw:` query parameters (`q`, `sort`) emitted by `DynamicFormSearchUI` in `HanimeAdapter.search` so search submissions filter the catalog instead of matching the literal `raw:...` prefix.
  - 🔧 (hanime): populate `HanimeAdapter.fetchRelated` with up to 12 related items scored from the cached catalog by shared brand, overlapping tags, and favorites.

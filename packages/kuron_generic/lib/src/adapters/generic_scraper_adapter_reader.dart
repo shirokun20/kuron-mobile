@@ -977,41 +977,49 @@ extension _GenericScraperReader on GenericScraperAdapter {
       final videoSubtitles = <String>[];
       final seenSubtitles = <String>{};
       final sniffer = videoStreamSniffer;
-      final sniffMode = (videoMap['mode'] as String?)?.trim() == 'webviewSniff';
-      if ((videoUrls.isEmpty || sniffMode) && sniffer != null) {
-        final sniffed = await _sniffVideoStreams(
-          sniffer: sniffer,
-          pageUrl: workingUrl,
-          readerConfig: readerConfig,
-          videoConfig: videoMap,
-          rawConfig: rawConfig,
-          cookieId: normalizedId,
-          cancelToken: cancelToken,
-        );
-        for (final entry in sniffed) {
-          final raw = entry['url']?.toString() ?? '';
-          final videoUrl = _readerImages.sanitizeImageUrl(raw);
-          if (videoUrl.isEmpty || !seenVideo.add(videoUrl)) continue;
-          videoUrls.add(videoUrl);
-          final ref = entry['referer']?.toString().trim();
-          if (ref != null && ref.isNotEmpty && sniffedReferer == null) {
-            sniffedReferer = ref;
-          }
-          final rawSubs = entry['subtitles'];
-          if (rawSubs is List) {
-            for (final sub in rawSubs) {
-              final subUrl = _readerImages.sanitizeImageUrl(sub.toString());
-              if (subUrl.isNotEmpty && seenSubtitles.add(subUrl)) {
-                videoSubtitles.add(subUrl);
+      final videoMode = (videoMap['mode'] as String?)?.trim() ?? '';
+      if (videoMode == 'page') {
+        videoUrls
+          ..clear()
+          ..add(workingUrl);
+        sniffedReferer = workingUrl;
+      } else {
+        final sniffMode = videoMode == 'webviewSniff';
+        if ((videoUrls.isEmpty || sniffMode) && sniffer != null) {
+          final sniffed = await _sniffVideoStreams(
+            sniffer: sniffer,
+            pageUrl: workingUrl,
+            readerConfig: readerConfig,
+            videoConfig: videoMap,
+            rawConfig: rawConfig,
+            cookieId: normalizedId,
+            cancelToken: cancelToken,
+          );
+          for (final entry in sniffed) {
+            final raw = entry['url']?.toString() ?? '';
+            final videoUrl = _readerImages.sanitizeImageUrl(raw);
+            if (videoUrl.isEmpty || !seenVideo.add(videoUrl)) continue;
+            videoUrls.add(videoUrl);
+            final ref = entry['referer']?.toString().trim();
+            if (ref != null && ref.isNotEmpty && sniffedReferer == null) {
+              sniffedReferer = ref;
+            }
+            final rawSubs = entry['subtitles'];
+            if (rawSubs is List) {
+              for (final sub in rawSubs) {
+                final subUrl = _readerImages.sanitizeImageUrl(sub.toString());
+                if (subUrl.isNotEmpty && seenSubtitles.add(subUrl)) {
+                  videoSubtitles.add(subUrl);
+                }
               }
             }
           }
-        }
-        if (videoUrls.isNotEmpty) {
-          _logger.i(
-            '$_sourceId video chapter: ${videoUrls.length} stream(s) '
-            'after webviewSniff',
-          );
+          if (videoUrls.isNotEmpty) {
+            _logger.i(
+              '$_sourceId video chapter: ${videoUrls.length} stream(s) '
+              'after webviewSniff',
+            );
+          }
         }
       }
 
