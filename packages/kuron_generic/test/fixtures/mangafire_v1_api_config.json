@@ -1,0 +1,119 @@
+{
+  "searchForm": {
+    "params": {
+      "sort": {
+        "queryParam": "sort",
+        "type": "select",
+        "label": "Sort by",
+        "options": [
+          {
+            "name": "Relevance",
+            "value": "relevance:desc"
+          },
+          {
+            "name": "Latest Update",
+            "value": "chapter_updated_at:desc",
+            "sortOption": "newest"
+          },
+          {
+            "name": "Most Viewed",
+            "value": "views_total:desc",
+            "sortOption": "popular"
+          },
+          {
+            "name": "Newest Added",
+            "value": "created_at:desc"
+          }
+        ]
+      }
+    }
+  },
+  "api": {
+    "endpoints": {
+      "allGalleries": "/api/titles?page={page}&{sort}",
+      "search": "/api/titles?page={page}&keyword={query}&{sort}",
+      "detail": "/api/titles/{id}",
+      "contentUrl": "https://mangafire.to/manga/{id}",
+      "images": "/api/chapters/{chapterId}"
+    },
+    "list": {
+      "items": "$.items[*]",
+      "pagination": {
+        "currentPage": {
+          "path": "$.meta.page"
+        },
+        "totalPages": {
+          "path": "$.meta.lastPage"
+        }
+      },
+      "fields": {
+        "id": {
+          "selector": "$.hid"
+        },
+        "title": {
+          "transform": "cleanText",
+          "selector": "$.title"
+        },
+        "coverUrl": {
+          "selector": "$.poster.large"
+        }
+      }
+    },
+    "detail": {
+      "tagRelations": {
+        "mappings": [
+          {
+            "sourcePath": "$.data.genres[*]",
+            "tagType": "tag",
+            "namePath": "title",
+            "idPath": "id"
+          },
+          {
+            "sourcePath": "$.data.authors[*]",
+            "tagType": "artist",
+            "namePath": "title",
+            "idPath": "id",
+            "appendToArtists": true
+          }
+        ]
+      },
+      "fields": {
+        "id": {
+          "selector": "$.data.hid"
+        },
+        "title": {
+          "transform": "cleanText",
+          "selector": "$.data.title"
+        },
+        "availableTranslatedLanguages": {
+          "selector": "$.data.languages[*]",
+          "multi": true
+        }
+      },
+      "chapters": {
+        "endpoint": "/api/titles/{id}/chapters?language={language}&sort=number&order=asc&limit=100",
+        "autoPaginate": false,
+        "items": "$.items[*]",
+        "fields": {
+          "id": {
+            "selector": "$.id",
+            "prefix": "https://mangafire.to/api/chapters/"
+          },
+          "chapterNum": {
+            "selector": "$.number"
+          },
+          "url": {
+            "selector": "$.id"
+          },
+          "scanGroup": {
+            "value": "Chapter"
+          }
+        }
+      }
+    },
+    "images": {
+      "mode": "direct",
+      "items": "$.data.pages[*].url"
+    }
+  }
+}

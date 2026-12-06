@@ -46,14 +46,20 @@ jobs:
       - name: Analyze
         run: fvm flutter analyze --no-pub
 
+      # The cnativeapi build hook compiles Linux native assets for host tests.
+      - name: Install Linux native test dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y pkg-config libgtk-3-dev libx11-dev libxi-dev
+
       - name: Test
-        run: fvm flutter test --dart-define=cronetHttpNoPlay=true
+        run: fvm flutter test --exclude-tags live --dart-define=cronetHttpNoPlay=true
 
       - name: Analyze & test kuron_generic
         run: |
           cd packages/kuron_generic
           fvm dart analyze
-          fvm dart test
+          fvm dart test --exclude-tags live
 
       - name: Analyze & test kuron_native
         run: |

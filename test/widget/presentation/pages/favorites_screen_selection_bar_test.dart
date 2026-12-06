@@ -25,6 +25,7 @@ import 'package:nhasixapp/presentation/cubits/source/source_cubit.dart';
 import 'package:nhasixapp/presentation/cubits/source/source_state.dart';
 import 'package:nhasixapp/presentation/cubits/streak/streak_cubit.dart';
 import 'package:nhasixapp/presentation/pages/favorites/favorites_screen.dart';
+import 'package:nhasixapp/presentation/widgets/kuron_checkbox.dart';
 
 class MockFavoriteCubit extends Mock implements FavoriteCubit {}
 
@@ -329,7 +330,8 @@ void main() {
 
       // Sheet lists folders with counts plus inline creation entry point.
       expect(find.text('Add to folder'), findsNWidgets(2));
-      expect(find.widgetWithText(CheckboxListTile, 'Manga'), findsOneWidget);
+      final mangaFolder = find.widgetWithText(KuronCheckboxListTile, 'Manga');
+      expect(mangaFolder, findsOneWidget);
       expect(find.text('New collection'), findsOneWidget);
 
       // Save starts disabled until a folder is checked.
@@ -338,7 +340,7 @@ void main() {
       );
       expect(saveButton.onPressed, isNull);
 
-      await tester.tap(find.widgetWithText(CheckboxListTile, 'Manga'));
+      await tester.tap(mangaFolder);
       await pumpFrames(tester);
       await tester.tap(find.widgetWithText(FilledButton, 'Save'));
       await pumpFrames(tester);

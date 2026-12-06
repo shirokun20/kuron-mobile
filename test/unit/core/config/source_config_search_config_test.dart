@@ -1,56 +1,62 @@
-import 'dart:convert';
-import 'dart:io';
-
 import 'package:nhasixapp/core/config/config_models.dart';
 import 'package:nhasixapp/core/config/remote_config_service.dart';
 import 'package:test/test.dart';
 
 void main() {
   group('SourceConfig with SearchConfig', () {
-    test('parses comix-config.json successfully through compatibility normalizer', () {
-      final file = File('/Users/asix/Documents/ektensi/kuron-extensions/config/en/comix-config.json');
-      final json = jsonDecode(file.readAsStringSync()) as Map<String, dynamic>;
-      final normalized = RemoteConfigService.normalizeSourceConfigForCompatibility(json);
-      final config = SourceConfig.fromJson(normalized);
+    test(
+      'preserves search form and adapter settings through normalization',
+      () {
+        final normalized =
+            RemoteConfigService.normalizeSourceConfigForCompatibility({
+              'source': 'comix',
+              'version': '1.0.0',
+              'searchForm': {
+                'urlPattern': 'search',
+                'params': {
+                  'query': {'type': 'text', 'queryParam': 'keyword'},
+                  'sort': {
+                    'type': 'select',
+                    'queryParam': 'sort',
+                    'options': [
+                      {'name': 'Relevance', 'value': 'relevance:desc'},
+                      {
+                        'name': 'Latest Update',
+                        'value': 'chapter_updated_at:desc',
+                      },
+                    ],
+                  },
+                },
+              },
+              'adapterConfig': {'endpoint': '/browse'},
+            });
+        final config = SourceConfig.fromJson(normalized);
 
-      expect(config.source, 'comix');
-      expect(config.searchForm, isNotNull);
-      expect(config.searchForm?.params['query']?.queryParam, 'keyword');
-      expect(config.searchForm?.params['sort']?.type, 'select');
-      expect(config.searchForm?.params['sort']?.options, hasLength(4));
-      expect(config.searchForm?.params['sort']?.options?.map((o) => o.value).toSet(), hasLength(4));
-      expect(json['adapterConfig'], isNotNull);
-      expect((json['adapterConfig'] as Map)['endpoint'], '/browse');
-    });
+        expect(config.source, 'comix');
+        expect(config.searchForm?.params['query']?.queryParam, 'keyword');
+        final sort = config.searchForm?.params['sort'];
+        expect(sort?.type, 'select');
+        expect(sort?.options?.map((option) => option.value), [
+          'relevance:desc',
+          'chapter_updated_at:desc',
+        ]);
+        expect(normalized['adapterConfig'], {'endpoint': '/browse'});
+      },
+    );
 
-    test('parses mangafire-config.json successfully through compatibility normalizer', () {
-      final file = File('/Users/asix/Documents/ektensi/kuron-extensions/config/en/mangafire-config.json');
-      final json = jsonDecode(file.readAsStringSync()) as Map<String, dynamic>;
-      final normalized = RemoteConfigService.normalizeSourceConfigForCompatibility(json);
-      final config = SourceConfig.fromJson(normalized);
+    test(
+      'parses searchConfig without endpoint without throwing type cast error',
+      () {
+        final json = {
+          'source': 'test_source',
+          'version': '1.0.0',
+          'searchConfig': {'queryParam': 'q'},
+        };
 
-      expect(config.source, 'mangafire');
-      expect(config.searchForm, isNotNull);
-      expect(config.searchForm?.params['query']?.queryParam, 'keyword');
-      expect(config.searchForm?.params['sort']?.type, 'select');
-      expect(config.searchForm?.params['sort']?.options, hasLength(4));
-      expect(config.searchForm?.params['sort']?.options?.map((o) => o.value).toSet(), hasLength(4));
-      expect(json['adapterConfig'], isNotNull);
-      expect((json['adapterConfig'] as Map)['endpoint'], '/browse');
-    });
-
-    test('parses searchConfig without endpoint without throwing type cast error', () {
-      final json = {
-        'source': 'test_source',
-        'version': '1.0.0',
-        'searchConfig': {
-          'queryParam': 'q',
-        },
-      };
-
-      final config = SourceConfig.fromJson(json);
-      expect(config.searchConfig?.endpoint, '');
-      expect(config.searchConfig?.queryParam, 'q');
-    });
+        final config = SourceConfig.fromJson(json);
+        expect(config.searchConfig?.endpoint, '');
+        expect(config.searchConfig?.queryParam, 'q');
+      },
+    );
   });
 }

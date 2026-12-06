@@ -1,5 +1,8 @@
 library;
 
+import 'dart:convert';
+import 'dart:io';
+
 import 'package:dio/dio.dart';
 import 'package:kuron_core/kuron_core.dart';
 import 'package:kuron_generic/src/adapters/generic_rest_adapter.dart';
@@ -7,8 +10,6 @@ import 'package:kuron_generic/src/parsers/generic_json_parser.dart';
 import 'package:kuron_generic/src/url_builder/generic_url_builder.dart';
 import 'package:logger/logger.dart';
 import 'package:test/test.dart';
-
-import '../support/config_test_harness.dart';
 
 const _baseUrl = 'https://mangafire.to';
 const _mangaId = 'manga123';
@@ -25,7 +26,7 @@ const _listResponse = {
       'latestChapter': 50,
     },
   ],
-  'meta': {'currentPage': 1, 'hasNext': true},
+  'meta': {'page': 1, 'lastPage': 2},
 };
 
 const _detailResponse = {
@@ -120,9 +121,14 @@ void main() {
     late GenericRestAdapter adapter;
     late Map<String, dynamic> config;
 
-    setUp(() async {
-      config = (await loadConfigRemote('mangafire-config.json'))
-          .cast<String, dynamic>();
+    setUp(() {
+      // Keep the selectors and endpoints aligned with the mocked v1 responses.
+      const fixturePath = 'test/fixtures/mangafire_v1_api_config.json';
+      final localFixture = File(fixturePath);
+      final fixture = localFixture.existsSync()
+          ? localFixture
+          : File('packages/kuron_generic/$fixturePath');
+      config = jsonDecode(fixture.readAsStringSync()) as Map<String, dynamic>;
 
       dio = Dio();
       dio.interceptors.add(MockInterceptor());
