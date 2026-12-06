@@ -319,6 +319,17 @@ void main() {
       expect(await adapter.fetchComments('slug-1', config), isEmpty);
     });
 
+    test('unwraps DynamicFormSearchUI raw:q=...&sort=... queries', () async {
+      mockCatalog(catalogBody(thirtyRecords()));
+
+      final result = await adapter.search(
+        const SearchFilter(query: 'raw:q=Title+2&sort=popular'),
+        config,
+      );
+
+      expect(result.items.map((c) => c.id), contains('slug-2'));
+    });
+
     test('factory creates hanime source backed by adapter', () async {
       mockCatalog(catalogBody(thirtyRecords()));
       final source = HanimeSourceFactory(

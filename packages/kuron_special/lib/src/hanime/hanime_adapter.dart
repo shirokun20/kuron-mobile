@@ -48,13 +48,25 @@ class HanimeAdapter implements GenericAdapter {
     Map<String, dynamic> rawConfig, {
     CancelToken? cancelToken,
   }) async {
+    var effectiveQuery = filter.query;
+    var effectiveSort = filter.sort.apiValue;
+    final trimmed = effectiveQuery.trim();
+    if (trimmed.startsWith('raw:')) {
+      final params = Uri.splitQueryString(trimmed.substring(4));
+      effectiveQuery = params['q'] ?? '';
+      final rawSort = params['sort']?.trim() ?? '';
+      if (rawSort.isNotEmpty) {
+        effectiveSort = rawSort;
+      }
+    }
+
     final pageResult = await catalog.queryCatalog(
-      query: filter.query,
+      query: effectiveQuery,
       includeTags: _tagNames(filter.includeTags),
       excludeTags: _tagNames(filter.excludeTags),
       includeBrands: _brandNames(filter.includeTags),
       excludeBrands: _brandNames(filter.excludeTags),
-      sort: filter.sort.apiValue,
+      sort: effectiveSort,
       page: filter.page,
       cancelToken: cancelToken,
     );
