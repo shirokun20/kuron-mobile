@@ -405,6 +405,28 @@ class ProxyWebViewHandler(
                     return AdBlocker.isStreamAd(targetUri.toString(), allowedSet)
                 }
 
+                override fun onPageFinished(view: WebView?, finishedUrl: String?) {
+                    super.onPageFinished(view, finishedUrl)
+                    if (settled.get() || view == null) return
+                    // Auto-trigger player play buttons so lazy HLS/MP4 embeds start fetching streams.
+                    view.evaluateJavascript(
+                        """
+                        (function() {
+                          try {
+                            var v = document.querySelector('video');
+                            if (v && v.paused) { v.muted = true; v.play().catch(function(){}); }
+                            var sels = ['.jw-display-icon-container', '.plyr__control--overlaid', '.vjs-big-play-button', '#play', '.play-btn', '.btn-play', '[aria-label="Play"]'];
+                            for (var i = 0; i < sels.length; i++) {
+                              var el = document.querySelector(sels[i]);
+                              if (el) { el.click(); break; }
+                            }
+                          } catch (_) {}
+                        })();
+                        """.trimIndent(),
+                        null,
+                    )
+                }
+
                 override fun shouldInterceptRequest(
                     view: WebView?,
                     request: WebResourceRequest?,

@@ -1019,6 +1019,12 @@ extension _GenericScraperReader on GenericScraperAdapter {
               '$_sourceId video chapter: ${videoUrls.length} stream(s) '
               'after webviewSniff',
             );
+          } else if (videoMap['fallbackToPage'] == true) {
+            _logger.i(
+              '$_sourceId video chapter: webviewSniff empty, falling back to page URL',
+            );
+            videoUrls.add(workingUrl);
+            sniffedReferer = workingUrl;
           }
         }
       }

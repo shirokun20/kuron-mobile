@@ -418,7 +418,22 @@ Map<String, dynamic> extractDocumentFields(
         // usually the first is the name and the second is the count.
         // Fallback to the element itself if no spans exist.
         final spans = el.querySelectorAll('span');
-        final nameEl = spans.isNotEmpty ? spans.first : el;
+        final countBadgeRegex = RegExp(r'^\(\s*\d+[.0-9]*[kKmM]?\s*\)$');
+        final countSpan = spans
+            .where((s) => countBadgeRegex.hasMatch(s.text.trim()))
+            .firstOrNull;
+        final nonCountSpans = spans.where((s) {
+          final t = s.text.trim();
+          return t.isNotEmpty && !countBadgeRegex.hasMatch(t);
+        }).toList();
+        // Use a dedicated name span only when there are multiple meaningful
+        // spans (e.g. hentairead: <span>Name</span><span>12</span>); if the
+        // only non-empty span is a count badge like (2), read from `el`.
+        final nameEl = (spans.length >= 2 && nonCountSpans.isNotEmpty)
+            ? nonCountSpans.first
+            : (spans.length == 1 && countSpan == null && nonCountSpans.isNotEmpty)
+                ? nonCountSpans.first
+                : el;
 
         // Honor the field's `attribute` + `transform`, otherwise fall back
         // to the element's display text as the tag name.
@@ -430,6 +445,12 @@ Map<String, dynamic> extractDocumentFields(
           rawName = nameEl.attributes[rawAttribute] ?? rawName;
         }
         String name = rawName.replaceAll(RegExp(r'\s+'), ' ').trim();
+        if (sel.regex != null && sel.regex!.isNotEmpty && name.isNotEmpty) {
+          final m = RegExp(sel.regex!).firstMatch(name);
+          if (m != null) {
+            name = (m.groupCount > 0 ? m.group(1) : m.group(0))?.trim() ?? name;
+          }
+        }
         if (transform == 'slug' && name.isNotEmpty) {
           name = extractSlugFromUrl(name);
         }
@@ -476,7 +497,15 @@ Map<String, dynamic> extractDocumentFields(
         }
 
         int count = 0;
-        if (spans.length > 1) {
+        if (countSpan != null) {
+          final countText = countSpan.text
+              .replaceAll(RegExp(r'[()]'), '')
+              .trim()
+              .toLowerCase();
+          if (countText.isNotEmpty) {
+            count = _parseTagCount(countText);
+          }
+        } else if (spans.length > 1) {
           final countText = spans[1].text.trim().toLowerCase();
           if (countText.isNotEmpty) {
             count = _parseTagCount(countText);

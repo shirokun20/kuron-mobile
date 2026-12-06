@@ -147,6 +147,8 @@ class VideoPlayerActivity : AppCompatActivity() {
             javaScriptEnabled = true
             domStorageEnabled = true
             mediaPlaybackRequiresUserGesture = false
+            setSupportMultipleWindows(true)
+            javaScriptCanOpenWindowsAutomatically = false
             userAgentString = userAgentString.replace("; wv", "")
         }
         val allowedHosts = buildSet {
@@ -169,22 +171,37 @@ class VideoPlayerActivity : AppCompatActivity() {
                 view: WebView?,
                 request: WebResourceRequest?,
             ): Boolean {
-                val target = request?.url ?: return false
+                val target = request?.url ?: return true
+                val scheme = target.scheme?.lowercase()
+                // Block intent://, market://, tel:, mailto: ad hijacks from player.
+                if (scheme != "http" && scheme != "https") {
+                    return true
+                }
                 if (AdBlocker.isStreamAd(target.toString(), allowedHosts)) {
                     return true
                 }
-                // Keep http(s) inside the player; hand anything else (tel:,
-                // mailto:, intent:) to the system.
-                if (target.scheme == "http" || target.scheme == "https") return false
-                return try {
-                    startActivity(Intent(Intent.ACTION_VIEW, target))
-                    true
-                } catch (_: Exception) {
-                    true
+                // Block third-party main-frame click-redirects (popunder / ad landing pages)
+                // while still allowing same-host navigation and direct stream URLs.
+                if (request.isForMainFrame && !isDirectStreamUrl(pageUrl)) {
+                    val targetHost = target.host?.lowercase().orEmpty()
+                    val isSameSite = allowedHosts.any { allowed ->
+                        targetHost == allowed || targetHost.endsWith(".$allowed")
+                    }
+                    if (!isSameSite && !isDirectStreamUrl(target.toString())) {
+                        return true
+                    }
                 }
+                return false
             }
         }
         webView.webChromeClient = object : WebChromeClient() {
+            override fun onCreateWindow(
+                view: WebView?,
+                isDialog: Boolean,
+                isUserGesture: Boolean,
+                resultMsg: android.os.Message?,
+            ): Boolean = false
+
             // HTML5 fullscreen arrives here rather than through the layout.
             override fun onShowCustomView(view: View?, callback: CustomViewCallback?) {
                 if (customView != null) {
