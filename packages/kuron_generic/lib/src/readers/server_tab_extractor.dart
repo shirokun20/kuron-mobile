@@ -1,6 +1,7 @@
 import 'dart:convert';
 
 import 'package:dio/dio.dart';
+import 'package:html/dom.dart' as dom;
 import 'package:html/parser.dart' as html_parser;
 
 class ServerEmbedCandidate {
@@ -20,6 +21,75 @@ class ServerEmbedCandidate {
 /// Extracts ordered embed candidates from AJAX tab players (e.g., WordPress
 /// Muvipro on LK21) or inline SSR JSON/Next.js flight payloads (e.g., PusatFilm21).
 class ServerTabExtractor {
+  /// Reads a JSON object assigned at the start of an inline script.
+  /// The configured field is read from the decoded object after checking
+  /// MacCMS's optional encryption flag.
+  static Uri? extractJsonAssignmentUrl({
+    required dom.Document document,
+    required Object? config,
+  }) {
+    if (config is! Map) return null;
+    final variable = config['variable'];
+    final urlField = config['urlField'];
+    if (variable is! String ||
+        !RegExp(r'^[A-Za-z_$][\w$]*$').hasMatch(variable) ||
+        urlField is! String ||
+        urlField.isEmpty) {
+      return null;
+    }
+
+    final assignment = RegExp(
+      r'^\s*var\s+' + RegExp.escape(variable) + r'\s*=\s*',
+    );
+    final terminator = RegExp(r'\s*(?:;|$)');
+    for (final script in document.querySelectorAll('script:not([src])')) {
+      final text = script.text;
+      final match = assignment.firstMatch(text);
+      if (match == null) continue;
+      final end = _jsonObjectEnd(text, match.end);
+      if (end == null || terminator.matchAsPrefix(text, end) == null) {
+        return null;
+      }
+      try {
+        final payload = jsonDecode(text.substring(match.end, end));
+        if (payload is! Map<String, dynamic> ||
+            (payload.containsKey('encrypt') && payload['encrypt'] != 0)) {
+          return null;
+        }
+        final value = payload[urlField];
+        if (value is! String) return null;
+        return Uri.tryParse(value.trim());
+      } on FormatException {
+        return null;
+      }
+    }
+    return null;
+  }
+
+  static int? _jsonObjectEnd(String text, int start) {
+    if (start == text.length || text[start] != '{') return null;
+    var depth = 0;
+    var inString = false;
+    for (var i = start; i < text.length; i++) {
+      final char = text[i];
+      if (inString) {
+        if (char == r'\') {
+          i++;
+        } else if (char == '"') {
+          inString = false;
+        }
+      } else if (char == '"') {
+        inString = true;
+      } else if (char == '{') {
+        depth++;
+      } else if (char == '}') {
+        depth--;
+        if (depth == 0) return i + 1;
+      }
+    }
+    return null;
+  }
+
   static Future<List<ServerEmbedCandidate>> extractFormAjaxEmbeds({
     required Dio dio,
     required String html,
@@ -170,9 +240,10 @@ class ServerTabExtractor {
           .replaceAll(r'\u0026', '&')
           .replaceAll(r'\/', '/')
           .replaceAll('&amp;', '&');
-      final resolved = chapterUri != null
-          ? chapterUri.resolve(raw).toString()
-          : raw;
+      final inlineUri = Uri.tryParse(raw);
+      if (inlineUri == null) continue;
+      final resolved = (chapterUri?.resolveUri(inlineUri) ?? inlineUri)
+          .toString();
       if (!resolved.startsWith('http://') && !resolved.startsWith('https://')) {
         continue;
       }

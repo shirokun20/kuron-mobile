@@ -23,6 +23,16 @@ class EmbedHostExtractor {
   static bool _isStreamtapeHost(String host) =>
       _streamtapeHosts.any((h) => host == h || host.endsWith('.$h'));
 
+  /// Classifies direct media separately from embed pages, which need fetching.
+  static VideoStreamKind? directMediaKind(Uri uri) {
+    final path = uri.path.toLowerCase();
+    if (path.endsWith('.m3u8')) return VideoStreamKind.hls;
+    if (path.endsWith('.mp4') || path.endsWith('.webm')) {
+      return VideoStreamKind.progressive;
+    }
+    return null;
+  }
+
   static bool canHandle(String url) {
     final uri = Uri.tryParse(url);
     if (uri == null) return false;

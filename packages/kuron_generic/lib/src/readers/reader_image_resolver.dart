@@ -645,6 +645,10 @@ class ReaderImageResolver {
 
     final container = (video['container'] as String?)?.trim() ?? '';
     final marker = (video['requireChapterType'] as String?)?.trim() ?? '';
+    // A page-wide scan would bypass the inline extractor's field and URL checks.
+    final hasInlineExtraction =
+        video.containsKey('jsonAssignment') ||
+        (video['inlineEmbedPattern'] as String?)?.trim().isNotEmpty == true;
     final scopes = container
         .split(',')
         .map((s) => s.trim())
@@ -652,8 +656,9 @@ class ReaderImageResolver {
         .toList();
 
     if (marker.isEmpty && scopes.isEmpty) {
-      // Declared but unscoped ⇒ behave exactly as the legacy path.
-      return extractChapterVideoUrls(htmlContent);
+      return hasInlineExtraction
+          ? const []
+          : extractChapterVideoUrls(htmlContent);
     }
 
     final doc = _parser.parse(htmlContent);
@@ -665,8 +670,9 @@ class ReaderImageResolver {
       return const [];
     }
     if (scopes.isEmpty) {
-      // Marker-gated but unscoped ⇒ page-wide scan, gated by the mark.
-      return extractChapterVideoUrls(htmlContent);
+      return hasInlineExtraction
+          ? const []
+          : extractChapterVideoUrls(htmlContent);
     }
 
     final selector = (video['selector'] as String?)?.trim() ?? '';

@@ -344,70 +344,121 @@ void main() {
       expect(list.hasNext, isTrue);
     });
 
-    test('playbackExtractor populates labeled HLS videoSources with fallback', () async {
-      final adapterWithExtractor = HanimeAdapter.withCatalog(
-        catalog: adapter.catalog,
-        logger: Logger(),
-        playbackExtractor: ({
-          required String episodeUrl,
-          required String slug,
-          Map<String, dynamic>? rawConfig,
-          CancelToken? cancelToken,
-        }) async {
-          return const [
-            VideoStreamSource(
-              id: 'hanime-720p',
-              label: '720p',
-              url: 'https://hanime.tv/hls/123/opaque720',
-              kind: VideoStreamKind.hls,
-              mimeType: 'application/x-mpegURL',
-              qualityHeight: 720,
-              referer: 'https://hanime.tv/',
-            ),
-            VideoStreamSource(
-              id: 'hanime-480p',
-              label: '480p',
-              url: 'https://hanime.tv/hls/123/opaque480',
-              kind: VideoStreamKind.hls,
-              mimeType: 'application/x-mpegURL',
-              qualityHeight: 480,
-              referer: 'https://hanime.tv/',
-            ),
-          ];
-        },
-      );
+    test(
+      'playbackExtractor populates labeled HLS videoSources with fallback',
+      () async {
+        final adapterWithExtractor = HanimeAdapter.withCatalog(
+          catalog: adapter.catalog,
+          logger: Logger(),
+          playbackExtractor:
+              ({
+                required String episodeUrl,
+                required String slug,
+                Map<String, dynamic>? rawConfig,
+                CancelToken? cancelToken,
+              }) async {
+                return const [
+                  VideoStreamSource(
+                    id: 'hanime-720p',
+                    label: '720p',
+                    url: 'https://hanime.tv/hls/123/opaque720',
+                    kind: VideoStreamKind.hls,
+                    mimeType: 'application/x-mpegURL',
+                    qualityHeight: 720,
+                    referer: 'https://hanime.tv/',
+                  ),
+                  VideoStreamSource(
+                    id: 'hanime-480p',
+                    label: '480p',
+                    url: 'https://hanime.tv/hls/123/opaque480',
+                    kind: VideoStreamKind.hls,
+                    mimeType: 'application/x-mpegURL',
+                    qualityHeight: 480,
+                    referer: 'https://hanime.tv/',
+                  ),
+                ];
+              },
+        );
 
-      final chapter = await adapterWithExtractor.fetchChapterImages('slug-5', config);
-      expect(chapter, isNotNull);
-      expect(chapter!.videoSources, hasLength(2));
-      expect(chapter.videoSources[0].label, '720p');
-      expect(chapter.videoSources[1].label, '480p');
-      expect(chapter.fallbackPageUrl, 'https://hanime.tv/videos/hentai/slug-5');
-      expect(chapter.videoUrls, [
-        'https://hanime.tv/hls/123/opaque720',
-        'https://hanime.tv/hls/123/opaque480',
-      ]);
-    });
+        final chapter = await adapterWithExtractor.fetchChapterImages(
+          'slug-5',
+          config,
+        );
+        expect(chapter, isNotNull);
+        expect(chapter!.videoSources, hasLength(2));
+        expect(chapter.videoSources[0].label, '720p');
+        expect(chapter.videoSources[1].label, '480p');
+        expect(
+          chapter.fallbackPageUrl,
+          'https://hanime.tv/videos/hentai/slug-5',
+        );
+        expect(chapter.videoUrls, [
+          'https://hanime.tv/hls/123/opaque720',
+          'https://hanime.tv/hls/123/opaque480',
+        ]);
+      },
+    );
 
-    test('playbackExtractor error falls back to canonical episode URL', () async {
-      final adapterWithFailingExtractor = HanimeAdapter.withCatalog(
-        catalog: adapter.catalog,
-        logger: Logger(),
-        playbackExtractor: ({
-          required String episodeUrl,
-          required String slug,
-          Map<String, dynamic>? rawConfig,
-          CancelToken? cancelToken,
-        }) async {
-          throw Exception('WebView timed out');
-        },
-      );
+    test(
+      'playbackExtractor error falls back to canonical episode URL',
+      () async {
+        final adapterWithFailingExtractor = HanimeAdapter.withCatalog(
+          catalog: adapter.catalog,
+          logger: Logger(),
+          playbackExtractor:
+              ({
+                required String episodeUrl,
+                required String slug,
+                Map<String, dynamic>? rawConfig,
+                CancelToken? cancelToken,
+              }) async {
+                throw Exception('WebView timed out');
+              },
+        );
 
-      final chapter = await adapterWithFailingExtractor.fetchChapterImages('slug-5', config);
-      expect(chapter, isNotNull);
-      expect(chapter!.videoSources, isEmpty);
-      expect(chapter.fallbackPageUrl, 'https://hanime.tv/videos/hentai/slug-5');
-      expect(chapter.videoUrls, ['https://hanime.tv/videos/hentai/slug-5']);
-    });
+        final chapter = await adapterWithFailingExtractor.fetchChapterImages(
+          'slug-5',
+          config,
+        );
+        expect(chapter, isNotNull);
+        expect(chapter!.videoSources, isEmpty);
+        expect(
+          chapter.fallbackPageUrl,
+          'https://hanime.tv/videos/hentai/slug-5',
+        );
+        expect(chapter.videoUrls, ['https://hanime.tv/videos/hentai/slug-5']);
+      },
+    );
+
+    test(
+      'content-by-tag queries match tag/group without requiring title hit',
+      () async {
+        mockCatalog(catalogBody(thirtyRecords()));
+
+        final byTagPrefix = await adapter.search(
+          const SearchFilter(query: 'tag:vanilla', page: 1),
+          config,
+        );
+        expect(byTagPrefix.totalItems, 16);
+
+        final byGroupPrefix = await adapter.search(
+          const SearchFilter(query: 'group:Studio A', page: 1),
+          config,
+        );
+        expect(byGroupPrefix.totalItems, 10);
+
+        final byDuplicateQueryAndTag = await adapter.search(
+          SearchFilter(
+            query: 'vanilla',
+            page: 1,
+            includeTags: const [
+              FilterItem(id: 1, name: 'vanilla', type: 'tag'),
+            ],
+          ),
+          config,
+        );
+        expect(byDuplicateQueryAndTag.totalItems, 16);
+      },
+    );
   });
 }

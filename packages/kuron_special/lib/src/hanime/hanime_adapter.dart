@@ -60,6 +60,11 @@ class HanimeAdapter implements GenericAdapter {
   }) async {
     var effectiveQuery = filter.query;
     var effectiveSort = filter.sort.apiValue;
+    final includeTags = _tagNames(filter.includeTags);
+    final excludeTags = _tagNames(filter.excludeTags);
+    final includeBrands = _brandNames(filter.includeTags);
+    final excludeBrands = _brandNames(filter.excludeTags);
+
     final trimmed = effectiveQuery.trim();
     if (trimmed.startsWith('raw:')) {
       final params = Uri.splitQueryString(trimmed.substring(4));
@@ -68,14 +73,32 @@ class HanimeAdapter implements GenericAdapter {
       if (rawSort.isNotEmpty) {
         effectiveSort = rawSort;
       }
+    } else if (trimmed.isNotEmpty) {
+      final lower = trimmed.toLowerCase();
+      if (lower.startsWith('tag:') || lower.startsWith('genre:')) {
+        final value = trimmed.substring(trimmed.indexOf(':') + 1).trim();
+        if (value.isNotEmpty) {
+          includeTags.add(value);
+          effectiveQuery = '';
+        }
+      } else if (lower.startsWith('brand:') || lower.startsWith('group:')) {
+        final value = trimmed.substring(trimmed.indexOf(':') + 1).trim();
+        if (value.isNotEmpty) {
+          includeBrands.add(value);
+          effectiveQuery = '';
+        }
+      } else if (includeTags.any((t) => t.toLowerCase() == lower) ||
+          includeBrands.any((b) => b.toLowerCase() == lower)) {
+        effectiveQuery = '';
+      }
     }
 
     final pageResult = await catalog.queryCatalog(
       query: effectiveQuery,
-      includeTags: _tagNames(filter.includeTags),
-      excludeTags: _tagNames(filter.excludeTags),
-      includeBrands: _brandNames(filter.includeTags),
-      excludeBrands: _brandNames(filter.excludeTags),
+      includeTags: includeTags,
+      excludeTags: excludeTags,
+      includeBrands: includeBrands,
+      excludeBrands: excludeBrands,
       sort: effectiveSort,
       page: filter.page,
       cancelToken: cancelToken,
@@ -152,7 +175,8 @@ class HanimeAdapter implements GenericAdapter {
         .map((e) => e.toString().toLowerCase())
         .toSet();
 
-    final scored = <({int score, int favorites, Map<String, Object?> record})>[];
+    final scored =
+        <({int score, int favorites, Map<String, Object?> record})>[];
     for (final record in records) {
       final candidateSlug = (record['slug'] as String).toLowerCase();
       if (candidateSlug == targetSlug) continue;

@@ -950,6 +950,57 @@ extension _GenericScraperReader on GenericScraperAdapter {
       final videoSubtitles = <String>[];
       final seenSubtitles = <String>{};
       final videoSources = <VideoStreamSource>[];
+      final declaredReferer = (videoMap['referer'] as String?)?.trim();
+      final chapterReferer = declaredReferer?.isNotEmpty == true
+          ? declaredReferer!
+          : workingUrl;
+
+      void addDirectMedia(
+        Uri uri,
+        VideoStreamKind kind, {
+        required String serverId,
+        required String label,
+      }) {
+        if (videoMode == 'page' ||
+            uri.scheme != 'https' ||
+            uri.host.isEmpty ||
+            uri.userInfo.isNotEmpty) {
+          return;
+        }
+        final streamUrl = uri.toString();
+        if (videoSources.any((source) => source.url == streamUrl)) return;
+        if (seenVideo.add(streamUrl)) videoUrls.add(streamUrl);
+        sniffedReferer ??= chapterReferer;
+        videoSources.add(
+          VideoStreamSource(
+            id: serverId,
+            label: label,
+            url: streamUrl,
+            kind: kind,
+            serverId: serverId,
+            serverLabel: label,
+            referer: chapterReferer,
+          ),
+        );
+      }
+
+      if (videoMode != 'page' && videoMap.containsKey('jsonAssignment')) {
+        final uri = ServerTabExtractor.extractJsonAssignmentUrl(
+          document: workingDoc,
+          config: videoMap['jsonAssignment'],
+        );
+        if (uri != null) {
+          final kind = EmbedHostExtractor.directMediaKind(uri);
+          if (kind != null) {
+            addDirectMedia(
+              uri,
+              kind,
+              serverId: 'assignment-0',
+              label: 'Server 1',
+            );
+          }
+        }
+      }
 
       // Dart-first chapter-page extraction (Phase 4 hosts). Runs on the HTML
       // already fetched for this chapter, before `page` / `webviewSniff` fallbacks.
@@ -1084,13 +1135,25 @@ extension _GenericScraperReader on GenericScraperAdapter {
         }
       }
       if (inlineEmbedPattern.isNotEmpty) {
-        rawEmbedCandidates.addAll(
-          ServerTabExtractor.extractInlineEmbeds(
-            html: workingHtmlContent,
-            chapterUrl: workingUrl,
-            config: videoMap,
-          ),
+        final inlineCandidates = ServerTabExtractor.extractInlineEmbeds(
+          html: workingHtmlContent,
+          chapterUrl: workingUrl,
+          config: videoMap,
         );
+        for (final candidate in inlineCandidates) {
+          final uri = Uri.parse(candidate.embedUrl);
+          final kind = EmbedHostExtractor.directMediaKind(uri);
+          if (kind == null) {
+            rawEmbedCandidates.add(candidate);
+          } else {
+            addDirectMedia(
+              uri,
+              kind,
+              serverId: candidate.tabId,
+              label: candidate.label,
+            );
+          }
+        }
       }
 
       final preferredFallbackPage = rawEmbedCandidates.isNotEmpty
@@ -1320,12 +1383,8 @@ extension _GenericScraperReader on GenericScraperAdapter {
       // `reader.video.referer` overrides it when the site expects another origin.
       String? videoReferer;
       if (videoUrls.isNotEmpty) {
-        final configured = readerConfig['video'];
-        final declared = configured is Map
-            ? (configured['referer'] as String?)?.trim()
-            : null;
-        if (declared != null && declared.isNotEmpty) {
-          videoReferer = declared;
+        if (declaredReferer != null && declaredReferer.isNotEmpty) {
+          videoReferer = declaredReferer;
         } else {
           videoReferer = sniffedReferer ?? url;
         }

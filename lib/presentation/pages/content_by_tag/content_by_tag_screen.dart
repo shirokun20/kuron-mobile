@@ -174,25 +174,36 @@ class _ContentByTagScreenState extends State<ContentByTagScreen> {
           ((rawConfig?['scraper'] as Map<String, dynamic>?)?['urlPatterns']
               as Map<String, dynamic>?) ??
           const <String, dynamic>{};
+      final features =
+          (rawConfig?['features'] as Map<String, dynamic>?) ??
+          const <String, dynamic>{};
       final hasTagRoute =
           urlPatterns.containsKey('tagSearch') ||
           urlPatterns.containsKey('genreSearch') ||
           urlPatterns.containsKey('authorSearch') ||
           urlPatterns.containsKey('artistSearch') ||
-          urlPatterns.containsKey('tag');
+          urlPatterns.containsKey('tag') ||
+          (features['contentByTag'] == true && rawConfig?['scraper'] == null);
 
       final split = ContentByTagScreen.splitTagQuery(
         widget.tagQuery,
         hasTagRoute: hasTagRoute,
-        preserveRaw: ContentByTagScreen._shouldPreserveRawTag(
-          widget.tagQuery,
-          urlPatterns,
-        ),
+        preserveRaw:
+            ContentByTagScreen._shouldPreserveRawTag(
+              widget.tagQuery,
+              urlPatterns,
+            ) ||
+            (features['contentByTag'] == true && rawConfig?['scraper'] == null),
       );
+
+      final hasStructuredTag =
+          split.tags.isNotEmpty || split.artists.isNotEmpty;
 
       // Create search filter for the tag
       final searchFilter = SearchFilter(
-        query: widget.tagQuery == '{query}' ? '' : widget.tagQuery,
+        query: hasStructuredTag || widget.tagQuery == '{query}'
+            ? ''
+            : widget.tagQuery,
         tags: split.tags,
         artists: split.artists,
         sortBy: _currentSortOption,
