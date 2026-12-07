@@ -372,6 +372,44 @@ void main() {
       expect(tester.takeException(), isNull);
     });
 
+    testWidgets('strip renders structured videoSources labels without URL tooltip leak', (
+      tester,
+    ) async {
+      await tester.pumpWidget(
+        _app(
+          const ReaderVideoStrip(
+            chapterData: ChapterData(
+              images: ['https://a/1.jpg'],
+              videoSources: [
+                VideoStreamSource(
+                  id: 'p6-720',
+                  label: 'Server 6 - Audinifer',
+                  url: 'https://audinifer.com/master.m3u8?token=secret123',
+                  kind: VideoStreamKind.hls,
+                  referer: 'https://audinifer.com/',
+                ),
+                VideoStreamSource(
+                  id: 'p3-morencius',
+                  label: 'Server 3 - Morencius',
+                  url: 'https://morencius.com/master.m3u8?token=secret456',
+                  kind: VideoStreamKind.hls,
+                  referer: 'https://morencius.com/',
+                ),
+              ],
+            ),
+          ),
+        ),
+      );
+
+      expect(find.text('Server 6 - Audinifer'), findsOneWidget);
+      expect(find.text('Server 3 - Morencius'), findsOneWidget);
+      expect(
+        find.byTooltip('https://audinifer.com/master.m3u8?token=secret123'),
+        findsNothing,
+      );
+      expect(tester.takeException(), isNull);
+    });
+
     testWidgets('shows saving progress label when isSaving is true', (
       tester,
     ) async {

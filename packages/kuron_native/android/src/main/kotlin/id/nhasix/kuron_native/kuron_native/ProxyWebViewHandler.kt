@@ -284,12 +284,22 @@ class ProxyWebViewHandler(
         main.postDelayed(poller, pollMs)
     }
 
+    private val activeSniffs = ConcurrentHashMap<String, () -> Unit>()
+
+    fun cancelSniff(requestId: String): Boolean {
+        val cancelFn = activeSniffs.remove(requestId) ?: return false
+        cancelFn.invoke()
+        return true
+    }
+
     @Suppress("SetJavaScriptEnabled")
     fun sniffVideoStreams(
         url: String,
         headers: Map<String, String> = emptyMap(),
         timeoutMs: Long = 15000L,
         allowedHosts: List<String> = emptyList(),
+        profile: String? = null,
+        requestId: String? = null,
         onResult: (List<Map<String, Any?>>) -> Unit,
     ) {
         val main = Handler(Looper.getMainLooper())
@@ -328,8 +338,15 @@ class ProxyWebViewHandler(
 
             fun settle(streams: List<Map<String, Any?>>) {
                 if (!settled.compareAndSet(false, true)) return
+                if (!requestId.isNullOrBlank()) {
+                    activeSniffs.remove(requestId)
+                }
                 main.post { destroyWebView() }
                 onResult(streams)
+            }
+
+            if (!requestId.isNullOrBlank()) {
+                activeSniffs[requestId] = { settle(emptyList()) }
             }
 
             fun currentStreams(): List<Map<String, Any?>> {
@@ -408,23 +425,36 @@ class ProxyWebViewHandler(
                 override fun onPageFinished(view: WebView?, finishedUrl: String?) {
                     super.onPageFinished(view, finishedUrl)
                     if (settled.get() || view == null) return
-                    // Auto-trigger player play buttons so lazy HLS/MP4 embeds start fetching streams.
-                    view.evaluateJavascript(
-                        """
+                    val triggerJs = """
                         (function() {
                           try {
-                            var v = document.querySelector('video');
-                            if (v && v.paused) { v.muted = true; v.play().catch(function(){}); }
-                            var sels = ['.jw-display-icon-container', '.plyr__control--overlaid', '.vjs-big-play-button', '#play', '.play-btn', '.btn-play', '[aria-label="Play"]'];
-                            for (var i = 0; i < sels.length; i++) {
-                              var el = document.querySelector(sels[i]);
-                              if (el) { el.click(); break; }
+                            function triggerDoc(doc) {
+                              if (!doc) return;
+                              var v = doc.querySelector('video');
+                              if (v && v.paused) { v.muted = true; v.play().catch(function(){}); }
+                              var sels = ['.jw-display-icon-container', '.plyr__control--overlaid', '.vjs-big-play-button', '#play', '.play-btn', '.btn-play', '[aria-label="Play"]'];
+                              for (var i = 0; i < sels.length; i++) {
+                                var el = doc.querySelector(sels[i]);
+                                if (el) { el.click(); break; }
+                              }
+                            }
+                            triggerDoc(document);
+                            var frames = document.querySelectorAll('iframe');
+                            for (var j = 0; j < frames.length; j++) {
+                              try { triggerDoc(frames[j].contentDocument); } catch (_) {}
                             }
                           } catch (_) {}
                         })();
-                        """.trimIndent(),
-                        null,
-                    )
+                    """.trimIndent()
+                    view.evaluateJavascript(triggerJs, null)
+                    // Retry play trigger periodically for lazy-hydrated players (Video.js, Turnstile, etc.)
+                    for (attempt in 1..4) {
+                        main.postDelayed({
+                            if (!settled.get()) {
+                                runCatching { view.evaluateJavascript(triggerJs, null) }
+                            }
+                        }, attempt * 1200L)
+                    }
                 }
 
                 override fun shouldInterceptRequest(
@@ -435,12 +465,13 @@ class ProxyWebViewHandler(
                     if (AdBlocker.isStreamAd(reqUrl, allowedSet)) {
                         return AdBlocker.createEmptyResponse()
                     }
-                    if (!settled.get() && SUBTITLE_URL_REGEX.find(reqUrl) != null) {
+                    if (!settled.get() && isSubtitleCandidate(reqUrl)) {
                         synchronized(collectedSubtitles) { collectedSubtitles.add(reqUrl) }
                     }
                     val match = STREAM_URL_REGEX.find(reqUrl)
-                    if (match != null && !settled.get()) {
-                        val ext = match.groupValues[1].lowercase()
+                    val isHanimeHls = profile == "hanime" && HANIME_HLS_REGEX.containsMatchIn(reqUrl)
+                    if ((match != null || isHanimeHls) && !settled.get()) {
+                        val ext = if (isHanimeHls) "m3u8" else match!!.groupValues[1].lowercase()
                         val mimeHint = when (ext) {
                             "m3u8" -> "application/vnd.apple.mpegurl"
                             "mpd" -> "application/dash+xml"
@@ -548,5 +579,10 @@ class ProxyWebViewHandler(
         private const val MEDIA_SETTLE_DELAY_MS = 1500L
         private val STREAM_URL_REGEX = Regex("""\.(m3u8|mpd|mp4|webm)(\?|$)""", RegexOption.IGNORE_CASE)
         private val SUBTITLE_URL_REGEX = Regex("""\.(ass|vtt|srt)(\?|$)""", RegexOption.IGNORE_CASE)
+        private val HANIME_HLS_REGEX = Regex("""^https?://[^/]*hanime\.tv/hls/[^/?#]+/[^?#]+""", RegexOption.IGNORE_CASE)
+        private val EXTENSIONLESS_SUB_REGEX = Regex("""/(?:sub|subs|subtitle|subtitles|caption|captions|vtt)/[^/?#]+""", RegexOption.IGNORE_CASE)
+
+        private fun isSubtitleCandidate(url: String): Boolean =
+            SUBTITLE_URL_REGEX.containsMatchIn(url) || EXTENSIONLESS_SUB_REGEX.containsMatchIn(url)
     }
 }

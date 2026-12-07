@@ -36,6 +36,7 @@ final _kPlaceholderSrcPattern = RegExp(
 /// True when [value] looks like a lazy-load placeholder `src` (bare filenames
 /// are re-tested with a synthetic leading slash).
 bool _isPlaceholderSrc(String value) {
+  if (value.trimLeft().toLowerCase().startsWith('data:image/')) return true;
   if (_kPlaceholderSrcPattern.hasMatch(value)) return true;
   if (!value.contains('/')) {
     return _kPlaceholderSrcPattern.hasMatch('/$value');

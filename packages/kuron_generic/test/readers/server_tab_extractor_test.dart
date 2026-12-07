@@ -1,0 +1,209 @@
+import 'package:dio/dio.dart';
+import 'package:http_mock_adapter/http_mock_adapter.dart';
+import 'package:kuron_generic/src/readers/server_tab_extractor.dart';
+import 'package:test/test.dart';
+
+void main() {
+  group('ServerTabExtractor.extractFormAjaxEmbeds (LK21)', () {
+    test('replays formAjax tabs in DOM order and skips blank/0/-1 responses', () async {
+      final dio = Dio(BaseOptions(baseUrl: 'https://lk21layarkaca21.cam'));
+      final adapter = DioAdapter(dio: dio);
+      const chapterUrl = 'https://lk21layarkaca21.cam/eps/sample-ep-1/';
+      const html = '''
+        <div id="muvipro_player_content_id" data-id="113596">
+          <div id="p1" class="tab-content-ajax"></div>
+          <div id="p2" class="tab-content-ajax"></div>
+          <div id="p6" class="tab-content-ajax"></div>
+        </div>
+        <ul class="muvipro-player-tabs">
+          <li><a href="#p1" id="player1">Server 1</a></li>
+          <li><a href="#p2" id="player2">Server 2</a></li>
+          <li><a href="#p6" id="player6">Server 6</a></li>
+        </ul>
+      ''';
+
+      adapter.onPost(
+        '/wp-admin/admin-ajax.php',
+        (server) => server.reply(
+          200,
+          '<iframe src="https://short.icu/abc"></iframe>',
+          headers: {
+            Headers.contentTypeHeader: ['text/html; charset=utf-8'],
+          },
+        ),
+        data: {
+          'action': 'muvipro_player_content',
+          'tab': 'p1',
+          'post_id': '113596',
+        },
+      );
+      adapter.onPost(
+        '/wp-admin/admin-ajax.php',
+        (server) => server.reply(
+          200,
+          '0',
+          headers: {
+            Headers.contentTypeHeader: ['text/html; charset=utf-8'],
+          },
+        ),
+        data: {
+          'action': 'muvipro_player_content',
+          'tab': 'p2',
+          'post_id': '113596',
+        },
+      );
+      adapter.onPost(
+        '/wp-admin/admin-ajax.php',
+        (server) => server.reply(
+          200,
+          '<iframe src="https://hgcloud.to/e/xyz"></iframe>',
+          headers: {
+            Headers.contentTypeHeader: ['text/html; charset=utf-8'],
+          },
+        ),
+        data: {
+          'action': 'muvipro_player_content',
+          'tab': 'p6',
+          'post_id': '113596',
+        },
+      );
+
+      final results = await ServerTabExtractor.extractFormAjaxEmbeds(
+        dio: dio,
+        html: html,
+        chapterUrl: chapterUrl,
+        config: const {
+          'mode': 'formAjax',
+          'container': '#muvipro_player_content_id',
+          'tabSelector': 'ul.muvipro-player-tabs > li > a[href]',
+          'postIdAttribute': 'data-id',
+          'tabAttribute': 'href',
+          'tabValuePattern': r'^#(p[1-9][0-9]*)$',
+          'endpoint': '/wp-admin/admin-ajax.php',
+          'action': 'muvipro_player_content',
+          'embedSelector': 'iframe[src]',
+          'maxTabs': 12,
+        },
+      );
+
+      expect(results, hasLength(2));
+      expect(results[0].tabId, 'p1');
+      expect(results[0].label, 'Server 1');
+      expect(results[0].embedUrl, 'https://short.icu/abc');
+      expect(results[1].tabId, 'p6');
+      expect(results[1].label, 'Server 6');
+      expect(results[1].embedUrl, 'https://hgcloud.to/e/xyz');
+    });
+
+    test('rejects cross-origin formAjax endpoint', () async {
+      final dio = Dio(BaseOptions(baseUrl: 'https://lk21layarkaca21.cam'));
+      const html = '''
+        <div id="muvipro_player_content_id" data-id="1"></div>
+        <ul class="muvipro-player-tabs"><li><a href="#p1">Server 1</a></li></ul>
+      ''';
+
+      final results = await ServerTabExtractor.extractFormAjaxEmbeds(
+        dio: dio,
+        html: html,
+        chapterUrl: 'https://lk21layarkaca21.cam/movie/',
+        config: const {
+          'mode': 'formAjax',
+          'container': '#muvipro_player_content_id',
+          'tabSelector': 'ul.muvipro-player-tabs > li > a[href]',
+          'endpoint': 'https://evil.example/ajax',
+          'action': 'muvipro_player_content',
+        },
+      );
+
+      expect(results, isEmpty);
+    });
+  });
+
+  group('ServerTabExtractor.extractInlineEmbeds (PusatFilm21)', () {
+    test('extracts non-trailer embedUrl from Next.js __next_f payload', () {
+      const html = r'''
+        <script>self.__next_f.push([1,"{\"embedUrl\":\"https://www.youtube.com/embed/U6sbm1OaJb8\"}"])</script>
+        <script>self.__next_f.push([1,"{\"embedUrl\":\"https://kotakajaib.me/embed/VLe3bXdVVGKzYmX?autoplay=true\u0026source=pusatfilm21new\"}"])</script>
+      ''';
+
+      final results = ServerTabExtractor.extractInlineEmbeds(
+        html: html,
+        chapterUrl: 'https://new1.pusatfilm21info.com/movie/street-fighter-2026',
+        config: const {
+          'inlineEmbedPattern': r'embedUrl\\?"\s*:\s*\\?"(https?:(?:\\u[0-9a-fA-F]{4}|\\/|[^"\\])+)',
+          'excludeEmbedPatterns': [
+            r'youtube\.com/embed/',
+            r'youtu\.be/',
+          ],
+        },
+      );
+
+      expect(results, hasLength(1));
+      expect(
+        results.single.embedUrl,
+        'https://kotakajaib.me/embed/VLe3bXdVVGKzYmX?autoplay=true&source=pusatfilm21new',
+      );
+      expect(results.single.tabId, 'embed-0');
+    });
+
+    test('expandKotakajaibMirrors expands mirror qualities from kotakajaib JSON', () async {
+      final dio = Dio();
+      const embedUrl = 'https://kotakajaib.me/embed/SHARE1?autoplay=true';
+      dio.interceptors.add(
+        InterceptorsWrapper(
+          onRequest: (options, handler) {
+            final u = options.uri.toString();
+            if (u == embedUrl) {
+              return handler.resolve(
+                Response(
+                  requestOptions: options,
+                  statusCode: 200,
+                  data: '<div id="kp" data-share="SHARE1" data-token="tok123" data-first="vikingfile-1080">'
+                      '<button data-p="vikingfile-1080"></button>'
+                      '<button data-p="vikingfile-720"></button>'
+                      '</div>',
+                ),
+              );
+            }
+            if (u == 'https://kotakajaib.me/embed/SHARE1/source/vikingfile-1080?t=tok123') {
+              return handler.resolve(
+                Response(
+                  requestOptions: options,
+                  statusCode: 200,
+                  data: '{"u":"https://vikingfile.com/f/1080id"}',
+                ),
+              );
+            }
+            if (u == 'https://kotakajaib.me/embed/SHARE1/source/vikingfile-720?t=tok123') {
+              return handler.resolve(
+                Response(
+                  requestOptions: options,
+                  statusCode: 200,
+                  data: '{"u":"https://vikingfile.com/f/720id"}',
+                ),
+              );
+            }
+            return handler.resolve(Response(requestOptions: options, statusCode: 404));
+          },
+        ),
+      );
+
+      final expanded = await ServerTabExtractor.expandKotakajaibMirrors(
+        dio: dio,
+        candidate: const ServerEmbedCandidate(
+          tabId: 'embed-0',
+          label: 'Server 1 - Kotakajaib',
+          embedUrl: embedUrl,
+          ordinal: 0,
+        ),
+        chapterUrl: 'https://new1.pusatfilm21info.com/movie/sample',
+      );
+
+      expect(expanded, hasLength(2));
+      expect(expanded[0].label, 'Vikingfile 1080p');
+      expect(expanded[0].embedUrl, 'https://vikingfile.com/f/1080id');
+      expect(expanded[1].label, 'Vikingfile 720p');
+      expect(expanded[1].embedUrl, 'https://vikingfile.com/f/720id');
+    });
+  });
+}

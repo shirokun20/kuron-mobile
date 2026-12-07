@@ -1,98 +1,143 @@
 package id.nhasix.kuron_native.kuron_native
-import android.widget.FrameLayout
 
-import android.content.pm.ActivityInfo
 import android.annotation.SuppressLint
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
+import android.content.pm.ActivityInfo
+import android.content.res.Configuration
 import android.graphics.Color
 import android.net.Uri
 import android.os.Bundle
+import android.view.Menu
+import android.view.MenuItem
 import android.view.View
 import android.view.ViewGroup
+import android.view.WindowManager
 import android.webkit.CookieManager
 import android.webkit.WebChromeClient
 import android.webkit.WebResourceRequest
 import android.webkit.WebResourceResponse
 import android.webkit.WebView
 import android.webkit.WebViewClient
-import org.json.JSONObject
+import android.widget.FrameLayout
+import android.widget.Toast
+import androidx.annotation.OptIn
+import androidx.appcompat.app.AlertDialog
 import androidx.appcompat.app.AppCompatActivity
 import androidx.appcompat.widget.Toolbar
 import androidx.browser.customtabs.CustomTabsIntent
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
+import androidx.media3.common.C
+import androidx.media3.common.MediaItem
+import androidx.media3.common.MimeTypes
+import androidx.media3.common.PlaybackException
+import androidx.media3.common.Player
+import androidx.media3.common.util.UnstableApi
+import androidx.media3.datasource.okhttp.OkHttpDataSource
+import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
+import androidx.media3.ui.PlayerView
+import okhttp3.OkHttpClient
+import java.util.concurrent.TimeUnit
 
 /**
- * Plays a chapter's video page inside the app.
- *
- * Two reasons this exists instead of a Custom Tab: Custom Tabs carry no request
- * headers, and hotlink-protected players (cossora.stream) answer
- * `{"error":true}` unless the request carries the embedder's origin as
- * `Referer`; and a Custom Tab hands the user a browser chrome with the page's
- * own URL as the title, for a page the app already knows the name of.
- *
- * Deliberately NOT [WebViewActivity]: that one drives login and CAPTCHA flows —
- * it gives the loaded page a JavaScript bridge, harvests cookies into a result
- * intent, and watches for success filters and auto-close cookies. None of that
- * belongs around a third-party video page.
- *
- * The chrome stays plain on purpose: black, one stock toolbar, the chapter title
- * pinned (an embed page titles itself with its own URL), and a two-item menu.
+ * Plays a chapter's video streams natively via Media3 [ExoPlayer] (with
+ * in-player source/quality switching) or falls back to an isolated [WebView]
+ * when a source requires full web-page playback.
  */
+@OptIn(UnstableApi::class)
 class VideoPlayerActivity : AppCompatActivity() {
 
     companion object {
         const val EXTRA_URL = "extra_url"
         const val EXTRA_REFERER = "extra_referer"
-
-        /** Title to show. Pinned: the page's own `<title>` never replaces it. */
         const val EXTRA_TITLE = "extra_title"
-
-        /**
-         * Menu labels, passed in already localized. The plugin ships no
-         * per-locale strings resources for the app's three locales, so the
-         * caller owns the wording.
-         *
-         * "Open in browser" is only offered when the caller sends this label,
-         * because a browser cannot send `Referer` either: for a protected host
-         * the button would reproduce the error the player activity exists to
-         * avoid.
-         */
         const val EXTRA_OPEN_IN_BROWSER_LABEL = "extra_open_in_browser_label"
         const val EXTRA_COPY_LINK_LABEL = "extra_copy_link_label"
         const val EXTRA_SUBTITLES = "extra_subtitles"
+        const val EXTRA_PLAYLIST_SESSION_TOKEN = "extra_playlist_session_token"
+        const val EXTRA_SOURCES_LABEL = "extra_sources_label"
 
-        const val MENU_OPEN_IN_BROWSER = 1
-        const val MENU_COPY_LINK = 2
+        const val MENU_SOURCES = 1
+        const val MENU_OPEN_IN_BROWSER = 2
+        const val MENU_COPY_LINK = 3
     }
 
-    private lateinit var webView: WebView
+    private lateinit var root: FrameLayout
+    private lateinit var toolbar: Toolbar
+    private var playerView: PlayerView? = null
+    private var sourcesChip: android.widget.TextView? = null
+    private var exoPlayer: ExoPlayer? = null
+    private var webView: WebView? = null
     private var customView: View? = null
     private var customViewCallback: WebChromeClient.CustomViewCallback? = null
-    // System-bar padding, remembered so fullscreen can drop it and leaving
-    // fullscreen can put it back without waiting for another inset pass.
+    private var isNativeFullscreen = false
+
     private val barPadding = intArrayOf(0, 0, 0, 0)
 
-    private val pageUrl: String by lazy { intent.getStringExtra(EXTRA_URL).orEmpty() }
-    private val referer: String? by lazy { intent.getStringExtra(EXTRA_REFERER) }
-    private val subtitles: List<String> by lazy {
+    private val sessionToken: String? by lazy {
+        intent.getStringExtra(EXTRA_PLAYLIST_SESSION_TOKEN)
+    }
+    private val legacyUrl: String by lazy { intent.getStringExtra(EXTRA_URL).orEmpty() }
+    private val legacyReferer: String? by lazy { intent.getStringExtra(EXTRA_REFERER) }
+    private val legacySubtitles: List<String> by lazy {
         intent.getStringArrayListExtra(EXTRA_SUBTITLES)?.filter { it.isNotBlank() }.orEmpty()
+    }
+
+    private var sources: List<VideoStreamEntry> = emptyList()
+    private var fallbackPageUrl: String? = null
+    private var currentSource: VideoStreamEntry? = null
+    private var confirmedSource: VideoStreamEntry? = null
+    private var confirmedPositionMs: Long = 0L
+    private var switchGeneration: Int = 0
+    private var pendingRollback: Boolean = false
+    private var activeWebPageUrl: String? = null
+
+    private val okHttpClient: OkHttpClient by lazy {
+        OkHttpClient.Builder()
+            .connectTimeout(15, TimeUnit.SECONDS)
+            .readTimeout(25, TimeUnit.SECONDS)
+            .followRedirects(true)
+            .followSslRedirects(true)
+            .build()
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         WindowCompat.setDecorFitsSystemWindows(window, false)
+        window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_SENSOR
 
-        if (pageUrl.isBlank()) {
+        val session = VideoPlaylistSessionStore.get(sessionToken)
+        if (session != null) {
+            sources = session.sources
+            fallbackPageUrl = session.fallbackPageUrl
+            currentSource = sources.firstOrNull { it.id == session.selectedSourceId }
+                ?: sources.firstOrNull()
+        } else if (legacyUrl.isNotBlank()) {
+            val inferredKind = inferKind(legacyUrl)
+            val entry = VideoStreamEntry(
+                id = "legacy-0",
+                label = "Server 1",
+                url = legacyUrl,
+                kind = inferredKind,
+                referer = legacyReferer,
+                subtitles = legacySubtitles.map { VideoSubtitleEntry(url = it) },
+            )
+            sources = listOf(entry)
+            currentSource = entry
+        }
+
+        if (currentSource == null && fallbackPageUrl.isNullOrBlank()) {
             finish()
             return
         }
 
-        val root = android.widget.FrameLayout(this).apply {
+        root = FrameLayout(this).apply {
             layoutParams = ViewGroup.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT,
                 ViewGroup.LayoutParams.MATCH_PARENT,
@@ -101,26 +146,18 @@ class VideoPlayerActivity : AppCompatActivity() {
         }
         ViewCompat.setOnApplyWindowInsetsListener(root) { view, insets ->
             val bars = insets.getInsets(WindowInsetsCompat.Type.systemBars())
-            barPadding[0] = bars.left; barPadding[1] = bars.top
-            barPadding[2] = bars.right; barPadding[3] = bars.bottom
-            view.setPadding(bars.left, bars.top, bars.right, bars.bottom)
+            barPadding[0] = bars.left
+            barPadding[1] = bars.top
+            barPadding[2] = bars.right
+            barPadding[3] = bars.bottom
+            if (!isNativeFullscreen && customView == null) {
+                view.setPadding(bars.left, bars.top, bars.right, bars.bottom)
+            }
             WindowInsetsCompat.CONSUMED
         }
 
-        // Order matters: a FrameLayout draws children in the order they were
-        // added, and the WebView is opaque and full-screen, so the toolbar has
-        // to be added last or it sits underneath and is never seen.
-        webView = WebView(this).apply {
-            layoutParams = FrameLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT,
-                ViewGroup.LayoutParams.MATCH_PARENT,
-            )
-            setBackgroundColor(Color.BLACK)
-        }
-        root.addView(webView)
-
-        val toolbar = Toolbar(this).apply {
-            setBackgroundColor(Color.BLACK)
+        toolbar = Toolbar(this).apply {
+            setBackgroundColor(Color.argb(180, 0, 0, 0))
             setTitleTextColor(Color.WHITE)
             title = intent.getStringExtra(EXTRA_TITLE).orEmpty()
         }
@@ -132,36 +169,226 @@ class VideoPlayerActivity : AppCompatActivity() {
             ),
         )
         setContentView(root)
-        // After setContentView: AppCompat binds the action bar to the toolbar
-        // once it is in the hierarchy, which is the order it documents.
         setSupportActionBar(toolbar)
         supportActionBar?.setDisplayHomeAsUpEnabled(true)
 
-        // Third-party cookies stay on: hosts that gate the media segments behind
-        // the embed's own cookies would otherwise stall on a blank player.
-        CookieManager.getInstance().setAcceptCookie(true)
-        CookieManager.getInstance().setAcceptThirdPartyCookies(webView, true)
+        val initial = currentSource
+        if (initial != null && initial.isNativePlayable) {
+            playNativeSource(initial, resumePositionMs = 0L, playWhenReady = true)
+        } else {
+            val targetUrl = initial?.url ?: fallbackPageUrl.orEmpty()
+            openWebFallback(targetUrl, initial?.referer ?: legacyReferer)
+        }
+    }
 
-        @SuppressLint("SetJavaScriptEnabled")
-        with(webView.settings) {
-            javaScriptEnabled = true
-            domStorageEnabled = true
-            mediaPlaybackRequiresUserGesture = false
-            setSupportMultipleWindows(true)
-            javaScriptCanOpenWindowsAutomatically = false
-            userAgentString = userAgentString.replace("; wv", "")
+    private fun ensureNativePlayer(): ExoPlayer {
+        val existing = exoPlayer
+        if (existing != null) return existing
+
+        val player = ExoPlayer.Builder(this).build().apply {
+            addListener(object : Player.Listener {
+                override fun onPlaybackStateChanged(playbackState: Int) {
+                    if (playbackState == Player.STATE_READY) {
+                        confirmedSource = currentSource
+                        pendingRollback = false
+                    }
+                }
+
+                override fun onPlayerError(error: PlaybackException) {
+                    val rollback = confirmedSource
+                    if (pendingRollback && rollback != null && rollback.id != currentSource?.id) {
+                        pendingRollback = false
+                        Toast.makeText(
+                            this@VideoPlayerActivity,
+                            "Source failed, restoring ${rollback.label}",
+                            Toast.LENGTH_SHORT,
+                        ).show()
+                        playNativeSource(rollback, confirmedPositionMs, playWhenReady = true)
+                        return
+                    }
+                    val nextFallback = fallbackPageUrl
+                    if (!nextFallback.isNullOrBlank()) {
+                        Toast.makeText(
+                            this@VideoPlayerActivity,
+                            "Stream unavailable, opening web player",
+                            Toast.LENGTH_SHORT,
+                        ).show()
+                        openWebFallback(nextFallback, currentSource?.referer ?: nextFallback)
+                    } else {
+                        Toast.makeText(
+                            this@VideoPlayerActivity,
+                            error.message ?: "Playback error",
+                            Toast.LENGTH_SHORT,
+                        ).show()
+                    }
+                }
+            })
         }
+
+        val pv = PlayerView(this).apply {
+            layoutParams = FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.MATCH_PARENT,
+            )
+            setBackgroundColor(Color.BLACK)
+            this.player = player
+            setShowSubtitleButton(true)
+            setFullscreenButtonClickListener { enterFullscreen ->
+                toggleNativeFullscreen(enterFullscreen)
+            }
+            setControllerVisibilityListener(
+                PlayerView.ControllerVisibilityListener { visibility ->
+                    sourcesChip?.visibility =
+                        if (visibility == View.VISIBLE &&
+                            (sources.size > 1 || !fallbackPageUrl.isNullOrBlank())
+                        ) {
+                            View.VISIBLE
+                        } else {
+                            View.GONE
+                        }
+                }
+            )
+        }
+        // Keep PlayerView underneath toolbar.
+        root.addView(pv, 0)
+        if (sources.size > 1 || !fallbackPageUrl.isNullOrBlank()) {
+            val chip = android.widget.TextView(this).apply {
+                text = intent.getStringExtra(EXTRA_SOURCES_LABEL) ?: "Sources"
+                setTextColor(Color.WHITE)
+                setBackgroundColor(Color.argb(170, 20, 20, 20))
+                setPadding(28, 14, 28, 14)
+                textSize = 13f
+                setOnClickListener { showSourcesDialog() }
+            }
+            val lp = FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+                android.view.Gravity.TOP or android.view.Gravity.END,
+            ).apply {
+                topMargin = 140
+                marginEnd = 24
+            }
+            root.addView(chip, lp)
+            sourcesChip = chip
+        }
+        playerView = pv
+        exoPlayer = player
+        return player
+    }
+
+    private fun playNativeSource(
+        entry: VideoStreamEntry,
+        resumePositionMs: Long,
+        playWhenReady: Boolean,
+    ) {
+        teardownWebView()
+        val player = ensureNativePlayer()
+        playerView?.visibility = View.VISIBLE
+        currentSource = entry
+        activeWebPageUrl = null
+
+        val headers = buildMap {
+            putAll(entry.headers)
+            if (!entry.referer.isNullOrBlank() && !containsKey("Referer")) {
+                put("Referer", entry.referer)
+            }
+            if (!containsKey("User-Agent")) {
+                put(
+                    "User-Agent",
+                    "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/123.0.0.0 Safari/537.36",
+                )
+            }
+            if (!containsKey("Cookie")) {
+                CookieManager.getInstance().getCookie(entry.url)
+                    ?.takeIf { it.isNotBlank() }
+                    ?.let { put("Cookie", it) }
+            }
+        }
+        val dataSourceFactory = OkHttpDataSource.Factory(okHttpClient).apply {
+            if (headers.isNotEmpty()) {
+                setDefaultRequestProperties(headers)
+            }
+        }
+
+        val mediaItemBuilder = MediaItem.Builder()
+            .setUri(entry.url)
+            .apply {
+                resolveMimeType(entry)?.let { setMimeType(it) }
+                if (entry.subtitles.isNotEmpty()) {
+                    setSubtitleConfigurations(
+                        entry.subtitles.map { sub ->
+                            MediaItem.SubtitleConfiguration.Builder(Uri.parse(sub.url))
+                                .setMimeType(sub.mimeType ?: inferSubtitleMime(sub.url))
+                                .apply {
+                                    sub.language?.let { setLanguage(it) }
+                                    sub.label?.let { setLabel(it) }
+                                }
+                                .setSelectionFlags(C.SELECTION_FLAG_DEFAULT)
+                                .build()
+                        }
+                    )
+                }
+            }
+
+        val mediaSource = DefaultMediaSourceFactory(dataSourceFactory)
+            .createMediaSource(mediaItemBuilder.build())
+        player.setMediaSource(mediaSource, resumePositionMs.coerceAtLeast(0L))
+        player.playWhenReady = playWhenReady
+        player.prepare()
+    }
+
+    private fun switchToSource(target: VideoStreamEntry) {
+        if (target.id == currentSource?.id && activeWebPageUrl == null) return
+        confirmedPositionMs = exoPlayer?.currentPosition?.coerceAtLeast(0L) ?: 0L
+        val wasPlaying = exoPlayer?.playWhenReady ?: true
+        switchGeneration++
+        pendingRollback = confirmedSource != null && target.isNativePlayable
+
+        if (target.isNativePlayable) {
+            playNativeSource(target, confirmedPositionMs, wasPlaying)
+        } else {
+            openWebFallback(target.url, target.referer ?: target.url)
+        }
+    }
+
+    @SuppressLint("SetJavaScriptEnabled")
+    private fun openWebFallback(url: String, ref: String?) {
+        exoPlayer?.pause()
+        playerView?.visibility = View.GONE
+        sourcesChip?.visibility = View.GONE
+        activeWebPageUrl = url
+
+        val wv = webView ?: WebView(this).apply {
+            layoutParams = FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.MATCH_PARENT,
+            )
+            setBackgroundColor(Color.BLACK)
+            CookieManager.getInstance().setAcceptCookie(true)
+            CookieManager.getInstance().setAcceptThirdPartyCookies(this, true)
+            with(settings) {
+                javaScriptEnabled = true
+                domStorageEnabled = true
+                mediaPlaybackRequiresUserGesture = false
+                setSupportMultipleWindows(true)
+                javaScriptCanOpenWindowsAutomatically = false
+                userAgentString = userAgentString.replace("; wv", "")
+            }
+        }.also {
+            root.addView(it, 0)
+            webView = it
+        }
+
         val allowedHosts = buildSet {
-            Uri.parse(pageUrl).host?.lowercase()?.let { add(it) }
-            referer?.let { Uri.parse(it).host?.lowercase()?.let { host -> add(host) } }
+            Uri.parse(url).host?.lowercase()?.let { add(it) }
+            ref?.let { Uri.parse(it).host?.lowercase()?.let { host -> add(host) } }
         }
-        webView.webViewClient = object : WebViewClient() {
+        wv.webViewClient = object : WebViewClient() {
             override fun shouldInterceptRequest(
                 view: WebView?,
                 request: WebResourceRequest?,
             ): WebResourceResponse? {
-                val url = request?.url?.toString()
-                if (AdBlocker.isStreamAd(url, allowedHosts)) {
+                if (AdBlocker.isStreamAd(request?.url?.toString(), allowedHosts)) {
                     return AdBlocker.createEmptyResponse()
                 }
                 return super.shouldInterceptRequest(view, request)
@@ -173,28 +400,19 @@ class VideoPlayerActivity : AppCompatActivity() {
             ): Boolean {
                 val target = request?.url ?: return true
                 val scheme = target.scheme?.lowercase()
-                // Block intent://, market://, tel:, mailto: ad hijacks from player.
-                if (scheme != "http" && scheme != "https") {
-                    return true
-                }
-                if (AdBlocker.isStreamAd(target.toString(), allowedHosts)) {
-                    return true
-                }
-                // Block third-party main-frame click-redirects (popunder / ad landing pages)
-                // while still allowing same-host navigation and direct stream URLs.
-                if (request.isForMainFrame && !isDirectStreamUrl(pageUrl)) {
+                if (scheme != "http" && scheme != "https") return true
+                if (AdBlocker.isStreamAd(target.toString(), allowedHosts)) return true
+                if (request.isForMainFrame) {
                     val targetHost = target.host?.lowercase().orEmpty()
                     val isSameSite = allowedHosts.any { allowed ->
                         targetHost == allowed || targetHost.endsWith(".$allowed")
                     }
-                    if (!isSameSite && !isDirectStreamUrl(target.toString())) {
-                        return true
-                    }
+                    if (!isSameSite) return true
                 }
                 return false
             }
         }
-        webView.webChromeClient = object : WebChromeClient() {
+        wv.webChromeClient = object : WebChromeClient() {
             override fun onCreateWindow(
                 view: WebView?,
                 isDialog: Boolean,
@@ -202,7 +420,6 @@ class VideoPlayerActivity : AppCompatActivity() {
                 resultMsg: android.os.Message?,
             ): Boolean = false
 
-            // HTML5 fullscreen arrives here rather than through the layout.
             override fun onShowCustomView(view: View?, callback: CustomViewCallback?) {
                 if (customView != null) {
                     callback?.onCustomViewHidden()
@@ -210,18 +427,10 @@ class VideoPlayerActivity : AppCompatActivity() {
                 }
                 customView = view
                 customViewCallback = callback
-                webView.visibility = View.GONE
-                // The inset padding belongs to the chrome, not to the video:
-                // keeping it would letterbox fullscreen against the status bar.
+                wv.visibility = View.GONE
+                toolbar.visibility = View.GONE
                 root.setPadding(0, 0, 0, 0)
-                // Android WebView does not implement the Screen Orientation
-                // Lock API, so the page's own <video> can never ask for a
-                // rotation. Native has to request it, and this overrides the
-                // system auto-rotate switch — which is usually off. Landscape
-                // rather than free rotation: the reader itself is portrait, so
-                // fullscreen is the one moment landscape is what the user wants.
-                requestedOrientation =
-                    ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
+                requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
                 if (view != null) {
                     root.addView(
                         view,
@@ -230,6 +439,7 @@ class VideoPlayerActivity : AppCompatActivity() {
                             ViewGroup.LayoutParams.MATCH_PARENT,
                         ),
                     )
+                    @Suppress("DEPRECATION")
                     view.systemUiVisibility = (
                         View.SYSTEM_UI_FLAG_LAYOUT_STABLE
                             or View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION
@@ -245,228 +455,179 @@ class VideoPlayerActivity : AppCompatActivity() {
                 customViewCallback?.onCustomViewHidden()
                 customViewCallback = null
                 customView?.let { root.removeView(it) }
-                root.setPadding(barPadding[0], barPadding[1], barPadding[2], barPadding[3])
                 customView = null
-                webView.visibility = View.VISIBLE
-                webView.systemUiVisibility = View.SYSTEM_UI_FLAG_VISIBLE
-                requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
+                toolbar.visibility = View.VISIBLE
+                root.setPadding(barPadding[0], barPadding[1], barPadding[2], barPadding[3])
+                wv.visibility = View.VISIBLE
+                requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_SENSOR
             }
         }
 
-        if (isDirectStreamUrl(pageUrl)) {
-            val baseUrl = referer?.takeIf { it.isNotBlank() } ?: pageUrl
-            webView.loadDataWithBaseURL(
-                baseUrl,
-                buildStreamPlayerHtml(pageUrl, subtitles),
-                "text/html",
-                "utf-8",
-                null,
-            )
-        } else if (referer.isNullOrBlank()) {
-            webView.loadUrl(pageUrl)
+        if (ref.isNullOrBlank()) {
+            wv.loadUrl(url)
         } else {
-            webView.loadUrl(pageUrl, mapOf("Referer" to referer!!))
+            wv.loadUrl(url, mapOf("Referer" to ref))
         }
     }
 
-    private fun isDirectStreamUrl(url: String): Boolean {
-        val path = Uri.parse(url).path?.lowercase().orEmpty()
-        return listOf(".m3u8", ".mpd", ".mp4", ".webm", ".mov", ".m4v", ".mkv")
-            .any { path.endsWith(it) }
-    }
-
-    private fun buildStreamPlayerHtml(streamUrl: String, subtitleUrls: List<String>): String {
-        val path = Uri.parse(streamUrl).path?.lowercase().orEmpty()
-        val quotedUrl = JSONObject.quote(streamUrl)
-        val subtitlesJson = org.json.JSONArray(subtitleUrls).toString()
-        val scriptBody = when {
-            path.endsWith(".mpd") -> """
-                <script src="https://cdn.jsdelivr.net/npm/dashjs@4.7.4/dist/dash.all.min.js"></script>
-                <script>
-                  (function () {
-                    var v = document.getElementById('v');
-                    var url = $quotedUrl;
-                    if (window.dashjs) {
-                      var player = dashjs.MediaPlayer().create();
-                      player.initialize(v, url, true);
-                    } else {
-                      v.src = url;
-                    }
-                  })();
-                </script>
-            """.trimIndent()
-            path.endsWith(".m3u8") -> """
-                <script>
-                  (function () {
-                    var v = document.getElementById('v');
-                    var url = $quotedUrl;
-                    if (v.canPlayType('application/vnd.apple.mpegurl')) {
-                      v.src = url;
-                    } else {
-                      var s = document.createElement('script');
-                      s.src = 'https://cdn.jsdelivr.net/npm/hls.js@1.5.17/dist/hls.min.js';
-                      s.onload = function () {
-                        if (window.Hls && Hls.isSupported()) {
-                          var hls = new Hls();
-                          hls.loadSource(url);
-                          hls.attachMedia(v);
-                        } else {
-                          v.src = url;
-                        }
-                      };
-                      document.head.appendChild(s);
-                    }
-                  })();
-                </script>
-            """.trimIndent()
-            else -> """
-                <script>
-                  document.getElementById('v').src = $quotedUrl;
-                </script>
-            """.trimIndent()
+    private fun toggleNativeFullscreen(enter: Boolean) {
+        isNativeFullscreen = enter
+        if (enter) {
+            toolbar.visibility = View.GONE
+            root.setPadding(0, 0, 0, 0)
+            requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
+            @Suppress("DEPRECATION")
+            window.decorView.systemUiVisibility = (
+                View.SYSTEM_UI_FLAG_LAYOUT_STABLE
+                    or View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION
+                    or View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN
+                    or View.SYSTEM_UI_FLAG_HIDE_NAVIGATION
+                    or View.SYSTEM_UI_FLAG_FULLSCREEN
+                    or View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY
+                )
+        } else {
+            toolbar.visibility = View.VISIBLE
+            root.setPadding(barPadding[0], barPadding[1], barPadding[2], barPadding[3])
+            requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_SENSOR
+            @Suppress("DEPRECATION")
+            window.decorView.systemUiVisibility = View.SYSTEM_UI_FLAG_VISIBLE
         }
-        return """
-            <!DOCTYPE html>
-            <html>
-            <head>
-              <meta charset="utf-8">
-              <meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no">
-              <style>
-                html, body {
-                  margin: 0;
-                  padding: 0;
-                  width: 100%;
-                  height: 100%;
-                  background: #000;
-                  display: flex;
-                  align-items: center;
-                  justify-content: center;
-                  overflow: hidden;
-                }
-                video {
-                  width: 100%;
-                  height: 100%;
-                  max-height: 100vh;
-                  background: #000;
-                }
-              </style>
-            </head>
-            <body>
-              <video id="v" controls autoplay playsinline></video>
-              $scriptBody
-              <script>
-                (function () {
-                  var subs = $subtitlesJson;
-                  if (!subs || !subs.length) return;
-                  var v = document.getElementById('v');
-                  function assTimeToVtt(t) {
-                    var m = /^(\d+):(\d{2}):(\d{2})[.,](\d{2,3})$/.exec(t.trim());
-                    if (!m) return t.trim();
-                    var h = m[1].padStart(2, '0');
-                    var ms = m[4].length === 2 ? m[4] + '0' : m[4];
-                    return h + ':' + m[2] + ':' + m[3] + '.' + ms;
-                  }
-                  function assToVtt(text) {
-                    var out = ['WEBVTT', ''];
-                    var lines = text.split(/\r?\n/);
-                    var format = ['Layer','Start','End','Style','Name','MarginL','MarginR','MarginV','Effect','Text'];
-                    for (var i = 0; i < lines.length; i++) {
-                      var line = lines[i];
-                      if (line.indexOf('Format:') === 0) {
-                        format = line.slice(7).split(',').map(function (s) { return s.trim(); });
-                        continue;
-                      }
-                      if (line.indexOf('Dialogue:') !== 0) continue;
-                      var parts = line.slice(9).split(',');
-                      var si = format.indexOf('Start');
-                      var ei = format.indexOf('End');
-                      var ti = format.indexOf('Text');
-                      if (si < 0 || ei < 0 || ti < 0 || parts.length <= ti) continue;
-                      var start = assTimeToVtt(parts[si]);
-                      var end = assTimeToVtt(parts[ei]);
-                      var rawBody = parts.slice(ti).join(',');
-                      if (/\\p[1-9]/.test(rawBody)) continue;
-                      var body = rawBody
-                        .replace(/\{[^}]*\}/g, '')
-                        .replace(/\\N/g, '\n')
-                        .replace(/\\n/g, '\n')
-                        .trim();
-                      if (!body) continue;
-                      out.push(start + ' --> ' + end);
-                      out.push(body);
-                      out.push('');
-                    }
-                    return out.join('\n');
-                  }
-                  function srtToVtt(text) {
-                    return 'WEBVTT\n\n' + text.replace(/\r\n/g, '\n')
-                      .replace(/(\d{2}:\d{2}:\d{2}),(\d{3})/g, '$1.$2');
-                  }
-                  subs.forEach(function (subUrl, idx) {
-                    fetch(subUrl).then(function (r) { return r.text(); }).then(function (raw) {
-                      var lower = subUrl.split('?')[0].toLowerCase();
-                      var vtt = lower.endsWith('.ass') ? assToVtt(raw)
-                        : lower.endsWith('.srt') ? srtToVtt(raw)
-                        : raw;
-                      var blob = new Blob([vtt], { type: 'text/vtt' });
-                      var track = document.createElement('track');
-                      track.kind = 'subtitles';
-                      track.label = 'Subtitle ' + (idx + 1);
-                      track.srclang = 'en';
-                      track.src = URL.createObjectURL(blob);
-                      if (idx === 0) {
-                        track.default = true;
-                        var show = function () {
-                          if (v.textTracks && v.textTracks[0]) {
-                            v.textTracks[0].mode = 'showing';
-                          }
-                        };
-                        track.addEventListener('load', show);
-                        v.addEventListener('loadedmetadata', show);
-                        show();
-                      }
-                      v.appendChild(track);
-                    }).catch(function () {});
-                  });
-                })();
-              </script>
-            </body>
-            </html>
-        """.trimIndent()
     }
 
-    override fun onCreateOptionsMenu(menu: android.view.Menu): Boolean {
-        // No label, no item: an unlabelled row in the overflow is worse than
-        // the action being absent. The app passes both labels from l10n.
+    override fun onConfigurationChanged(newConfig: Configuration) {
+        super.onConfigurationChanged(newConfig)
+        if (customView != null) return
+        val isLandscape = newConfig.orientation == Configuration.ORIENTATION_LANDSCAPE
+        if (isLandscape) {
+            toolbar.visibility = View.GONE
+            root.setPadding(0, 0, 0, 0)
+            @Suppress("DEPRECATION")
+            window.decorView.systemUiVisibility = (
+                View.SYSTEM_UI_FLAG_LAYOUT_STABLE
+                    or View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION
+                    or View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN
+                    or View.SYSTEM_UI_FLAG_HIDE_NAVIGATION
+                    or View.SYSTEM_UI_FLAG_FULLSCREEN
+                    or View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY
+                )
+        } else if (!isNativeFullscreen) {
+            toolbar.visibility = View.VISIBLE
+            root.setPadding(barPadding[0], barPadding[1], barPadding[2], barPadding[3])
+            @Suppress("DEPRECATION")
+            window.decorView.systemUiVisibility = View.SYSTEM_UI_FLAG_VISIBLE
+        }
+    }
+
+    private fun showSourcesDialog() {
+        val options = mutableListOf<Pair<String, () -> Unit>>()
+        for (entry in sources) {
+            options.add(entry.label to { switchToSource(entry) })
+        }
+        val fb = fallbackPageUrl
+        if (!fb.isNullOrBlank() && sources.none { it.kind == "page" && it.url == fb }) {
+            options.add("Web Page" to { openWebFallback(fb, fb) })
+        }
+        if (options.isEmpty()) return
+
+        val labels = options.map { it.first }.toTypedArray()
+        val checkedIndex = if (activeWebPageUrl != null && activeWebPageUrl == fb) {
+            options.indexOfLast { it.first == "Web Page" }
+        } else {
+            sources.indexOfFirst { it.id == currentSource?.id }
+        }.coerceAtLeast(0)
+
+        AlertDialog.Builder(this)
+            .setTitle(intent.getStringExtra(EXTRA_SOURCES_LABEL) ?: "Sources")
+            .setSingleChoiceItems(labels, checkedIndex) { dialog, which ->
+                dialog.dismiss()
+                options[which].second.invoke()
+            }
+            .setNegativeButton(android.R.string.cancel, null)
+            .show()
+    }
+
+    private fun resolveMimeType(entry: VideoStreamEntry): String? {
+        if (!entry.mimeType.isNullOrBlank()) {
+            return when (entry.mimeType.lowercase()) {
+                "application/x-mpegurl", "application/vnd.apple.mpegurl" -> MimeTypes.APPLICATION_M3U8
+                "application/dash+xml" -> MimeTypes.APPLICATION_MPD
+                else -> entry.mimeType
+            }
+        }
+        return when (entry.kind) {
+            "hls" -> MimeTypes.APPLICATION_M3U8
+            "dash" -> MimeTypes.APPLICATION_MPD
+            else -> null
+        }
+    }
+
+    private fun inferSubtitleMime(url: String): String {
+        val path = url.substringBefore('?').lowercase()
+        return when {
+            path.endsWith(".srt") -> MimeTypes.APPLICATION_SUBRIP
+            path.endsWith(".ass") || path.endsWith(".ssa") -> MimeTypes.TEXT_SSA
+            else -> MimeTypes.TEXT_VTT
+        }
+    }
+
+    private fun inferKind(url: String): String {
+        val path = url.substringBefore('?').substringBefore('#').trimEnd('/').lowercase()
+        return when {
+            path.endsWith(".m3u8") -> "hls"
+            path.endsWith(".mpd") -> "dash"
+            path.endsWith(".mp4") || path.endsWith(".webm") || path.endsWith(".mov") ||
+                path.endsWith(".m4v") || path.endsWith(".mkv") -> "progressive"
+            else -> "page"
+        }
+    }
+
+    private fun teardownWebView() {
+        val wv = webView ?: return
+        wv.stopLoading()
+        root.removeView(wv)
+        wv.destroy()
+        webView = null
+    }
+
+    override fun onCreateOptionsMenu(menu: Menu): Boolean {
+        if (sources.size > 1 || !fallbackPageUrl.isNullOrBlank()) {
+            val label = intent.getStringExtra(EXTRA_SOURCES_LABEL) ?: "Sources"
+            menu.add(0, MENU_SOURCES, 0, label)
+                .setShowAsAction(MenuItem.SHOW_AS_ACTION_IF_ROOM)
+        }
         intent.getStringExtra(EXTRA_OPEN_IN_BROWSER_LABEL)?.let {
-            menu.add(0, MENU_OPEN_IN_BROWSER, 0, it)
+            menu.add(0, MENU_OPEN_IN_BROWSER, 1, it)
         }
         intent.getStringExtra(EXTRA_COPY_LINK_LABEL)?.let {
-            menu.add(0, MENU_COPY_LINK, 1, it)
+            menu.add(0, MENU_COPY_LINK, 2, it)
         }
         return true
     }
 
-    override fun onOptionsItemSelected(item: android.view.MenuItem): Boolean {
+    override fun onOptionsItemSelected(item: MenuItem): Boolean {
         return when (item.itemId) {
             android.R.id.home -> {
                 finish()
                 true
             }
+            MENU_SOURCES -> {
+                showSourcesDialog()
+                true
+            }
             MENU_COPY_LINK -> {
-                val clip = ClipData.newPlainText("link", webView.url ?: pageUrl)
+                val target = fallbackPageUrl ?: activeWebPageUrl ?: currentSource?.url ?: legacyUrl
+                val clip = ClipData.newPlainText("link", target)
                 (getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager)
                     .setPrimaryClip(clip)
                 true
             }
             MENU_OPEN_IN_BROWSER -> {
-                val target = webView.url ?: pageUrl
+                val target = fallbackPageUrl ?: activeWebPageUrl ?: currentSource?.url ?: legacyUrl
                 try {
                     val customTabs = CustomTabsIntent.Builder().build()
                     customTabs.intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
                     customTabs.launchUrl(this, Uri.parse(target))
                 } catch (_: Exception) {
-                    // No browser to hand it to; staying put beats crashing.
                 }
                 true
             }
@@ -476,24 +637,35 @@ class VideoPlayerActivity : AppCompatActivity() {
 
     @Deprecated("Deprecated in Java")
     override fun onBackPressed() {
-        if (customView != null) {
-            webView.webChromeClient?.onHideCustomView()
+        if (isNativeFullscreen) {
+            toggleNativeFullscreen(false)
             return
         }
-        if (webView.canGoBack()) {
-            webView.goBack()
+        if (customView != null) {
+            webView?.webChromeClient?.onHideCustomView()
+            return
+        }
+        if (webView?.canGoBack() == true) {
+            webView?.goBack()
             return
         }
         @Suppress("DEPRECATION")
         super.onBackPressed()
     }
 
+    override fun onPause() {
+        super.onPause()
+        exoPlayer?.pause()
+    }
+
     override fun onDestroy() {
         if (customView != null) {
-            webView.webChromeClient?.onHideCustomView()
+            webView?.webChromeClient?.onHideCustomView()
         }
-        webView.stopLoading()
-        webView.destroy()
+        teardownWebView()
+        exoPlayer?.release()
+        exoPlayer = null
+        VideoPlaylistSessionStore.remove(sessionToken)
         super.onDestroy()
     }
 }

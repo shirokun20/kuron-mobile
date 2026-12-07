@@ -312,6 +312,27 @@ class MethodChannelKuronNative extends KuronNativePlatform {
   }
 
   @override
+  Future<void> openVideoPlaylist({
+    required List<Map<String, dynamic>> sources,
+    String? selectedSourceId,
+    String? fallbackPageUrl,
+    String? title,
+    String? sourcesLabel,
+    String? openInBrowserLabel,
+    String? copyLinkLabel,
+  }) async {
+    await methodChannel.invokeMethod('openVideoPlaylist', {
+      'sources': sources,
+      'selectedSourceId': selectedSourceId,
+      'fallbackPageUrl': fallbackPageUrl,
+      'title': title,
+      'sourcesLabel': sourcesLabel,
+      'openInBrowserLabel': openInBrowserLabel,
+      'copyLinkLabel': copyLinkLabel,
+    });
+  }
+
+  @override
   Future<void> openPdf({
     required String filePath,
     String? title,
@@ -605,6 +626,8 @@ class MethodChannelKuronNative extends KuronNativePlatform {
     Map<String, String> headers = const {},
     int timeoutMs = 15000,
     List<String> allowedHosts = const [],
+    String? profile,
+    String? requestId,
   }) async {
     final result = await methodChannel.invokeListMethod<dynamic>(
       'sniffVideoStreams',
@@ -613,6 +636,8 @@ class MethodChannelKuronNative extends KuronNativePlatform {
         'headers': headers,
         'timeoutMs': timeoutMs,
         'allowedHosts': allowedHosts,
+        'profile': ?profile,
+        'requestId': ?requestId,
       },
     );
     if (result == null) return const [];
@@ -620,6 +645,15 @@ class MethodChannelKuronNative extends KuronNativePlatform {
         .whereType<Map<Object?, Object?>>()
         .map((entry) => Map<String, dynamic>.from(entry))
         .toList(growable: false);
+  }
+
+  @override
+  Future<bool> cancelSniffVideoStreams({required String requestId}) async {
+    final result = await methodChannel.invokeMethod<bool>(
+      'cancelSniffVideoStreams',
+      {'requestId': requestId},
+    );
+    return result ?? false;
   }
 
   @override

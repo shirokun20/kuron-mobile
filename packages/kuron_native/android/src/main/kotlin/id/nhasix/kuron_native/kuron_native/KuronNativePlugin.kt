@@ -322,6 +322,9 @@ class KuronNativePlugin :
             "openVideoPlayer" -> {
                 handleOpenVideoPlayer(call, result)
             }
+            "openVideoPlaylist" -> {
+                handleOpenVideoPlaylist(call, result)
+            }
             "openPdf" -> {
                 handleOpenPdf(call, result)
             }
@@ -449,12 +452,30 @@ class KuronNativePlugin :
                     val timeoutMs = call.argument<Number>("timeoutMs")?.toLong() ?: 15000L
                     @Suppress("UNCHECKED_CAST")
                     val allowedHosts = call.argument<List<String>>("allowedHosts") ?: emptyList()
+                    val profile = call.argument<String>("profile")
+                    val requestId = call.argument<String>("requestId")
                     val handler = proxyWebViewHandler
                         ?: ProxyWebViewHandler(context, activityBinding?.activity)
                             .also { proxyWebViewHandler = it }
-                    handler.sniffVideoStreams(url, headers, timeoutMs, allowedHosts) { streams ->
+                    handler.sniffVideoStreams(
+                        url = url,
+                        headers = headers,
+                        timeoutMs = timeoutMs,
+                        allowedHosts = allowedHosts,
+                        profile = profile,
+                        requestId = requestId,
+                    ) { streams ->
                         result.success(streams)
                     }
+                }
+            }
+            "cancelSniffVideoStreams" -> {
+                val requestId = call.argument<String>("requestId")
+                if (requestId.isNullOrBlank()) {
+                    result.error("INVALID_ARGS", "requestId is required", null)
+                } else {
+                    val cancelled = proxyWebViewHandler?.cancelSniff(requestId) ?: false
+                    result.success(cancelled)
                 }
             }
             "setCookies" -> {
@@ -1526,6 +1547,55 @@ class KuronNativePlugin :
                         id.nhasix.kuron_native.kuron_native.VideoPlayerActivity.EXTRA_SUBTITLES,
                         ArrayList(it),
                     )
+                }
+                addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+            context.startActivity(playerIntent)
+            result.success(null)
+        } catch (e: Exception) {
+            result.error("VIDEO_PLAYER_ERROR", e.message, null)
+        }
+    }
+
+    private fun handleOpenVideoPlaylist(call: MethodCall, result: Result) {
+        try {
+            val rawSources = call.argument<List<Map<*, *>>>("sources")
+            val sources = VideoPlaylistSessionStore.parseSources(rawSources)
+            val fallbackPageUrl = call.argument<String>("fallbackPageUrl")?.trim()?.takeIf { it.isNotEmpty() }
+            if (sources.isEmpty() && fallbackPageUrl == null) {
+                result.error("INVALID_ARGS", "At least one source or fallbackPageUrl is required", null)
+                return
+            }
+
+            val selectedId = call.argument<String>("selectedSourceId")?.trim()?.takeIf { it.isNotEmpty() }
+            val sessionToken = VideoPlaylistSessionStore.put(
+                VideoPlaylistSession(
+                    sources = sources,
+                    selectedSourceId = selectedId,
+                    fallbackPageUrl = fallbackPageUrl,
+                )
+            )
+            val initialUrl = sources.firstOrNull { it.id == selectedId }?.url
+                ?: sources.firstOrNull()?.url
+                ?: fallbackPageUrl!!
+
+            val playerIntent = android.content.Intent(
+                context,
+                id.nhasix.kuron_native.kuron_native.VideoPlayerActivity::class.java
+            ).apply {
+                putExtra(VideoPlayerActivity.EXTRA_PLAYLIST_SESSION_TOKEN, sessionToken)
+                putExtra(VideoPlayerActivity.EXTRA_URL, initialUrl)
+                call.argument<String>("title")?.let {
+                    putExtra(VideoPlayerActivity.EXTRA_TITLE, it)
+                }
+                call.argument<String>("sourcesLabel")?.let {
+                    putExtra(VideoPlayerActivity.EXTRA_SOURCES_LABEL, it)
+                }
+                call.argument<String>("openInBrowserLabel")?.let {
+                    putExtra(VideoPlayerActivity.EXTRA_OPEN_IN_BROWSER_LABEL, it)
+                }
+                call.argument<String>("copyLinkLabel")?.let {
+                    putExtra(VideoPlayerActivity.EXTRA_COPY_LINK_LABEL, it)
                 }
                 addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)
             }

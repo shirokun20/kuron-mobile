@@ -36,7 +36,13 @@ class MockKuronNativePlatform
     Map<String, String> headers = const {},
     int timeoutMs = 15000,
     List<String> allowedHosts = const [],
+    String? profile,
+    String? requestId,
   }) => Future.value(const []);
+
+  @override
+  Future<bool> cancelSniffVideoStreams({required String requestId}) =>
+      Future.value(true);
 
   @override
   Future<bool> openInteractiveWebView({
@@ -133,6 +139,19 @@ class MockKuronNativePlatform
     String? openInBrowserLabel,
     String? copyLinkLabel,
     List<String> subtitles = const [],
+  }) async {
+    return;
+  }
+
+  @override
+  Future<void> openVideoPlaylist({
+    required List<Map<String, dynamic>> sources,
+    String? selectedSourceId,
+    String? fallbackPageUrl,
+    String? title,
+    String? sourcesLabel,
+    String? openInBrowserLabel,
+    String? copyLinkLabel,
   }) async {
     return;
   }

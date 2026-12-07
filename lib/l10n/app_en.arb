@@ -4212,6 +4212,7 @@
   "readerScreenGoToFirstPage": "Go to First Page",
   "readerVideoPlay": "Play video",
   "readerVideoSave": "Save video",
+  "readerVideoSources": "Sources",
   "readerVideoSaveStarted": "Downloading to your Downloads folder",
   "readerVideoStreamCount": "{count} streams available",
   "@readerVideoStreamCount": {

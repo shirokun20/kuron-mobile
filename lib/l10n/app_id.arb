@@ -3106,6 +3106,7 @@
   "readerScreenGoToFirstPage": "Baca dari Awal",
   "readerVideoPlay": "Putar video",
   "readerVideoSave": "Simpan video",
+  "readerVideoSources": "Sumber",
   "readerVideoSaveStarted": "Mengunduh ke folder Download",
   "readerVideoStreamCount": "{count} stream tersedia",
   "@readerVideoStreamCount": {

@@ -5649,6 +5649,9 @@ class AppLocalizationsId extends AppLocalizations {
   String get readerVideoSave => 'Simpan video';
 
   @override
+  String get readerVideoSources => 'Sumber';
+
+  @override
   String get readerVideoSaveStarted => 'Mengunduh ke folder Download';
 
   @override

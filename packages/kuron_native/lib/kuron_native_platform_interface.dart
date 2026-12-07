@@ -162,6 +162,20 @@ abstract class KuronNativePlatform extends PlatformInterface {
     throw UnimplementedError('openVideoPlayer() has not been implemented.');
   }
 
+  /// Play a chapter's structured [sources] in [VideoPlayerActivity] with
+  /// in-player source/quality switching and optional [fallbackPageUrl].
+  Future<void> openVideoPlaylist({
+    required List<Map<String, dynamic>> sources,
+    String? selectedSourceId,
+    String? fallbackPageUrl,
+    String? title,
+    String? sourcesLabel,
+    String? openInBrowserLabel,
+    String? copyLinkLabel,
+  }) {
+    throw UnimplementedError('openVideoPlaylist() has not been implemented.');
+  }
+
   // Clears all cookies from the native WebView.
   Future<void> clearCookies() {
     throw UnimplementedError('clearCookies() has not been implemented.');
@@ -204,8 +218,16 @@ abstract class KuronNativePlatform extends PlatformInterface {
     Map<String, String> headers = const {},
     int timeoutMs = 15000,
     List<String> allowedHosts = const [],
+    String? profile,
+    String? requestId,
   }) {
     throw UnimplementedError('sniffVideoStreams() has not been implemented.');
+  }
+
+  Future<bool> cancelSniffVideoStreams({required String requestId}) {
+    throw UnimplementedError(
+      'cancelSniffVideoStreams() has not been implemented.',
+    );
   }
 
   Future<void> clearAnimatedWebPCache() {

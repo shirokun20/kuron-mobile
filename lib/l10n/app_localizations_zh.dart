@@ -5473,6 +5473,9 @@ class AppLocalizationsZh extends AppLocalizations {
   String get readerVideoSave => '保存视频';
 
   @override
+  String get readerVideoSources => '片源';
+
+  @override
   String get readerVideoSaveStarted => '正在下载到你的下载文件夹';
 
   @override

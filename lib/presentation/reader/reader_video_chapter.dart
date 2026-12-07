@@ -2,7 +2,8 @@ import 'dart:async';
 
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
-import 'package:kuron_core/kuron_core.dart' show ChapterData;
+import 'package:kuron_core/kuron_core.dart'
+    show ChapterData, VideoStreamSource;
 import 'package:kuron_native/kuron_native.dart';
 import 'package:logger/logger.dart';
 import 'package:url_launcher/url_launcher.dart';
@@ -34,7 +35,7 @@ import '../../l10n/app_localizations.dart';
 bool isVideoChapter(ChapterData? chapterData) =>
     chapterData != null &&
     chapterData.images.isEmpty &&
-    chapterData.videoUrls.isNotEmpty;
+    chapterData.hasVideo;
 
 /// Item index the play card occupies in a reader list, or `-1` when the
 /// chapter has no stream.
@@ -71,6 +72,51 @@ int readerNavSlot({required int pageCount, required bool hasVideoStrip}) =>
 /// `WebViewWidget`, which would keep a live platform view and a media stack
 /// inside the reader for as long as the chapter is open. The user taps,
 /// decides to watch, and the reader stays untouched underneath.
+/// Open a multi-source chapter playlist in `VideoPlayerActivity` (Media3) with
+/// in-player server/quality switching and optional [fallbackPageUrl].
+Future<void> openChapterPlaylist(
+  BuildContext context, {
+  required List<VideoStreamSource> sources,
+  int selectedIndex = 0,
+  String? fallbackPageUrl,
+  String? title,
+}) async {
+  if (sources.isEmpty && (fallbackPageUrl?.trim().isEmpty ?? true)) return;
+  final selected = sources.isNotEmpty
+      ? sources[selectedIndex.clamp(0, sources.length - 1)]
+      : null;
+  if (selected != null && isMagnetStream(selected.url)) {
+    await openMagnetLink(context, selected.url);
+    return;
+  }
+
+  final logger = Logger();
+  final l10n = AppLocalizations.of(context);
+  final hasReferer = selected?.referer != null ||
+      sources.any((s) => s.referer != null);
+
+  try {
+    await KuronNative.instance.openVideoPlaylist(
+      sources: [for (final s in sources) s.toMap()],
+      selectedSourceId: selected?.id,
+      fallbackPageUrl: fallbackPageUrl,
+      title: title,
+      sourcesLabel: l10n?.readerVideoSources ?? 'Sources',
+      openInBrowserLabel: !hasReferer ? l10n?.openInBrowser : null,
+      copyLinkLabel: l10n?.copyLink,
+    );
+  } catch (e) {
+    logger.w('video playlist native player failed, falling back: $e');
+    final target = fallbackPageUrl ?? selected?.url;
+    if (target != null) {
+      final uri = Uri.tryParse(target);
+      if (uri != null && await canLaunchUrl(uri)) {
+        await launchUrl(uri, mode: LaunchMode.externalApplication);
+      }
+    }
+  }
+}
+
 Future<void> openChapterStream(
   BuildContext context,
   String url, {
@@ -151,7 +197,10 @@ Future<void> copyMagnetLink(BuildContext context, String url) async {
 /// and an embed page computes its stream in JavaScript, so both would need
 /// machinery that does not exist. Save is offered for these alone.
 bool isDirectFileStream(String url) {
-  final path = Uri.tryParse(url)?.path.toLowerCase() ?? '';
+  var path = Uri.tryParse(url)?.path.toLowerCase() ?? '';
+  while (path.endsWith('/') && path.length > 1) {
+    path = path.substring(0, path.length - 1);
+  }
   return const [
     '.mp4',
     '.webm',
@@ -376,10 +425,7 @@ class _ReaderVideoChapterState extends State<ReaderVideoChapter> {
   @override
   void didUpdateWidget(covariant ReaderVideoChapter oldWidget) {
     super.didUpdateWidget(oldWidget);
-    if (!identical(
-      oldWidget.chapterData.videoUrls,
-      widget.chapterData.videoUrls,
-    )) {
+    if (oldWidget.chapterData != widget.chapterData) {
       _selected = 0;
     }
   }
@@ -422,17 +468,18 @@ class _ReaderVideoChapterState extends State<ReaderVideoChapter> {
   }
 
   int get _selectedIndex {
-    final count = widget.chapterData.videoUrls.length;
+    final count = widget.chapterData.effectiveVideoSources.length;
     if (count == 0) return 0;
     return _selected.clamp(0, count - 1);
   }
 
   @override
   Widget build(BuildContext context) {
-    final urls = widget.chapterData.videoUrls;
-    if (urls.isEmpty) return const SizedBox.shrink();
+    final sources = widget.chapterData.effectiveVideoSources;
+    if (sources.isEmpty) return const SizedBox.shrink();
     final selected = _selectedIndex;
-    final stream = urls[selected];
+    final current = sources[selected];
+    final stream = current.url;
     final magnet = isMagnetStream(stream);
     return Column(
       children: [
@@ -440,17 +487,18 @@ class _ReaderVideoChapterState extends State<ReaderVideoChapter> {
           child: Center(
             child: VideoPosterCard(
               title: widget.cubit.state.content?.title,
-              streamCount: urls.length,
-              streamUrls: urls,
+              streamCount: sources.length,
+              streamUrls: [for (final s in sources) s.url],
+              streamLabels: [for (final s in sources) s.label],
               selectedIndex: selected,
               onSelectStream: (index) => setState(() => _selected = index),
               isMagnet: magnet,
-              onPlay: () => openChapterStream(
+              onPlay: () => openChapterPlaylist(
                 context,
-                stream,
+                sources: sources,
+                selectedIndex: selected,
+                fallbackPageUrl: widget.chapterData.fallbackPageUrl,
                 title: widget.cubit.state.content?.title,
-                referer: widget.chapterData.videoReferer,
-                subtitles: widget.chapterData.videoSubtitles,
               ),
               onSave: !magnet && isDirectFileStream(stream)
                   ? () => _handleSave(stream)
@@ -514,10 +562,7 @@ class _ReaderVideoStripState extends State<ReaderVideoStrip> {
   @override
   void didUpdateWidget(covariant ReaderVideoStrip oldWidget) {
     super.didUpdateWidget(oldWidget);
-    if (!identical(
-      oldWidget.chapterData.videoUrls,
-      widget.chapterData.videoUrls,
-    )) {
+    if (oldWidget.chapterData != widget.chapterData) {
       _selected = 0;
     }
   }
@@ -553,7 +598,7 @@ class _ReaderVideoStripState extends State<ReaderVideoStrip> {
   }
 
   int get _selectedIndex {
-    final count = widget.chapterData.videoUrls.length;
+    final count = widget.chapterData.effectiveVideoSources.length;
     if (count == 0) return 0;
     return _selected.clamp(0, count - 1);
   }
@@ -563,11 +608,12 @@ class _ReaderVideoStripState extends State<ReaderVideoStrip> {
     final theme = Theme.of(context);
     final cs = theme.colorScheme;
     final l10n = AppLocalizations.of(context);
-    final urls = widget.chapterData.videoUrls;
-    if (urls.isEmpty) return const SizedBox.shrink();
+    final sources = widget.chapterData.effectiveVideoSources;
+    if (sources.isEmpty) return const SizedBox.shrink();
     final selected = _selectedIndex;
-    final stream = urls[selected];
-    final streamCount = urls.length;
+    final current = sources[selected];
+    final stream = current.url;
+    final streamCount = sources.length;
     final multi = streamCount > 1;
     final magnet = isMagnetStream(stream);
 
@@ -578,12 +624,12 @@ class _ReaderVideoStripState extends State<ReaderVideoStrip> {
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
           InkWell(
-            onTap: () => openChapterStream(
+            onTap: () => openChapterPlaylist(
               context,
-              stream,
+              sources: sources,
+              selectedIndex: selected,
+              fallbackPageUrl: widget.chapterData.fallbackPageUrl,
               title: widget.title,
-              referer: widget.chapterData.videoReferer,
-              subtitles: widget.chapterData.videoSubtitles,
             ),
             child: Padding(
               padding: const EdgeInsets.symmetric(
@@ -671,10 +717,10 @@ class _ReaderVideoStripState extends State<ReaderVideoStrip> {
                 children: [
                   for (var i = 0; i < streamCount; i++)
                     ChoiceChip(
-                      label: Text(videoServerLabel(i)),
+                      label: Text(sources[i].label),
                       selected: i == selected,
                       onSelected: (_) => setState(() => _selected = i),
-                      tooltip: urls[i],
+                      tooltip: sources[i].label,
                     ),
                 ],
               ),
@@ -724,6 +770,7 @@ class VideoPosterCard extends StatelessWidget {
     this.title,
     this.onSave,
     this.streamUrls = const [],
+    this.streamLabels = const [],
     this.selectedIndex = 0,
     this.onSelectStream,
     this.isMagnet = false,
@@ -746,6 +793,7 @@ class VideoPosterCard extends StatelessWidget {
   final Future<void> Function()? onSave;
 
   final List<String> streamUrls;
+  final List<String> streamLabels;
   final int selectedIndex;
   final ValueChanged<int>? onSelectStream;
 
@@ -864,8 +912,14 @@ class VideoPosterCard extends StatelessWidget {
                     children: [
                       for (var i = 0; i < streamUrls.length; i++)
                         ChoiceChip(
-                          label: Text(videoServerLabel(i)),
-                          tooltip: streamUrls[i],
+                          label: Text(
+                            i < streamLabels.length
+                                ? streamLabels[i]
+                                : videoServerLabel(i),
+                          ),
+                          tooltip: i < streamLabels.length
+                              ? streamLabels[i]
+                              : videoServerLabel(i),
                           selected: i == selectedIndex,
                           onSelected: (_) => onSelectStream!(i),
                           visualDensity: VisualDensity.compact,

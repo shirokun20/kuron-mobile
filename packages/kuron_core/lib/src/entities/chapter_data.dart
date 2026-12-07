@@ -1,10 +1,14 @@
 import 'package:equatable/equatable.dart';
 
+import 'video_stream_source.dart';
+
 // Data class to hold chapter images and navigation info
 class ChapterData extends Equatable {
   const ChapterData({
     required this.images,
     this.videoUrls = const [],
+    this.videoSources = const [],
+    this.fallbackPageUrl,
     this.videoIndex,
     this.videoReferer,
     this.videoSubtitles = const [],
@@ -20,6 +24,14 @@ class ChapterData extends Equatable {
   /// the chapter page. Non-empty ⇒ this is a video chapter: the reader plays the
   /// stream instead of paging images (issue #68).
   final List<String> videoUrls;
+
+  /// Structured stream options (server/quality/headers/subtitles). When non-empty,
+  /// [effectiveVideoSources] prefers this over legacy [videoUrls].
+  final List<VideoStreamSource> videoSources;
+
+  /// Canonical episode/movie page URL used when native extraction fails or the
+  /// user explicitly falls back to the webpage.
+  final String? fallbackPageUrl;
 
   /// Where the stream sits in the chapter's own order: how many pages come
   /// before it, counted with the chapter's own image selector.
@@ -44,10 +56,62 @@ class ChapterData extends Equatable {
   final String? prevChapterTitle;
   final String? nextChapterTitle;
 
+  bool get hasVideo =>
+      videoSources.isNotEmpty ||
+      videoUrls.isNotEmpty ||
+      (fallbackPageUrl?.trim().isNotEmpty ?? false);
+
+  int get videoCount => effectiveVideoSources.length;
+
+  /// Unified stream list preferring [videoSources] and normalizing legacy
+  /// [videoUrls] with chapter-wide [videoReferer] and [videoSubtitles].
+  List<VideoStreamSource> get effectiveVideoSources {
+    if (videoSources.isNotEmpty) {
+      return List.unmodifiable(videoSources);
+    }
+    if (videoUrls.isNotEmpty) {
+      final legacySubs = [
+        for (final sub in videoSubtitles)
+          if (sub.trim().isNotEmpty)
+            VideoSubtitleTrack(
+              url: sub.trim(),
+              mimeType: VideoSubtitleTrack.inferSubtitleMimeType(sub.trim()),
+            ),
+      ];
+      return List.unmodifiable([
+        for (var i = 0; i < videoUrls.length; i++)
+          if (videoUrls[i].trim().isNotEmpty)
+            VideoStreamSource(
+              id: 'legacy-$i',
+              label: 'Server ${i + 1}',
+              url: videoUrls[i].trim(),
+              kind: VideoStreamSource.inferKindFromUrl(videoUrls[i].trim()),
+              referer: videoReferer,
+              subtitles: legacySubs,
+            ),
+      ]);
+    }
+    final fallback = fallbackPageUrl?.trim() ?? '';
+    if (fallback.isNotEmpty) {
+      return List.unmodifiable([
+        VideoStreamSource(
+          id: 'fallback-page',
+          label: 'Web Page',
+          url: fallback,
+          kind: VideoStreamKind.page,
+          referer: videoReferer ?? fallback,
+        ),
+      ]);
+    }
+    return const [];
+  }
+
   @override
   List<Object?> get props => [
     images,
     videoUrls,
+    videoSources,
+    fallbackPageUrl,
     videoIndex,
     videoReferer,
     videoSubtitles,

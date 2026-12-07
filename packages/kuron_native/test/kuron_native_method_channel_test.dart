@@ -280,4 +280,75 @@ void main() {
       expect(status?['totalBytes'], 1024);
     });
   });
+
+  group('openVideoPlaylist', () {
+    test('forwards structured sources, selectedSourceId, and labels', () async {
+      final calls = <MethodCall>[];
+      TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+          .setMockMethodCallHandler(channel, (MethodCall methodCall) async {
+            calls.add(methodCall);
+            return null;
+          });
+
+      await platform.openVideoPlaylist(
+        sources: const [
+          {
+            'id': 'p6-720',
+            'label': 'Server 6 - Audinifer',
+            'url': 'https://audinifer.com/master.m3u8',
+            'kind': 'hls',
+            'referer': 'https://audinifer.com/',
+          },
+        ],
+        selectedSourceId: 'p6-720',
+        fallbackPageUrl: 'https://lk21layarkaca21.cam/eps/sample/',
+        title: 'Episode 1',
+        sourcesLabel: 'Sources',
+        openInBrowserLabel: 'Open in browser',
+        copyLinkLabel: 'Copy link',
+      );
+
+      expect(calls.single.method, 'openVideoPlaylist');
+      expect(calls.single.arguments, {
+        'sources': [
+          {
+            'id': 'p6-720',
+            'label': 'Server 6 - Audinifer',
+            'url': 'https://audinifer.com/master.m3u8',
+            'kind': 'hls',
+            'referer': 'https://audinifer.com/',
+          },
+        ],
+        'selectedSourceId': 'p6-720',
+        'fallbackPageUrl': 'https://lk21layarkaca21.cam/eps/sample/',
+        'title': 'Episode 1',
+        'sourcesLabel': 'Sources',
+        'openInBrowserLabel': 'Open in browser',
+        'copyLinkLabel': 'Copy link',
+      });
+    });
+
+    test('sniffVideoStreams forwards profile and requestId, cancelSniffVideoStreams cancels', () async {
+      final calls = <MethodCall>[];
+      TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+          .setMockMethodCallHandler(channel, (MethodCall methodCall) async {
+            calls.add(methodCall);
+            if (methodCall.method == 'sniffVideoStreams') return const [];
+            return true;
+          });
+
+      await platform.sniffVideoStreams(
+        url: 'https://hanime.tv/videos/hentai/sample',
+        profile: 'hanime',
+        requestId: 'req-hanime-1',
+      );
+      await platform.cancelSniffVideoStreams(requestId: 'req-hanime-1');
+
+      expect(calls[0].method, 'sniffVideoStreams');
+      expect(calls[0].arguments['profile'], 'hanime');
+      expect(calls[0].arguments['requestId'], 'req-hanime-1');
+      expect(calls[1].method, 'cancelSniffVideoStreams');
+      expect(calls[1].arguments, {'requestId': 'req-hanime-1'});
+    });
+  });
 }

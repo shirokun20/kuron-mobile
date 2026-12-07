@@ -5625,6 +5625,9 @@ class AppLocalizationsEn extends AppLocalizations {
   String get readerVideoSave => 'Save video';
 
   @override
+  String get readerVideoSources => 'Sources';
+
+  @override
   String get readerVideoSaveStarted => 'Downloading to your Downloads folder';
 
   @override

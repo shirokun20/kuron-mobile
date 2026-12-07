@@ -94,6 +94,14 @@ android {
         implementation 'org.json:json:20231013'
         // ONNX Runtime for on-device bubble detection
         implementation 'com.microsoft.onnxruntime:onnxruntime-android:1.23.0'
+
+        // Media3 ExoPlayer for native HLS/DASH/MP4 playback & track/source switching
+        def media3Version = '1.5.1'
+        implementation "androidx.media3:media3-exoplayer:$media3Version"
+        implementation "androidx.media3:media3-exoplayer-hls:$media3Version"
+        implementation "androidx.media3:media3-exoplayer-dash:$media3Version"
+        implementation "androidx.media3:media3-ui:$media3Version"
+        implementation "androidx.media3:media3-datasource-okhttp:$media3Version"
     }
 
     testOptions {

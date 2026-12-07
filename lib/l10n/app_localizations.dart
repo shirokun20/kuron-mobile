@@ -9579,6 +9579,12 @@ abstract class AppLocalizations {
   /// **'Save video'**
   String get readerVideoSave;
 
+  /// No description provided for @readerVideoSources.
+  ///
+  /// In en, this message translates to:
+  /// **'Sources'**
+  String get readerVideoSources;
+
   /// No description provided for @readerVideoSaveStarted.
   ///
   /// In en, this message translates to:

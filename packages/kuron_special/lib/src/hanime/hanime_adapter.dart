@@ -16,6 +16,7 @@ import 'package:kuron_generic/kuron_generic.dart';
 import 'package:logger/logger.dart';
 
 import 'hanime_catalog.dart';
+import 'hanime_playback_extractor.dart';
 
 class HanimeAdapter implements GenericAdapter {
   static const String sourceId = 'hanime';
@@ -33,14 +34,23 @@ class HanimeAdapter implements GenericAdapter {
 
   final HanimeCatalogCache catalog;
   final Logger _logger;
+  final HanimePlaybackExtractor? playbackExtractor;
 
-  HanimeAdapter({required Dio dio, required Logger logger})
-    : this.withCatalog(
-        catalog: HanimeCatalogCache(dio: dio, logger: logger),
-        logger: logger,
-      );
+  HanimeAdapter({
+    required Dio dio,
+    required Logger logger,
+    HanimePlaybackExtractor? playbackExtractor,
+  }) : this.withCatalog(
+         catalog: HanimeCatalogCache(dio: dio, logger: logger),
+         logger: logger,
+         playbackExtractor: playbackExtractor,
+       );
 
-  HanimeAdapter.withCatalog({required this.catalog, required this._logger});
+  HanimeAdapter.withCatalog({
+    required this.catalog,
+    required this._logger,
+    this.playbackExtractor,
+  });
 
   @override
   Future<AdapterSearchResult> search(
@@ -195,11 +205,37 @@ class HanimeAdapter implements GenericAdapter {
   }) async {
     final slug = _normalizeSlug(chapterId);
     if (slug.isEmpty) return null;
-    // No network: the episode page URL is derived from the slug, and the
-    // site player resolves the stream in-page.
+    final pageUrl = episodeUrl(slug);
+
+    if (playbackExtractor != null) {
+      try {
+        final extracted = await playbackExtractor!(
+          episodeUrl: pageUrl,
+          slug: slug,
+          rawConfig: rawConfig,
+          cancelToken: cancelToken,
+        );
+        if (extracted.isNotEmpty) {
+          return ChapterData(
+            images: const [],
+            videoUrls: extracted.map((e) => e.url).toList(growable: false),
+            videoSources: extracted,
+            fallbackPageUrl: pageUrl,
+            videoReferer: videoReferer,
+          );
+        }
+      } on DioException catch (e) {
+        if (e.type == DioExceptionType.cancel) rethrow;
+        _logger.w('hanime: playbackExtractor Dio error for "$slug": $e');
+      } catch (e) {
+        _logger.w('hanime: playbackExtractor failed for "$slug": $e');
+      }
+    }
+
     return ChapterData(
       images: const [],
-      videoUrls: [episodeUrl(slug)],
+      videoUrls: [pageUrl],
+      fallbackPageUrl: pageUrl,
       videoReferer: videoReferer,
     );
   }

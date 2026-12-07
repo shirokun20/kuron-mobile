@@ -187,6 +187,28 @@ class KuronNative {
     );
   }
 
+  /// Open [VideoPlayerActivity] with a multi-source playlist so the user can
+  /// switch servers/qualities inside the native Media3 player.
+  Future<void> openVideoPlaylist({
+    required List<Map<String, dynamic>> sources,
+    String? selectedSourceId,
+    String? fallbackPageUrl,
+    String? title,
+    String? sourcesLabel,
+    String? openInBrowserLabel,
+    String? copyLinkLabel,
+  }) {
+    return KuronNativePlatform.instance.openVideoPlaylist(
+      sources: sources,
+      selectedSourceId: selectedSourceId,
+      fallbackPageUrl: fallbackPageUrl,
+      title: title,
+      sourcesLabel: sourcesLabel,
+      openInBrowserLabel: openInBrowserLabel,
+      copyLinkLabel: copyLinkLabel,
+    );
+  }
+
   // Clears all cookies from the native WebView storage.
   // Useful for logout.
   Future<void> clearCookies() {
@@ -364,12 +386,22 @@ class KuronNative {
     Map<String, String> headers = const {},
     int timeoutMs = 15000,
     List<String> allowedHosts = const [],
+    String? profile,
+    String? requestId,
   }) {
     return KuronNativePlatform.instance.sniffVideoStreams(
       url: url,
       headers: headers,
       timeoutMs: timeoutMs,
       allowedHosts: allowedHosts,
+      profile: profile,
+      requestId: requestId,
+    );
+  }
+
+  Future<bool> cancelSniffVideoStreams({required String requestId}) {
+    return KuronNativePlatform.instance.cancelSniffVideoStreams(
+      requestId: requestId,
     );
   }
 

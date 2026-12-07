@@ -1043,7 +1043,51 @@ void _setupDataSources() {
         ),
         HentaiNexusSourceFactory(dio: getIt<Dio>(), logger: getIt<Logger>()),
         HitomiSourceFactory(dio: getIt<Dio>(), logger: getIt<Logger>()),
-        HanimeSourceFactory(dio: getIt<Dio>(), logger: getIt<Logger>()),
+        HanimeSourceFactory(
+          dio: getIt<Dio>(),
+          logger: getIt<Logger>(),
+          playbackExtractor: Platform.isAndroid
+              ? ({
+                  required String episodeUrl,
+                  required String slug,
+                  Map<String, dynamic>? rawConfig,
+                  CancelToken? cancelToken,
+                }) async {
+                  final sniffed = await KuronNative.instance.sniffVideoStreams(
+                    url: episodeUrl,
+                    headers: const {'Referer': 'https://hanime.tv/'},
+                    timeoutMs: 20000,
+                    allowedHosts: const [
+                      'hanime.tv',
+                      'auth.hanime.tv',
+                      'htv-services.com',
+                      'ct.htv-services.com',
+                    ],
+                    profile: 'hanime',
+                    requestId: 'hanime-$slug',
+                  );
+                  return [
+                    for (var i = 0; i < sniffed.length; i++)
+                      if ((sniffed[i]['url']?.toString().trim() ?? '')
+                          .isNotEmpty)
+                        VideoStreamSource(
+                          id: 'hanime-$i',
+                          label: sniffed.length > 1
+                              ? 'Stream ${i + 1}'
+                              : 'Native HLS',
+                          url: sniffed[i]['url'].toString().trim(),
+                          kind: VideoStreamKind.hls,
+                          mimeType:
+                              sniffed[i]['mimeHint']?.toString() ??
+                              'application/x-mpegURL',
+                          referer:
+                              sniffed[i]['referer']?.toString() ??
+                              'https://hanime.tv/',
+                        ),
+                  ];
+                }
+              : null,
+        ),
         // CF-protected generic sources
         WebViewReaderSourceFactory(
           sourceId: 'hentairead',

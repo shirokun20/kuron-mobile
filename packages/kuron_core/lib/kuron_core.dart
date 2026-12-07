@@ -19,6 +19,7 @@ export 'src/entities/filter_item.dart';
 export 'src/entities/content_metadata.dart';
 export 'src/entities/chapter.dart';
 export 'src/entities/chapter_data.dart';
+export 'src/entities/video_stream_source.dart';
 export 'src/entities/comment.dart';
 export 'src/entities/autocomplete_suggestion.dart';
 

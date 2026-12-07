@@ -1,4 +1,5 @@
-import 'package:kuron_core/kuron_core.dart' show Chapter, ChapterData, Content;
+import 'package:kuron_core/kuron_core.dart'
+    show Chapter, ChapterData, Content, VideoStreamSource;
 import 'package:nhasixapp/core/models/image_metadata.dart';
 import 'package:nhasixapp/core/utils/uri_component_utils.dart';
 
@@ -92,11 +93,27 @@ ChapterData? readReaderChapterData(Object? value) {
     return null;
   }
 
+  final rawSources = map['videoSources'];
+  final videoSources = <VideoStreamSource>[];
+  if (rawSources is List) {
+    for (final item in rawSources) {
+      if (item is VideoStreamSource) {
+        videoSources.add(item);
+      } else {
+        final parsed = VideoStreamSource.fromMap(item);
+        if (parsed != null) videoSources.add(parsed);
+      }
+    }
+  }
+
   return ChapterData(
     images: images,
     videoUrls: _readStringList(map['videoUrls']) ?? const [],
+    videoSources: videoSources,
+    fallbackPageUrl: _readString(map['fallbackPageUrl']),
     videoIndex: _readInt(map['videoIndex']),
     videoReferer: _readString(map['videoReferer']),
+    videoSubtitles: _readStringList(map['videoSubtitles']) ?? const [],
     prevChapterId: _readIdentifier(map['prevChapterId']),
     nextChapterId: _readIdentifier(map['nextChapterId']),
     prevChapterTitle: _readString(map['prevChapterTitle']),
@@ -173,8 +190,16 @@ Map<String, dynamic>? _serializeChapterData(ChapterData? chapterData) {
   return <String, dynamic>{
     'images': chapterData.images,
     'videoUrls': chapterData.videoUrls,
+    if (chapterData.videoSources.isNotEmpty)
+      'videoSources': chapterData.videoSources
+          .map((e) => e.toMap())
+          .toList(growable: false),
+    if (chapterData.fallbackPageUrl != null)
+      'fallbackPageUrl': chapterData.fallbackPageUrl,
     'videoIndex': chapterData.videoIndex,
     'videoReferer': chapterData.videoReferer,
+    if (chapterData.videoSubtitles.isNotEmpty)
+      'videoSubtitles': chapterData.videoSubtitles,
     'prevChapterId': chapterData.prevChapterId,
     'nextChapterId': chapterData.nextChapterId,
     'prevChapterTitle': chapterData.prevChapterTitle,

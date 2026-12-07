@@ -976,16 +976,192 @@ extension _GenericScraperReader on GenericScraperAdapter {
       String? sniffedReferer;
       final videoSubtitles = <String>[];
       final seenSubtitles = <String>{};
+      final videoSources = <VideoStreamSource>[];
       final sniffer = videoStreamSniffer;
       final videoMode = (videoMap['mode'] as String?)?.trim() ?? '';
+      final serverTabsCfg = videoMap['serverTabs'];
+      final inlineEmbedPattern =
+          (videoMap['inlineEmbedPattern'] as String?)?.trim() ?? '';
+      final rawEmbedCandidates = <ServerEmbedCandidate>[];
+      if (serverTabsCfg is Map) {
+        rawEmbedCandidates.addAll(
+          await ServerTabExtractor.extractFormAjaxEmbeds(
+            dio: _dio,
+            html: workingHtmlContent,
+            chapterUrl: workingUrl,
+            config: serverTabsCfg.cast<String, dynamic>(),
+            cancelToken: cancelToken,
+          ),
+        );
+      }
+      if (inlineEmbedPattern.isNotEmpty) {
+        rawEmbedCandidates.addAll(
+          ServerTabExtractor.extractInlineEmbeds(
+            html: workingHtmlContent,
+            chapterUrl: workingUrl,
+            config: videoMap,
+          ),
+        );
+      }
+
+      final embedCandidates = <ServerEmbedCandidate>[];
+      for (final candidate in rawEmbedCandidates) {
+        if (videoMap['expandKotakajaibMirrors'] == true) {
+          embedCandidates.addAll(
+            await ServerTabExtractor.expandKotakajaibMirrors(
+              dio: _dio,
+              candidate: candidate,
+              chapterUrl: workingUrl,
+              cancelToken: cancelToken,
+            ),
+          );
+        } else {
+          embedCandidates.add(candidate);
+        }
+      }
+      final preferredFallbackPage = rawEmbedCandidates.isNotEmpty
+          ? rawEmbedCandidates.first.embedUrl
+          : workingUrl;
+      final fallbackPage = videoMap['fallbackToPage'] == true
+          ? preferredFallbackPage
+          : null;
+
+      if (embedCandidates.isNotEmpty) {
+        for (final candidate in embedCandidates) {
+          _throwIfCancelled(cancelToken, candidate.embedUrl);
+          if (EmbedHostExtractor.canHandle(candidate.embedUrl)) {
+            final directSources = await EmbedHostExtractor.extract(
+              dio: _dio,
+              embedUrl: candidate.embedUrl,
+              referer: workingUrl,
+              serverIdPrefix: candidate.tabId,
+              serverLabelPrefix: candidate.label,
+              cancelToken: cancelToken,
+            );
+            if (directSources.isNotEmpty) {
+              for (final src in directSources) {
+                if (!seenVideo.add(src.url)) continue;
+                videoUrls.add(src.url);
+                sniffedReferer ??= src.referer ?? candidate.embedUrl;
+                for (final sub in src.subtitles) {
+                  if (seenSubtitles.add(sub.url)) videoSubtitles.add(sub.url);
+                }
+                videoSources.add(src);
+              }
+              continue;
+            }
+          }
+          if (sniffer == null) continue;
+          final embedHost =
+              Uri.tryParse(candidate.embedUrl)?.host.trim().toLowerCase() ?? '';
+          final embedAllowed = <String>[
+            if (embedHost.isNotEmpty) embedHost,
+            ..._readAllowedHosts(videoMap['embedHosts']),
+          ];
+          final sniffed = await _sniffVideoStreams(
+            sniffer: sniffer,
+            pageUrl: candidate.embedUrl,
+            readerConfig: readerConfig,
+            videoConfig: {
+              ...videoMap,
+              'allowedHosts': [
+                ..._readAllowedHosts(videoMap['allowedHosts']),
+                ...embedAllowed,
+              ],
+            },
+            rawConfig: rawConfig,
+            cookieId: normalizedId,
+            cancelToken: cancelToken,
+          );
+          for (var i = 0; i < sniffed.length; i++) {
+            final entry = sniffed[i];
+            final raw = entry['url']?.toString() ?? '';
+            final videoUrl = _readerImages.sanitizeImageUrl(raw);
+            if (videoUrl.isEmpty || !seenVideo.add(videoUrl)) continue;
+            videoUrls.add(videoUrl);
+            final ref = entry['referer']?.toString().trim();
+            final effectiveRef = (ref != null && ref.isNotEmpty)
+                ? ref
+                : candidate.embedUrl;
+            sniffedReferer ??= effectiveRef;
+            final entrySubs = <VideoSubtitleTrack>[];
+            final rawSubs = entry['subtitles'];
+            if (rawSubs is List) {
+              for (final sub in rawSubs) {
+                final subUrl = _readerImages.sanitizeImageUrl(sub.toString());
+                if (subUrl.isNotEmpty) {
+                  if (seenSubtitles.add(subUrl)) videoSubtitles.add(subUrl);
+                  entrySubs.add(
+                    VideoSubtitleTrack(
+                      url: subUrl,
+                      mimeType: VideoSubtitleTrack.inferSubtitleMimeType(
+                        subUrl,
+                      ),
+                    ),
+                  );
+                }
+              }
+            }
+            final mimeHint = entry['mimeHint']?.toString().trim();
+            videoSources.add(
+              VideoStreamSource(
+                id: '${candidate.tabId}-$i',
+                label: sniffed.length > 1
+                    ? '${candidate.label} (${i + 1})'
+                    : candidate.label,
+                url: videoUrl,
+                kind: _inferStreamKind(videoUrl, mimeHint),
+                mimeType: mimeHint,
+                serverId: candidate.tabId,
+                serverLabel: candidate.label,
+                referer: effectiveRef,
+                subtitles: entrySubs,
+              ),
+            );
+          }
+        }
+      }
+
       if (videoMode == 'page') {
         videoUrls
           ..clear()
           ..add(workingUrl);
+        videoSources.clear();
         sniffedReferer = workingUrl;
-      } else {
+      } else if (videoSources.isEmpty) {
+        // Also try pure-Dart EmbedHostExtractor for static iframe URLs (e.g.,
+        // AniHentai nhplayer.com, AnimeXin dailymotion, Anoboy blogger.com)
+        // before falling back to WebView sniffing.
+        final staticEmbedUrls = List<String>.from(videoUrls);
+        for (var idx = 0; idx < staticEmbedUrls.length; idx++) {
+          final embedUrl = staticEmbedUrls[idx];
+          if (!EmbedHostExtractor.canHandle(embedUrl)) continue;
+          final directSources = await EmbedHostExtractor.extract(
+            dio: _dio,
+            embedUrl: embedUrl,
+            referer: workingUrl,
+            serverIdPrefix: 'embed-$idx',
+            cancelToken: cancelToken,
+          );
+          if (directSources.isNotEmpty) {
+            videoUrls.remove(embedUrl);
+            seenVideo.remove(embedUrl);
+            for (final src in directSources) {
+              if (!seenVideo.add(src.url)) continue;
+              videoUrls.add(src.url);
+              sniffedReferer ??= src.referer ?? embedUrl;
+              for (final sub in src.subtitles) {
+                if (seenSubtitles.add(sub.url)) videoSubtitles.add(sub.url);
+              }
+              videoSources.add(src);
+            }
+          }
+        }
+
         final sniffMode = videoMode == 'webviewSniff';
-        if ((videoUrls.isEmpty || sniffMode) && sniffer != null) {
+        if (videoSources.isEmpty &&
+            (videoUrls.isEmpty || sniffMode) &&
+            sniffer != null) {
           final sniffed = await _sniffVideoStreams(
             sniffer: sniffer,
             pageUrl: workingUrl,
@@ -1055,6 +1231,8 @@ extension _GenericScraperReader on GenericScraperAdapter {
       return ChapterData(
         images: imageUrls,
         videoUrls: videoUrls,
+        videoSources: videoSources,
+        fallbackPageUrl: fallbackPage,
         videoIndex: videoIndex,
         videoReferer: videoReferer,
         videoSubtitles: videoSubtitles,
@@ -1573,5 +1751,22 @@ extension _GenericScraperReader on GenericScraperAdapter {
       _logger.w('$_sourceId webviewSniff failed for $pageUrl: $e');
       return const [];
     }
+  }
+
+  List<String> _readAllowedHosts(Object? raw) {
+    if (raw is! List) return const [];
+    return [
+      for (final item in raw)
+        if (item.toString().trim().isNotEmpty)
+          item.toString().trim().toLowerCase(),
+    ];
+  }
+
+  VideoStreamKind _inferStreamKind(String url, String? mimeHint) {
+    final mime = mimeHint?.toLowerCase() ?? '';
+    if (mime.contains('mpegurl')) return VideoStreamKind.hls;
+    if (mime.contains('dash')) return VideoStreamKind.dash;
+    if (mime.startsWith('video/')) return VideoStreamKind.progressive;
+    return VideoStreamSource.inferKindFromUrl(url);
   }
 }
