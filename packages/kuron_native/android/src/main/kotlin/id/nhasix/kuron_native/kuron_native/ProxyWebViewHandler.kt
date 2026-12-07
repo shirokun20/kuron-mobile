@@ -432,7 +432,7 @@ class ProxyWebViewHandler(
                               if (!doc) return;
                               var v = doc.querySelector('video');
                               if (v && v.paused) { v.muted = true; v.play().catch(function(){}); }
-                              var sels = ['.jw-display-icon-container', '.plyr__control--overlaid', '.vjs-big-play-button', '#play', '.play-btn', '.btn-play', '[aria-label="Play"]'];
+                              var sels = ['.jw-display-icon-container', '.jw-icon-display', '.plyr__control--overlaid', '.vjs-big-play-button', '#play', '.play-btn', '.btn-play', '[aria-label="Play"]', '#playback', '#overlay'];
                               for (var i = 0; i < sels.length; i++) {
                                 var el = doc.querySelector(sels[i]);
                                 if (el) { el.click(); break; }

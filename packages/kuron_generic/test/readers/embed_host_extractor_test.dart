@@ -1,3 +1,5 @@
+import 'dart:convert';
+
 import 'package:dio/dio.dart';
 import 'package:kuron_core/kuron_core.dart';
 import 'package:kuron_generic/src/readers/embed_host_extractor.dart';
@@ -197,5 +199,243 @@ void main() {
         expect(sources.single.label, 'Streamtape 1080p');
       },
     );
+  });
+
+  group('EmbedHostExtractor Batch A (0-WebView)', () {
+    Dio mockHtml(String html) {
+      final dio = Dio();
+      dio.interceptors.add(
+        InterceptorsWrapper(
+          onRequest: (options, handler) {
+            return handler.resolve(
+              Response(requestOptions: options, statusCode: 200, data: html),
+            );
+          },
+        ),
+      );
+      return dio;
+    }
+
+    String packScript(String payload, List<String> words, int radix) {
+      String escape(String s) =>
+          s.replaceAll(r'\', r'\\').replaceAll("'", r"\'");
+      return r"eval(function(p,a,c,k,e,d){e=function(c){return c.toString(a)};while(c--){if(k[c]){p=p.replace(new RegExp('\\b'+c.toString(a)+'\\b','g'),k[c])}}return p}("
+          "'${escape(payload)}',$radix,${words.length},'${escape(words.join('|'))}'.split('|'),0,{}))";
+    }
+
+    test('canHandle recognizes every Batch A host', () {
+      for (final url in [
+        'https://play.xtwap.top/cepat2.php?url=abc',
+        'https://www.mp4upload.com/embed-abc.html',
+        'https://desustream.net/dstream/odcdn/?id=abc',
+        'https://filedon.co/embed/abc',
+        'https://morencius.com/embed/abc',
+        'https://streamhihi.com/e/abc',
+      ]) {
+        expect(EmbedHostExtractor.canHandle(url), isTrue, reason: url);
+      }
+      expect(
+        EmbedHostExtractor.canHandle('https://example.com/watch'),
+        isFalse,
+      );
+    });
+
+    test(
+      'XTwap /cepat2.php extracts escaped hls.xtwap.top index.m3u8',
+      () async {
+        const html = r'''
+        <script>
+        var cfg = {"sources":[{"file":"https:\/\/hls.xtwap.top\/ep9\/720\/index.m3u8","label":"720p"}]};
+        </script>
+      ''';
+        final sources = await EmbedHostExtractor.extract(
+          dio: mockHtml(html),
+          embedUrl: 'https://play.xtwap.top/cepat2.php?url=abc',
+          referer: 'https://anime-indo.lol/ep-9/',
+          serverIdPrefix: 'xtwap-cepat',
+          serverLabelPrefix: 'CEPAT 720p',
+        );
+
+        expect(sources, hasLength(1));
+        expect(sources.single.url, 'https://hls.xtwap.top/ep9/720/index.m3u8');
+        expect(sources.single.kind, VideoStreamKind.hls);
+        expect(sources.single.mimeType, 'application/x-mpegURL');
+        expect(
+          sources.single.referer,
+          'https://play.xtwap.top/cepat2.php?url=abc',
+        );
+        expect(sources.single.label, 'CEPAT 720p');
+        expect(sources.single.id, 'xtwap-cepat-0');
+      },
+    );
+
+    test(
+      'XTwap /btube3.php extracts video#mediaplayer source[src] MP4',
+      () async {
+        const html = '''
+        <video id="mediaplayer" controls>
+          <source src="https://redirector.googlevideo.com/videoplayback?itag=22&amp;id=abc" type="video/mp4">
+        </video>
+      ''';
+        final sources = await EmbedHostExtractor.extract(
+          dio: mockHtml(html),
+          embedUrl: 'https://play.xtwap.top/btube3.php?url=abc',
+          referer: 'https://anime-indo.lol/ep-9/',
+        );
+
+        expect(sources, hasLength(1));
+        expect(
+          sources.single.url,
+          'https://redirector.googlevideo.com/videoplayback?itag=22&id=abc',
+        );
+        expect(sources.single.kind, VideoStreamKind.progressive);
+        expect(sources.single.mimeType, 'video/mp4');
+        expect(sources.single.label, 'XTwap B-TUBE');
+      },
+    );
+
+    test('MP4Upload extracts video[src] inside media-container', () async {
+      const html = '''
+        <div class="media-container">
+          <video src="https://a4.mp4upload.com:183/xyz/file.mp4" controls></video>
+        </div>
+      ''';
+      final sources = await EmbedHostExtractor.extract(
+        dio: mockHtml(html),
+        embedUrl: 'https://www.mp4upload.com/embed-abc.html',
+        referer: 'https://anisail.com/ep-239/',
+      );
+
+      expect(sources, hasLength(1));
+      expect(sources.single.url, 'https://a4.mp4upload.com:183/xyz/file.mp4');
+      expect(sources.single.kind, VideoStreamKind.progressive);
+      expect(sources.single.mimeType, 'video/mp4');
+      expect(
+        sources.single.referer,
+        'https://www.mp4upload.com/embed-abc.html',
+      );
+    });
+
+    test('ODCDN extracts const videoURL literal as explicit MP4', () async {
+      const html = r'''
+        <script>
+          const videoURL = 'https://cdn.odcloud.net/abc/video.mp4';
+        </script>
+      ''';
+      final sources = await EmbedHostExtractor.extract(
+        dio: mockHtml(html),
+        embedUrl: 'https://desustream.net/dstream/odcdn/?id=abc',
+        referer: 'https://otakudesu.blog/episode/abc/',
+      );
+
+      expect(sources, hasLength(1));
+      expect(sources.single.url, 'https://cdn.odcloud.net/abc/video.mp4');
+      expect(sources.single.kind, VideoStreamKind.progressive);
+      expect(sources.single.mimeType, 'video/mp4');
+    });
+
+    test(
+      'Filedon reads props.url + files.mime_type from Inertia data-page',
+      () async {
+        final inertia = jsonEncode({
+          'component': 'Embed/Show',
+          'props': {
+            'url': 'https://r2.filedon.co/files/abc.mp4?sig=xyz',
+            'files': {'mime_type': 'video/mp4'},
+          },
+        });
+        final escaped = inertia
+            .replaceAll('&', '&amp;')
+            .replaceAll('"', '&quot;')
+            .replaceAll('<', '&lt;')
+            .replaceAll('>', '&gt;');
+        final html = '<div id="app" data-page="$escaped"></div>';
+
+        final sources = await EmbedHostExtractor.extract(
+          dio: mockHtml(html),
+          embedUrl: 'https://filedon.co/embed/abc',
+          referer: 'https://otakudesu.blog/episode/abc/',
+        );
+
+        expect(sources, hasLength(1));
+        expect(
+          sources.single.url,
+          'https://r2.filedon.co/files/abc.mp4?sig=xyz',
+        );
+        expect(sources.single.kind, VideoStreamKind.progressive);
+        expect(sources.single.mimeType, 'video/mp4');
+        expect(sources.single.referer, 'https://filedon.co/embed/abc');
+      },
+    );
+
+    test('Filedon prefers props.media.hls_url as explicit HLS', () async {
+      final inertia = jsonEncode({
+        'component': 'Embed/Show',
+        'props': {
+          'media': {'hls_url': 'https://hls.filedon.co/embed/abc/master.m3u8'},
+        },
+      });
+      final escaped = inertia.replaceAll('"', '&quot;');
+      final html = '<div id="app" data-page="$escaped"></div>';
+
+      final sources = await EmbedHostExtractor.extract(
+        dio: mockHtml(html),
+        embedUrl: 'https://filedon.co/embed/abc',
+        referer: 'https://otakudesu.blog/episode/abc/',
+      );
+
+      expect(sources, hasLength(1));
+      expect(
+        sources.single.url,
+        'https://hls.filedon.co/embed/abc/master.m3u8',
+      );
+      expect(sources.single.kind, VideoStreamKind.hls);
+      expect(sources.single.mimeType, 'application/x-mpegURL');
+    });
+
+    test('Morencius and Streamhihi statically unpack master.m3u8', () async {
+      final morencius = packScript(r'0:[1://2/3/4]', [
+        'sources',
+        'https',
+        'cdn.morencius.com',
+        'ep9',
+        'master.m3u8',
+      ], 36);
+      final morenciusSources = await EmbedHostExtractor.extract(
+        dio: mockHtml('<script>$morencius</script>'),
+        embedUrl: 'https://morencius.com/embed/abc',
+        referer: 'https://lk21layarkaca21.cam/once-more-2026/',
+      );
+      expect(morenciusSources, hasLength(1));
+      expect(
+        morenciusSources.single.url,
+        'https://cdn.morencius.com/ep9/master.m3u8',
+      );
+      expect(morenciusSources.single.kind, VideoStreamKind.hls);
+      expect(morenciusSources.single.mimeType, 'application/x-mpegURL');
+      expect(
+        morenciusSources.single.referer,
+        'https://morencius.com/embed/abc',
+      );
+
+      final streamhihi = packScript(r'0:[1://2/3/4]', [
+        'sources',
+        'https',
+        'streamhihi.com',
+        'e',
+        'master.m3u8',
+      ], 36);
+      final streamhihiSources = await EmbedHostExtractor.extract(
+        dio: mockHtml('<script>$streamhihi</script>'),
+        embedUrl: 'https://streamhihi.com/e/abc',
+        referer: 'https://jav.guru/123/sample/',
+      );
+      expect(streamhihiSources, hasLength(1));
+      expect(
+        streamhihiSources.single.url,
+        'https://streamhihi.com/e/master.m3u8',
+      );
+      expect(streamhihiSources.single.kind, VideoStreamKind.hls);
+    });
   });
 }

@@ -945,6 +945,41 @@ extension _GenericScraperReader on GenericScraperAdapter {
       final videoMap = videoCfg is Map
           ? videoCfg.cast<String, dynamic>()
           : const <String, dynamic>{};
+      final videoMode = (videoMap['mode'] as String?)?.trim() ?? '';
+      String? sniffedReferer;
+      final videoSubtitles = <String>[];
+      final seenSubtitles = <String>{};
+      final videoSources = <VideoStreamSource>[];
+
+      // Dart-first chapter-page extraction (Phase 4 hosts). Runs on the HTML
+      // already fetched for this chapter, before `page` / `webviewSniff` fallbacks.
+      if (videoMode == 'directExtract' ||
+          EmbedHostExtractor.canHandle(workingUrl)) {
+        final directSources = await EmbedHostExtractor.extractFromPage(
+          dio: _dio,
+          pageUrl: workingUrl,
+          html: workingHtmlContent,
+          referer: url,
+          serverIdPrefix: 'direct-0',
+          cancelToken: cancelToken,
+        );
+        for (final src in directSources) {
+          if (!seenVideo.add(src.url)) continue;
+          videoUrls.add(src.url);
+          sniffedReferer ??= src.referer;
+          for (final sub in src.subtitles) {
+            if (seenSubtitles.add(sub.url)) videoSubtitles.add(sub.url);
+          }
+          videoSources.add(src);
+        }
+        if (videoSources.isNotEmpty) {
+          _logger.i(
+            '$_sourceId video chapter: ${videoSources.length} stream(s) '
+            'via directExtract',
+          );
+        }
+      }
+
       if (videoUrls.isEmpty && videoMap['followIframe'] == true) {
         final iframeStreams = await _fetchIframeVideoStreams(
           readerDocument: workingDoc,
@@ -973,26 +1008,80 @@ extension _GenericScraperReader on GenericScraperAdapter {
       // traffic. Runs when nothing was found, or whenever the config opts
       // into `reader.video.mode: webviewSniff` (sniffed streams merge with
       // any static ones). Never throws: a failed sniff keeps static results.
-      String? sniffedReferer;
-      final videoSubtitles = <String>[];
-      final seenSubtitles = <String>{};
-      final videoSources = <VideoStreamSource>[];
       final sniffer = videoStreamSniffer;
-      final videoMode = (videoMap['mode'] as String?)?.trim() ?? '';
       final serverTabsCfg = videoMap['serverTabs'];
       final inlineEmbedPattern =
           (videoMap['inlineEmbedPattern'] as String?)?.trim() ?? '';
       final rawEmbedCandidates = <ServerEmbedCandidate>[];
       if (serverTabsCfg is Map) {
+        final tabsConfig = serverTabsCfg.cast<String, dynamic>();
         rawEmbedCandidates.addAll(
           await ServerTabExtractor.extractFormAjaxEmbeds(
             dio: _dio,
             html: workingHtmlContent,
             chapterUrl: workingUrl,
-            config: serverTabsCfg.cast<String, dynamic>(),
+            config: tabsConfig,
             cancelToken: cancelToken,
           ),
         );
+
+        // `base64Options`: true => the serverTabs block itself carries the
+        // option selectors; a Map => standalone decoder configuration.
+        final base64Def =
+            tabsConfig['base64Options'] ?? videoMap['base64Options'];
+        if (base64Def == true) {
+          rawEmbedCandidates.addAll(
+            ServerTabExtractor.extractBase64OptionEmbeds(
+              html: workingHtmlContent,
+              chapterUrl: workingUrl,
+              config: tabsConfig,
+            ),
+          );
+        } else if (base64Def is Map) {
+          rawEmbedCandidates.addAll(
+            ServerTabExtractor.extractBase64OptionEmbeds(
+              html: workingHtmlContent,
+              chapterUrl: workingUrl,
+              config: base64Def.cast<String, dynamic>(),
+            ),
+          );
+        }
+
+        // `formGet`: GET tabs such as `.muvipro-player-tabs a[href]` with
+        // `?player=N` (Ngefilm / DutaMovie21).
+        if (tabsConfig['mode'] == 'formGet' || tabsConfig['formGet'] == true) {
+          rawEmbedCandidates.addAll(
+            await ServerTabExtractor.extractFormGetEmbeds(
+              dio: _dio,
+              html: workingHtmlContent,
+              chapterUrl: workingUrl,
+              config: tabsConfig,
+              cancelToken: cancelToken,
+            ),
+          );
+        }
+      } else {
+        final base64Def = videoMap['base64Options'];
+        if (base64Def is Map) {
+          rawEmbedCandidates.addAll(
+            ServerTabExtractor.extractBase64OptionEmbeds(
+              html: workingHtmlContent,
+              chapterUrl: workingUrl,
+              config: base64Def.cast<String, dynamic>(),
+            ),
+          );
+        }
+        if (videoMap['formGet'] == true) {
+          rawEmbedCandidates.addAll(
+            await ServerTabExtractor.extractFormGetEmbeds(
+              dio: _dio,
+              html: workingHtmlContent,
+              chapterUrl: workingUrl,
+              config: videoMap,
+              cancelToken: cancelToken,
+            ),
+          );
+        }
       }
       if (inlineEmbedPattern.isNotEmpty) {
         rawEmbedCandidates.addAll(
@@ -1027,97 +1116,111 @@ extension _GenericScraperReader on GenericScraperAdapter {
           : null;
 
       if (embedCandidates.isNotEmpty) {
-        for (final candidate in embedCandidates) {
+        // Phase 1: resolve every candidate with pure Dart before touching any
+        // WebView. One successful host is enough to short-circuit sniffing.
+        final dartHandled = List<bool>.filled(embedCandidates.length, false);
+        for (var i = 0; i < embedCandidates.length; i++) {
+          final candidate = embedCandidates[i];
           _throwIfCancelled(cancelToken, candidate.embedUrl);
-          if (EmbedHostExtractor.canHandle(candidate.embedUrl)) {
-            final directSources = await EmbedHostExtractor.extract(
-              dio: _dio,
-              embedUrl: candidate.embedUrl,
-              referer: workingUrl,
-              serverIdPrefix: candidate.tabId,
-              serverLabelPrefix: candidate.label,
-              cancelToken: cancelToken,
-            );
-            if (directSources.isNotEmpty) {
-              for (final src in directSources) {
-                if (!seenVideo.add(src.url)) continue;
-                videoUrls.add(src.url);
-                sniffedReferer ??= src.referer ?? candidate.embedUrl;
-                for (final sub in src.subtitles) {
-                  if (seenSubtitles.add(sub.url)) videoSubtitles.add(sub.url);
-                }
-                videoSources.add(src);
-              }
-              continue;
-            }
-          }
-          if (sniffer == null) continue;
-          final embedHost =
-              Uri.tryParse(candidate.embedUrl)?.host.trim().toLowerCase() ?? '';
-          final embedAllowed = <String>[
-            if (embedHost.isNotEmpty) embedHost,
-            ..._readAllowedHosts(videoMap['embedHosts']),
-          ];
-          final sniffed = await _sniffVideoStreams(
-            sniffer: sniffer,
-            pageUrl: candidate.embedUrl,
-            readerConfig: readerConfig,
-            videoConfig: {
-              ...videoMap,
-              'allowedHosts': [
-                ..._readAllowedHosts(videoMap['allowedHosts']),
-                ...embedAllowed,
-              ],
-            },
-            rawConfig: rawConfig,
-            cookieId: normalizedId,
+          if (!EmbedHostExtractor.canHandle(candidate.embedUrl)) continue;
+          final directSources = await EmbedHostExtractor.extract(
+            dio: _dio,
+            embedUrl: candidate.embedUrl,
+            referer: workingUrl,
+            serverIdPrefix: candidate.tabId,
+            serverLabelPrefix: candidate.label,
             cancelToken: cancelToken,
           );
-          for (var i = 0; i < sniffed.length; i++) {
-            final entry = sniffed[i];
-            final raw = entry['url']?.toString() ?? '';
-            final videoUrl = _readerImages.sanitizeImageUrl(raw);
-            if (videoUrl.isEmpty || !seenVideo.add(videoUrl)) continue;
-            videoUrls.add(videoUrl);
-            final ref = entry['referer']?.toString().trim();
-            final effectiveRef = (ref != null && ref.isNotEmpty)
-                ? ref
-                : candidate.embedUrl;
-            sniffedReferer ??= effectiveRef;
-            final entrySubs = <VideoSubtitleTrack>[];
-            final rawSubs = entry['subtitles'];
-            if (rawSubs is List) {
-              for (final sub in rawSubs) {
-                final subUrl = _readerImages.sanitizeImageUrl(sub.toString());
-                if (subUrl.isNotEmpty) {
-                  if (seenSubtitles.add(subUrl)) videoSubtitles.add(subUrl);
-                  entrySubs.add(
-                    VideoSubtitleTrack(
-                      url: subUrl,
-                      mimeType: VideoSubtitleTrack.inferSubtitleMimeType(
-                        subUrl,
+          if (directSources.isEmpty) continue;
+          var added = false;
+          for (final src in directSources) {
+            if (!seenVideo.add(src.url)) continue;
+            added = true;
+            videoUrls.add(src.url);
+            sniffedReferer ??= src.referer ?? candidate.embedUrl;
+            for (final sub in src.subtitles) {
+              if (seenSubtitles.add(sub.url)) videoSubtitles.add(sub.url);
+            }
+            videoSources.add(src);
+          }
+          if (added) dartHandled[i] = true;
+        }
+
+        // Phase 2: sniff only unresolved candidates when no native playable
+        // stream was already extracted by Dart for this chapter.
+        final hasNativeDartSource = videoSources.any((s) => s.isNativePlayable);
+        if (sniffer != null && !hasNativeDartSource) {
+          for (var i = 0; i < embedCandidates.length; i++) {
+            if (dartHandled[i]) continue;
+            final candidate = embedCandidates[i];
+            final embedHost =
+                Uri.tryParse(candidate.embedUrl)?.host.trim().toLowerCase() ??
+                '';
+            final embedAllowed = <String>[
+              if (embedHost.isNotEmpty) embedHost,
+              ..._readAllowedHosts(videoMap['embedHosts']),
+            ];
+            final sniffed = await _sniffVideoStreams(
+              sniffer: sniffer,
+              pageUrl: candidate.embedUrl,
+              readerConfig: readerConfig,
+              videoConfig: {
+                ...videoMap,
+                'allowedHosts': [
+                  ..._readAllowedHosts(videoMap['allowedHosts']),
+                  ...embedAllowed,
+                ],
+              },
+              rawConfig: rawConfig,
+              cookieId: normalizedId,
+              cancelToken: cancelToken,
+            );
+            for (var j = 0; j < sniffed.length; j++) {
+              final entry = sniffed[j];
+              final raw = entry['url']?.toString() ?? '';
+              final videoUrl = _readerImages.sanitizeImageUrl(raw);
+              if (videoUrl.isEmpty || !seenVideo.add(videoUrl)) continue;
+              videoUrls.add(videoUrl);
+              final ref = entry['referer']?.toString().trim();
+              final effectiveRef = (ref != null && ref.isNotEmpty)
+                  ? ref
+                  : candidate.embedUrl;
+              sniffedReferer ??= effectiveRef;
+              final entrySubs = <VideoSubtitleTrack>[];
+              final rawSubs = entry['subtitles'];
+              if (rawSubs is List) {
+                for (final sub in rawSubs) {
+                  final subUrl = _readerImages.sanitizeImageUrl(sub.toString());
+                  if (subUrl.isNotEmpty) {
+                    if (seenSubtitles.add(subUrl)) videoSubtitles.add(subUrl);
+                    entrySubs.add(
+                      VideoSubtitleTrack(
+                        url: subUrl,
+                        mimeType: VideoSubtitleTrack.inferSubtitleMimeType(
+                          subUrl,
+                        ),
                       ),
-                    ),
-                  );
+                    );
+                  }
                 }
               }
+              final mimeHint = entry['mimeHint']?.toString().trim();
+              videoSources.add(
+                VideoStreamSource(
+                  id: '${candidate.tabId}-$j',
+                  label: sniffed.length > 1
+                      ? '${candidate.label} (${j + 1})'
+                      : candidate.label,
+                  url: videoUrl,
+                  kind: _inferStreamKind(videoUrl, mimeHint),
+                  mimeType: mimeHint,
+                  serverId: candidate.tabId,
+                  serverLabel: candidate.label,
+                  referer: effectiveRef,
+                  subtitles: entrySubs,
+                ),
+              );
             }
-            final mimeHint = entry['mimeHint']?.toString().trim();
-            videoSources.add(
-              VideoStreamSource(
-                id: '${candidate.tabId}-$i',
-                label: sniffed.length > 1
-                    ? '${candidate.label} (${i + 1})'
-                    : candidate.label,
-                url: videoUrl,
-                kind: _inferStreamKind(videoUrl, mimeHint),
-                mimeType: mimeHint,
-                serverId: candidate.tabId,
-                serverLabel: candidate.label,
-                referer: effectiveRef,
-                subtitles: entrySubs,
-              ),
-            );
           }
         }
       }

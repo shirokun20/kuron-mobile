@@ -194,6 +194,264 @@ class ServerTabExtractor {
     return out;
   }
 
+  /// Decodes base64-encoded HTML fragments carried by option-like attributes
+  /// (Anisail `#pembed[data-default]`, `select.mirror option[data-em]` /
+  /// `option[value]`, Anichin `.moe` mirrors). The decoded fragment is parsed
+  /// as inert HTML — no scripts are executed — and its first iframe becomes
+  /// an embed candidate.
+  static List<ServerEmbedCandidate> extractBase64OptionEmbeds({
+    required String html,
+    required String chapterUrl,
+    required Map<String, dynamic> config,
+  }) {
+    final optionSel =
+        (config['optionSelector'] as String?)?.trim() ??
+        '#pembed[data-default], select.mirror option[data-em], '
+            'select.mirror option[value], option[data-em], option[value]';
+    final attributes = <String>[];
+    final rawAttributes = config['attributes'];
+    if (rawAttributes is List) {
+      for (final item in rawAttributes) {
+        final value = item.toString().trim();
+        if (value.isNotEmpty) attributes.add(value);
+      }
+    }
+    if (attributes.isEmpty) {
+      attributes.addAll(['data-default', 'data-em', 'value']);
+    }
+    final embedSel =
+        (config['embedSelector'] as String?)?.trim() ??
+        'iframe[src], iframe[data-src]';
+    final maxOptions = ((config['maxOptions'] as num?)?.toInt() ?? 24).clamp(
+      1,
+      64,
+    );
+    final excludes = <RegExp>[];
+    final rawExcludes = config['excludeEmbedPatterns'];
+    if (rawExcludes is List) {
+      for (final item in rawExcludes) {
+        final value = item.toString().trim();
+        if (value.isNotEmpty) {
+          excludes.add(RegExp(value, caseSensitive: false));
+        }
+      }
+    }
+
+    final chapterUri = Uri.tryParse(chapterUrl);
+    final doc = html_parser.parse(html);
+    final out = <ServerEmbedCandidate>[];
+    final seen = <String>{};
+
+    for (final element in doc.querySelectorAll(optionSel)) {
+      if (out.length >= maxOptions) break;
+      final rawLabel = element.text.replaceAll(RegExp(r'\s+'), ' ').trim();
+      for (final attribute in attributes) {
+        if (out.length >= maxOptions) break;
+        final rawValue = element.attributes[attribute]?.trim() ?? '';
+        if (rawValue.isEmpty) continue;
+        final decoded = _decodeBase64Fragment(rawValue);
+        if (decoded == null || decoded.isEmpty) continue;
+
+        final resolved = _resolveOptionEmbed(
+          decoded: decoded,
+          embedSelector: embedSel,
+          chapterUri: chapterUri,
+        );
+        if (resolved == null ||
+            resolved.isEmpty ||
+            !seen.add(resolved) ||
+            excludes.any((re) => re.hasMatch(resolved))) {
+          continue;
+        }
+        final hostLabel = _friendlyHostLabel(resolved);
+        final label = rawLabel.isNotEmpty
+            ? rawLabel
+            : (hostLabel ?? 'Server ${out.length + 1}');
+        out.add(
+          ServerEmbedCandidate(
+            tabId: 'b64-${out.length}',
+            label: label,
+            embedUrl: resolved,
+            ordinal: out.length,
+          ),
+        );
+      }
+    }
+    return List<ServerEmbedCandidate>.unmodifiable(out);
+  }
+
+  /// Follows `.muvipro-player-tabs a[href]` GET tabs (`?player=N`, used by
+  /// Ngefilm / DutaMovie21) and returns the player iframe of each tab page.
+  static Future<List<ServerEmbedCandidate>> extractFormGetEmbeds({
+    required Dio dio,
+    required String html,
+    required String chapterUrl,
+    required Map<String, dynamic> config,
+    CancelToken? cancelToken,
+  }) async {
+    final mode = (config['mode'] as String?)?.trim() ?? '';
+    if (mode.isNotEmpty && mode != 'formGet') return const [];
+
+    final chapterUri = Uri.tryParse(chapterUrl);
+    if (chapterUri == null || !chapterUri.hasAuthority) return const [];
+    final tabSel =
+        (config['tabSelector'] as String?)?.trim() ??
+        '.muvipro-player-tabs a[href]';
+    final tabAttr = (config['tabAttribute'] as String?)?.trim() ?? 'href';
+    final patternRaw =
+        (config['tabValuePattern'] as String?)?.trim() ?? r'player=(\d+)';
+    final embedSel =
+        (config['embedSelector'] as String?)?.trim() ?? 'iframe[src]';
+    final maxTabs = ((config['maxTabs'] as num?)?.toInt() ?? 12).clamp(1, 24);
+
+    final excludes = <RegExp>[
+      RegExp(r'googletagmanager', caseSensitive: false),
+      RegExp(r'google-analytics', caseSensitive: false),
+      RegExp(r'doubleclick', caseSensitive: false),
+      RegExp(r'(?:youtube\.com/embed/|youtu\.be/)', caseSensitive: false),
+    ];
+    final rawExcludes = config['excludeEmbedPatterns'];
+    if (rawExcludes is List) {
+      for (final item in rawExcludes) {
+        final value = item.toString().trim();
+        if (value.isNotEmpty) {
+          excludes.add(RegExp(value, caseSensitive: false));
+        }
+      }
+    }
+
+    final regex = RegExp(patternRaw);
+    final tabSpecs = <({String tabId, String label, String url})>[];
+    final seenTabs = <String>{};
+    for (final anchor in html_parser.parse(html).querySelectorAll(tabSel)) {
+      if (tabSpecs.length >= maxTabs) break;
+      final rawAttr = anchor.attributes[tabAttr]?.trim() ?? '';
+      if (rawAttr.isEmpty) continue;
+      final match = regex.firstMatch(rawAttr);
+      final rawId = (match != null && match.groupCount >= 1)
+          ? (match.group(1) ?? '').trim()
+          : rawAttr;
+      if (rawId.isEmpty || !seenTabs.add(rawId)) continue;
+      final tabUri = chapterUri.resolve(rawAttr);
+      if (tabUri.scheme != chapterUri.scheme ||
+          tabUri.host.toLowerCase() != chapterUri.host.toLowerCase() ||
+          tabUri.port != chapterUri.port) {
+        continue;
+      }
+      final rawLabel = anchor.text.replaceAll(RegExp(r'\s+'), ' ').trim();
+      tabSpecs.add((
+        tabId: 'p$rawId',
+        label: rawLabel.isNotEmpty ? rawLabel : 'Server $rawId',
+        url: tabUri.toString(),
+      ));
+    }
+    if (tabSpecs.isEmpty) return const [];
+
+    final origin = '${chapterUri.scheme}://${chapterUri.authority}';
+    final results = List<ServerEmbedCandidate?>.filled(tabSpecs.length, null);
+    for (var start = 0; start < tabSpecs.length; start += 2) {
+      final end = (start + 2).clamp(0, tabSpecs.length);
+      await Future.wait([
+        for (var i = start; i < end; i++)
+          () async {
+            final spec = tabSpecs[i];
+            try {
+              final resp = await dio.get<String>(
+                spec.url,
+                options: Options(
+                  responseType: ResponseType.plain,
+                  headers: {'Referer': chapterUrl, 'Origin': origin},
+                ),
+                cancelToken: cancelToken,
+              );
+              if (resp.statusCode != 200) return;
+              final frag = html_parser.parseFragment(resp.data ?? '');
+              final tabPageUri = Uri.parse(spec.url);
+              for (final embed in frag.querySelectorAll(embedSel)) {
+                final rawSrc =
+                    (embed.attributes['src'] ?? embed.attributes['data-src'])
+                        ?.trim() ??
+                    '';
+                if (rawSrc.isEmpty) continue;
+                final resolved = tabPageUri.resolve(rawSrc).toString();
+                if (!resolved.startsWith('http://') &&
+                    !resolved.startsWith('https://')) {
+                  continue;
+                }
+                if (excludes.any((re) => re.hasMatch(resolved))) continue;
+                results[i] = ServerEmbedCandidate(
+                  tabId: spec.tabId,
+                  label: spec.label,
+                  embedUrl: resolved,
+                  ordinal: i,
+                );
+                break;
+              }
+            } on DioException catch (e) {
+              if (e.type == DioExceptionType.cancel) rethrow;
+            } catch (_) {
+              // A dead tab must not hide the other mirrors.
+            }
+          }(),
+      ]);
+    }
+    return List<ServerEmbedCandidate>.unmodifiable(
+      results.whereType<ServerEmbedCandidate>(),
+    );
+  }
+
+  static String? _resolveOptionEmbed({
+    required String decoded,
+    required String embedSelector,
+    required Uri? chapterUri,
+  }) {
+    final text = _decodeHtmlEntities(decoded).trim();
+    if (text.startsWith('http://') || text.startsWith('https://')) return text;
+    final frag = html_parser.parseFragment(text);
+    final embed = frag.querySelector(embedSelector);
+    final rawSrc = (embed?.attributes['src'] ?? embed?.attributes['data-src'])
+        ?.trim();
+    if (rawSrc == null || rawSrc.isEmpty) return null;
+    final resolved = chapterUri?.resolve(rawSrc).toString() ?? rawSrc;
+    if (!resolved.startsWith('http://') && !resolved.startsWith('https://')) {
+      return null;
+    }
+    return _decodeHtmlEntities(resolved);
+  }
+
+  static String? _decodeBase64Fragment(String raw) {
+    var value = raw.trim().replaceAll('-', '+').replaceAll('_', '/');
+    if (value.length < 8 || !RegExp(r'^[A-Za-z0-9+/=]+$').hasMatch(value)) {
+      return null;
+    }
+    while (value.length % 4 != 0) {
+      value += '=';
+    }
+    try {
+      return utf8.decode(base64Decode(value));
+    } catch (_) {
+      return null;
+    }
+  }
+
+  static String _decodeHtmlEntities(String raw) {
+    var s = raw.replaceAllMapped(RegExp(r'&#x([0-9a-fA-F]+);?'), (m) {
+      final cp = int.tryParse(m.group(1)!, radix: 16);
+      return cp == null ? m.group(0)! : String.fromCharCode(cp);
+    });
+    s = s.replaceAllMapped(RegExp(r'&#(\d+);?'), (m) {
+      final cp = int.tryParse(m.group(1) ?? '');
+      return cp == null ? m.group(0)! : String.fromCharCode(cp);
+    });
+    return s
+        .replaceAll('&quot;', '"')
+        .replaceAll('&apos;', "'")
+        .replaceAll('&#39;', "'")
+        .replaceAll('&lt;', '<')
+        .replaceAll('&gt;', '>')
+        .replaceAll('&amp;', '&');
+  }
+
   /// Expands `kotakajaib.me/embed/{share}` into its underlying mirror URLs
   /// (`vikingfile-1080`, `vikingfile-720`, `hydrax`, etc.) via its JSON source
   /// endpoint so the sniffer can load each mirror as a top-level frame.

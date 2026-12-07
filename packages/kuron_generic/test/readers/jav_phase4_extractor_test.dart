@@ -1,0 +1,222 @@
+import 'dart:convert';
+
+import 'package:dio/dio.dart';
+import 'package:kuron_core/kuron_core.dart';
+import 'package:kuron_generic/src/readers/embed_host_extractor.dart';
+import 'package:test/test.dart';
+
+String b64(String value) => base64.encode(utf8.encode(value));
+
+String packScript(String payload, List<String> words, int radix) {
+  String escape(String s) => s.replaceAll(r'\', r'\\').replaceAll("'", r"\'");
+  return r"eval(function(p,a,c,k,e,d){e=function(c){return c.toString(a)};while(c--){if(k[c]){p=p.replace(new RegExp('\\b'+c.toString(a)+'\\b','g'),k[c])}}return p}("
+      "'${escape(payload)}',$radix,${words.length},'${escape(words.join('|'))}'.split('|'),0,{}))";
+}
+
+void main() {
+  group('JavPhase4Extractor / EmbedHostExtractor direct chapter pages', () {
+    test('canHandle recognizes the three Phase 4 hosts', () {
+      expect(
+        EmbedHostExtractor.canHandle('https://javtiful.com/id/video/1/slug'),
+        isTrue,
+      );
+      expect(
+        EmbedHostExtractor.canHandle('https://jav.guru/123/slug/'),
+        isTrue,
+      );
+      expect(
+        EmbedHostExtractor.canHandle(
+          'https://nontonanime.id/one-piece-episode-1',
+        ),
+        isTrue,
+      );
+    });
+
+    test('javtiful POSTs watch-config endpoint and reads sources[]', () async {
+      const pageUrl = 'https://javtiful.com/id/video/77817/jur-221';
+      const endpoint = 'https://javtiful.com/id/watch/playback/77817';
+      final html = '''
+        <script id="watch-config" type="application/json">
+          {"playback":{"endpoint":"/id/watch/playback/77817"}}
+        </script>
+      ''';
+      final dio = Dio();
+      Map<String, dynamic>? capturedHeaders;
+      String? capturedMethod;
+      dio.interceptors.add(
+        InterceptorsWrapper(
+          onRequest: (options, handler) {
+            capturedMethod = options.method;
+            capturedHeaders = Map<String, dynamic>.from(options.headers);
+            if (options.uri.toString() == endpoint) {
+              return handler.resolve(
+                Response(
+                  requestOptions: options,
+                  statusCode: 200,
+                  data: {
+                    'success': true,
+                    'sources': [
+                      {
+                        'src': 'https://cdn.jav.si/video/720.mp4',
+                        'type': 'video/mp4',
+                        'label': '720p',
+                      },
+                      {
+                        'src': 'https://cdn.jav.si/hls/master.m3u8',
+                        'type': 'application/x-mpegURL',
+                        'label': 'AUTO',
+                      },
+                      {
+                        'src':
+                            'https://javtiful.com/id/video/77817_preview.mp4',
+                        'type': 'video/mp4',
+                        'label': 'preview',
+                      },
+                    ],
+                  },
+                ),
+              );
+            }
+            return handler.resolve(
+              Response(requestOptions: options, statusCode: 404),
+            );
+          },
+        ),
+      );
+
+      final sources = await EmbedHostExtractor.extractFromPage(
+        dio: dio,
+        pageUrl: pageUrl,
+        html: html,
+        referer: 'https://javtiful.com/id/main',
+      );
+
+      final headers = {
+        for (final entry in capturedHeaders!.entries)
+          entry.key.toLowerCase(): entry.value,
+      };
+      expect(capturedMethod, 'POST');
+      expect(headers['x-requested-with'], 'XMLHttpRequest');
+      expect(headers['accept'], 'application/json');
+      expect(headers['referer'], pageUrl);
+      expect(sources, hasLength(2));
+      expect(sources[0].url, 'https://cdn.jav.si/video/720.mp4');
+      expect(sources[0].kind, VideoStreamKind.progressive);
+      expect(sources[0].mimeType, 'video/mp4');
+      expect(sources[0].qualityHeight, 720);
+      expect(sources[1].kind, VideoStreamKind.hls);
+      expect(sources[1].mimeType, 'application/x-mpegURL');
+      expect(sources.every((s) => s.referer == pageUrl), isTrue);
+    });
+
+    test(
+      'jav.guru follows shortcode gateway and unpacks master.m3u8',
+      () async {
+        const pageUrl = 'https://jav.guru/123/sample/';
+        const gatewayUrl = 'https://jav.guru/searcho/';
+        final iframeB64 = b64('https://jav.guru/embed/xyz');
+        final detailHtml =
+            '''
+        <a class="wp-btn-iframe__shortcode" data-localize="playerCfg"></a>
+        <script>var playerCfg = {"iframe_url":"$iframeB64"};</script>
+      ''';
+        final gatewayHtml = '''
+        <script>window.cfg = {"base":"https://streamhihi.com/e","cid":"gateway","rtype":"s","keys":"a,b,c"};</script>
+        <div id="gateway" data-a="abc" data-b="def" data-c="ghi"></div>
+      ''';
+        const mirrorUrl = 'https://streamhihi.com/e?sr=cbafedihg';
+        final packed = packScript(r'0:[1://2/3]', [
+          'sources',
+          'https',
+          'cdn.streamhihi.com',
+          'master.m3u8',
+        ], 36);
+        final dio = Dio();
+        dio.interceptors.add(
+          InterceptorsWrapper(
+            onRequest: (options, handler) {
+              final url = options.uri.toString();
+              if (url == gatewayUrl) {
+                return handler.resolve(
+                  Response(
+                    requestOptions: options,
+                    statusCode: 200,
+                    data: gatewayHtml,
+                  ),
+                );
+              }
+              if (url == mirrorUrl) {
+                return handler.resolve(
+                  Response(
+                    requestOptions: options,
+                    statusCode: 200,
+                    data: '<script>$packed</script>',
+                  ),
+                );
+              }
+              return handler.resolve(
+                Response(requestOptions: options, statusCode: 404),
+              );
+            },
+          ),
+        );
+
+        final sources = await EmbedHostExtractor.extractFromPage(
+          dio: dio,
+          pageUrl: pageUrl,
+          html: detailHtml,
+          referer: 'https://jav.guru/',
+          serverLabelPrefix: 'STREAM LU',
+        );
+
+        expect(sources, hasLength(1));
+        expect(sources.single.url, 'https://cdn.streamhihi.com/master.m3u8');
+        expect(sources.single.kind, VideoStreamKind.hls);
+        expect(sources.single.mimeType, 'application/x-mpegURL');
+        expect(sources.single.label, 'STREAM LU');
+        expect(sources.single.referer, mirrorUrl);
+      },
+    );
+
+    test('nontonanime.id unwraps double base64 iframe into MP4', () async {
+      const episodeUrl = 'https://nontonanime.id/one-piece-episode-1';
+      const mediaUrl = 'https://storage.animekita.org/anime/one-piece/1.mp4';
+      final inner = b64(mediaUrl);
+      final outer = b64('https://yoredesu.blogspot.com/stream?link=$inner');
+      final detailHtml =
+          '<div id="video-player-container"><iframe src="/stream/v2/$outer"></iframe></div>';
+      final dio = Dio();
+      dio.interceptors.add(
+        InterceptorsWrapper(
+          onRequest: (options, handler) {
+            if (options.uri.path.contains('/stream/v2/')) {
+              return handler.resolve(
+                Response(
+                  requestOptions: options,
+                  statusCode: 200,
+                  data: '<html><body>wrapper</body></html>',
+                ),
+              );
+            }
+            return handler.resolve(
+              Response(requestOptions: options, statusCode: 404),
+            );
+          },
+        ),
+      );
+
+      final sources = await EmbedHostExtractor.extractFromPage(
+        dio: dio,
+        pageUrl: episodeUrl,
+        html: detailHtml,
+        referer: 'https://nontonanime.id/anime/one-piece',
+      );
+
+      expect(sources, hasLength(1));
+      expect(sources.single.url, mediaUrl);
+      expect(sources.single.kind, VideoStreamKind.progressive);
+      expect(sources.single.mimeType, 'video/mp4');
+      expect(sources.single.referer, contains('/stream/v2/'));
+    });
+  });
+}

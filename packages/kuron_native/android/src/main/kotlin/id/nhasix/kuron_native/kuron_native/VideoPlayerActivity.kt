@@ -402,13 +402,6 @@ class VideoPlayerActivity : AppCompatActivity() {
                 val scheme = target.scheme?.lowercase()
                 if (scheme != "http" && scheme != "https") return true
                 if (AdBlocker.isStreamAd(target.toString(), allowedHosts)) return true
-                if (request.isForMainFrame) {
-                    val targetHost = target.host?.lowercase().orEmpty()
-                    val isSameSite = allowedHosts.any { allowed ->
-                        targetHost == allowed || targetHost.endsWith(".$allowed")
-                    }
-                    if (!isSameSite) return true
-                }
                 return false
             }
         }

@@ -1,7 +1,12 @@
 import 'dart:convert';
 
 import 'package:dio/dio.dart';
+import 'package:html/parser.dart' as html_parser;
 import 'package:kuron_core/kuron_core.dart';
+
+import 'jav_phase4_extractor.dart';
+import 'packer_unpacker.dart';
+import 'putarin_extractor.dart';
 
 /// Pure-Dart 0-WebView extractors for common embed hosts (`nhplayer.com`,
 /// `blogger.com/video.g`, `dailymotion.com`, `streamtape.*`).
@@ -26,8 +31,56 @@ class EmbedHostExtractor {
     return host.contains('nhplayer.com') ||
         (host.contains('blogger.com') && path.contains('video.g')) ||
         host.contains('dailymotion.com') ||
-        _isStreamtapeHost(host);
+        _isStreamtapeHost(host) ||
+        host.contains('xtwap.top') ||
+        host.contains('mp4upload.com') ||
+        _isOdcdnHost(host) ||
+        host.contains('filedon.co') ||
+        _isPackerHost(host) ||
+        PutarinExtractor.canHandle(url) ||
+        JavPhase4Extractor.canHandle(url);
   }
+
+  /// Direct chapter-page extraction. Phase 4 hosts already have their HTML in
+  /// the adapter, so [html] is reused instead of issuing a duplicate GET.
+  /// Other hosts fall back to the usual embed-page fetch.
+  static Future<List<VideoStreamSource>> extractFromPage({
+    required Dio dio,
+    required String pageUrl,
+    required String html,
+    required String referer,
+    String? serverIdPrefix,
+    String? serverLabelPrefix,
+    CancelToken? cancelToken,
+  }) {
+    if (JavPhase4Extractor.canHandle(pageUrl)) {
+      return JavPhase4Extractor.extract(
+        dio: dio,
+        pageUrl: pageUrl,
+        html: html,
+        referer: referer,
+        serverIdPrefix: serverIdPrefix,
+        serverLabelPrefix: serverLabelPrefix,
+        cancelToken: cancelToken,
+      );
+    }
+    return extract(
+      dio: dio,
+      embedUrl: pageUrl,
+      referer: referer,
+      serverIdPrefix: serverIdPrefix,
+      serverLabelPrefix: serverLabelPrefix,
+      cancelToken: cancelToken,
+    );
+  }
+
+  static bool _isOdcdnHost(String host) =>
+      host.contains('desustream.net') ||
+      host.contains('odcdn') ||
+      (host.contains('dstream') && !host.contains('google'));
+
+  static bool _isPackerHost(String host) =>
+      host.contains('morencius.com') || host.contains('streamhihi');
 
   static Future<List<VideoStreamSource>> extract({
     required Dio dio,
@@ -42,6 +95,16 @@ class EmbedHostExtractor {
     final host = uri.host.toLowerCase();
     final path = uri.path.toLowerCase();
 
+    if (PutarinExtractor.canHandle(embedUrl)) {
+      return PutarinExtractor.extract(
+        dio: dio,
+        embedUrl: embedUrl,
+        referer: referer,
+        serverIdPrefix: serverIdPrefix,
+        serverLabelPrefix: serverLabelPrefix,
+        cancelToken: cancelToken,
+      );
+    }
     if (host.contains('nhplayer.com')) {
       return _extractNhPlayer(
         dio: dio,
@@ -73,6 +136,79 @@ class EmbedHostExtractor {
       return _extractStreamtape(
         dio: dio,
         embedUrl: embedUrl,
+        referer: referer,
+        serverIdPrefix: serverIdPrefix,
+        serverLabelPrefix: serverLabelPrefix,
+        cancelToken: cancelToken,
+      );
+    }
+    if (host.contains('xtwap.top')) {
+      return _extractXtwap(
+        dio: dio,
+        uri: uri,
+        embedUrl: embedUrl,
+        referer: referer,
+        serverIdPrefix: serverIdPrefix,
+        serverLabelPrefix: serverLabelPrefix,
+        cancelToken: cancelToken,
+      );
+    }
+    if (host.contains('mp4upload.com')) {
+      return _extractMp4Upload(
+        dio: dio,
+        uri: uri,
+        embedUrl: embedUrl,
+        referer: referer,
+        serverIdPrefix: serverIdPrefix,
+        serverLabelPrefix: serverLabelPrefix,
+        cancelToken: cancelToken,
+      );
+    }
+    if (_isOdcdnHost(host)) {
+      return _extractOdcdn(
+        dio: dio,
+        uri: uri,
+        embedUrl: embedUrl,
+        referer: referer,
+        serverIdPrefix: serverIdPrefix,
+        serverLabelPrefix: serverLabelPrefix,
+        cancelToken: cancelToken,
+      );
+    }
+    if (host.contains('filedon.co')) {
+      return _extractFiledon(
+        dio: dio,
+        uri: uri,
+        embedUrl: embedUrl,
+        referer: referer,
+        serverIdPrefix: serverIdPrefix,
+        serverLabelPrefix: serverLabelPrefix,
+        cancelToken: cancelToken,
+      );
+    }
+    if (_isPackerHost(host)) {
+      return _extractPackedHost(
+        dio: dio,
+        uri: uri,
+        embedUrl: embedUrl,
+        referer: referer,
+        serverIdPrefix: serverIdPrefix,
+        serverLabelPrefix: serverLabelPrefix,
+        cancelToken: cancelToken,
+      );
+    }
+    if (JavPhase4Extractor.canHandle(embedUrl)) {
+      final pageHtml = await _fetchHtml(
+        dio: dio,
+        embedUrl: embedUrl,
+        referer: referer,
+        cancelToken: cancelToken,
+      );
+      if (pageHtml == null) return const [];
+      return JavPhase4Extractor.extract(
+        dio: dio,
+        pageUrl: embedUrl,
+        html: pageHtml,
         referer: referer,
         serverIdPrefix: serverIdPrefix,
         serverLabelPrefix: serverLabelPrefix,
@@ -347,6 +483,342 @@ class EmbedHostExtractor {
       return const [];
     } catch (_) {
       return const [];
+    }
+  }
+
+  static Future<List<VideoStreamSource>> _extractXtwap({
+    required Dio dio,
+    required Uri uri,
+    required String embedUrl,
+    required String referer,
+    String? serverIdPrefix,
+    String? serverLabelPrefix,
+    CancelToken? cancelToken,
+  }) async {
+    final html = await _fetchHtml(
+      dio: dio,
+      embedUrl: embedUrl,
+      referer: referer,
+      cancelToken: cancelToken,
+    );
+    if (html == null || html.isEmpty) return const [];
+    final path = uri.path.toLowerCase();
+
+    if (path.contains('cepat2')) {
+      // CEPAT keeps the HLS master on hls.xtwap.top; the JSON may escape
+      // slashes (`https:\/\/...`) or encode `&` as `&amp;`.
+      final cleaned = _unescapeForUrl(html);
+      final regex = RegExp(
+        r'(?:(?:https?:)?//)[^\s\x22\x27<>\\]+index\.m3u8[^\s\x22\x27<>\\]*',
+        caseSensitive: false,
+      );
+      final out = <VideoStreamSource>[];
+      final seen = <String>{};
+      for (final match in regex.allMatches(cleaned)) {
+        final resolved = _resolveUrl(_trimUrlTail(match.group(0)!), uri);
+        if (resolved == null || !resolved.contains('xtwap')) continue;
+        if (!seen.add(resolved)) continue;
+        out.add(
+          VideoStreamSource(
+            id: '${serverIdPrefix ?? 'xtwap'}-${out.length}',
+            label: _label('XTwap CEPAT', serverLabelPrefix),
+            url: resolved,
+            kind: VideoStreamKind.hls,
+            mimeType: 'application/x-mpegURL',
+            referer: embedUrl,
+          ),
+        );
+      }
+      return out;
+    }
+
+    if (path.contains('btube3')) {
+      final doc = html_parser.parse(html);
+      final video = doc.querySelector('video#mediaplayer');
+      final source = video?.querySelector('source[src]');
+      final raw = (source?.attributes['src'] ?? video?.attributes['src'] ?? '')
+          .trim();
+      final resolved = raw.isEmpty ? null : _resolveUrl(raw, uri);
+      if (resolved == null) return const [];
+      final type = source?.attributes['type']?.trim().toLowerCase() ?? '';
+      return [
+        VideoStreamSource(
+          id: '${serverIdPrefix ?? 'xtwap'}-0',
+          label: _label('XTwap B-TUBE', serverLabelPrefix),
+          url: resolved,
+          kind: VideoStreamKind.progressive,
+          mimeType: type.startsWith('video/') ? type : 'video/mp4',
+          referer: embedUrl,
+        ),
+      ];
+    }
+    return const [];
+  }
+
+  static Future<List<VideoStreamSource>> _extractMp4Upload({
+    required Dio dio,
+    required Uri uri,
+    required String embedUrl,
+    required String referer,
+    String? serverIdPrefix,
+    String? serverLabelPrefix,
+    CancelToken? cancelToken,
+  }) async {
+    final html = await _fetchHtml(
+      dio: dio,
+      embedUrl: embedUrl,
+      referer: referer,
+      cancelToken: cancelToken,
+    );
+    if (html == null || html.isEmpty) return const [];
+    final doc = html_parser.parse(html);
+    final container = doc.querySelector('.media-container');
+    final video =
+        container?.querySelector('video[src]') ??
+        doc.querySelector('video[src]') ??
+        doc.querySelector('video source[src]');
+    final raw = (video?.attributes['src'] ?? '').trim();
+    final resolved = raw.isEmpty ? null : _resolveUrl(raw, uri);
+    if (resolved == null) return const [];
+    return [
+      VideoStreamSource(
+        id: '${serverIdPrefix ?? 'mp4upload'}-0',
+        label: _label('MP4Upload', serverLabelPrefix),
+        url: resolved,
+        kind: VideoStreamKind.progressive,
+        mimeType: 'video/mp4',
+        referer: embedUrl,
+      ),
+    ];
+  }
+
+  static Future<List<VideoStreamSource>> _extractOdcdn({
+    required Dio dio,
+    required Uri uri,
+    required String embedUrl,
+    required String referer,
+    String? serverIdPrefix,
+    String? serverLabelPrefix,
+    CancelToken? cancelToken,
+  }) async {
+    final html = await _fetchHtml(
+      dio: dio,
+      embedUrl: embedUrl,
+      referer: referer,
+      cancelToken: cancelToken,
+    );
+    if (html == null || html.isEmpty) return const [];
+    final match = RegExp(
+      r'\b(?:const|var|let)\s+videoURL\s*=\s*([\x22\x27])(.*?)\1',
+      dotAll: true,
+    ).firstMatch(html);
+    if (match == null) return const [];
+    final resolved = _resolveUrl(match.group(2) ?? '', uri);
+    if (resolved == null) return const [];
+    return [
+      VideoStreamSource(
+        id: '${serverIdPrefix ?? 'odcdn'}-0',
+        label: _label('ODCDN', serverLabelPrefix),
+        url: resolved,
+        kind: VideoStreamKind.progressive,
+        mimeType: 'video/mp4',
+        referer: embedUrl,
+      ),
+    ];
+  }
+
+  static Future<List<VideoStreamSource>> _extractFiledon({
+    required Dio dio,
+    required Uri uri,
+    required String embedUrl,
+    required String referer,
+    String? serverIdPrefix,
+    String? serverLabelPrefix,
+    CancelToken? cancelToken,
+  }) async {
+    final html = await _fetchHtml(
+      dio: dio,
+      embedUrl: embedUrl,
+      referer: referer,
+      cancelToken: cancelToken,
+    );
+    if (html == null || html.isEmpty) return const [];
+    final pageEl = html_parser.parse(html).querySelector('[data-page]');
+    final rawPage = pageEl?.attributes['data-page']?.trim() ?? '';
+    if (rawPage.isEmpty) return const [];
+
+    Object? decoded;
+    try {
+      decoded = jsonDecode(_decodeHtmlEntities(rawPage));
+    } catch (_) {
+      return const [];
+    }
+    if (decoded is! Map) return const [];
+    final props = decoded['props'];
+    if (props is! Map) return const [];
+
+    // Inertia route definitions also carry an `hls.m3u8` template — only the
+    // actual `media.hls_url` value is a stream.
+    final media = props['media'];
+    final hlsRaw = media is Map
+        ? ((media['hls_url'] ?? media['preview_url'])?.toString().trim() ?? '')
+        : '';
+    final hlsUrl = hlsRaw.isEmpty ? null : _resolveUrl(hlsRaw, uri);
+    if (hlsUrl != null) {
+      return [
+        VideoStreamSource(
+          id: '${serverIdPrefix ?? 'filedon'}-0',
+          label: _label('Filedon', serverLabelPrefix),
+          url: hlsUrl,
+          kind: VideoStreamKind.hls,
+          mimeType: 'application/x-mpegURL',
+          referer: embedUrl,
+        ),
+      ];
+    }
+
+    final fileUrl = _resolveUrl(props['url']?.toString().trim() ?? '', uri);
+    if (fileUrl == null) return const [];
+    final files = props['files'];
+    var mimeType = 'video/mp4';
+    if (files is Map) {
+      final declared = files['mime_type']?.toString().trim() ?? '';
+      if (declared.startsWith('video/')) mimeType = declared;
+    }
+    return [
+      VideoStreamSource(
+        id: '${serverIdPrefix ?? 'filedon'}-0',
+        label: _label('Filedon', serverLabelPrefix),
+        url: fileUrl,
+        kind: VideoStreamKind.progressive,
+        mimeType: mimeType,
+        referer: embedUrl,
+      ),
+    ];
+  }
+
+  static Future<List<VideoStreamSource>> _extractPackedHost({
+    required Dio dio,
+    required Uri uri,
+    required String embedUrl,
+    required String referer,
+    String? serverIdPrefix,
+    String? serverLabelPrefix,
+    CancelToken? cancelToken,
+  }) async {
+    final html = await _fetchHtml(
+      dio: dio,
+      embedUrl: embedUrl,
+      referer: referer,
+      cancelToken: cancelToken,
+    );
+    if (html == null || html.isEmpty) return const [];
+    final fallback = uri.host.toLowerCase().contains('streamhihi')
+        ? 'Streamhihi'
+        : 'Morencius';
+    final sections = <String>[...PackerUnpacker.unpackAll(html), html];
+    final regex = RegExp(
+      r'(?:(?:https?:)?//)[^\s\x22\x27<>\\]+master\.m3u8[^\s\x22\x27<>\\]*',
+      caseSensitive: false,
+    );
+    final out = <VideoStreamSource>[];
+    final seen = <String>{};
+    for (final section in sections) {
+      final cleaned = _unescapeForUrl(section);
+      for (final match in regex.allMatches(cleaned)) {
+        final resolved = _resolveUrl(_trimUrlTail(match.group(0)!), uri);
+        if (resolved == null || !seen.add(resolved)) continue;
+        out.add(
+          VideoStreamSource(
+            id: '${serverIdPrefix ?? 'packer'}-${out.length}',
+            label: _label(fallback, serverLabelPrefix),
+            url: resolved,
+            kind: VideoStreamKind.hls,
+            mimeType: 'application/x-mpegURL',
+            referer: embedUrl,
+          ),
+        );
+      }
+    }
+    return out;
+  }
+
+  static Future<String?> _fetchHtml({
+    required Dio dio,
+    required String embedUrl,
+    required String referer,
+    CancelToken? cancelToken,
+  }) async {
+    try {
+      final resp = await dio.get<String>(
+        embedUrl,
+        options: Options(
+          responseType: ResponseType.plain,
+          headers: {'Referer': referer},
+        ),
+        cancelToken: cancelToken,
+      );
+      if (resp.statusCode != 200) return null;
+      return resp.data ?? '';
+    } on DioException catch (e) {
+      if (e.type == DioExceptionType.cancel) rethrow;
+      return null;
+    } catch (_) {
+      return null;
+    }
+  }
+
+  static String _label(String fallback, String? prefix) {
+    final value = prefix?.trim() ?? '';
+    return value.isEmpty ? fallback : value;
+  }
+
+  static String _unescapeForUrl(String raw) {
+    var s = _decodeHtmlEntities(raw).replaceAll(r'\/', '/');
+    s = s.replaceAllMapped(RegExp(r'\\u([0-9a-fA-F]{4})'), (m) {
+      final cp = int.tryParse(m.group(1)!, radix: 16);
+      return cp == null ? m.group(0)! : String.fromCharCode(cp);
+    });
+    return s.replaceAll(r'\x3A', ':').replaceAll(r'\x2F', '/');
+  }
+
+  static String _trimUrlTail(String raw) =>
+      raw.replaceFirst(RegExp(r'[,;)\]}]+$'), '');
+
+  static String? _resolveUrl(String raw, Uri base) {
+    var value = _unescapeForUrl(raw).trim();
+    if (value.isEmpty) return null;
+    if (value.startsWith('//')) value = '${base.scheme}:$value';
+    final resolved = base.resolve(value).toString();
+    if (!resolved.startsWith('http://') && !resolved.startsWith('https://')) {
+      return null;
+    }
+    return resolved;
+  }
+
+  static String _decodeHtmlEntities(String raw) {
+    var s = raw.replaceAllMapped(RegExp(r'&#x([0-9a-fA-F]+);?'), (m) {
+      final cp = int.tryParse(m.group(1)!, radix: 16);
+      return cp == null ? m.group(0)! : _codePoint(cp);
+    });
+    s = s.replaceAllMapped(RegExp(r'&#(\d+);?'), (m) {
+      final cp = int.tryParse(m.group(1) ?? '');
+      return cp == null ? m.group(0)! : _codePoint(cp);
+    });
+    return s
+        .replaceAll('&quot;', '"')
+        .replaceAll('&apos;', "'")
+        .replaceAll('&#39;', "'")
+        .replaceAll('&lt;', '<')
+        .replaceAll('&gt;', '>')
+        .replaceAll('&amp;', '&');
+  }
+
+  static String _codePoint(int cp) {
+    try {
+      return String.fromCharCode(cp);
+    } catch (_) {
+      return '';
     }
   }
 
