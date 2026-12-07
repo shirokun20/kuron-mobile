@@ -52,31 +52,58 @@ class ContentByTagScreen extends StatefulWidget {
   static ({List<FilterItem> tags, List<FilterItem> artists}) splitTagQuery(
     String tagQuery, {
     required bool hasTagRoute,
+    bool preserveRaw = false,
   }) {
-    final normalized = tagQuery.trim().toLowerCase();
+    final trimmed = tagQuery.trim();
+    final normalized = trimmed.toLowerCase();
     if (!hasTagRoute || normalized.isEmpty || normalized.startsWith('raw:')) {
       return (tags: const [], artists: const []);
     }
-    final creatorMatch = RegExp(r'^(author|artist):(.*)$')
-        .firstMatch(normalized);
+    final creatorMatch = RegExp(
+      r'^(author|artist):(.*)$',
+      caseSensitive: false,
+    ).firstMatch(trimmed);
     if (creatorMatch != null && creatorMatch.group(2)!.trim().isNotEmpty) {
+      final type = creatorMatch.group(1)!.toLowerCase();
+      final rawVal = creatorMatch.group(2)!.trim();
+      final value = preserveRaw
+          ? rawVal
+          : rawVal.toLowerCase().replaceAll(' ', '-');
       return (
         tags: const [],
-        artists: [
-          FilterItem.include(
-            creatorMatch.group(2)!.trim().replaceAll(' ', '-'),
-            tagType: creatorMatch.group(1),
-          ),
-        ],
+        artists: [FilterItem.include(value, tagType: type)],
       );
     }
     if (!normalized.contains(':')) {
-      return (
-        tags: [FilterItem.include(normalized.replaceAll(' ', '-'))],
-        artists: const [],
-      );
+      final value = preserveRaw ? trimmed : normalized.replaceAll(' ', '-');
+      return (tags: [FilterItem.include(value)], artists: const []);
     }
     return (tags: const [], artists: const []);
+  }
+
+  static bool _shouldPreserveRawTag(
+    String tagQuery,
+    Map<String, dynamic> urlPatterns,
+  ) {
+    final trimmed = tagQuery.trim().toLowerCase();
+    String? patternKey;
+    if (trimmed.startsWith('author:')) {
+      patternKey = 'authorSearch';
+    } else if (trimmed.startsWith('artist:')) {
+      patternKey = 'artistSearch';
+    } else if (trimmed.startsWith('genre:')) {
+      patternKey = 'genreSearch';
+    } else if (trimmed.startsWith('tag:')) {
+      patternKey = 'tagSearch';
+    } else {
+      patternKey = urlPatterns.containsKey('tagSearch')
+          ? 'tagSearch'
+          : 'genreSearch';
+    }
+    final pattern = urlPatterns[patternKey];
+    if (pattern is! Map) return false;
+    final transform = (pattern['tagTransform'] as String? ?? '').trim();
+    return transform == 'urlEncode' || transform == 'base64';
   }
 }
 
@@ -157,6 +184,10 @@ class _ContentByTagScreenState extends State<ContentByTagScreen> {
       final split = ContentByTagScreen.splitTagQuery(
         widget.tagQuery,
         hasTagRoute: hasTagRoute,
+        preserveRaw: ContentByTagScreen._shouldPreserveRawTag(
+          widget.tagQuery,
+          urlPatterns,
+        ),
       );
 
       // Create search filter for the tag

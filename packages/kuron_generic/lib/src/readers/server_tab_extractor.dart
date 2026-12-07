@@ -484,16 +484,34 @@ class ServerTabExtractor {
       final token = kp?.attributes['data-token']?.trim() ?? '';
       if (share.isEmpty || token.isEmpty) return [candidate];
 
-      final mirrorKeys = <String>[];
+      final allMirrorKeys = <String>[];
       final seen = <String>{};
       final first = kp?.attributes['data-first']?.trim() ?? '';
-      if (first.isNotEmpty && seen.add(first)) mirrorKeys.add(first);
+      if (first.isNotEmpty && seen.add(first)) allMirrorKeys.add(first);
       for (final el in doc.querySelectorAll('[data-p]')) {
-        if (mirrorKeys.length >= maxMirrors) break;
         final key = el.attributes['data-p']?.trim() ?? '';
-        if (key.isNotEmpty && seen.add(key)) mirrorKeys.add(key);
+        if (key.isNotEmpty && seen.add(key)) allMirrorKeys.add(key);
       }
-      if (mirrorKeys.isEmpty) return [candidate];
+      if (allMirrorKeys.isEmpty) return [candidate];
+
+      // Prioritize pure-Dart extractable mirrors (Streamtape) before
+      // WebView-only mirrors (VikingFile/Hydrax) so maxMirrors never truncates
+      // Streamtape when it appears after 4+ VikingFile/Hydrax entries.
+      allMirrorKeys.sort((a, b) {
+        int rank(String k) {
+          final lower = k.toLowerCase();
+          if (lower.startsWith('streamtape')) return 0;
+          if (lower.startsWith('vikingfile')) return 1;
+          if (lower.startsWith('hydrax')) return 2;
+          return 3;
+        }
+
+        final ra = rank(a);
+        final rb = rank(b);
+        if (ra != rb) return ra.compareTo(rb);
+        return 0;
+      });
+      final mirrorKeys = allMirrorKeys.take(maxMirrors).toList(growable: false);
 
       final origin = '${embedUri.scheme}://${embedUri.authority}';
       final encodedToken = Uri.encodeQueryComponent(token);

@@ -56,5 +56,18 @@ void main() {
       expect(split.tags, isEmpty);
       expect(split.artists, isEmpty);
     });
+
+    test('preserveRaw keeps spaces and casing for urlEncode author search', () {
+      final split = ContentByTagScreen.splitTagQuery(
+        'author:okitatsuki ai art',
+        hasTagRoute: true,
+        preserveRaw: true,
+      );
+
+      expect(split.tags, isEmpty);
+      expect(split.artists, hasLength(1));
+      expect(split.artists.single.tagType, 'author');
+      expect(split.artists.single.value, 'okitatsuki ai art');
+    });
   });
 }
