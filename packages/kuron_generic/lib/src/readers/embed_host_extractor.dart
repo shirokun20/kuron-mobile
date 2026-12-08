@@ -90,7 +90,9 @@ class EmbedHostExtractor {
       (host.contains('dstream') && !host.contains('google'));
 
   static bool _isPackerHost(String host) =>
-      host.contains('morencius.com') || host.contains('streamhihi');
+      host.contains('morencius.com') ||
+      host.contains('streamhihi') ||
+      host.contains('minochinos.com');
 
   static Future<List<VideoStreamSource>> extract({
     required Dio dio,
@@ -723,12 +725,13 @@ class EmbedHostExtractor {
       cancelToken: cancelToken,
     );
     if (html == null || html.isEmpty) return const [];
-    final fallback = uri.host.toLowerCase().contains('streamhihi')
+    final lowerHost = uri.host.toLowerCase();
+    final fallback = lowerHost.contains('streamhihi')
         ? 'Streamhihi'
-        : 'Morencius';
+        : (lowerHost.contains('minochinos.com') ? 'Minochinos' : 'Morencius');
     final sections = <String>[...PackerUnpacker.unpackAll(html), html];
     final regex = RegExp(
-      r'(?:(?:https?:)?//)[^\s\x22\x27<>\\]+master\.m3u8[^\s\x22\x27<>\\]*',
+      r'(?:(?:https?:)?//)[^\s\x22\x27<>\\]+\.m3u8[^\s\x22\x27<>\\]*',
       caseSensitive: false,
     );
     final out = <VideoStreamSource>[];

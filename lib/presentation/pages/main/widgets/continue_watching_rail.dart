@@ -195,6 +195,25 @@ class _ContinueWatchingCard extends StatelessWidget {
                     fit: StackFit.expand,
                     children: [
                       thumb,
+                      Center(
+                        child: Container(
+                          width: 36,
+                          height: 36,
+                          decoration: BoxDecoration(
+                            color: Colors.black.withValues(alpha: 0.62),
+                            shape: BoxShape.circle,
+                            border: Border.all(
+                              color: Colors.white.withValues(alpha: 0.8),
+                              width: 1.5,
+                            ),
+                          ),
+                          child: const Icon(
+                            Icons.play_arrow_rounded,
+                            color: Colors.white,
+                            size: 22,
+                          ),
+                        ),
+                      ),
                       Positioned(
                         right: DesignTokens.spaceSm,
                         bottom: DesignTokens.spaceSm,

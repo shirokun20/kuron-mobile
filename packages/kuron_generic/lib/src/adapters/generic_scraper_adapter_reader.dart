@@ -1388,7 +1388,11 @@ extension _GenericScraperReader on GenericScraperAdapter {
         }
 
         final sniffMode = videoMode == 'webviewSniff';
+        // Javtiful media streams are extensionless and the page embeds `*_preview.mp4`
+        // thumbnails that a generic sniffer can mistake for the main video.
+        final skipGenericSniff = _sourceId == 'javtiful' && !sniffMode;
         if (videoSources.isEmpty &&
+            !skipGenericSniff &&
             (videoUrls.isEmpty || sniffMode) &&
             sniffer != null) {
           final sniffed = await _sniffVideoStreams(

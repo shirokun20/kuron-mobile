@@ -40,6 +40,7 @@ class VideoHomeSlivers extends StatelessWidget {
     this.hasSearchFilterSupport = false,
     this.blurThumbnails = false,
     this.contentSourceRegistry,
+    this.onTagTap,
   });
 
   final String sourceId;
@@ -58,6 +59,61 @@ class VideoHomeSlivers extends StatelessWidget {
   final VoidCallback onSeeAllWatchingTap;
   final WatchHistoryCubit watchHistoryCubit;
   final ContentSourceRegistry? contentSourceRegistry;
+  final ValueChanged<String>? onTagTap;
+
+  List<String> _extractTopTags({int limit = 6}) {
+    if (onTagTap == null || contents.isEmpty) return const [];
+    final counts = <String, int>{};
+    final display = <String, String>{};
+    for (final item in contents) {
+      for (final tag in item.tags) {
+        final name = tag.name.trim();
+        if (name.isEmpty) continue;
+        final key = name.toLowerCase();
+        counts[key] = (counts[key] ?? 0) + 1;
+        display.putIfAbsent(key, () => name);
+      }
+    }
+    final sorted = counts.entries.toList()
+      ..sort((a, b) => b.value.compareTo(a.value));
+    return sorted
+        .take(limit)
+        .map((e) => display[e.key]!)
+        .toList(growable: false);
+  }
+
+  List<({String tag, List<Content> items})> _extractTagRails(
+    List<Content> pool, {
+    int maxRails = 2,
+    int minItemsPerRail = 4,
+  }) {
+    if (pool.isEmpty) return const [];
+    final buckets = <String, List<Content>>{};
+    final display = <String, String>{};
+    for (final item in pool) {
+      final seenInItem = <String>{};
+      for (final tag in item.tags) {
+        final name = tag.name.trim();
+        if (name.isEmpty) continue;
+        final key = name.toLowerCase();
+        if (!seenInItem.add(key)) continue;
+        display.putIfAbsent(key, () => name);
+        buckets.putIfAbsent(key, () => <Content>[]).add(item);
+      }
+    }
+    final candidates =
+        buckets.entries.where((e) => e.value.length >= minItemsPerRail).toList()
+          ..sort((a, b) => b.value.length.compareTo(a.value.length));
+    return candidates
+        .take(maxRails)
+        .map(
+          (e) => (
+            tag: display[e.key]!,
+            items: e.value.take(10).toList(growable: false),
+          ),
+        )
+        .toList(growable: false);
+  }
 
   Content? _pickSpotlight() {
     if (contents.isEmpty) return null;
@@ -88,10 +144,23 @@ class VideoHomeSlivers extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final l10n = AppLocalizations.of(context)!;
+    final theme = Theme.of(context);
     final spotlight = _pickSpotlight();
-    final gridContents = spotlight == null
+    final afterSpotlight = spotlight == null
         ? contents
         : contents.where((c) => c.id != spotlight.id).toList(growable: false);
+    final showFeaturedRail = afterSpotlight.length >= 14;
+    final featuredRailItems = showFeaturedRail
+        ? afterSpotlight.take(8).toList(growable: false)
+        : const <Content>[];
+    final tagRails = showFeaturedRail
+        ? _extractTagRails(afterSpotlight)
+        : const <({String tag, List<Content> items})>[];
+    final gridContents = showFeaturedRail
+        ? afterSpotlight.skip(8).toList(growable: false)
+        : afterSpotlight;
+    final topTags = _extractTopTags();
     final popularSort = _resolvePopularSortOption();
     final isWide =
         MediaQuery.sizeOf(context).width >
@@ -107,8 +176,10 @@ class VideoHomeSlivers extends StatelessWidget {
             currentSortOption: currentSortOption,
             popularSortOption: popularSort,
             hasSearchFilterSupport: hasSearchFilterSupport,
+            topTags: topTags,
             onSortChanged: onSortChanged,
             onNavigateToSearch: onNavigateToSearch,
+            onTagTap: onTagTap,
           ),
         ),
         if (spotlight != null)
@@ -132,6 +203,50 @@ class VideoHomeSlivers extends StatelessWidget {
             contentSourceRegistry: contentSourceRegistry,
           ),
         ),
+        if (showFeaturedRail)
+          SliverToBoxAdapter(
+            child: _FeaturedVideoRail(
+              title: l10n.popular,
+              items: featuredRailItems,
+              videoLayout: videoLayout,
+              cardAspectRatio: cardAspectRatio,
+              blurThumbnails: blurThumbnails,
+              isBlacklisted: isBlacklisted,
+              contentSourceRegistry: contentSourceRegistry,
+              onContentTap: onContentTap,
+            ),
+          ),
+        for (final rail in tagRails)
+          SliverToBoxAdapter(
+            child: _FeaturedVideoRail(
+              title: rail.tag,
+              items: rail.items,
+              videoLayout: videoLayout,
+              cardAspectRatio: cardAspectRatio,
+              blurThumbnails: blurThumbnails,
+              isBlacklisted: isBlacklisted,
+              contentSourceRegistry: contentSourceRegistry,
+              onContentTap: onContentTap,
+              onSeeAllTap: onTagTap != null ? () => onTagTap!(rail.tag) : null,
+            ),
+          ),
+        if (showFeaturedRail && gridContents.isNotEmpty)
+          SliverToBoxAdapter(
+            child: Padding(
+              padding: const EdgeInsets.fromLTRB(
+                DesignTokens.spaceLg,
+                DesignTokens.spaceSm,
+                DesignTokens.spaceLg,
+                DesignTokens.spaceXs,
+              ),
+              child: Text(
+                l10n.sortNewest,
+                style: theme.textTheme.titleMedium?.copyWith(
+                  fontWeight: FontWeight.w700,
+                ),
+              ),
+            ),
+          ),
         if (gridContents.isNotEmpty)
           SliverLayoutBuilder(
             builder: (context, constraints) {
@@ -183,21 +298,28 @@ class _VideoQuickFilters extends StatelessWidget {
     required this.currentSortOption,
     required this.popularSortOption,
     required this.hasSearchFilterSupport,
+    required this.topTags,
     required this.onSortChanged,
     required this.onNavigateToSearch,
+    this.onTagTap,
   });
 
   final SortOption currentSortOption;
   final SortOption? popularSortOption;
   final bool hasSearchFilterSupport;
+  final List<String> topTags;
   final ValueChanged<SortOption> onSortChanged;
   final VoidCallback onNavigateToSearch;
+  final ValueChanged<String>? onTagTap;
 
   @override
   Widget build(BuildContext context) {
     final l10n = AppLocalizations.of(context)!;
     final theme = Theme.of(context);
-    final hasExtraOptions = popularSortOption != null || hasSearchFilterSupport;
+    final hasExtraOptions =
+        popularSortOption != null ||
+        hasSearchFilterSupport ||
+        topTags.isNotEmpty;
 
     if (!hasExtraOptions) {
       return Padding(
@@ -238,6 +360,13 @@ class _VideoQuickFilters extends StatelessWidget {
                 label: Text(l10n.popular),
                 selected: currentSortOption == popularSortOption,
                 onSelected: (_) => onSortChanged(popularSortOption!),
+              ),
+            ],
+            for (final tag in topTags) ...[
+              const SizedBox(width: DesignTokens.spaceSm),
+              ActionChip(
+                label: Text(tag),
+                onPressed: onTagTap != null ? () => onTagTap!(tag) : null,
               ),
             ],
             if (hasSearchFilterSupport) ...[
@@ -302,6 +431,26 @@ class _WatchSpotlightCard extends StatelessWidget {
             clipBehavior: Clip.antiAlias,
             child: Stack(
               children: [
+                if (coverUrl.isNotEmpty)
+                  Positioned.fill(
+                    child: Opacity(
+                      opacity: 0.42,
+                      child: ImageFiltered(
+                        imageFilter: ImageFilter.blur(
+                          sigmaX: blurThumbnails || isBlacklisted ? 24 : 14,
+                          sigmaY: blurThumbnails || isBlacklisted ? 24 : 14,
+                        ),
+                        child: ProgressiveImageWidget(
+                          networkUrl: coverUrl,
+                          fit: BoxFit.cover,
+                          httpHeaders: contentSourceRegistry
+                              ?.getSource(content.sourceId)
+                              ?.getImageDownloadHeaders(imageUrl: coverUrl),
+                          errorWidget: const SizedBox.shrink(),
+                        ),
+                      ),
+                    ),
+                  ),
                 Positioned.fill(
                   child: DecoratedBox(
                     decoration: BoxDecoration(
@@ -309,10 +458,9 @@ class _WatchSpotlightCard extends StatelessWidget {
                         begin: Alignment.centerLeft,
                         end: Alignment.centerRight,
                         colors: [
-                          theme.colorScheme.surface,
-                          theme.colorScheme.surfaceContainerHighest.withValues(
-                            alpha: 0.65,
-                          ),
+                          theme.colorScheme.surface.withValues(alpha: 0.95),
+                          theme.colorScheme.surface.withValues(alpha: 0.72),
+                          theme.colorScheme.surface.withValues(alpha: 0.35),
                         ],
                       ),
                     ),
@@ -422,6 +570,97 @@ class _WatchSpotlightCard extends StatelessWidget {
     return AppHeroHelper.createImageHero(
       tag: 'content-cover-${content.id}',
       image: image,
+    );
+  }
+}
+
+class _FeaturedVideoRail extends StatelessWidget {
+  const _FeaturedVideoRail({
+    required this.title,
+    required this.items,
+    required this.videoLayout,
+    required this.cardAspectRatio,
+    required this.blurThumbnails,
+    required this.isBlacklisted,
+    required this.contentSourceRegistry,
+    required this.onContentTap,
+    this.onSeeAllTap,
+  });
+
+  final String title;
+  final List<Content> items;
+  final SourceVideoLayout videoLayout;
+  final double cardAspectRatio;
+  final bool blurThumbnails;
+  final bool Function(Content content) isBlacklisted;
+  final ContentSourceRegistry? contentSourceRegistry;
+  final ValueChanged<Content> onContentTap;
+  final VoidCallback? onSeeAllTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final l10n = AppLocalizations.of(context)!;
+    final theme = Theme.of(context);
+    final cardWidth = videoLayout == SourceVideoLayout.tube ? 228.0 : 148.0;
+    final railHeight = cardWidth / cardAspectRatio;
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Padding(
+          padding: const EdgeInsets.fromLTRB(
+            DesignTokens.spaceLg,
+            DesignTokens.spaceSm,
+            DesignTokens.spaceSm,
+            DesignTokens.spaceSm,
+          ),
+          child: Row(
+            mainAxisAlignment: MainAxisAlignment.spaceBetween,
+            children: [
+              Expanded(
+                child: Text(
+                  title,
+                  style: theme.textTheme.titleMedium?.copyWith(
+                    fontWeight: FontWeight.w700,
+                  ),
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                ),
+              ),
+              if (onSeeAllTap != null)
+                TextButton(onPressed: onSeeAllTap, child: Text(l10n.viewAll)),
+            ],
+          ),
+        ),
+        SizedBox(
+          height: railHeight,
+          child: ListView.separated(
+            scrollDirection: Axis.horizontal,
+            padding: const EdgeInsets.symmetric(
+              horizontal: DesignTokens.spaceLg,
+            ),
+            itemCount: items.length,
+            separatorBuilder: (_, _) =>
+                const SizedBox(width: DesignTokens.spaceMd),
+            itemBuilder: (context, index) {
+              final item = items[index];
+              return SizedBox(
+                width: cardWidth,
+                child: MainGridCard(
+                  key: ValueKey('featured-rail-${item.sourceId}-${item.id}'),
+                  content: item,
+                  videoLayout: videoLayout,
+                  onTap: () => onContentTap(item),
+                  blurThumbnails: blurThumbnails,
+                  isBlacklisted: isBlacklisted(item),
+                  contentSourceRegistry: contentSourceRegistry,
+                ),
+              );
+            },
+          ),
+        ),
+        const SizedBox(height: DesignTokens.spaceMd),
+      ],
     );
   }
 }

@@ -93,6 +93,7 @@ class VideoPlayerActivity : AppCompatActivity() {
     private var sourcesChip: android.widget.TextView? = null
     private var exoPlayer: ExoPlayer? = null
     private var webView: WebView? = null
+    private var webProgressBar: android.widget.ProgressBar? = null
     private var customView: View? = null
     private var customViewCallback: WebChromeClient.CustomViewCallback? = null
     private var isNativeFullscreen = false
@@ -519,12 +520,53 @@ class VideoPlayerActivity : AppCompatActivity() {
             root.addView(it, 0)
             webView = it
         }
+        wv.visibility = View.VISIBLE
+        val spinner = webProgressBar ?: android.widget.ProgressBar(this).apply {
+            isIndeterminate = true
+            layoutParams = FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+                android.view.Gravity.CENTER,
+            )
+        }.also {
+            root.addView(it)
+            webProgressBar = it
+        }
+        spinner.visibility = View.VISIBLE
+        toolbar.bringToFront()
+        spinner.bringToFront()
 
         val allowedHosts = buildSet {
             Uri.parse(url).host?.lowercase()?.let { add(it) }
             ref?.let { Uri.parse(it).host?.lowercase()?.let { host -> add(host) } }
         }
         wv.webViewClient = object : WebViewClient() {
+            override fun onPageStarted(view: WebView?, pageUrl: String?, favicon: android.graphics.Bitmap?) {
+                super.onPageStarted(view, pageUrl, favicon)
+                webProgressBar?.visibility = View.VISIBLE
+            }
+
+            override fun onPageFinished(view: WebView?, pageUrl: String?) {
+                super.onPageFinished(view, pageUrl)
+                webProgressBar?.visibility = View.GONE
+            }
+
+            override fun onReceivedError(
+                view: WebView?,
+                request: WebResourceRequest?,
+                error: android.webkit.WebResourceError?,
+            ) {
+                super.onReceivedError(view, request, error)
+                if (request?.isForMainFrame == true) {
+                    webProgressBar?.visibility = View.GONE
+                    Toast.makeText(
+                        this@VideoPlayerActivity,
+                        error?.description ?: "Failed to load web page",
+                        Toast.LENGTH_SHORT,
+                    ).show()
+                }
+            }
+
             override fun shouldInterceptRequest(
                 view: WebView?,
                 request: WebResourceRequest?,
@@ -762,6 +804,10 @@ class VideoPlayerActivity : AppCompatActivity() {
     }
 
     private fun teardownWebView() {
+        webProgressBar?.let {
+            root.removeView(it)
+            webProgressBar = null
+        }
         val wv = webView ?: return
         wv.stopLoading()
         root.removeView(wv)

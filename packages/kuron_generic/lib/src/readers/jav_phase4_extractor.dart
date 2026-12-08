@@ -145,6 +145,17 @@ class JavPhase4Extractor {
             : (qualityRaw.isNotEmpty
                   ? 'Javtiful $qualityRaw'
                   : 'Javtiful ${i + 1}');
+        final crossOrigin =
+            (item['crossOrigin'] ?? '').toString().trim().toLowerCase();
+        final targetHost = Uri.tryParse(url)?.host.toLowerCase() ?? '';
+        final needsOrigin =
+            crossOrigin == 'anonymous' ||
+            targetHost == 'cdn.jav.si' ||
+            targetHost.endsWith('.jav.si') ||
+            targetHost == uri.host.toLowerCase();
+        final mediaHeaders = (needsOrigin && uri.hasScheme)
+            ? <String, String>{'Origin': uri.origin}
+            : const <String, String>{};
         out.add(
           VideoStreamSource(
             id: '${serverIdPrefix ?? 'javtiful'}-$i',
@@ -158,6 +169,7 @@ class JavPhase4Extractor {
                       : 'video/mp4'),
             qualityHeight: quality,
             referer: pageUrl,
+            headers: mediaHeaders,
           ),
         );
       }
@@ -181,106 +193,120 @@ class JavPhase4Extractor {
     String? serverLabelPrefix,
     CancelToken? cancelToken,
   }) async {
-    final shortcode = html_parser
+    final anchors = html_parser
         .parse(html)
-        .querySelector('a.wp-btn-iframe__shortcode[data-localize]');
-    if (shortcode == null) return const [];
-    final objectName = shortcode.attributes['data-localize']?.trim() ?? '';
-    if (objectName.isEmpty) return const [];
-    final shortcodeObj = _findJsObject(html, objectName);
-    if (shortcodeObj == null) return const [];
-    final iframeRaw = _decodeBase64Text(
-      (shortcodeObj['iframe_url'] ?? '').toString().trim(),
+        .querySelectorAll('a.wp-btn-iframe__shortcode[data-localize]');
+    if (anchors.isEmpty) return const [];
+
+    final seenUrls = <String>{};
+    final out = <VideoStreamSource>[];
+    final regex = RegExp(
+      r'''(?:(?:https?:)?//|/)[^\s\x22\x27<>\\]+?\.m3u8(?:\?[^\s\x22\x27<>\\]*)?''',
+      caseSensitive: false,
     );
-    if (iframeRaw == null || iframeRaw.isEmpty) return const [];
-    // The decoded value is an embed hop; only the /searcho/ gateway is fetched
-    // here, so an unrelated iframe cannot pull us off-origin.
-    if (!_isHttp(iframeRaw) && !iframeRaw.startsWith('//')) return const [];
 
-    final gatewayUrl = uri.resolve('/searcho/').toString();
-    try {
-      final gatewayResp = await dio.get<String>(
-        gatewayUrl,
-        options: Options(
-          responseType: ResponseType.plain,
-          headers: {'Referer': pageUrl},
-        ),
-        cancelToken: cancelToken,
+    for (var mIdx = 0; mIdx < anchors.length; mIdx++) {
+      final shortcode = anchors[mIdx];
+      final objectName = shortcode.attributes['data-localize']?.trim() ?? '';
+      if (objectName.isEmpty) continue;
+      final shortcodeObj = _findJsObject(html, objectName);
+      if (shortcodeObj == null) continue;
+      final iframeRaw = _decodeBase64Text(
+        (shortcodeObj['iframe_url'] ?? '').toString().trim(),
       );
-      if (gatewayResp.statusCode != 200) return const [];
-      final gatewayHtml = gatewayResp.data ?? '';
-      final cfg =
-          _findJsObject(gatewayHtml, 'window.cfg') ??
-          _findJsObject(gatewayHtml, 'cfg');
-      if (cfg == null) return const [];
-      final base = (cfg['base'] ?? '').toString().trim();
-      final cid = (cfg['cid'] ?? '').toString().trim();
-      final rtype = (cfg['rtype'] ?? '').toString().trim();
-      final keys = cfg['keys'];
-      if (base.isEmpty || cid.isEmpty || rtype.isEmpty) return const [];
+      if (iframeRaw == null || iframeRaw.isEmpty) continue;
 
-      final gatewayDoc = html_parser.parse(gatewayHtml);
-      final element = gatewayDoc.getElementById(cid);
-      if (element == null) return const [];
-      final token = _gatewayToken(
-        element.attributes.map((k, v) => MapEntry(k.toString(), v)),
-        keys,
-      );
-      if (token.isEmpty) return const [];
-      final mirrorUrl = '$base?${rtype}r=$token';
-      final mirrorResp = await dio.get<String>(
-        mirrorUrl,
-        options: Options(
-          responseType: ResponseType.plain,
-          headers: {'Referer': gatewayUrl},
-        ),
-        cancelToken: cancelToken,
-      );
-      if (mirrorResp.statusCode != 200) return const [];
-      final finalUri =
-          Uri.tryParse(mirrorResp.requestOptions.uri.toString()) ??
-          Uri.tryParse(mirrorUrl);
-      if (finalUri == null) return const [];
+      final gatewayUri = uri.resolve(_unescape(iframeRaw));
+      if (!_isHttp(gatewayUri.toString()) ||
+          gatewayUri.host.toLowerCase() != uri.host.toLowerCase() ||
+          !gatewayUri.path.toLowerCase().contains('/searcho')) {
+        continue;
+      }
 
-      final sections = <String>[
-        ...PackerUnpacker.unpackAll(mirrorResp.data ?? ''),
-        mirrorResp.data ?? '',
-      ];
-      final regex = RegExp(
-        r'(?:(?:https?:)?//)[^\s\x22\x27<>\\]+master\.m3u8[^\s\x22\x27<>\\]*',
-        caseSensitive: false,
-      );
-      final seen = <String>{};
-      final out = <VideoStreamSource>[];
-      for (final section in sections) {
-        for (final match in regex.allMatches(_unescape(section))) {
-          var raw = match.group(0)!.replaceFirst(RegExp(r'[,;)\]}]+$'), '');
-          if (raw.startsWith('//')) raw = '${finalUri.scheme}:$raw';
-          final url = finalUri.resolve(raw).toString();
-          if (!_isHttp(url) || !seen.add(url)) continue;
-          out.add(
-            VideoStreamSource(
-              id: '${serverIdPrefix ?? 'javguru'}-${out.length}',
-              label:
-                  (serverLabelPrefix != null &&
+      final anchorLabel = shortcode.text.replaceAll(RegExp(r'\s+'), ' ').trim();
+      final mirrorLabel =
+          anchorLabel.isNotEmpty
+              ? anchorLabel
+              : ((serverLabelPrefix != null &&
                       serverLabelPrefix.trim().isNotEmpty)
                   ? serverLabelPrefix.trim()
-                  : 'JAV Guru ${out.length + 1}',
-              url: url,
-              kind: VideoStreamKind.hls,
-              mimeType: 'application/x-mpegURL',
-              referer: finalUri.toString(),
-            ),
-          );
+                  : 'JAV Guru ${mIdx + 1}');
+
+      try {
+        final gatewayUrl = gatewayUri.toString();
+        final gatewayResp = await dio.get<String>(
+          gatewayUrl,
+          options: Options(
+            responseType: ResponseType.plain,
+            headers: {'Referer': pageUrl},
+          ),
+          cancelToken: cancelToken,
+        );
+        if (gatewayResp.statusCode != 200) continue;
+        final gatewayHtml = gatewayResp.data ?? '';
+        final cfg = _parseJavGuruCfg(gatewayHtml);
+        if (cfg == null) continue;
+        final base = (cfg['base'] ?? '').toString().trim();
+        final cid = (cfg['cid'] ?? '').toString().trim();
+        final rtype = (cfg['rtype'] ?? '').toString().trim();
+        final keys = cfg['keys'];
+        if (base.isEmpty || cid.isEmpty || rtype.isEmpty) continue;
+
+        final gatewayDoc = html_parser.parse(gatewayHtml);
+        final element = gatewayDoc.getElementById(cid);
+        if (element == null) continue;
+        final token = _gatewayToken(
+          element.attributes.map((k, v) => MapEntry(k.toString(), v)),
+          keys,
+        );
+        if (token.isEmpty) continue;
+
+        final mirrorUrl = '$base?${rtype}r=$token';
+        final mirrorResp = await dio.get<String>(
+          mirrorUrl,
+          options: Options(
+            responseType: ResponseType.plain,
+            headers: {'Referer': gatewayUrl},
+          ),
+          cancelToken: cancelToken,
+        );
+        if (mirrorResp.statusCode != 200) continue;
+        final realUri = mirrorResp.realUri;
+        final finalUri =
+            _isHttp(realUri.toString()) ? realUri : Uri.tryParse(mirrorUrl);
+        if (finalUri == null) continue;
+
+        final body = mirrorResp.data ?? '';
+        final sections = <String>[
+          ...PackerUnpacker.unpackAll(body),
+          body,
+        ];
+        for (final section in sections) {
+          for (final match in regex.allMatches(_unescape(section))) {
+            var raw = match.group(0)!.replaceFirst(RegExp(r'[,;)\]}]+$'), '');
+            if (raw.startsWith('//')) raw = '${finalUri.scheme}:$raw';
+            final url = finalUri.resolve(raw).toString();
+            if (!_isHttp(url) || !seenUrls.add(url)) continue;
+            out.add(
+              VideoStreamSource(
+                id: '${serverIdPrefix ?? 'javguru'}-${out.length}',
+                label: mirrorLabel,
+                url: url,
+                kind: VideoStreamKind.hls,
+                mimeType: 'application/x-mpegURL',
+                referer: finalUri.toString(),
+              ),
+            );
+          }
         }
+      } on DioException catch (e) {
+        if (e.type == DioExceptionType.cancel) rethrow;
+        continue;
+      } catch (_) {
+        continue;
       }
-      return out;
-    } on DioException catch (e) {
-      if (e.type == DioExceptionType.cancel) rethrow;
-      return const [];
-    } catch (_) {
-      return const [];
     }
+    return out;
   }
 
   // ── nontonanime.id ───────────────────────────────────────────────────────
@@ -328,12 +354,25 @@ class JavPhase4Extractor {
       }
     }
 
-    final segments = uri.pathSegments;
-    final idx = segments.indexOf('v2');
-    if (idx < 0 || idx + 1 >= segments.length) return const [];
-    final outer = _decodeBase64Text(Uri.decodeComponent(segments[idx + 1]));
+    var currentUri = uri;
+    String? outer;
+    for (var depth = 0; depth < 4; depth++) {
+      final segments = currentUri.pathSegments;
+      final idx = segments.indexOf('v2');
+      if (idx < 0 || idx + 1 >= segments.length) break;
+      final decoded = _decodeBase64Text(Uri.decodeComponent(segments[idx + 1]));
+      if (decoded == null || decoded.isEmpty) break;
+      outer = _unescape(decoded).trim();
+      final nextUri = Uri.tryParse(outer);
+      if (nextUri != null &&
+          nextUri.path.toLowerCase().contains('/stream/v2/')) {
+        currentUri = nextUri;
+        continue;
+      }
+      break;
+    }
     if (outer == null || outer.isEmpty) return const [];
-    final wrapper = Uri.tryParse(_unescape(outer));
+    final wrapper = Uri.tryParse(outer);
     if (wrapper == null) return const [];
 
     var mediaRaw = _decodeBase64Text(
@@ -343,7 +382,7 @@ class JavPhase4Extractor {
       // Some wrappers carry the final URL directly or in the page body.
       mediaRaw = _isHttp(outer) && _looksLikeMedia(outer)
           ? outer
-          : _firstMediaMatch(_unescape(html));
+          : _firstMediaMatch(_unescape(html), excludePattern: '/iklan/');
     }
     if (mediaRaw == null || mediaRaw.isEmpty) return const [];
     final mediaUrl = uri.resolve(_unescape(mediaRaw)).toString();
@@ -370,6 +409,51 @@ class JavPhase4Extractor {
   }
 
   // ── shared helpers ───────────────────────────────────────────────────────
+
+  static Map<String, dynamic>? _parseJavGuruCfg(String source) {
+    final strict =
+        _findJsObject(source, 'window.cfg') ?? _findJsObject(source, 'cfg');
+    if (strict != null) return strict;
+
+    final objMatch = RegExp(
+      r'(?:window\.)?cfg\s*=\s*\{(.*?)\}\s*;',
+      dotAll: true,
+    ).firstMatch(source);
+    if (objMatch == null) return null;
+    final body = objMatch.group(1) ?? '';
+
+    String? strProp(String key) {
+      final m = RegExp(
+        '''(?:['"]?)$key(?:['"]?)\\s*:\\s*(['"])([^'"]*)\\1''',
+      ).firstMatch(body);
+      return m?.group(2)?.trim();
+    }
+
+    final keysMatch = RegExp(
+      r'''(?:['"]?)keys(?:['"]?)\s*:\s*\[([^\]]*)\]''',
+      dotAll: true,
+    ).firstMatch(body);
+    final keys = <String>[];
+    if (keysMatch != null) {
+      for (final km in RegExp(r'''(['"])([^'"]*)\1''').allMatches(
+        keysMatch.group(1) ?? '',
+      )) {
+        final v = km.group(2)?.trim() ?? '';
+        if (v.isNotEmpty) keys.add(v);
+      }
+    }
+
+    final base = strProp('base');
+    final cid = strProp('cid');
+    final rtype = strProp('rtype');
+    if (base == null || cid == null || rtype == null) return null;
+    return <String, dynamic>{
+      'base': base,
+      'cid': cid,
+      'rtype': rtype,
+      if (keys.isNotEmpty) 'keys': keys,
+    };
+  }
 
   static Map<String, dynamic>? _findJsObject(String source, String name) {
     final escaped = RegExp.escape(name);
@@ -411,11 +495,12 @@ class JavPhase4Extractor {
       for (final key in requested) {
         final normalized = key.startsWith('data-') ? key : 'data-$key';
         final value = attributes[normalized]?.trim() ?? '';
-        if (value.isNotEmpty) values.add(value);
+        if (value.isEmpty) return '';
+        values.add(value);
       }
     }
-    // The site's script reverses each data value before concatenating.
-    return values.map(_reverse).join();
+    // The site's script joins the ordered attribute parts and reverses the full string.
+    return _reverse(values.join());
   }
 
   static String _reverse(String value) => value.split('').reversed.join();
@@ -471,12 +556,21 @@ class JavPhase4Extractor {
     return path.endsWith('.mp4') || path.endsWith('.m3u8');
   }
 
-  static String? _firstMediaMatch(String html) {
-    final match = RegExp(
+  static String? _firstMediaMatch(String html, {String? excludePattern}) {
+    final matches = RegExp(
       r'https?://[^\s\x22\x27<>\\]+?\.(?:mp4|m3u8)(?:\?[^\s\x22\x27<>]*)?',
       caseSensitive: false,
-    ).firstMatch(html);
-    return match?.group(0);
+    ).allMatches(html);
+    for (final match in matches) {
+      final candidate = match.group(0);
+      if (candidate == null) continue;
+      if (excludePattern != null &&
+          candidate.toLowerCase().contains(excludePattern.toLowerCase())) {
+        continue;
+      }
+      return candidate;
+    }
+    return null;
   }
 
   static int? _qualityHeight(String label) {

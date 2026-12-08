@@ -972,8 +972,43 @@ class _MainScreenScrollableState extends State<MainScreenScrollable>
                 final sourceConfig = _remoteConfigService.getConfig(
                   activeSourceId,
                 );
-                final sortingConfig = sourceConfig?.searchConfig?.sortingConfig;
+                final rawConfig = _remoteConfigService.getRawConfig(
+                  activeSourceId,
+                );
+                var sortingConfig = sourceConfig?.searchConfig?.sortingConfig;
+                if (sortingConfig == null) {
+                  final rawSortOpts =
+                      rawConfig?['searchForm']?['params']?['sort']?['options']
+                          as List?;
+                  if (rawSortOpts != null && rawSortOpts.isNotEmpty) {
+                    final parsedOpts = rawSortOpts
+                        .whereType<Map>()
+                        .map((o) {
+                          final val = (o['value'] ?? '').toString();
+                          final name = (o['name'] ?? val).toString();
+                          return SortOptionConfig(
+                            value: val,
+                            apiValue: val,
+                            label: name,
+                            displayLabel: name,
+                          );
+                        })
+                        .where((o) => o.value.isNotEmpty)
+                        .toList(growable: false);
+                    if (parsedOpts.isNotEmpty) {
+                      sortingConfig = SortingConfig(
+                        allowDynamicReSort: true,
+                        defaultSort: parsedOpts.first.value,
+                        widgetType: SortWidgetType.chips,
+                        options: parsedOpts,
+                        messages: const SortingMessages(dropdownLabel: 'Sort'),
+                      );
+                    }
+                  }
+                }
                 final hasSearchFilter = sourceConfig?.features?.search ?? false;
+                final hasContentByTag =
+                    (rawConfig?['features'] as Map?)?['contentByTag'] == true;
 
                 return BlocBuilder<SettingsCubit, SettingsState>(
                   builder: (context, settingsState) {
@@ -998,6 +1033,13 @@ class _MainScreenScrollableState extends State<MainScreenScrollable>
                       onWatchNowTap: _handleSpotlightWatchNow,
                       onSortChanged: _onSortingChanged,
                       onNavigateToSearch: _handleSearchPressed,
+                      onTagTap: hasContentByTag
+                          ? (tag) => AppRouter.goToContentByTag(
+                              context,
+                              tag,
+                              displayLabel: tag,
+                            )
+                          : null,
                       onResumeTap: _resumeContinueWatching,
                       onSeeAllWatchingTap: () => AppRouter.goToHistory(
                         context,

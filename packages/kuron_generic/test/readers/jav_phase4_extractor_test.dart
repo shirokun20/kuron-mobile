@@ -60,6 +60,7 @@ void main() {
                         'src': 'https://cdn.jav.si/video/720.mp4',
                         'type': 'video/mp4',
                         'label': '720p',
+                        'crossOrigin': 'anonymous',
                       },
                       {
                         'src': 'https://cdn.jav.si/hls/master.m3u8',
@@ -107,24 +108,33 @@ void main() {
       expect(sources[1].kind, VideoStreamKind.hls);
       expect(sources[1].mimeType, 'application/x-mpegURL');
       expect(sources.every((s) => s.referer == pageUrl), isTrue);
+      expect(
+        sources.every((s) => s.headers['Origin'] == 'https://javtiful.com'),
+        isTrue,
+      );
     });
 
     test(
-      'jav.guru follows shortcode gateway and unpacks master.m3u8',
+      'jav.guru preserves gateway query, parses JS cfg literal, reverses full token, and unpacks master.m3u8',
       () async {
         const pageUrl = 'https://jav.guru/123/sample/';
-        const gatewayUrl = 'https://jav.guru/searcho/';
-        final iframeB64 = b64('https://jav.guru/embed/xyz');
+        const gatewayUrl = 'https://jav.guru/searcho/?xd=abc123&bg=thumb.jpg';
+        final iframeB64 = b64(gatewayUrl);
         final detailHtml =
             '''
-        <a class="wp-btn-iframe__shortcode" data-localize="playerCfg"></a>
+        <a class="wp-btn-iframe__shortcode" data-localize="playerCfg">STREAM LU</a>
         <script>var playerCfg = {"iframe_url":"$iframeB64"};</script>
       ''';
         final gatewayHtml = '''
-        <script>window.cfg = {"base":"https://streamhihi.com/e","cid":"gateway","rtype":"s","keys":"a,b,c"};</script>
+        <script>window.cfg = {
+          base: 'https://streamhihi.com/e',
+          cid: 'gateway',
+          rtype: 's',
+          keys: ['a', 'b', 'c']
+        };</script>
         <div id="gateway" data-a="abc" data-b="def" data-c="ghi"></div>
       ''';
-        const mirrorUrl = 'https://streamhihi.com/e?sr=cbafedihg';
+        const mirrorUrl = 'https://streamhihi.com/e?sr=ihgfedcba';
         final packed = packScript(r'0:[1://2/3]', [
           'sources',
           'https',
@@ -218,5 +228,50 @@ void main() {
       expect(sources.single.mimeType, 'video/mp4');
       expect(sources.single.referer, contains('/stream/v2/'));
     });
+
+    test(
+      'nontonanime.id unwraps nested /stream/v2/ base64 and ignores /iklan/ ad MP4',
+      () async {
+        const episodeUrl = 'https://nontonanime.id/11eyes-episode-1';
+        const mediaUrl =
+            'https://storage.animekita.org/ngentot/AnimeLovers_11Eyes--01_720p.mp4';
+        final inner = b64(mediaUrl);
+        final outer = b64('https://nontonanime.id/stream/v2/$inner');
+        final detailHtml =
+            '<div id="video-player-container"><iframe src="/stream/v2/$outer"></iframe></div>';
+        final dio = Dio();
+        dio.interceptors.add(
+          InterceptorsWrapper(
+            onRequest: (options, handler) {
+              if (options.uri.path.contains('/stream/v2/')) {
+                return handler.resolve(
+                  Response(
+                    requestOptions: options,
+                    statusCode: 200,
+                    data:
+                        '<script>var ad="https://yoredaze.com/storage/iklan/promo.mp4";</script>',
+                  ),
+                );
+              }
+              return handler.resolve(
+                Response(requestOptions: options, statusCode: 404),
+              );
+            },
+          ),
+        );
+
+        final sources = await EmbedHostExtractor.extractFromPage(
+          dio: dio,
+          pageUrl: episodeUrl,
+          html: detailHtml,
+          referer: 'https://nontonanime.id/anime/11eyes',
+        );
+
+        expect(sources, hasLength(1));
+        expect(sources.single.url, mediaUrl);
+        expect(sources.single.kind, VideoStreamKind.progressive);
+        expect(sources.single.mimeType, 'video/mp4');
+      },
+    );
   });
 }
