@@ -353,6 +353,17 @@ extension _GenericScraperDetail on GenericScraperAdapter {
                 .toList();
           }
           chapters = chList;
+          final pageHtml = response.data ?? '';
+          if (chapters.length <= 1 && pageHtml.contains('allEpisodes')) {
+            final inlineChapters = _extractInlineAllEpisodes(
+              pageHtml,
+              fallbackSlug: contentId,
+              baseUrl: _urlBuilder.baseUrl,
+            );
+            if (inlineChapters.isNotEmpty) {
+              chapters = inlineChapters;
+            }
+          }
           _logger.d(
             '$_sourceId: extracted ${chapters.length} chapters for $contentId',
           );
@@ -1076,5 +1087,59 @@ extension _GenericScraperDetail on GenericScraperAdapter {
     }
 
     return comments;
+  }
+
+  /// Extracts episodes from Nontonanime-style inline `const allEpisodes = [...]`
+  /// + `const animeSlug = "..."` scripts when DOM only renders the `WATCH` CTA.
+  List<Chapter> _extractInlineAllEpisodes(
+    String html, {
+    required String fallbackSlug,
+    required String baseUrl,
+  }) {
+    final arrayMatch = RegExp(
+      r'const\s+allEpisodes\s*=\s*(\[.*?\])\s*;',
+      dotAll: true,
+    ).firstMatch(html);
+    if (arrayMatch == null) return const [];
+    Object? decoded;
+    try {
+      decoded = jsonDecode(arrayMatch.group(1)!);
+    } catch (_) {
+      return const [];
+    }
+    if (decoded is! List || decoded.isEmpty) return const [];
+
+    final slugMatch = RegExp(
+      r'''const\s+animeSlug\s*=\s*(['"])([^'"]+)\1''',
+    ).firstMatch(html);
+    final slug = (slugMatch?.group(2)?.trim().isNotEmpty == true)
+        ? slugMatch!.group(2)!.trim()
+        : fallbackSlug;
+    final cleanBase = baseUrl.endsWith('/')
+        ? baseUrl.substring(0, baseUrl.length - 1)
+        : baseUrl;
+
+    final out = <Chapter>[];
+    for (final item in decoded) {
+      if (item is! Map) continue;
+      final epRaw = item['episode_number']?.toString().trim() ?? '';
+      if (epRaw.isEmpty) continue;
+      final epNum = epRaw.endsWith('.0')
+          ? epRaw.substring(0, epRaw.length - 2)
+          : epRaw;
+      final epTitle = (item['title'] ?? '').toString().trim();
+      final chId = '$slug-episode-$epNum';
+      final title = epTitle.isNotEmpty
+          ? 'EP $epNum - $epTitle'
+          : 'Episode $epNum';
+      out.add(
+        Chapter(
+          id: chId,
+          title: title,
+          url: '$cleanBase/$chId',
+        ),
+      );
+    }
+    return out;
   }
 }
