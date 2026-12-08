@@ -9,6 +9,10 @@ import 'package:nhasixapp/presentation/cubits/source/source_state.dart';
 import 'package:nhasixapp/presentation/cubits/network/network_cubit.dart';
 import 'package:kuron_core/kuron_core.dart';
 import 'package:kuron_special/kuron_special.dart';
+import 'package:nhasixapp/core/config/source_loader.dart';
+import 'package:nhasixapp/domain/value_objects/watch_role.dart';
+import 'package:nhasixapp/presentation/cubits/watch_hub/watch_hub_cubit.dart';
+import 'package:nhasixapp/presentation/cubits/watch_hub/watch_hub_state.dart';
 import 'package:nhasixapp/core/di/service_locator.dart';
 import 'package:nhasixapp/core/services/source_auth_service.dart';
 
@@ -49,6 +53,8 @@ class AppDrawerContent extends StatefulWidget {
 class _AppDrawerContentState extends State<AppDrawerContent>
     with SingleTickerProviderStateMixin {
   ReaderBadge? _badge;
+  SourceLoader? _sourceLoader;
+  WatchHubCubit? _watchHubCubit;
   late AnimationController _pulseController;
   late Animation<double> _pulseAnimation;
   KuronConnectivityListener<List<ConnectivityResult>>? _connectivityListener;
@@ -58,7 +64,22 @@ class _AppDrawerContentState extends State<AppDrawerContent>
     super.initState();
     _checkConnectivity();
     _loadReaderBadge();
-
+    // Resolve-once in initState (never getIt inside build): missing
+    // registrations (widget tests) simply hide the dependent UI.
+    try {
+      _sourceLoader = getIt.isRegistered<SourceLoader>()
+          ? getIt<SourceLoader>()
+          : null;
+    } catch (_) {
+      _sourceLoader = null;
+    }
+    try {
+      _watchHubCubit = getIt.isRegistered<WatchHubCubit>()
+          ? getIt<WatchHubCubit>()
+          : null;
+    } catch (_) {
+      _watchHubCubit = null;
+    }
     // Setup pulse animation for logo
     _pulseController = AnimationController(
       vsync: this,
@@ -183,8 +204,12 @@ class _AppDrawerContentState extends State<AppDrawerContent>
                   vertical: 12,
                 ),
                 children: [
-                  const SourceSelector(),
+                  SourceSelector(
+                    sourceLoader: _sourceLoader,
+                    watchHubCubit: _watchHubCubit,
+                  ),
                   SizedBox(height: DesignTokens.spaceSm),
+                  _buildWatchHubSection(theme, l10n),
 
                   if (context.watch<SourceCubit>().state.activeSource != null &&
                       context
@@ -544,6 +569,177 @@ class _AppDrawerContentState extends State<AppDrawerContent>
       elevation: DesignTokens.elevationNone,
       child: content,
     );
+  }
+
+  /// RBAC Watch Hub role switcher (Task 5). Reads [WatchHubCubit] resolved
+  /// once in [initState]; hidden when the cubit is unavailable (widget tests).
+  /// Tapping 18+ while locked prompts for the session PIN — it never touches
+  /// the whole-app lock.
+  Widget _buildWatchHubSection(ThemeData theme, AppLocalizations l10n) {
+    final hub = _watchHubCubit;
+    if (hub == null) return const SizedBox.shrink();
+    return BlocBuilder<WatchHubCubit, WatchHubState>(
+      bloc: hub,
+      builder: (context, state) {
+        final unlocked = state.isAdultUnlocked;
+        return Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Row(
+              children: [
+                Expanded(
+                  child: _buildSectionLabel(l10n.watchHubSection, theme),
+                ),
+                if (unlocked)
+                  IconButton(
+                    tooltip: l10n.watchHubAdultLocked,
+                    visualDensity: VisualDensity.compact,
+                    onPressed: () {
+                      hub.lockAdultSession();
+                      if (hub.state.activeRole == WatchRole.adult) {
+                        hub.setActiveRole(null);
+                      }
+                    },
+                    icon: Icon(
+                      Icons.lock_open_rounded,
+                      size: 16,
+                      color: theme.colorScheme.primary,
+                    ),
+                  ),
+              ],
+            ),
+            SizedBox(height: DesignTokens.spaceSm),
+            Wrap(
+              spacing: 8,
+              runSpacing: 8,
+              children: [
+                _hubRoleChip(
+                  theme: theme,
+                  icon: Icons.menu_book_outlined,
+                  label: l10n.watchRoleReading,
+                  selected: state.activeRole == null,
+                  onSelected: () => hub.setActiveRole(null),
+                ),
+                _hubRoleChip(
+                  theme: theme,
+                  icon: Icons.animation_rounded,
+                  label: l10n.watchRoleAnime,
+                  selected: state.activeRole == WatchRole.anime,
+                  onSelected: () => hub.setActiveRole(WatchRole.anime),
+                ),
+                _hubRoleChip(
+                  theme: theme,
+                  icon: Icons.movie_rounded,
+                  label: l10n.watchRoleMovie,
+                  selected: state.activeRole == WatchRole.movie,
+                  onSelected: () => hub.setActiveRole(WatchRole.movie),
+                ),
+                _hubRoleChip(
+                  theme: theme,
+                  icon: unlocked
+                      ? Icons.no_adult_content_rounded
+                      : Icons.lock_rounded,
+                  label: l10n.watchRoleAdult,
+                  selected: state.activeRole == WatchRole.adult,
+                  onSelected: () => _onAdultRoleTap(hub),
+                ),
+              ],
+            ),
+            if (!unlocked)
+              Padding(
+                padding: const EdgeInsets.only(left: 12, top: 4),
+                child: Text(
+                  l10n.watchHubAdultLocked,
+                  style: TextStyle(
+                    fontSize: 11,
+                    color: theme.colorScheme.onSurfaceVariant.withValues(
+                      alpha: 0.8,
+                    ),
+                  ),
+                ),
+              ),
+            SizedBox(height: DesignTokens.spaceLg),
+          ],
+        );
+      },
+    );
+  }
+
+  Widget _hubRoleChip({
+    required ThemeData theme,
+    required IconData icon,
+    required String label,
+    required bool selected,
+    required VoidCallback onSelected,
+  }) {
+    return ChoiceChip(
+      avatar: Icon(
+        icon,
+        size: 16,
+        color: selected
+            ? theme.colorScheme.onPrimary
+            : theme.colorScheme.onSurfaceVariant,
+      ),
+      label: Text(label),
+      selected: selected,
+      onSelected: (_) => onSelected(),
+      visualDensity: VisualDensity.compact,
+    );
+  }
+
+  Future<void> _onAdultRoleTap(WatchHubCubit hub) async {
+    if (hub.state.isAdultUnlocked) {
+      hub.setActiveRole(WatchRole.adult);
+      return;
+    }
+    final l10n = AppLocalizations.of(context)!;
+    if (!hub.state.showNsfwContent) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context)
+          .showSnackBar(SnackBar(content: Text(l10n.watchHubNsfwDisabled)));
+      return;
+    }
+    final controller = TextEditingController();
+    try {
+      final pin = await showDialog<String>(
+        context: context,
+        builder: (ctx) => AlertDialog(
+          title: Text(l10n.watchHubEnterPin),
+          content: TextField(
+            controller: controller,
+            obscureText: true,
+            autofocus: true,
+            keyboardType: TextInputType.number,
+            decoration: InputDecoration(hintText: l10n.watchHubPinHint),
+            onSubmitted: (value) => Navigator.of(ctx).pop(value),
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.of(ctx).pop(),
+              child: Text(l10n.cancel),
+            ),
+            FilledButton(
+              onPressed: () => Navigator.of(ctx).pop(controller.text),
+              child: Text(l10n.confirmButton),
+            ),
+          ],
+        ),
+      );
+      if (pin == null || pin.isEmpty || !mounted) return;
+      final ok = await hub.unlockAdultWithPin(pin);
+      if (!mounted) return;
+      if (ok) {
+        hub.setActiveRole(WatchRole.adult);
+      } else {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(hub.state.errorMessage ?? l10n.watchHubAdultLocked),
+          ),
+        );
+      }
+    } finally {
+      controller.dispose();
+    }
   }
 
   Widget _buildSectionLabel(String label, ThemeData theme) {

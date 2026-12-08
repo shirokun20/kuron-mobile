@@ -11444,6 +11444,138 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Movies, series, and episodes'**
   String get videoBrowseSubtitle;
+
+  /// No description provided for @watchHubSection.
+  ///
+  /// In en, this message translates to:
+  /// **'WATCH HUB'**
+  String get watchHubSection;
+
+  /// No description provided for @watchRoleReading.
+  ///
+  /// In en, this message translates to:
+  /// **'Reading'**
+  String get watchRoleReading;
+
+  /// No description provided for @watchRoleAnime.
+  ///
+  /// In en, this message translates to:
+  /// **'Anime & Donghua'**
+  String get watchRoleAnime;
+
+  /// No description provided for @watchRoleMovie.
+  ///
+  /// In en, this message translates to:
+  /// **'Movies & Drama'**
+  String get watchRoleMovie;
+
+  /// No description provided for @watchRoleAdult.
+  ///
+  /// In en, this message translates to:
+  /// **'18+ Adult'**
+  String get watchRoleAdult;
+
+  /// No description provided for @watchHubAdultLocked.
+  ///
+  /// In en, this message translates to:
+  /// **'Locked — verify PIN to unlock'**
+  String get watchHubAdultLocked;
+
+  /// No description provided for @watchHubEnterPin.
+  ///
+  /// In en, this message translates to:
+  /// **'Enter PIN to unlock 18+'**
+  String get watchHubEnterPin;
+
+  /// No description provided for @watchHubPinHint.
+  ///
+  /// In en, this message translates to:
+  /// **'PIN'**
+  String get watchHubPinHint;
+
+  /// No description provided for @watchHubNsfwDisabled.
+  ///
+  /// In en, this message translates to:
+  /// **'Enable NSFW content in Settings first'**
+  String get watchHubNsfwDisabled;
+
+  /// No description provided for @contentLockedMessage.
+  ///
+  /// In en, this message translates to:
+  /// **'This source is locked. Unlock 18+ to continue.'**
+  String get contentLockedMessage;
+
+  /// No description provided for @manifestFilterAll.
+  ///
+  /// In en, this message translates to:
+  /// **'All'**
+  String get manifestFilterAll;
+
+  /// No description provided for @manifestFilterKomik.
+  ///
+  /// In en, this message translates to:
+  /// **'Komik Only'**
+  String get manifestFilterKomik;
+
+  /// No description provided for @manifestFilterHybrid.
+  ///
+  /// In en, this message translates to:
+  /// **'Hybrid'**
+  String get manifestFilterHybrid;
+
+  /// No description provided for @manifestFilterMovie.
+  ///
+  /// In en, this message translates to:
+  /// **'Movie / Nonton'**
+  String get manifestFilterMovie;
+
+  /// No description provided for @sourceCategoryKomik.
+  ///
+  /// In en, this message translates to:
+  /// **'Komik Only'**
+  String get sourceCategoryKomik;
+
+  /// No description provided for @sourceCategoryHybrid.
+  ///
+  /// In en, this message translates to:
+  /// **'Hybrid'**
+  String get sourceCategoryHybrid;
+
+  /// No description provided for @sourceCategoryMovie.
+  ///
+  /// In en, this message translates to:
+  /// **'Movie / Nonton'**
+  String get sourceCategoryMovie;
+
+  /// No description provided for @sourceSafetySfw.
+  ///
+  /// In en, this message translates to:
+  /// **'SFW'**
+  String get sourceSafetySfw;
+
+  /// No description provided for @sourceSafetyMixed.
+  ///
+  /// In en, this message translates to:
+  /// **'Mixed 18+'**
+  String get sourceSafetyMixed;
+
+  /// No description provided for @sourceSafetyAdult.
+  ///
+  /// In en, this message translates to:
+  /// **'18+ NSFW'**
+  String get sourceSafetyAdult;
+
+  /// No description provided for @videoFilterTitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Video Filters'**
+  String get videoFilterTitle;
+
+  /// No description provided for @videoSeeAll.
+  ///
+  /// In en, this message translates to:
+  /// **'See All'**
+  String get videoSeeAll;
 }
 
 class _AppLocalizationsDelegate

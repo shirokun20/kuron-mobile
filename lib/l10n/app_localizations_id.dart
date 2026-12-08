@@ -6744,4 +6744,71 @@ class AppLocalizationsId extends AppLocalizations {
 
   @override
   String get videoBrowseSubtitle => 'Film, serial, dan episode';
+
+  @override
+  String get watchHubSection => 'WATCH HUB';
+
+  @override
+  String get watchRoleReading => 'Bacaan';
+
+  @override
+  String get watchRoleAnime => 'Anime & Donghua';
+
+  @override
+  String get watchRoleMovie => 'Film & Drama';
+
+  @override
+  String get watchRoleAdult => '18+ Dewasa';
+
+  @override
+  String get watchHubAdultLocked => 'Terkunci — verifikasi PIN untuk membuka';
+
+  @override
+  String get watchHubEnterPin => 'Masukkan PIN untuk membuka 18+';
+
+  @override
+  String get watchHubPinHint => 'PIN';
+
+  @override
+  String get watchHubNsfwDisabled => 'Aktifkan konten NSFW di Pengaturan dulu';
+
+  @override
+  String get contentLockedMessage =>
+      'Sumber ini terkunci. Buka 18+ untuk lanjut.';
+
+  @override
+  String get manifestFilterAll => 'Semua';
+
+  @override
+  String get manifestFilterKomik => 'Komik Saja';
+
+  @override
+  String get manifestFilterHybrid => 'Hybrid';
+
+  @override
+  String get manifestFilterMovie => 'Film / Nonton';
+
+  @override
+  String get sourceCategoryKomik => 'Komik Saja';
+
+  @override
+  String get sourceCategoryHybrid => 'Hybrid';
+
+  @override
+  String get sourceCategoryMovie => 'Film / Nonton';
+
+  @override
+  String get sourceSafetySfw => 'Aman';
+
+  @override
+  String get sourceSafetyMixed => 'Campuran 18+';
+
+  @override
+  String get sourceSafetyAdult => '18+ NSFW';
+
+  @override
+  String get videoFilterTitle => 'Filter Video';
+
+  @override
+  String get videoSeeAll => 'Lihat Semua';
 }

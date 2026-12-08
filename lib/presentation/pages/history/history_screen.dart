@@ -15,6 +15,8 @@ import '../../../core/services/analytics_service.dart';
 import '../../cubits/history/history_cubit.dart';
 import '../../cubits/history/history_cubit_factory.dart';
 import '../../cubits/history/history_state.dart';
+import '../../cubits/watch_hub/watch_hub_cubit.dart';
+import '../../cubits/watch_hub/watch_hub_state.dart';
 import '../../cubits/watch_history/watch_history_cubit.dart';
 import '../../cubits/watch_history/watch_history_state.dart';
 import '../../cubits/watch_playback/watch_playback_cubit.dart';
@@ -57,6 +59,7 @@ class _HistoryScreenState extends State<HistoryScreen> {
   late final ScrollController _scrollController;
   late final AnalyticsService _analyticsService;
   late final TagBlacklistService _tagBlacklistService;
+  WatchHubCubit? _watchHubCubit;
   late HistoryTab _tab;
   String? _sourceFilterId;
 
@@ -69,6 +72,15 @@ class _HistoryScreenState extends State<HistoryScreen> {
     _historyCubit = HistoryCubitFactory.create();
     _watchHistoryCubit = getIt<WatchHistoryCubit>();
     _watchPlaybackCubit = getIt<WatchPlaybackCubit>();
+    // Central RBAC gate (initState scope, never getIt in build). Absent in
+    // widget tests → lists render unfiltered.
+    try {
+      _watchHubCubit = getIt.isRegistered<WatchHubCubit>()
+          ? getIt<WatchHubCubit>()
+          : null;
+    } catch (_) {
+      _watchHubCubit = null;
+    }
     _tab = widget.initialTab;
     _sourceFilterId =
         (widget.initialSourceId != null &&
@@ -389,13 +401,30 @@ class _HistoryScreenState extends State<HistoryScreen> {
   Widget _buildWatchingState(BuildContext context, WatchHistoryState state) {
     // Rebuild list when blur preferences change.
     context.watch<SettingsCubit>().state;
-    final loc = AppLocalizations.of(context)!;
+    final hub = _watchHubCubit;
+    if (hub == null) return _watchingContent(context, state);
+    // Rebuild when the adult session locks/unlocks mid-browse.
+    return BlocBuilder<WatchHubCubit, WatchHubState>(
+      bloc: hub,
+      builder: (context, _) => _watchingContent(context, state),
+    );
+  }
 
-    if (state.isLoading && state.items.isEmpty) {
+  /// Locked adult/mixedAdult rows are filtered out before aggregation &
+  /// display (central gate: [WatchHubCubit.canAccessSource]).
+  Widget _watchingContent(BuildContext context, WatchHistoryState state) {
+    // Rebuild list when blur preferences change.
+    context.watch<SettingsCubit>().state;
+    final loc = AppLocalizations.of(context)!;
+    final visibleItems = state.items
+        .where((item) => _watchHubCubit?.canAccessSource(item.sourceId) ?? true)
+        .toList(growable: false);
+
+    if (state.isLoading && visibleItems.isEmpty && state.items.isEmpty) {
       return const ListShimmer(itemCount: 8);
     }
 
-    if (state.errorMessage != null && state.items.isEmpty) {
+    if (state.errorMessage != null && visibleItems.isEmpty) {
       return AppErrorWidget(
         title: loc.watchProgressUnavailable,
         message: state.errorMessage!,
@@ -404,7 +433,7 @@ class _HistoryScreenState extends State<HistoryScreen> {
       );
     }
 
-    if (state.items.isEmpty) {
+    if (visibleItems.isEmpty) {
       return Center(
         child: Padding(
           padding: const EdgeInsets.all(32),
@@ -456,15 +485,15 @@ class _HistoryScreenState extends State<HistoryScreen> {
           child: ListView.builder(
             controller: _scrollController,
             padding: const EdgeInsets.all(16),
-            itemCount: state.items.length + (state.isLoadingMore ? 1 : 0),
+            itemCount: visibleItems.length + (state.isLoadingMore ? 1 : 0),
             itemBuilder: (context, index) {
-              if (index >= state.items.length) {
+              if (index >= visibleItems.length) {
                 return const Padding(
                   padding: EdgeInsets.symmetric(vertical: 8),
                   child: ListShimmer(itemCount: 2),
                 );
               }
-              final item = state.items[index];
+              final item = visibleItems[index];
               return WatchHistoryItemWidget(
                 progress: item,
                 onTap: () => _resumeWatch(item),
@@ -484,6 +513,15 @@ class _HistoryScreenState extends State<HistoryScreen> {
   }
 
   Future<void> _resumeWatch(WatchProgress item) async {
+    if (!(_watchHubCubit?.canAccessSource(item.sourceId) ?? true)) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(AppLocalizations.of(context)!.contentLockedMessage),
+        ),
+      );
+      return;
+    }
     await _watchPlaybackCubit.play(
       sourceId: item.sourceId,
       contentId: item.contentId,
@@ -686,6 +724,15 @@ class _HistoryScreenState extends State<HistoryScreen> {
   }
 
   void _navigateToContent(BuildContext context, History historyItem) {
+    // Central gate: locked adult/mixedAdult rows never navigate.
+    if (!(_watchHubCubit?.canAccessSource(historyItem.sourceId) ?? true)) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(AppLocalizations.of(context)!.contentLockedMessage),
+        ),
+      );
+      return;
+    }
     // Navigate to detail screen for all content types
     // Chapter mode content will show read indicator in chapter list
     getIt<Logger>().d('Navigating to content: ${historyItem.contentId}');

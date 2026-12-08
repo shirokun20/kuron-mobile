@@ -56,9 +56,12 @@ import 'package:nhasixapp/core/config/config_models.dart';
 import 'package:nhasixapp/core/config/source_video_profile_resolver.dart';
 import 'package:nhasixapp/domain/usecases/content/get_content_detail_usecase.dart';
 import 'package:nhasixapp/domain/value_objects/source_video_layout.dart';
+import 'package:nhasixapp/presentation/cubits/video_home_rails/video_home_rails_cubit.dart';
+import 'package:nhasixapp/presentation/cubits/watch_hub/watch_hub_cubit.dart';
 import 'package:nhasixapp/presentation/cubits/watch_history/watch_history_cubit.dart';
 import 'package:nhasixapp/presentation/cubits/watch_playback/watch_playback_cubit.dart';
 import 'package:nhasixapp/presentation/cubits/watch_playback/watch_playback_state.dart';
+import 'package:nhasixapp/presentation/pages/main/widgets/video_filter_sheet.dart';
 import 'package:nhasixapp/presentation/pages/main/widgets/video_home_slivers.dart';
 import 'package:nhasixapp/presentation/widgets/dynamic_sorting_widget.dart';
 import 'package:nhasixapp/core/config/remote_config_service.dart';
@@ -83,6 +86,7 @@ class _MainScreenScrollableState extends State<MainScreenScrollable>
   late final UpdateCubit _updateCubit;
   late final TagBlacklistService _tagBlacklistService;
   late final WatchHistoryCubit _watchHistoryCubit;
+  late final VideoHomeRailsCubit _videoHomeRailsCubit;
   late final SourceVideoProfileResolver _videoProfileResolver;
   late final GetContentDetailUseCase _getContentDetailUseCase;
   late final ContentSourceRegistry _contentSourceRegistry;
@@ -91,6 +95,10 @@ class _MainScreenScrollableState extends State<MainScreenScrollable>
 
   bool _isShowingSearchResults = false;
   SearchFilter? _currentSearchFilter;
+  // In-home video quick filter: committed from VideoHomeSlivers (filter
+  // sheet or a rail's See All). Unlike [_currentSearchFilter] it never
+  // unmounts the video shell — Task 6 keeps VideoHomeSlivers alive.
+  SearchFilter? _videoBrowseFilter;
   SortOption _currentSortOption = SortOption.newest;
   bool _isOffline = false;
   DateTime? _lastBackPressTime;
@@ -133,10 +141,18 @@ class _MainScreenScrollableState extends State<MainScreenScrollable>
     _tagBlacklistService = getIt<TagBlacklistService>()
       ..addListener(_handleTagBlacklistChanged);
     _watchHistoryCubit = getIt<WatchHistoryCubit>();
+    _videoHomeRailsCubit = getIt<VideoHomeRailsCubit>();
     _videoProfileResolver = getIt<SourceVideoProfileResolver>();
     _getContentDetailUseCase = getIt<GetContentDetailUseCase>();
     _contentSourceRegistry = getIt<ContentSourceRegistry>();
     _remoteConfigService = getIt<RemoteConfigService>();
+    // Central RBAC cold start (Task 5): lock-gated saved sources fall back
+    // to SFW/reading before the first paint. Guarded — widget tests may not
+    // register the cubit.
+    if (getIt.isRegistered<WatchHubCubit>()) {
+      getIt<WatchHubCubit>().bindCombinedHome(_combinedHomeCubit);
+      unawaited(getIt<WatchHubCubit>().init());
+    }
     WidgetsBinding.instance.addObserver(this);
 
     _checkConnectivity();
@@ -144,6 +160,7 @@ class _MainScreenScrollableState extends State<MainScreenScrollable>
 
     _initializeContent();
     _loadContinueWatchingIfVideo();
+    _loadVideoRailsIfVideo();
     WidgetsBinding.instance.addPostFrameCallback((_) {
       unawaited(_refreshBlacklistForActiveSource());
     });
@@ -335,6 +352,7 @@ class _MainScreenScrollableState extends State<MainScreenScrollable>
             sortBy: savedFilter.sortBy,
           );
           _isShowingSearchResults = true;
+          _videoBrowseFilter = null;
           _contentBloc.add(ContentSearchEvent(_currentSearchFilter!));
 
           setState(() {});
@@ -342,9 +360,12 @@ class _MainScreenScrollableState extends State<MainScreenScrollable>
         }
       }
 
-      // No valid filter, clear search state and load default content
+      // No valid filter, clear search state and load default content.
+      // A full search-screen filter always wins over the in-home video
+      // filter, so the video shell unmounts here by design.
       _isShowingSearchResults = false;
       _currentSearchFilter = null;
+      _videoBrowseFilter = null;
       _loadDefaultContent();
       setState(() {});
     } catch (e) {
@@ -356,6 +377,7 @@ class _MainScreenScrollableState extends State<MainScreenScrollable>
   void didChangeAppLifecycleState(AppLifecycleState state) {
     if (state == AppLifecycleState.resumed && mounted) {
       _loadContinueWatchingIfVideo(force: true);
+      _loadVideoRailsIfVideo();
     }
   }
 
@@ -368,6 +390,8 @@ class _MainScreenScrollableState extends State<MainScreenScrollable>
     _connectivitySubscription?.cancel();
     _homeBloc.close();
     _combinedHomeCubit.close();
+    // Route-owned factory instance: stale rail generations die with the route.
+    _videoHomeRailsCubit.close();
     // Don't close ContentBloc - it's a singleton managed by DI container
     // _contentBloc.close();
     _searchBloc.close();
@@ -397,8 +421,11 @@ class _MainScreenScrollableState extends State<MainScreenScrollable>
     if (!mounted) return;
     _isShowingSearchResults = false;
     _currentSearchFilter = null;
+    // In-home video filter belongs to the previous source — never carry it.
+    _videoBrowseFilter = null;
     await _initializeContent();
     _loadContinueWatchingIfVideo(force: true);
+    _loadVideoRailsIfVideo(force: true);
     await _refreshBlacklistForActiveSource(forceRefresh: true);
   }
 
@@ -417,6 +444,19 @@ class _MainScreenScrollableState extends State<MainScreenScrollable>
         force: force,
       ),
     );
+  }
+
+  /// Loads the curated rails for the active video source (no-op for reading
+  /// sources). Stale generations are fenced inside [VideoHomeRailsCubit],
+  /// so rapid source switches never paint stale carousels.
+  void _loadVideoRailsIfVideo({bool force = false}) {
+    if (_isOffline || !mounted) return;
+    final sourceId = context.read<SourceCubit>().state.activeSource?.id;
+    if (sourceId == null ||
+        !_videoProfileResolver.layoutFor(sourceId).isVideo) {
+      return;
+    }
+    unawaited(_videoHomeRailsCubit.load(sourceId, force: force));
   }
 
   void _clearSwitchingSource() {
@@ -488,6 +528,7 @@ class _MainScreenScrollableState extends State<MainScreenScrollable>
           BlocProvider.value(value: _offlineSearchCubit),
           BlocProvider.value(value: _updateCubit),
           BlocProvider.value(value: _watchHistoryCubit),
+          BlocProvider.value(value: _videoHomeRailsCubit),
         ],
         child: MultiBlocListener(
           listeners: [
@@ -947,23 +988,28 @@ class _MainScreenScrollableState extends State<MainScreenScrollable>
   // Build the main scrollable content grid with integrated components
   Widget _buildScrollableContentGrid(ContentLoaded state) {
     final activeSourceId = context.watch<SourceCubit>().state.activeSource?.id;
-    final videoLayout = (activeSourceId != null && !_isShowingSearchResults)
+    final showingFullSearch =
+        _isShowingSearchResults && _videoBrowseFilter == null;
+    final videoLayout = (activeSourceId != null && !showingFullSearch)
         ? _videoProfileResolver.layoutFor(activeSourceId)
         : SourceVideoLayout.none;
     final matchesActiveSource =
         activeSourceId != null &&
         (state.contents.isEmpty ||
             state.contents.first.sourceId == activeSourceId);
+    // Task 6: the video shell stays alive during in-home quick filtering
+    // ([_videoBrowseFilter]); only a full search-screen filter unmounts it.
     final isVideoBrowse =
-        videoLayout.isVideo && !_isShowingSearchResults && matchesActiveSource;
+        videoLayout.isVideo && matchesActiveSource && !showingFullSearch;
 
     return RefreshIndicator(
       onRefresh: _handleRefresh,
       child: CustomScrollView(
         clipBehavior: Clip.hardEdge,
         slivers: [
-          // Search results header
-          if (_isShowingSearchResults)
+          // Search results header (full search-screen filter only — the
+          // in-home video filter keeps the shell and shows its own chip).
+          if (showingFullSearch)
             SliverToBoxAdapter(child: _buildSearchResultsHeader()),
 
           if (isVideoBrowse)
@@ -1048,6 +1094,17 @@ class _MainScreenScrollableState extends State<MainScreenScrollable>
                       ),
                       watchHistoryCubit: _watchHistoryCubit,
                       contentSourceRegistry: _contentSourceRegistry,
+                      railsCubit: _videoHomeRailsCubit,
+                      onSeeAllRail: _applyRailAsFilter,
+                      showFilterButton:
+                          _remoteConfigService.getCanonicalSearchForm(
+                            activeSourceId,
+                          ) !=
+                          null,
+                      activeFilterCount: _videoBrowseFilter == null
+                          ? 0
+                          : _countRawQueryParts(_videoBrowseFilter!.query),
+                      onOpenFilterSheet: _openVideoFilterSheet,
                     );
                   },
                 );
@@ -1670,6 +1727,7 @@ class _MainScreenScrollableState extends State<MainScreenScrollable>
     setState(() {
       _currentSearchFilter = null;
       _isShowingSearchResults = false;
+      _videoBrowseFilter = null;
     });
 
     // Trigger clear search event in ContentBloc - this will handle:
@@ -1683,6 +1741,81 @@ class _MainScreenScrollableState extends State<MainScreenScrollable>
         ContentClearSearchEvent(sourceId: sourceId, sortBy: _currentSortOption),
       );
     }
+  }
+
+  /// Counts committed `raw:` pairs for the filter chip badge.
+  int _countRawQueryParts(String? query) {
+    if (query == null || !query.startsWith('raw:')) return 0;
+    final body = query.substring(4);
+    if (body.isEmpty) return 0;
+    return body.split('&').where((part) => part.contains('=')).length;
+  }
+
+  /// Opens the in-home video filter sheet (canonical contract). Committing
+  /// resets to page 1 and keeps the video shell alive; an empty result
+  /// clears the video filter. The committed filter is preserved across
+  /// load-more & pull-to-refresh because it lives in ContentBloc state.
+  Future<void> _openVideoFilterSheet() async {
+    final sourceId = context.read<SourceCubit>().state.activeSource?.id;
+    if (sourceId == null || !mounted) return;
+    final contract = _remoteConfigService.getCanonicalSearchForm(sourceId);
+    if (contract == null || !mounted) return;
+    final result = await showVideoFilterSheet(
+      context: context,
+      contract: contract,
+      initial: _videoBrowseFilter,
+    );
+    if (result == null || !mounted) return; // dismissed
+    if (result.query == null || result.query!.isEmpty) {
+      setState(() => _videoBrowseFilter = null);
+      _contentBloc.add(
+        ContentLoadEvent(sortBy: _currentSortOption, forceRefresh: true),
+      );
+      return;
+    }
+    final committed = result.copyWith(page: 1);
+    setState(() => _videoBrowseFilter = committed);
+    _contentBloc.add(ContentSearchEvent(committed));
+  }
+
+  /// See All on a curated rail: replays the exact immutable rail route
+  /// (`patternKey` + params) as an in-home video filter at page 1 — same
+  /// shell, same route the rail preview used.
+  void _applyRailAsFilter(VideoRailSpec spec) {
+    if (!mounted) return;
+    final committed = SearchFilter(query: _railRawQuery(spec), page: 1);
+    setState(() => _videoBrowseFilter = committed);
+    _contentBloc.add(ContentSearchEvent(committed));
+  }
+
+  /// Same `raw:` encoding as the repository rail fetch: scraper rails
+  /// address their route via the `patternKey` override, `adapter:` rails
+  /// via the capability sort unless params set `sort`.
+  String _railRawQuery(VideoRailSpec spec) {
+    final parts = <String>[];
+    const adapterPrefix = 'adapter:';
+    final patternKey = spec.patternKey;
+    if (patternKey.toLowerCase().startsWith(adapterPrefix)) {
+      final capability = patternKey.substring(adapterPrefix.length).trim();
+      final hasSort = spec.params.keys.any(
+        (key) => key.trim().toLowerCase() == 'sort',
+      );
+      if (capability.isNotEmpty && !hasSort) {
+        parts.add('sort=${Uri.encodeComponent(capability)}');
+      }
+    } else {
+      parts.add('patternKey=${Uri.encodeComponent(patternKey)}');
+    }
+    for (final entry in spec.params.entries) {
+      final key = entry.key.trim();
+      if (key.isEmpty) continue;
+      for (final value in entry.value) {
+        final v = value.trim();
+        if (v.isEmpty) continue;
+        parts.add('${Uri.encodeComponent(key)}=${Uri.encodeComponent(v)}');
+      }
+    }
+    return 'raw:${parts.join('&')}';
   }
 
   // Build content footer with pagination

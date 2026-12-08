@@ -6716,4 +6716,71 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get videoBrowseSubtitle => 'Movies, series, and episodes';
+
+  @override
+  String get watchHubSection => 'WATCH HUB';
+
+  @override
+  String get watchRoleReading => 'Reading';
+
+  @override
+  String get watchRoleAnime => 'Anime & Donghua';
+
+  @override
+  String get watchRoleMovie => 'Movies & Drama';
+
+  @override
+  String get watchRoleAdult => '18+ Adult';
+
+  @override
+  String get watchHubAdultLocked => 'Locked — verify PIN to unlock';
+
+  @override
+  String get watchHubEnterPin => 'Enter PIN to unlock 18+';
+
+  @override
+  String get watchHubPinHint => 'PIN';
+
+  @override
+  String get watchHubNsfwDisabled => 'Enable NSFW content in Settings first';
+
+  @override
+  String get contentLockedMessage =>
+      'This source is locked. Unlock 18+ to continue.';
+
+  @override
+  String get manifestFilterAll => 'All';
+
+  @override
+  String get manifestFilterKomik => 'Komik Only';
+
+  @override
+  String get manifestFilterHybrid => 'Hybrid';
+
+  @override
+  String get manifestFilterMovie => 'Movie / Nonton';
+
+  @override
+  String get sourceCategoryKomik => 'Komik Only';
+
+  @override
+  String get sourceCategoryHybrid => 'Hybrid';
+
+  @override
+  String get sourceCategoryMovie => 'Movie / Nonton';
+
+  @override
+  String get sourceSafetySfw => 'SFW';
+
+  @override
+  String get sourceSafetyMixed => 'Mixed 18+';
+
+  @override
+  String get sourceSafetyAdult => '18+ NSFW';
+
+  @override
+  String get videoFilterTitle => 'Video Filters';
+
+  @override
+  String get videoSeeAll => 'See All';
 }

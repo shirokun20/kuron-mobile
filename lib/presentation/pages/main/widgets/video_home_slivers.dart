@@ -1,14 +1,19 @@
 import 'dart:ui';
 
+import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:kuron_core/kuron_core.dart' hide SortOption;
 import 'package:material_ui/material_ui.dart';
 import 'package:nhasixapp/core/config/config_models.dart';
 import 'package:nhasixapp/core/constants/design_tokens.dart';
+import 'package:nhasixapp/core/constants/text_style_const.dart';
 import 'package:nhasixapp/core/utils/app_animations.dart';
 import 'package:nhasixapp/core/utils/responsive_grid_delegate.dart';
 import 'package:nhasixapp/domain/entities/entities.dart';
 import 'package:nhasixapp/domain/value_objects/source_video_layout.dart';
 import 'package:nhasixapp/l10n/app_localizations.dart';
+import 'package:nhasixapp/presentation/cubits/video_home_rails/video_home_rails_cubit.dart'
+    show VideoHomeRailsCubit;
+import 'package:nhasixapp/presentation/cubits/video_home_rails/video_home_rails_state.dart';
 import 'package:nhasixapp/presentation/cubits/watch_history/watch_history_cubit.dart';
 import 'package:nhasixapp/presentation/pages/main/widgets/continue_watching_rail.dart';
 import 'package:nhasixapp/presentation/pages/main/widgets/main_grid_card.dart';
@@ -41,6 +46,11 @@ class VideoHomeSlivers extends StatelessWidget {
     this.blurThumbnails = false,
     this.contentSourceRegistry,
     this.onTagTap,
+    this.railsCubit,
+    this.onSeeAllRail,
+    this.showFilterButton = false,
+    this.activeFilterCount = 0,
+    this.onOpenFilterSheet,
   });
 
   final String sourceId;
@@ -60,6 +70,11 @@ class VideoHomeSlivers extends StatelessWidget {
   final WatchHistoryCubit watchHistoryCubit;
   final ContentSourceRegistry? contentSourceRegistry;
   final ValueChanged<String>? onTagTap;
+  final VideoHomeRailsCubit? railsCubit;
+  final ValueChanged<VideoRailSpec>? onSeeAllRail;
+  final bool showFilterButton;
+  final int activeFilterCount;
+  final VoidCallback? onOpenFilterSheet;
 
   List<String> _extractTopTags({int limit = 6}) {
     if (onTagTap == null || contents.isEmpty) return const [];
@@ -180,6 +195,9 @@ class VideoHomeSlivers extends StatelessWidget {
             onSortChanged: onSortChanged,
             onNavigateToSearch: onNavigateToSearch,
             onTagTap: onTagTap,
+            showFilterButton: showFilterButton,
+            activeFilterCount: activeFilterCount,
+            onOpenFilterSheet: onOpenFilterSheet,
           ),
         ),
         if (spotlight != null)
@@ -203,6 +221,18 @@ class VideoHomeSlivers extends StatelessWidget {
             contentSourceRegistry: contentSourceRegistry,
           ),
         ),
+        if (railsCubit != null)
+          _VideoRails(
+            railsCubit: railsCubit!,
+            videoLayout: videoLayout,
+            cardAspectRatio: cardAspectRatio,
+            blurThumbnails: blurThumbnails,
+            isBlacklisted: isBlacklisted,
+            contentSourceRegistry: contentSourceRegistry,
+            onContentTap: onContentTap,
+            onSeeAllRail: onSeeAllRail,
+            onRetryRail: (railId) => railsCubit!.retryRail(railId),
+          ),
         if (showFeaturedRail)
           SliverToBoxAdapter(
             child: _FeaturedVideoRail(
@@ -302,6 +332,9 @@ class _VideoQuickFilters extends StatelessWidget {
     required this.onSortChanged,
     required this.onNavigateToSearch,
     this.onTagTap,
+    this.showFilterButton = false,
+    this.activeFilterCount = 0,
+    this.onOpenFilterSheet,
   });
 
   final SortOption currentSortOption;
@@ -311,6 +344,9 @@ class _VideoQuickFilters extends StatelessWidget {
   final ValueChanged<SortOption> onSortChanged;
   final VoidCallback onNavigateToSearch;
   final ValueChanged<String>? onTagTap;
+  final bool showFilterButton;
+  final int activeFilterCount;
+  final VoidCallback? onOpenFilterSheet;
 
   @override
   Widget build(BuildContext context) {
@@ -319,6 +355,7 @@ class _VideoQuickFilters extends StatelessWidget {
     final hasExtraOptions =
         popularSortOption != null ||
         hasSearchFilterSupport ||
+        showFilterButton ||
         topTags.isNotEmpty;
 
     if (!hasExtraOptions) {
@@ -375,6 +412,18 @@ class _VideoQuickFilters extends StatelessWidget {
                 avatar: const Icon(Icons.tune_rounded, size: 16),
                 label: Text(l10n.tags),
                 onPressed: onNavigateToSearch,
+              ),
+            ],
+            if (showFilterButton) ...[
+              const SizedBox(width: DesignTokens.spaceSm),
+              ActionChip(
+                avatar: const Icon(Icons.filter_list_rounded, size: 16),
+                label: Text(
+                  activeFilterCount == 0
+                      ? l10n.videoFilterTitle
+                      : '${l10n.videoFilterTitle} ($activeFilterCount)',
+                ),
+                onPressed: onOpenFilterSheet,
               ),
             ],
           ],
@@ -648,6 +697,297 @@ class _FeaturedVideoRail extends StatelessWidget {
                 width: cardWidth,
                 child: MainGridCard(
                   key: ValueKey('featured-rail-${item.sourceId}-${item.id}'),
+                  content: item,
+                  videoLayout: videoLayout,
+                  onTap: () => onContentTap(item),
+                  blurThumbnails: blurThumbnails,
+                  isBlacklisted: isBlacklisted(item),
+                  contentSourceRegistry: contentSourceRegistry,
+                ),
+              );
+            },
+          ),
+        ),
+        const SizedBox(height: DesignTokens.spaceMd),
+      ],
+    );
+  }
+}
+
+/// Curated video rails driven by [VideoHomeRailsCubit] (verified
+/// `ui.homeRails` routes only — never synthesized).
+///
+/// * Loading shell: skeleton carousels while rails resolve.
+/// * Loaded rails render as Netflix-style carousels with blur & blacklist
+///   guards preserved on every card.
+/// * Empty rails are omitted; failed rails are omitted from the carousels
+///   and surfaced as inline retry strips instead of failing the home.
+/// * "See All" appears ONLY when `rail.spec.paginated == true`.
+class _VideoRails extends StatelessWidget {
+  const _VideoRails({
+    required this.railsCubit,
+    required this.videoLayout,
+    required this.cardAspectRatio,
+    required this.blurThumbnails,
+    required this.isBlacklisted,
+    required this.onContentTap,
+    this.contentSourceRegistry,
+    this.onSeeAllRail,
+    this.onRetryRail,
+  });
+
+  final VideoHomeRailsCubit railsCubit;
+  final SourceVideoLayout videoLayout;
+  final double cardAspectRatio;
+  final bool blurThumbnails;
+  final bool Function(Content content) isBlacklisted;
+  final ValueChanged<Content> onContentTap;
+  final ContentSourceRegistry? contentSourceRegistry;
+  final ValueChanged<VideoRailSpec>? onSeeAllRail;
+  final ValueChanged<String>? onRetryRail;
+
+  @override
+  Widget build(BuildContext context) {
+    return BlocBuilder<VideoHomeRailsCubit, VideoHomeRailsState>(
+      bloc: railsCubit,
+      builder: (context, state) {
+        final entries = state.rails.values.toList(growable: false);
+        final failed = entries
+            .where((entry) => entry.status == VideoRailStatus.error)
+            .toList(growable: false);
+        final sections = state.sections
+            .where((section) => section.contents.isNotEmpty)
+            .toList(growable: false);
+        if (state.isLoading && sections.isEmpty && failed.isEmpty) {
+          return SliverToBoxAdapter(
+            child: _RailsSkeleton(
+              videoLayout: videoLayout,
+              cardAspectRatio: cardAspectRatio,
+            ),
+          );
+        }
+        if (sections.isEmpty && failed.isEmpty) {
+          return const SliverToBoxAdapter(child: SizedBox.shrink());
+        }
+        return SliverMainAxisGroup(
+          slivers: [
+            for (final section in sections)
+              SliverToBoxAdapter(
+                child: _VideoRailCarousel(
+                  section: section,
+                  videoLayout: videoLayout,
+                  cardAspectRatio: cardAspectRatio,
+                  blurThumbnails: blurThumbnails,
+                  isBlacklisted: isBlacklisted,
+                  contentSourceRegistry: contentSourceRegistry,
+                  onContentTap: onContentTap,
+                  onSeeAllTap: section.spec.paginated && onSeeAllRail != null
+                      ? () => onSeeAllRail!(section.spec)
+                      : null,
+                ),
+              ),
+            for (final entry in failed)
+              SliverToBoxAdapter(
+                child: _RailErrorStrip(
+                  title: entry.spec.title,
+                  onRetry: onRetryRail == null
+                      ? null
+                      : () => onRetryRail!(entry.spec.id),
+                ),
+              ),
+          ],
+        );
+      },
+    );
+  }
+}
+
+/// Loading shell for the curated rails: title shimmer + card placeholders.
+class _RailsSkeleton extends StatelessWidget {
+  const _RailsSkeleton({
+    required this.videoLayout,
+    required this.cardAspectRatio,
+  });
+
+  final SourceVideoLayout videoLayout;
+  final double cardAspectRatio;
+
+  @override
+  Widget build(BuildContext context) {
+    final colorScheme = Theme.of(context).colorScheme;
+    final placeholder = colorScheme.surfaceContainerHighest.withValues(
+      alpha: 0.6,
+    );
+    final cardWidth = videoLayout == SourceVideoLayout.tube ? 228.0 : 148.0;
+    final railHeight = cardWidth / cardAspectRatio;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        for (var rail = 0; rail < 2; rail++) ...[
+          Padding(
+            padding: const EdgeInsets.fromLTRB(
+              DesignTokens.spaceLg,
+              DesignTokens.spaceMd,
+              DesignTokens.spaceLg,
+              DesignTokens.spaceSm,
+            ),
+            child: Container(
+              width: 160,
+              height: 18,
+              decoration: BoxDecoration(
+                color: placeholder,
+                borderRadius: BorderRadius.circular(9),
+              ),
+            ),
+          ),
+          SizedBox(
+            height: railHeight,
+            child: ListView.separated(
+              scrollDirection: Axis.horizontal,
+              padding: const EdgeInsets.symmetric(
+                horizontal: DesignTokens.spaceLg,
+              ),
+              itemCount: 5,
+              separatorBuilder: (_, _) =>
+                  const SizedBox(width: DesignTokens.spaceMd),
+              itemBuilder: (context, _) => Container(
+                width: cardWidth,
+                decoration: BoxDecoration(
+                  color: placeholder,
+                  borderRadius: BorderRadius.circular(DesignTokens.radiusMd),
+                ),
+              ),
+            ),
+          ),
+          const SizedBox(height: DesignTokens.spaceMd),
+        ],
+      ],
+    );
+  }
+}
+
+/// Inline retry strip for one failed rail: the rail is omitted from the
+/// carousels, the home keeps working, and retry touches only this rail.
+class _RailErrorStrip extends StatelessWidget {
+  const _RailErrorStrip({required this.title, this.onRetry});
+
+  final String title;
+  final VoidCallback? onRetry;
+
+  @override
+  Widget build(BuildContext context) {
+    final l10n = AppLocalizations.of(context)!;
+    final theme = Theme.of(context);
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(
+        DesignTokens.spaceLg,
+        DesignTokens.spaceSm,
+        DesignTokens.spaceLg,
+        DesignTokens.spaceSm,
+      ),
+      child: Row(
+        children: [
+          Icon(
+            Icons.warning_amber_rounded,
+            size: 18,
+            color: theme.colorScheme.onSurfaceVariant,
+          ),
+          const SizedBox(width: 8),
+          Expanded(
+            child: Text(
+              title,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: TextStyleConst.bodyMedium.copyWith(
+                color: theme.colorScheme.onSurfaceVariant,
+              ),
+            ),
+          ),
+          if (onRetry != null)
+            TextButton(onPressed: onRetry, child: Text(l10n.retry)),
+        ],
+      ),
+    );
+  }
+}
+
+/// One curated rail carousel with blur & blacklist guards on every card.
+/// "See All" renders ONLY for paginated rails (preview-only rails omit it).
+class _VideoRailCarousel extends StatelessWidget {
+  const _VideoRailCarousel({
+    required this.section,
+    required this.videoLayout,
+    required this.cardAspectRatio,
+    required this.blurThumbnails,
+    required this.isBlacklisted,
+    required this.onContentTap,
+    this.contentSourceRegistry,
+    this.onSeeAllTap,
+  });
+
+  final VideoRailSection section;
+  final SourceVideoLayout videoLayout;
+  final double cardAspectRatio;
+  final bool blurThumbnails;
+  final bool Function(Content content) isBlacklisted;
+  final ValueChanged<Content> onContentTap;
+  final ContentSourceRegistry? contentSourceRegistry;
+  final VoidCallback? onSeeAllTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final l10n = AppLocalizations.of(context)!;
+    final theme = Theme.of(context);
+    final cardWidth = videoLayout == SourceVideoLayout.tube ? 228.0 : 148.0;
+    final railHeight = cardWidth / cardAspectRatio;
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Padding(
+          padding: const EdgeInsets.fromLTRB(
+            DesignTokens.spaceLg,
+            DesignTokens.spaceSm,
+            DesignTokens.spaceSm,
+            DesignTokens.spaceSm,
+          ),
+          child: Row(
+            mainAxisAlignment: MainAxisAlignment.spaceBetween,
+            children: [
+              Expanded(
+                child: Text(
+                  section.spec.title,
+                  style: theme.textTheme.titleMedium?.copyWith(
+                    fontWeight: FontWeight.w700,
+                  ),
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                ),
+              ),
+              if (onSeeAllTap != null)
+                TextButton(
+                  onPressed: onSeeAllTap,
+                  child: Text(l10n.videoSeeAll),
+                ),
+            ],
+          ),
+        ),
+        SizedBox(
+          height: railHeight,
+          child: ListView.separated(
+            scrollDirection: Axis.horizontal,
+            padding: const EdgeInsets.symmetric(
+              horizontal: DesignTokens.spaceLg,
+            ),
+            itemCount: section.contents.length,
+            separatorBuilder: (_, _) =>
+                const SizedBox(width: DesignTokens.spaceMd),
+            itemBuilder: (context, index) {
+              final item = section.contents[index];
+              return SizedBox(
+                width: cardWidth,
+                child: MainGridCard(
+                  key: ValueKey('video-rail-${section.spec.id}-${item.id}'),
                   content: item,
                   videoLayout: videoLayout,
                   onTap: () => onContentTap(item),

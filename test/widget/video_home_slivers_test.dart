@@ -18,6 +18,8 @@ import 'package:nhasixapp/core/config/source_video_profile_resolver.dart';
 import 'package:nhasixapp/core/services/language_service.dart';
 import 'package:nhasixapp/core/services/source_auth_service.dart';
 import 'package:nhasixapp/domain/entities/entities.dart';
+import 'package:nhasixapp/presentation/cubits/video_home_rails/video_home_rails_cubit.dart';
+import 'package:nhasixapp/presentation/cubits/video_home_rails/video_home_rails_state.dart';
 import 'package:nhasixapp/domain/usecases/reader_identity/reader_identity_usecases.dart';
 import 'package:nhasixapp/domain/value_objects/source_video_layout.dart';
 import 'package:nhasixapp/l10n/app_localizations.dart';
@@ -33,6 +35,9 @@ import 'package:nhasixapp/presentation/pages/main/widgets/main_grid_card.dart';
 import 'package:nhasixapp/presentation/pages/main/widgets/video_home_slivers.dart';
 import 'package:nhasixapp/presentation/widgets/app_drawer_content.dart';
 import 'package:nhasixapp/presentation/widgets/app_scaffold_with_offline.dart';
+
+class _MockVideoHomeRailsCubit extends MockCubit<VideoHomeRailsState>
+    implements VideoHomeRailsCubit {}
 
 class _MockWatchHistoryCubit extends MockCubit<WatchHistoryState>
     implements WatchHistoryCubit {}
@@ -200,6 +205,11 @@ void main() {
     void Function(SortOption)? onSortChanged,
     void Function(WatchProgress)? onResumeTap,
     VoidCallback? onSeeAllWatchingTap,
+    VideoHomeRailsCubit? railsCubit,
+    void Function(VideoRailSpec)? onSeeAllRail,
+    bool showFilterButton = false,
+    int activeFilterCount = 0,
+    VoidCallback? onOpenFilterSheet,
     bool wrapInScaffoldWithOffline = false,
   }) {
     tester.view.physicalSize = screenSize;
@@ -234,6 +244,11 @@ void main() {
           onResumeTap: onResumeTap ?? (_) {},
           onSeeAllWatchingTap: onSeeAllWatchingTap ?? () {},
           watchHistoryCubit: watchHistoryCubit,
+          railsCubit: railsCubit,
+          onSeeAllRail: onSeeAllRail,
+          showFilterButton: showFilterButton,
+          activeFilterCount: activeFilterCount,
+          onOpenFilterSheet: onOpenFilterSheet,
         ),
       ],
     );
@@ -676,5 +691,154 @@ void main() {
         expect(find.text('LK21'), findsNWidgets(2));
       },
     );
+    group('Video rails & in-home filter', () {
+      late _MockVideoHomeRailsCubit railsCubit;
+
+      setUp(() {
+        railsCubit = _MockVideoHomeRailsCubit();
+        when(() => railsCubit.retryRail(any())).thenAnswer((_) async {});
+      });
+
+      VideoHomeRailsState railsStateWith({
+        required List<VideoRailEntry> entries,
+        bool isLoading = false,
+      }) {
+        return VideoHomeRailsState(
+          sourceId: 'lk21',
+          requestGeneration: 1,
+          rails: {for (final entry in entries) entry.spec.id: entry},
+          isLoading: isLoading,
+        );
+      }
+
+      VideoRailSpec railSpec(String id, {bool paginated = true}) {
+        return VideoRailSpec(
+          id: id,
+          title: 'Rail $id',
+          patternKey: '/genre/$id/',
+          paginated: paginated,
+        );
+      }
+
+      testWidgets('loading rails render skeleton without See All', (
+        tester,
+      ) async {
+        when(() => railsCubit.state).thenReturn(
+          railsStateWith(
+            entries: [VideoRailEntry(spec: railSpec('action'))],
+            isLoading: true,
+          ),
+        );
+        await tester.pumpWidget(
+          buildVideoHomeHarness(
+            tester: tester,
+            screenSize: const Size(400, 900),
+            layout: SourceVideoLayout.poster,
+            contents: [_videoItem('v1'), _videoItem('v2')],
+            railsCubit: railsCubit,
+          ),
+        );
+        await tester.pump();
+
+        expect(find.text('Rail action'), findsNothing);
+        expect(find.text('See All'), findsNothing);
+        expect(find.byType(MainGridCard), findsWidgets);
+      });
+
+      testWidgets('See All appears only for paginated rails', (tester) async {
+        var seenAllId = '';
+        when(() => railsCubit.state).thenReturn(
+          railsStateWith(
+            entries: [
+              VideoRailEntry(
+                spec: railSpec('paged', paginated: true),
+                status: VideoRailStatus.loaded,
+                contents: [_videoItem('r1'), _videoItem('r2')],
+              ),
+              VideoRailEntry(
+                spec: railSpec('preview', paginated: false),
+                status: VideoRailStatus.loaded,
+                contents: [_videoItem('r3')],
+              ),
+            ],
+          ),
+        );
+        await tester.pumpWidget(
+          buildVideoHomeHarness(
+            tester: tester,
+            screenSize: const Size(400, 900),
+            layout: SourceVideoLayout.poster,
+            contents: [_videoItem('v1'), _videoItem('v2')],
+            railsCubit: railsCubit,
+            onSeeAllRail: (spec) => seenAllId = spec.id,
+          ),
+        );
+        await tester.pump();
+
+        expect(find.text('Rail paged'), findsOneWidget);
+        expect(find.text('Rail preview'), findsOneWidget);
+        expect(find.text('See All'), findsOneWidget);
+
+        await tester.tap(find.text('See All'));
+        await tester.pump();
+        expect(seenAllId, 'paged');
+      });
+
+      testWidgets('failed rails omit cards and offer retry', (tester) async {
+        when(() => railsCubit.state).thenReturn(
+          railsStateWith(
+            entries: [
+              VideoRailEntry(
+                spec: railSpec('broken'),
+                status: VideoRailStatus.error,
+                errorMessage: 'boom',
+              ),
+            ],
+          ),
+        );
+        await tester.pumpWidget(
+          buildVideoHomeHarness(
+            tester: tester,
+            screenSize: const Size(400, 900),
+            layout: SourceVideoLayout.poster,
+            contents: [_videoItem('v1'), _videoItem('v2')],
+            railsCubit: railsCubit,
+          ),
+        );
+        await tester.pump();
+
+        expect(find.text('Rail broken'), findsOneWidget);
+        expect(find.text('See All'), findsNothing);
+
+        await tester.tap(find.text('Retry'));
+        await tester.pump();
+        verify(() => railsCubit.retryRail('broken')).called(1);
+      });
+
+      testWidgets('filter button opens sheet and shows active count', (
+        tester,
+      ) async {
+        var opened = 0;
+        await tester.pumpWidget(
+          buildVideoHomeHarness(
+            tester: tester,
+            screenSize: const Size(400, 900),
+            layout: SourceVideoLayout.poster,
+            contents: [_videoItem('v1'), _videoItem('v2')],
+            showFilterButton: true,
+            activeFilterCount: 2,
+            onOpenFilterSheet: () => opened++,
+          ),
+        );
+        await tester.pump();
+
+        expect(find.text('Video Filters (2)'), findsOneWidget);
+        await tester.ensureVisible(find.text('Video Filters (2)'));
+        await tester.pumpAndSettle();
+        await tester.tap(find.text('Video Filters (2)'));
+        await tester.pump();
+        expect(opened, 1);
+      });
+    });
   });
 }
