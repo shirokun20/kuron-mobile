@@ -13,24 +13,43 @@ import 'package:nhasixapp/presentation/cubits/source/source_cubit.dart';
 import 'package:nhasixapp/presentation/cubits/source/source_state.dart';
 import 'package:nhasixapp/presentation/cubits/combined_home/combined_home_cubit.dart';
 
+import 'package:nhasixapp/presentation/cubits/watch_hub/watch_hub_cubit.dart';
+import 'package:nhasixapp/presentation/cubits/watch_hub/watch_hub_state.dart';
+
 // A SourceSelector widget styled to match the AppDrawerContent nav items.
 // Displays the current source and allows switching between available sources.
 ///
-// **Purpose**: Allows users to switch between content sources (e.g., NHentai,
-// Crotpedia). When a source is switched, the main screen refreshes with
-// content from the new source, downloads are saved in source-specific folders,
-// and search filters are reset since tags differ between sources.
+/// **Purpose**: Allows users to switch between content sources (e.g., NHentai,
+/// Crotpedia). When a source is switched, the main screen refreshes with
+/// content from the new source, downloads are saved in source-specific folders,
+/// and search filters are reset since tags differ between sources.
+///
+/// Dependencies ([SourceLoader], [WatchHubCubit]) are constructor-injected
+/// (resolved once by the host, never via `getIt` in `build`). When no
+/// [WatchHubCubit] is provided the picker degrades to unfiltered
+/// single-source switching.
 class SourceSelector extends StatelessWidget {
-  const SourceSelector({super.key});
+  const SourceSelector({super.key, this.sourceLoader, this.watchHubCubit});
+
+  final SourceLoader? sourceLoader;
+  final WatchHubCubit? watchHubCubit;
 
   @override
   Widget build(BuildContext context) {
+    final hub = watchHubCubit;
+    if (hub == null) return _buildBody(context, null);
+    return BlocBuilder<WatchHubCubit, WatchHubState>(
+      bloc: hub,
+      builder: (context, _) => _buildBody(context, hub),
+    );
+  }
+
+  Widget _buildBody(BuildContext context, WatchHubCubit? hub) {
     final theme = Theme.of(context);
     final colorScheme = theme.colorScheme;
 
     return BlocBuilder<SourceCubit, SourceState>(
       builder: (context, state) {
-        final sourceLoader = getIt<SourceLoader>();
         // "Semua" combined mode lives in CombinedHomeCubit (presentation
         // state, never the source registry). Only MainScreenScrollable
         // provides it — the shared drawer is also hosted by other screens
@@ -45,10 +64,11 @@ class SourceSelector extends StatelessWidget {
         final isCombinedSelected =
             combinedCubit?.state.isCombinedSelected ?? false;
         final activeId = state.activeSource?.id;
+        // Injected (nullable in tests) — never a getIt lookup in build().
         final isActiveUnderMaintenance =
             !isCombinedSelected &&
             activeId != null &&
-            sourceLoader.isUnderMaintenance(activeId);
+            (sourceLoader?.isUnderMaintenance(activeId) ?? false);
 
         // Hide if only one source available (uncomment for production)
         // if (state.availableSources.length <= 1) {
@@ -67,6 +87,7 @@ class SourceSelector extends StatelessWidget {
                 state,
                 colorScheme,
                 combinedCubit: combinedCubit,
+                watchHub: hub,
               ),
               child: AnimatedContainer(
                 duration: DesignTokens.durationPageTurn,
@@ -161,17 +182,27 @@ class SourceSelector extends StatelessWidget {
   }
 
   // Show source selection in a bottom sheet for better scalability.
+  // [watchHub] applies the central RBAC gate: locked adult/mixedAdult
+  // sources are hidden and only the active watch role's shelf is listed.
+  // Entering a single watch role hides the Combined Home ("Semua") row —
+  // the mode itself is released by WatchHubCubit.setActiveRole.
   void _showSourceMenu(
     BuildContext context,
     SourceState state,
     ColorScheme colorScheme, {
     required CombinedHomeCubit? combinedCubit,
+    required WatchHubCubit? watchHub,
   }) {
     final isCombinedSelected = combinedCubit?.state.isCombinedSelected ?? false;
     final l10n = AppLocalizations.of(context)!;
-    final sourceLoader = getIt<SourceLoader>();
+    // Event-handler scope (not build): injected loader preferred, getIt
+    // fallback keeps standalone/test usage working.
+    final loader =
+        sourceLoader ??
+        (getIt.isRegistered<SourceLoader>() ? getIt<SourceLoader>() : null);
     final remoteConfig = getIt<RemoteConfigService>();
     String searchQuery = '';
+    final activeRole = watchHub?.state.activeRole;
 
     showModalBottomSheet<String>(
       context: context,
@@ -195,6 +226,11 @@ class SourceSelector extends StatelessWidget {
           builder: (statefulContext, setSheetState) {
             final normalizedQuery = searchQuery.trim().toLowerCase();
             final filteredSources = state.availableSources.where((source) {
+              if (watchHub != null) {
+                // Central gate: adult lock first, then the role shelf.
+                if (!watchHub.canAccessSource(source.id)) return false;
+                if (!watchHub.matchesActiveRole(source.id)) return false;
+              }
               if (normalizedQuery.isEmpty) return true;
 
               final name = source.displayName.toLowerCase();
@@ -378,7 +414,12 @@ class SourceSelector extends StatelessWidget {
                         ),
                       ),
                       const Divider(height: 1),
-                      if (combinedCubit != null && normalizedQuery.isEmpty)
+                      // Combined Home is a reading-mode shelf: hidden while a
+                      // single watch role is active (the mode is released by
+                      // WatchHubCubit.setActiveRole via onEnterSingleRole).
+                      if (combinedCubit != null &&
+                          normalizedQuery.isEmpty &&
+                          activeRole == null)
                         Padding(
                           padding: const EdgeInsets.fromLTRB(12, 10, 12, 0),
                           child: _buildSemuaItem(
@@ -419,8 +460,9 @@ class SourceSelector extends StatelessWidget {
                                   final source = filteredSources[index];
                                   final isActive =
                                       source.id == state.activeSource?.id;
-                                  final isUnderMaintenance = sourceLoader
-                                      .isUnderMaintenance(source.id);
+                                  final isUnderMaintenance =
+                                      loader?.isUnderMaintenance(source.id) ??
+                                      false;
                                   final sourceInfo =
                                       resolveSourceConfigDisplayInfo(
                                         remoteConfigService: remoteConfig,

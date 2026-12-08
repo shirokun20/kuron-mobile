@@ -20,6 +20,8 @@ import 'package:nhasixapp/core/di/webview_session_registry.dart';
 import 'package:nhasixapp/core/network/http_client_manager.dart';
 import 'package:nhasixapp/core/utils/source_config_display_utils.dart';
 import 'package:nhasixapp/core/utils/source_version_utils.dart';
+import 'package:nhasixapp/domain/value_objects/source_video_layout.dart';
+import 'package:nhasixapp/domain/value_objects/watch_role.dart';
 
 enum ManifestSortMode { updatesFirst, nameAsc, versionDesc }
 
@@ -135,6 +137,10 @@ class GlobalManifestEntry {
     required this.iconUrl,
     this.bypassStatus,
     this.requiresBypass = false,
+    this.videoLayout,
+    this.watchRole,
+    this.exposure,
+    this.contentType,
   });
 
   final String id;
@@ -152,6 +158,18 @@ class GlobalManifestEntry {
   /// `network` block (when absent there) so per-source Dio/bypass scope
   /// (#86) honors the manifest contract.
   final bool requiresBypass;
+
+  /// Presentation card layout mirrored from `meta.videoLayout`.
+  final SourceVideoLayout? videoLayout;
+
+  /// Watch catalog domain mirrored from `meta.watchRole`.
+  final WatchRole? watchRole;
+
+  /// Age-rating boundary mirrored from `meta.exposure`.
+  final WatchExposure? exposure;
+
+  /// Manifest `meta.contentType` (e.g. `"manga"`, `"anime"`, `"all"`).
+  final String? contentType;
 
   /// Normalized shield: `'lazy'`/`'turnstile'`, else null.
   String? get bypassShield {
@@ -182,6 +200,10 @@ class GlobalManifestEntry {
     String? iconUrl;
     String? bypassStatus;
     var requiresBypass = false;
+    SourceVideoLayout? videoLayout;
+    WatchRole? watchRole;
+    WatchExposure? exposure;
+    String? contentType;
     if (meta is Map<String, dynamic>) {
       displayName = (meta['displayName'] as String?)?.trim();
       description = (meta['description'] as String?)?.trim();
@@ -191,6 +213,10 @@ class GlobalManifestEntry {
         bypassStatus = rawBypass;
       }
       requiresBypass = meta['requiresBypass'] == true;
+      videoLayout = SourceVideoLayout.tryParse(meta['videoLayout']);
+      watchRole = WatchRole.tryParse(meta['watchRole']);
+      exposure = WatchExposure.tryParse(meta['exposure']);
+      contentType = (meta['contentType'] as String?)?.trim();
     }
 
     return GlobalManifestEntry(
@@ -203,6 +229,10 @@ class GlobalManifestEntry {
       iconUrl: iconUrl,
       bypassStatus: bypassStatus,
       requiresBypass: requiresBypass,
+      videoLayout: videoLayout,
+      watchRole: watchRole,
+      exposure: exposure,
+      contentType: contentType,
     );
   }
 }

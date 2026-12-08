@@ -29,6 +29,7 @@ import 'package:nhasixapp/presentation/cubits/offline_search/offline_search_cubi
 import 'package:nhasixapp/presentation/downloads/state/download_bloc.dart';
 import 'package:nhasixapp/presentation/cubits/source_auth/source_auth_cubit.dart';
 import 'package:nhasixapp/presentation/pages/history/history_screen.dart';
+import 'package:nhasixapp/presentation/cubits/watch_hub/watch_hub_cubit.dart';
 import 'package:nhasixapp/core/config/source_video_profile_resolver.dart';
 import 'package:nhasixapp/presentation/cubits/source/source_cubit.dart';
 import 'package:nhasixapp/presentation/pages/about/about_screen.dart';
@@ -63,6 +64,21 @@ class AppRouter {
       return getIt<SourceVideoProfileResolver>().isVideoSource(sourceId);
     } catch (_) {
       return false;
+    }
+  }
+
+  /// Central RBAC gate for deep links / detail / reader navigation.
+  /// Fail-open when the cubit is unavailable (widget tests, early boot):
+  /// locked adult/mixedAdult sources return `false` only when the gate
+  /// is present and the session is locked.
+  static bool isSourceAccessible(String? sourceId) {
+    try {
+      final id = sourceId?.trim() ?? '';
+      if (id.isEmpty) return true;
+      if (!getIt.isRegistered<WatchHubCubit>()) return true;
+      return getIt<WatchHubCubit>().canAccessSource(id);
+    } catch (_) {
+      return true;
     }
   }
 
@@ -196,6 +212,16 @@ class AppRouter {
           final preloaded = state.extra is Content
               ? state.extra as Content
               : null;
+          // Central gate: locked sources render the lock notice instead of
+          // the detail screen (deep links included).
+          if (!isSourceAccessible(sourceId ?? preloaded?.sourceId)) {
+            return AppAnimations.animatedPageBuilder(
+              context,
+              state,
+              const _LockedSourceScreen(),
+              kind: RouteKind.forward,
+            );
+          }
           return AppAnimations.animatedPageBuilder(
             context,
             state,
@@ -707,6 +733,9 @@ class AppRouter {
     String? sourceId,
     Content? content,
   }) async {
+    // Central gate: locked sources never navigate (callers may show the
+    // lock notice; the route builder renders one as a backstop).
+    if (!isSourceAccessible(sourceId ?? content?.sourceId)) return null;
     final encodedContentId = Uri.encodeComponent(contentId);
     final query = sourceId != null ? '?sourceId=$sourceId' : '';
     return await context.push<SearchFilter>(
@@ -932,5 +961,46 @@ class AppRouter {
   // Navigation method for canceling FilterDataScreen
   static void cancelFilterData(BuildContext context) {
     context.pop();
+  }
+}
+
+/// Lock notice rendered by the content-detail route when the central RBAC
+/// gate refuses the source (locked adult/mixedAdult deep link).
+class _LockedSourceScreen extends StatelessWidget {
+  const _LockedSourceScreen();
+
+  @override
+  Widget build(BuildContext context) {
+    final l10n = AppLocalizations.of(context)!;
+    final colorScheme = Theme.of(context).colorScheme;
+    return Scaffold(
+      appBar: AppBar(),
+      body: Center(
+        child: Padding(
+          padding: const EdgeInsets.all(32),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Icon(
+                Icons.lock_rounded,
+                size: 64,
+                color: colorScheme.onSurfaceVariant,
+              ),
+              const SizedBox(height: 16),
+              Text(
+                l10n.contentLockedMessage,
+                textAlign: TextAlign.center,
+                style: Theme.of(context).textTheme.titleMedium,
+              ),
+              const SizedBox(height: 16),
+              FilledButton(
+                onPressed: () => context.go(AppRoute.home),
+                child: Text(l10n.goHome),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
   }
 }

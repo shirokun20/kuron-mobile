@@ -193,6 +193,19 @@ Widget _buildInstalledSourcesList(
                 final subtitle = (description != null && description.isNotEmpty)
                     ? '$description\n${sourceInfo.idWithVersion}'
                     : sourceInfo.idWithVersion;
+                final category = shelfCategoryFor(
+                  sourceId: source.id,
+                  watchRole: sourceInfo.watchRole,
+                  videoLayout: sourceInfo.videoLayout,
+                  contentType: sourceInfo.contentType,
+                );
+                final safety = shelfSafetyFor(
+                  sourceId: source.id,
+                  watchRole: sourceInfo.watchRole,
+                  exposure: sourceInfo.exposure,
+                  videoLayout: sourceInfo.videoLayout,
+                  contentType: sourceInfo.contentType,
+                );
                 return ListTile(
                   contentPadding: const EdgeInsets.symmetric(
                     horizontal: 16,
@@ -206,13 +219,25 @@ Widget _buildInstalledSourcesList(
                       color: theme.colorScheme.onSurface,
                     ),
                   ),
-                  subtitle: Text(
-                    subtitle,
-                    maxLines: 2,
-                    overflow: TextOverflow.ellipsis,
-                    style: TextStyleConst.bodySmall.copyWith(
-                      color: theme.colorScheme.onSurfaceVariant,
-                    ),
+                  subtitle: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Text(
+                        subtitle,
+                        maxLines: 2,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyleConst.bodySmall.copyWith(
+                          color: theme.colorScheme.onSurfaceVariant,
+                        ),
+                      ),
+                      const SizedBox(height: 4),
+                      _shelfBadgeRow(
+                        context,
+                        category: category,
+                        safety: safety,
+                      ),
+                    ],
                   ),
                   trailing: Row(
                     mainAxisSize: MainAxisSize.min,
@@ -705,6 +730,22 @@ String _manifestSortLabel(AppLocalizations l10n, ManifestSortMode mode) {
   }
 }
 
+SourceShelfCategory _manifestEntryCategory(GlobalManifestEntry entry) =>
+    shelfCategoryFor(
+      sourceId: entry.id,
+      watchRole: entry.watchRole,
+      videoLayout: entry.videoLayout,
+      contentType: entry.contentType,
+    );
+
+SourceSafety _manifestEntrySafety(GlobalManifestEntry entry) => shelfSafetyFor(
+  sourceId: entry.id,
+  watchRole: entry.watchRole,
+  exposure: entry.exposure,
+  videoLayout: entry.videoLayout,
+  contentType: entry.contentType,
+);
+
 String _manifestEntrySubtitle(
   AppLocalizations l10n,
   GlobalManifestEntry entry,
@@ -725,6 +766,161 @@ String _manifestEntrySubtitle(
   return '${entry.description!}\n$versionLine';
 }
 
+IconData _shelfCategoryIcon(SourceShelfCategory category) => switch (category) {
+  SourceShelfCategory.komik => Icons.menu_book_rounded,
+  SourceShelfCategory.hybrid => Icons.collections_bookmark_rounded,
+  SourceShelfCategory.movie => Icons.movie_rounded,
+};
+
+String _shelfCategoryLabel(
+  AppLocalizations l10n,
+  SourceShelfCategory category,
+) => switch (category) {
+  SourceShelfCategory.komik => l10n.sourceCategoryKomik,
+  SourceShelfCategory.hybrid => l10n.sourceCategoryHybrid,
+  SourceShelfCategory.movie => l10n.sourceCategoryMovie,
+};
+
+String _shelfSafetyLabel(AppLocalizations l10n, SourceSafety safety) =>
+    switch (safety) {
+      SourceSafety.sfw => l10n.sourceSafetySfw,
+      SourceSafety.mixed => l10n.sourceSafetyMixed,
+      SourceSafety.adult => l10n.sourceSafetyAdult,
+    };
+
+Color _shelfSafetyColor(ThemeData theme, SourceSafety safety) =>
+    switch (safety) {
+      SourceSafety.sfw => Colors.green,
+      SourceSafety.mixed => AppColors.warning,
+      SourceSafety.adult => theme.colorScheme.error,
+    };
+
+/// Category + explicit safety badge row rendered on EVERY source row.
+Widget _shelfBadgeRow(
+  BuildContext context, {
+  required SourceShelfCategory category,
+  required SourceSafety safety,
+}) {
+  final theme = Theme.of(context);
+  final l10n = AppLocalizations.of(context)!;
+  final safetyColor = _shelfSafetyColor(theme, safety);
+  return Wrap(
+    spacing: 6,
+    runSpacing: 4,
+    children: [
+      Container(
+        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+        decoration: BoxDecoration(
+          color: theme.colorScheme.primary.withValues(alpha: 0.12),
+          borderRadius: BorderRadius.circular(99),
+        ),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Icon(
+              _shelfCategoryIcon(category),
+              size: 12,
+              color: theme.colorScheme.primary,
+            ),
+            const SizedBox(width: 4),
+            Text(
+              _shelfCategoryLabel(l10n, category),
+              style: TextStyleConst.bodySmall.copyWith(
+                color: theme.colorScheme.primary,
+                fontWeight: FontWeight.w700,
+                fontSize: 11,
+              ),
+            ),
+          ],
+        ),
+      ),
+      Container(
+        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+        decoration: BoxDecoration(
+          color: safetyColor.withValues(alpha: 0.14),
+          borderRadius: BorderRadius.circular(99),
+        ),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Icon(
+              safety == SourceSafety.sfw
+                  ? Icons.verified_outlined
+                  : Icons.warning_amber_rounded,
+              size: 12,
+              color: safetyColor,
+            ),
+            const SizedBox(width: 4),
+            Text(
+              _shelfSafetyLabel(l10n, safety),
+              style: TextStyleConst.bodySmall.copyWith(
+                color: safetyColor,
+                fontWeight: FontWeight.w700,
+                fontSize: 11,
+              ),
+            ),
+          ],
+        ),
+      ),
+    ],
+  );
+}
+
+/// Rounded config icon thumbnail with a category-icon fallback.
+Widget _manifestIconThumbnail(
+  BuildContext context,
+  GlobalManifestEntry entry,
+  SourceShelfCategory category,
+) {
+  final theme = Theme.of(context);
+  final iconUrl = entry.iconUrl?.trim() ?? '';
+  final fallback = Icon(
+    _shelfCategoryIcon(category),
+    size: 20,
+    color: theme.colorScheme.onSurfaceVariant,
+  );
+  return ClipRRect(
+    borderRadius: BorderRadius.circular(10),
+    child: Container(
+      width: 40,
+      height: 40,
+      color: theme.colorScheme.surfaceContainerHighest.withValues(alpha: 0.6),
+      child: iconUrl.isEmpty
+          ? Center(child: fallback)
+          : Image.network(
+              iconUrl,
+              width: 40,
+              height: 40,
+              fit: BoxFit.cover,
+              errorBuilder: (_, _, _) => Center(child: fallback),
+            ),
+    ),
+  );
+}
+
+Widget _manifestFilterChip({
+  required BuildContext ctx,
+  required ThemeData theme,
+  required IconData icon,
+  required String label,
+  required bool selected,
+  required VoidCallback onSelected,
+}) {
+  return ChoiceChip(
+    avatar: Icon(
+      icon,
+      size: 16,
+      color: selected
+          ? theme.colorScheme.onPrimary
+          : theme.colorScheme.onSurfaceVariant,
+    ),
+    label: Text(label),
+    selected: selected,
+    onSelected: (_) => onSelected(),
+    visualDensity: VisualDensity.compact,
+  );
+}
+
 Future<List<GlobalManifestEntry>> _selectGlobalManifestEntries({
   required BuildContext context,
   required List<GlobalManifestEntry> entries,
@@ -740,6 +936,7 @@ Future<List<GlobalManifestEntry>> _selectGlobalManifestEntries({
   final selected = <GlobalManifestEntry>{};
   var searchQuery = '';
   var sortMode = ManifestSortMode.updatesFirst;
+  SourceShelfCategory? categoryFilter;
   final result = await showModalBottomSheet<List<GlobalManifestEntry>>(
     context: context,
     showDragHandle: true,
@@ -748,7 +945,7 @@ Future<List<GlobalManifestEntry>> _selectGlobalManifestEntries({
       builder: (ctx, setModalState) {
         final theme = Theme.of(ctx);
         final query = searchQuery.trim().toLowerCase();
-        final base = query.isEmpty
+        final searched = query.isEmpty
             ? entries
             : entries
                   .where((entry) {
@@ -756,6 +953,13 @@ Future<List<GlobalManifestEntry>> _selectGlobalManifestEntries({
                     return name.contains(query) ||
                         entry.id.toLowerCase().contains(query);
                   })
+                  .toList(growable: false);
+        final base = categoryFilter == null
+            ? searched
+            : searched
+                  .where(
+                    (entry) => _manifestEntryCategory(entry) == categoryFilter,
+                  )
                   .toList(growable: false);
         final filtered = service.applyManifestSort(base, sortMode);
         return SafeArea(
@@ -821,6 +1025,64 @@ Future<List<GlobalManifestEntry>> _selectGlobalManifestEntries({
                     ),
                   ),
                 ),
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
+                  child: SingleChildScrollView(
+                    scrollDirection: Axis.horizontal,
+                    child: Row(
+                      children: [
+                        _manifestFilterChip(
+                          ctx: ctx,
+                          theme: theme,
+                          icon: Icons.apps_rounded,
+                          label: AppLocalizations.of(context)!
+                              .manifestFilterAll,
+                          selected: categoryFilter == null,
+                          onSelected: () =>
+                              setModalState(() => categoryFilter = null),
+                        ),
+                        const SizedBox(width: 8),
+                        _manifestFilterChip(
+                          ctx: ctx,
+                          theme: theme,
+                          icon: Icons.menu_book_rounded,
+                          label: AppLocalizations.of(context)!
+                              .manifestFilterKomik,
+                          selected: categoryFilter == SourceShelfCategory.komik,
+                          onSelected: () => setModalState(
+                            () => categoryFilter = SourceShelfCategory.komik,
+                          ),
+                        ),
+                        const SizedBox(width: 8),
+                        _manifestFilterChip(
+                          ctx: ctx,
+                          theme: theme,
+                          icon: Icons.collections_bookmark_rounded,
+                          label: AppLocalizations.of(context)!
+                              .manifestFilterHybrid,
+                          selected:
+                              categoryFilter == SourceShelfCategory.hybrid,
+                          onSelected: () => setModalState(
+                            () => categoryFilter = SourceShelfCategory.hybrid,
+                          ),
+                        ),
+                        const SizedBox(width: 8),
+                        _manifestFilterChip(
+                          ctx: ctx,
+                          theme: theme,
+                          icon: Icons.movie_rounded,
+                          label: AppLocalizations.of(context)!
+                              .manifestFilterMovie,
+                          selected: categoryFilter == SourceShelfCategory.movie,
+                          onSelected: () => setModalState(
+                            () => categoryFilter = SourceShelfCategory.movie,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+
                 Padding(
                   padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
                   child: Row(
@@ -892,26 +1154,59 @@ Future<List<GlobalManifestEntry>> _selectGlobalManifestEntries({
                               installedVersion: installed,
                               candidateVersion: entry.version,
                             );
-                            return KuronCheckboxListTile(
-                              value: isSelected,
-                              title: Text(entry.displayName ?? entry.id),
-                              subtitle: Text(
-                                _manifestEntrySubtitle(
-                                  AppLocalizations.of(context)!,
-                                  entry,
-                                  installed,
-                                  status,
+                            final category = _manifestEntryCategory(entry);
+                            final safety = _manifestEntrySafety(entry);
+                            return Row(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Padding(
+                                  padding: const EdgeInsets.only(
+                                    left: 16,
+                                    top: 12,
+                                  ),
+                                  child: _manifestIconThumbnail(
+                                    ctx,
+                                    entry,
+                                    category,
+                                  ),
                                 ),
-                              ),
-                              onChanged: (value) {
-                                setModalState(() {
-                                  if (value == true) {
-                                    selected.add(entry);
-                                  } else {
-                                    selected.remove(entry);
-                                  }
-                                });
-                              },
+                                Expanded(
+                                  child: KuronCheckboxListTile(
+                                    value: isSelected,
+                                    title: Text(entry.displayName ?? entry.id),
+                                    subtitle: Column(
+                                      crossAxisAlignment:
+                                          CrossAxisAlignment.start,
+                                      mainAxisSize: MainAxisSize.min,
+                                      children: [
+                                        Text(
+                                          _manifestEntrySubtitle(
+                                            AppLocalizations.of(context)!,
+                                            entry,
+                                            installed,
+                                            status,
+                                          ),
+                                        ),
+                                        const SizedBox(height: 4),
+                                        _shelfBadgeRow(
+                                          ctx,
+                                          category: category,
+                                          safety: safety,
+                                        ),
+                                      ],
+                                    ),
+                                    onChanged: (value) {
+                                      setModalState(() {
+                                        if (value == true) {
+                                          selected.add(entry);
+                                        } else {
+                                          selected.remove(entry);
+                                        }
+                                      });
+                                    },
+                                  ),
+                                ),
+                              ],
                             );
                           },
                         ),

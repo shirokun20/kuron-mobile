@@ -28,6 +28,8 @@ import '../../../core/utils/responsive_grid_delegate.dart';
 import '../../../core/services/source_auth_service.dart';
 import '../../cubits/favorite/favorite_cubit.dart';
 import '../../cubits/settings/settings_cubit.dart';
+import '../../cubits/watch_hub/watch_hub_cubit.dart';
+import '../../cubits/watch_hub/watch_hub_state.dart';
 import '../../widgets/kuron_checkbox.dart';
 import '../../widgets/kuron_fx.dart';
 import '../../widgets/widgets.dart';
@@ -69,6 +71,8 @@ class _FavoritesScreenState extends State<FavoritesScreen> {
   // Cubit instance to avoid context issues
   late FavoriteCubit _favoriteCubit;
   late SourceAuthService _sourceAuthService;
+  // Central RBAC gate (initState scope, never getIt in build).
+  WatchHubCubit? _watchHubCubit;
 
   /// Label render boxes for the wordless tab-switch beat. Keys are stable so
   /// the post-frame callback can capture the selected label's rect.
@@ -133,6 +137,14 @@ class _FavoritesScreenState extends State<FavoritesScreen> {
     super.initState();
     _favoriteCubit = getIt<FavoriteCubit>();
     _sourceAuthService = getIt<SourceAuthService>();
+    // Absent in widget tests → favorites render unfiltered.
+    try {
+      _watchHubCubit = getIt.isRegistered<WatchHubCubit>()
+          ? getIt<WatchHubCubit>()
+          : null;
+    } catch (_) {
+      _watchHubCubit = null;
+    }
     _mediaScope = _scopeFor(widget.initialScope);
     // Single entry point for the first load; also applies the initial scope
     // filter before any page is fetched.
@@ -2307,6 +2319,36 @@ class _FavoritesScreenState extends State<FavoritesScreen> {
   }
 
   Widget _buildFavoritesList(FavoriteLoaded state) {
+    final hub = _watchHubCubit;
+    if (hub == null) return _favoritesListBody(state);
+    // Rebuild when the adult session locks/unlocks mid-browse.
+    return BlocBuilder<WatchHubCubit, WatchHubState>(
+      bloc: hub,
+      builder: (context, _) => _favoritesListBody(state),
+    );
+  }
+
+  /// Locked adult/mixedAdult rows are filtered out before presentation
+  /// (central gate: [WatchHubCubit.canAccessSource]). Reading saves always
+  /// pass the gate, so Bookmarks are never hidden.
+  List<Map<String, dynamic>> _visibleFavorites(
+    List<Map<String, dynamic>> favorites,
+  ) {
+    final hub = _watchHubCubit;
+    if (hub == null) return favorites;
+    return favorites
+        .where((favorite) {
+          final sourceId = favorite['source_id']?.toString() ?? '';
+          return hub.canAccessSource(sourceId);
+        })
+        .toList(growable: false);
+  }
+
+  Widget _favoritesListBody(FavoriteLoaded state) {
+    final favorites = _visibleFavorites(state.favorites);
+    if (favorites.isEmpty && state.favorites.isNotEmpty && !state.isSearching) {
+      return _buildEmptyState(state);
+    }
     return RefreshIndicator(
       onRefresh: () => _favoriteCubit.refresh(),
       color: Theme.of(context).colorScheme.primary,
@@ -2327,9 +2369,9 @@ class _FavoritesScreenState extends State<FavoritesScreen> {
                 crossAxisSpacing: 12,
                 mainAxisSpacing: 12,
               ),
-              itemCount: state.favorites.length + (state.hasMore ? 1 : 0),
+              itemCount: favorites.length + (state.hasMore ? 1 : 0),
               itemBuilder: (context, index) {
-                if (index >= state.favorites.length) {
+                if (index >= favorites.length) {
                   // Loading more indicator
                   return Center(
                     child: Padding(
@@ -2341,7 +2383,7 @@ class _FavoritesScreenState extends State<FavoritesScreen> {
                   );
                 }
 
-                final favorite = state.favorites[index];
+                final favorite = favorites[index];
                 final isSelected = _selectedItems.contains(
                   favoriteKeyFromRow(favorite),
                 );
@@ -2466,6 +2508,18 @@ class _FavoritesScreenState extends State<FavoritesScreen> {
         if (_isSelectionMode) {
           _toggleItemSelection(favoriteKeyFromRow(favorite));
         } else {
+          // Central gate: locked rows show the lock notice (the router
+          // also refuses, returning null without navigating).
+          if (!AppRouter.isSourceAccessible(sourceId)) {
+            ScaffoldMessenger.of(context).showSnackBar(
+              SnackBar(
+                content: Text(
+                  AppLocalizations.of(context)!.contentLockedMessage,
+                ),
+              ),
+            );
+            return;
+          }
           // Navigate to content detail
           AppRouter.goToContentDetail(context, contentId, sourceId: sourceId);
         }

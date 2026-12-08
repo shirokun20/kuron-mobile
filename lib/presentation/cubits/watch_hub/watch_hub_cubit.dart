@@ -10,6 +10,7 @@ import '../../../core/services/preferences_service.dart';
 import '../../../domain/repositories/app_lock_repository.dart';
 import '../../../domain/value_objects/watch_role.dart';
 import '../base/base_cubit.dart';
+import '../combined_home/combined_home_cubit.dart';
 import 'watch_hub_state.dart';
 
 import 'package:kuron_core/kuron_core.dart' show ContentSourceRegistry;
@@ -27,7 +28,8 @@ import 'package:kuron_core/kuron_core.dart' show ContentSourceRegistry;
 ///   whole-app lock session. If `showNsfwContent == false`, adult stays
 ///   locked even when the PIN/biometric check succeeds.
 /// * Entering a single watch role releases Combined Home mode via
-///   [onEnterSingleRole] (wired by the UI layer, which owns that instance).
+///   [onEnterSingleRole] (wired by the UI layer, which owns that instance)
+///   and the bound [CombinedHomeCubit] (see [bindCombinedHome]).
 class WatchHubCubit extends BaseCubit<WatchHubState> {
   WatchHubCubit({
     required PreferencesService preferencesService,
@@ -51,6 +53,14 @@ class WatchHubCubit extends BaseCubit<WatchHubState> {
   final ContentSourceRegistry _registry;
   final Future<bool> Function()? _biometricAuth;
   final void Function()? _onEnterSingleRole;
+  CombinedHomeCubit? _boundCombinedHome;
+
+  /// Binds the Home screen's [CombinedHomeCubit] so entering a single
+  /// watch role releases Combined Home mode even though the cubit instance
+  /// is route-owned (factory) while this cubit is app-wide (singleton).
+  void bindCombinedHome(CombinedHomeCubit cubit) {
+    _boundCombinedHome = cubit;
+  }
 
   static String _hashPin(String pin) =>
       sha256.convert(utf8.encode(pin)).toString();
@@ -114,10 +124,15 @@ class WatchHubCubit extends BaseCubit<WatchHubState> {
   }
 
   /// Selects the active watch catalog filter. Entering a single role
-  /// releases Combined Home mode (via [onEnterSingleRole]).
+  /// releases Combined Home mode (via [onEnterSingleRole] and the bound
+  /// [CombinedHomeCubit]).
   void setActiveRole(WatchRole? role) {
     emit(state.copyWith(activeRole: role, errorMessage: null));
-    if (role != null) _onEnterSingleRole?.call();
+    if (role != null) {
+      _onEnterSingleRole?.call();
+      final bound = _boundCombinedHome;
+      if (bound != null && !bound.isClosed) bound.exitCombined();
+    }
   }
 
   /// Unlocks the adult session with the device PIN. Returns `true` only
@@ -225,6 +240,17 @@ class WatchHubCubit extends BaseCubit<WatchHubState> {
       emit(state.copyWith(watchAdultSessionGranted: false, errorMessage: null));
     }
     logInfo('Adult session locked');
+  }
+
+  /// Whether [sourceId] passes the active watch-role filter. Reading and
+  /// mixed (non-pure-watching) sources always pass — roles only narrow the
+  /// pure-watching shelf, they never hide reading.
+  bool matchesActiveRole(String sourceId) {
+    final role = state.activeRole;
+    if (role == null) return true;
+    final sourceRole = _profileResolver.roleFor(sourceId);
+    if (sourceRole == null) return true;
+    return sourceRole == role;
   }
 
   /// Whether [sourceId] may be used in the watch experience right now.

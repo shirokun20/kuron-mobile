@@ -6530,4 +6530,70 @@ class AppLocalizationsZh extends AppLocalizations {
 
   @override
   String get videoBrowseSubtitle => '电影、剧集与分集';
+
+  @override
+  String get watchHubSection => '观看中心';
+
+  @override
+  String get watchRoleReading => '阅读';
+
+  @override
+  String get watchRoleAnime => '动漫';
+
+  @override
+  String get watchRoleMovie => '电影与剧集';
+
+  @override
+  String get watchRoleAdult => '18+ 成人';
+
+  @override
+  String get watchHubAdultLocked => '已锁定 — 验证 PIN 以解锁';
+
+  @override
+  String get watchHubEnterPin => '输入 PIN 以解锁 18+';
+
+  @override
+  String get watchHubPinHint => 'PIN';
+
+  @override
+  String get watchHubNsfwDisabled => '请先在设置中开启 NSFW 内容';
+
+  @override
+  String get contentLockedMessage => '此来源已锁定。解锁 18+ 以继续。';
+
+  @override
+  String get manifestFilterAll => '全部';
+
+  @override
+  String get manifestFilterKomik => '仅漫画';
+
+  @override
+  String get manifestFilterHybrid => '混合';
+
+  @override
+  String get manifestFilterMovie => '影视';
+
+  @override
+  String get sourceCategoryKomik => '仅漫画';
+
+  @override
+  String get sourceCategoryHybrid => '混合';
+
+  @override
+  String get sourceCategoryMovie => '影视';
+
+  @override
+  String get sourceSafetySfw => '全年龄';
+
+  @override
+  String get sourceSafetyMixed => '混合 18+';
+
+  @override
+  String get sourceSafetyAdult => '18+ NSFW';
+
+  @override
+  String get videoFilterTitle => '视频筛选';
+
+  @override
+  String get videoSeeAll => '查看全部';
 }
