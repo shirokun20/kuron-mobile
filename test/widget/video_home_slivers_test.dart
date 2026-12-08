@@ -533,7 +533,7 @@ void main() {
       expect(find.text('For You'), findsNothing);
       expect(find.text('Newest'), findsOneWidget);
       expect(find.text('Popular'), findsOneWidget);
-      expect(find.text('Tags'), findsOneWidget);
+      expect(find.text('Tags'), findsNothing);
 
       await tester.tap(find.text('Popular'));
       await tester.pump();

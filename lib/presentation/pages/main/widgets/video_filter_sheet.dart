@@ -54,12 +54,12 @@ List<SearchFormFieldContract> _sheetFields(DynamicSearchFormContract contract) {
       .where((field) {
         if (field.queryParam.trim().isEmpty) return false;
         return switch (field.type) {
-          SearchFormFieldType.text ||
           SearchFormFieldType.select ||
           SearchFormFieldType.radio ||
           SearchFormFieldType.checkbox ||
           SearchFormFieldType.sort ||
           SearchFormFieldType.tag => true,
+          SearchFormFieldType.text ||
           SearchFormFieldType.hidden ||
           SearchFormFieldType.separator ||
           SearchFormFieldType.unknown => false,

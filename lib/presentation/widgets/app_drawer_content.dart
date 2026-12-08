@@ -629,16 +629,31 @@ class _AppDrawerContentState extends State<AppDrawerContent>
       if (genreEntries.length >= 18) break;
     }
 
-    // 2. Fallback to curated homeRails (genre/tag/archive sections) when options are absent.
+    // 2. Curated homeRails links (Trending, Series, Ongoing, Aksi, etc.)
     final rails = resolver.homeRailsFor(sourceId);
     final railLinks = <({String label, String tagQuery})>[];
     for (final rail in rails) {
-      final tagVal = rail.params['genre']?.toString().trim() ??
-          rail.params['tag']?.toString().trim() ??
+      final patternKey = rail.patternKey.trim();
+      if (patternKey.isEmpty || patternKey == 'home') continue;
+      if (!seenLabels.add(rail.title.toLowerCase())) continue;
+
+      final tagVal = rail.params['genre']?.firstOrNull?.trim() ??
+          rail.params['tag']?.firstOrNull?.trim() ??
           '';
-      if (tagVal.isNotEmpty && seenLabels.add(rail.title.toLowerCase())) {
-        final prefix = urlPatterns.containsKey('genreSearch') ? 'genre:' : '';
-        railLinks.add((label: rail.title, tagQuery: '$prefix$tagVal'));
+      if (patternKey == 'genreSearch' && tagVal.isNotEmpty) {
+        railLinks.add((label: rail.title, tagQuery: 'genre:$tagVal'));
+      } else if (patternKey == 'tagSearch' && tagVal.isNotEmpty) {
+        railLinks.add((label: rail.title, tagQuery: 'tag:$tagVal'));
+      } else if (!patternKey.toLowerCase().startsWith('adapter:')) {
+        final parts = <String>['patternKey=${Uri.encodeComponent(patternKey)}'];
+        for (final entry in rail.params.entries) {
+          for (final v in entry.value) {
+            if (v.trim().isNotEmpty) {
+              parts.add('${Uri.encodeComponent(entry.key)}=${Uri.encodeComponent(v.trim())}');
+            }
+          }
+        }
+        railLinks.add((label: rail.title, tagQuery: 'raw:${parts.join('&')}'));
       }
     }
 

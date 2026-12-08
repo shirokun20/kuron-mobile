@@ -48,6 +48,7 @@ import 'package:nhasixapp/presentation/pages/main/widgets/main_featured_card.dar
 import 'package:nhasixapp/presentation/cubits/source/source_cubit.dart';
 import 'package:nhasixapp/presentation/cubits/source/source_state.dart';
 import 'package:kuron_core/kuron_core.dart' hide SearchFilter, SortOption;
+import 'package:kuron_generic/kuron_generic.dart' show SearchFormFieldType;
 import 'package:nhasixapp/presentation/widgets/welcome_onboarding_sheet.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
@@ -1095,12 +1096,8 @@ class _MainScreenScrollableState extends State<MainScreenScrollable>
                       watchHistoryCubit: _watchHistoryCubit,
                       contentSourceRegistry: _contentSourceRegistry,
                       railsCubit: _videoHomeRailsCubit,
-                      onSeeAllRail: _applyRailAsFilter,
-                      showFilterButton:
-                          _remoteConfigService.getCanonicalSearchForm(
-                            activeSourceId,
-                          ) !=
-                          null,
+                      onSeeAllRail: _openRailSeeAll,
+                      showFilterButton: _hasVideoFacetFilters(activeSourceId),
                       activeFilterCount: _videoBrowseFilter == null
                           ? 0
                           : _countRawQueryParts(_videoBrowseFilter!.query),
@@ -1781,11 +1778,32 @@ class _MainScreenScrollableState extends State<MainScreenScrollable>
   /// See All on a curated rail: replays the exact immutable rail route
   /// (`patternKey` + params) as an in-home video filter at page 1 — same
   /// shell, same route the rail preview used.
-  void _applyRailAsFilter(VideoRailSpec spec) {
+  bool _hasVideoFacetFilters(String sourceId) {
+    final contract = _remoteConfigService.getCanonicalSearchForm(sourceId);
+    if (contract == null) return false;
+    return contract.fields.any((field) {
+      if (field.queryParam.trim().isEmpty) return false;
+      final idLower = field.id.trim().toLowerCase();
+      if (idLower == 'query' || idLower == 'sort' || idLower == 'order') {
+        return false;
+      }
+      return switch (field.type) {
+        SearchFormFieldType.select ||
+        SearchFormFieldType.radio ||
+        SearchFormFieldType.checkbox ||
+        SearchFormFieldType.tag => true,
+        _ => false,
+      };
+    });
+  }
+
+  void _openRailSeeAll(VideoRailSpec spec) {
     if (!mounted) return;
-    final committed = SearchFilter(query: _railRawQuery(spec), page: 1);
-    setState(() => _videoBrowseFilter = committed);
-    _contentBloc.add(ContentSearchEvent(committed));
+    AppRouter.goToContentByTag(
+      context,
+      _railRawQuery(spec),
+      displayLabel: spec.title,
+    );
   }
 
   /// Same `raw:` encoding as the repository rail fetch: scraper rails

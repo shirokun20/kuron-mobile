@@ -242,6 +242,7 @@ class VideoHomeSlivers extends StatelessWidget {
           SliverToBoxAdapter(
             child: _WatchSpotlightCard(
               content: spotlight,
+              videoLayout: videoLayout,
               blurThumbnails: blurThumbnails,
               isBlacklisted: isBlacklisted(spotlight),
               contentSourceRegistry: contentSourceRegistry,
@@ -444,14 +445,6 @@ class _VideoQuickFilters extends StatelessWidget {
                 onPressed: onTagTap != null ? () => onTagTap!(tag) : null,
               ),
             ],
-            if (hasSearchFilterSupport) ...[
-              const SizedBox(width: DesignTokens.spaceSm),
-              ActionChip(
-                avatar: const Icon(Icons.tune_rounded, size: 16),
-                label: Text(l10n.tags),
-                onPressed: onNavigateToSearch,
-              ),
-            ],
             if (showFilterButton) ...[
               const SizedBox(width: DesignTokens.spaceSm),
               ActionChip(
@@ -474,6 +467,7 @@ class _VideoQuickFilters extends StatelessWidget {
 class _WatchSpotlightCard extends StatelessWidget {
   const _WatchSpotlightCard({
     required this.content,
+    required this.videoLayout,
     required this.blurThumbnails,
     required this.isBlacklisted,
     required this.contentSourceRegistry,
@@ -482,6 +476,7 @@ class _WatchSpotlightCard extends StatelessWidget {
   });
 
   final Content content;
+  final SourceVideoLayout videoLayout;
   final bool blurThumbnails;
   final bool isBlacklisted;
   final ContentSourceRegistry? contentSourceRegistry;
@@ -507,6 +502,155 @@ class _WatchSpotlightCard extends StatelessWidget {
         builder: (context, constraints) {
           final showPosterPreview = constraints.maxWidth >= 768;
           final shouldBlur = blurThumbnails || isBlacklisted;
+
+          if (!showPosterPreview && videoLayout == SourceVideoLayout.poster) {
+            return Container(
+              decoration: BoxDecoration(
+                color: theme.colorScheme.surfaceContainerLow,
+                borderRadius: BorderRadius.circular(DesignTokens.radiusXl),
+                border: Border.all(
+                  color: theme.colorScheme.outlineVariant.withValues(
+                    alpha: 0.45,
+                  ),
+                ),
+              ),
+              clipBehavior: Clip.antiAlias,
+              child: Stack(
+                children: [
+                  if (coverUrl.isNotEmpty)
+                    Positioned.fill(
+                      child: Opacity(
+                        opacity: 0.30,
+                        child: ImageFiltered(
+                          imageFilter: ImageFilter.blur(
+                            sigmaX: 20,
+                            sigmaY: 20,
+                          ),
+                          child: ProgressiveImageWidget(
+                            networkUrl: coverUrl,
+                            fit: BoxFit.cover,
+                            httpHeaders: contentSourceRegistry
+                                ?.getSource(content.sourceId)
+                                ?.getImageDownloadHeaders(imageUrl: coverUrl),
+                            errorWidget: const SizedBox.shrink(),
+                          ),
+                        ),
+                      ),
+                    ),
+                  Positioned.fill(
+                    child: DecoratedBox(
+                      decoration: BoxDecoration(
+                        gradient: LinearGradient(
+                          begin: Alignment.topLeft,
+                          end: Alignment.bottomRight,
+                          colors: [
+                            theme.colorScheme.surfaceContainerLow.withValues(
+                              alpha: 0.85,
+                            ),
+                            theme.colorScheme.surfaceContainerLow.withValues(
+                              alpha: 0.96,
+                            ),
+                          ],
+                        ),
+                      ),
+                    ),
+                  ),
+                  Padding(
+                    padding: const EdgeInsets.all(DesignTokens.spaceMd),
+                    child: Row(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        if (coverUrl.isNotEmpty) ...[
+                          ClipRRect(
+                            borderRadius: BorderRadius.circular(
+                              DesignTokens.radiusMd,
+                            ),
+                            child: SizedBox(
+                              width: 104,
+                              height: 156,
+                              child: shouldBlur
+                                  ? ImageFiltered(
+                                      imageFilter: ImageFilter.blur(
+                                        sigmaX: 20,
+                                        sigmaY: 20,
+                                      ),
+                                      child: ProgressiveImageWidget(
+                                        networkUrl: coverUrl,
+                                        fit: BoxFit.cover,
+                                        httpHeaders: contentSourceRegistry
+                                            ?.getSource(content.sourceId)
+                                            ?.getImageDownloadHeaders(
+                                              imageUrl: coverUrl,
+                                            ),
+                                        errorWidget: const SizedBox.shrink(),
+                                      ),
+                                    )
+                                  : ProgressiveImageWidget(
+                                      networkUrl: coverUrl,
+                                      fit: BoxFit.cover,
+                                      httpHeaders: contentSourceRegistry
+                                          ?.getSource(content.sourceId)
+                                          ?.getImageDownloadHeaders(
+                                            imageUrl: coverUrl,
+                                          ),
+                                      errorWidget: const SizedBox.shrink(),
+                                    ),
+                            ),
+                          ),
+                          const SizedBox(width: DesignTokens.spaceMd),
+                        ],
+                        Expanded(
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              Text(
+                                content.getDisplayTitle(),
+                                style: theme.textTheme.titleMedium?.copyWith(
+                                  fontWeight: FontWeight.w800,
+                                ),
+                                maxLines: 3,
+                                overflow: TextOverflow.ellipsis,
+                              ),
+                              if (content.subTitle != null &&
+                                  content.subTitle!.trim().isNotEmpty) ...[
+                                const SizedBox(height: DesignTokens.spaceXs),
+                                Text(
+                                  content.subTitle!,
+                                  style: theme.textTheme.bodySmall?.copyWith(
+                                    color: theme.colorScheme.onSurfaceVariant,
+                                  ),
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                ),
+                              ],
+                              const SizedBox(height: DesignTokens.spaceMd),
+                              FilledButton.icon(
+                                onPressed: onWatchNowTap,
+                                style: FilledButton.styleFrom(
+                                  minimumSize: const Size(double.infinity, 44),
+                                ),
+                                icon: const Icon(Icons.play_arrow_rounded),
+                                label: Text(l10n.watchNow),
+                              ),
+                              const SizedBox(height: DesignTokens.spaceXs),
+                              OutlinedButton(
+                                onPressed: onDetailsTap,
+                                style: OutlinedButton.styleFrom(
+                                  minimumSize: const Size(double.infinity, 40),
+                                ),
+                                child: Text(l10n.details),
+                              ),
+                            ],
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ],
+              ),
+            );
+          }
 
           if (!showPosterPreview) {
             return Container(

@@ -74,6 +74,21 @@ class ContentByTagScreen extends StatefulWidget {
         artists: [FilterItem.include(value, tagType: type)],
       );
     }
+    final tagMatch = RegExp(
+      r'^(genre|tag):(.*)$',
+      caseSensitive: false,
+    ).firstMatch(trimmed);
+    if (tagMatch != null && tagMatch.group(2)!.trim().isNotEmpty) {
+      final type = tagMatch.group(1)!.toLowerCase();
+      final rawVal = tagMatch.group(2)!.trim();
+      final value = preserveRaw
+          ? rawVal
+          : rawVal.toLowerCase().replaceAll(' ', '-');
+      return (
+        tags: [FilterItem.include(value, tagType: type)],
+        artists: const [],
+      );
+    }
     if (!normalized.contains(':')) {
       final value = preserveRaw ? trimmed : normalized.replaceAll(' ', '-');
       return (tags: [FilterItem.include(value)], artists: const []);

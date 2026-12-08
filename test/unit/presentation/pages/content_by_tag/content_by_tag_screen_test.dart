@@ -69,5 +69,24 @@ void main() {
       expect(split.artists.single.tagType, 'author');
       expect(split.artists.single.value, 'okitatsuki ai art');
     });
+
+    test('genre and tag prefixes populate structured tags', () {
+      final genre = ContentByTagScreen.splitTagQuery(
+        'genre:action',
+        hasTagRoute: true,
+      );
+      expect(genre.artists, isEmpty);
+      expect(genre.tags, hasLength(1));
+      expect(genre.tags.single.tagType, 'genre');
+      expect(genre.tags.single.value, 'action');
+
+      final tag = ContentByTagScreen.splitTagQuery(
+        'tag:censored',
+        hasTagRoute: true,
+      );
+      expect(tag.tags, hasLength(1));
+      expect(tag.tags.single.tagType, 'tag');
+      expect(tag.tags.single.value, 'censored');
+    });
   });
 }
