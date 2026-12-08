@@ -2061,6 +2061,29 @@ void _setupCubits() {
       logger: getIt<Logger>(),
     ),
   );
+
+  // WatchHubCubit — app-wide RBAC authorization (Anime & Donghua,
+  // Movies & Drama, 18+ Adult). Singleton so routes, drawer, history and
+  // watchlist share one adult-session state.
+  getIt.registerLazySingleton<WatchHubCubit>(
+    () => WatchHubCubit(
+      preferencesService: getIt<PreferencesService>(),
+      appLockRepository: getIt<AppLockRepository>(),
+      profileResolver: getIt<SourceVideoProfileResolver>(),
+      registry: getIt<ContentSourceRegistry>(),
+      logger: getIt<Logger>(),
+    ),
+  );
+
+  // VideoHomeRailsCubit — one per video home (route-owned, disposed with
+  // the screen) so stale generations die with the route.
+  getIt.registerFactory<VideoHomeRailsCubit>(
+    () => VideoHomeRailsCubit(
+      contentRepository: getIt<ContentRepository>(),
+      profileResolver: getIt<SourceVideoProfileResolver>(),
+      logger: getIt<Logger>(),
+    ),
+  );
 }
 
 // Clean up all registered dependencies

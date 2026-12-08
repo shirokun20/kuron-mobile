@@ -22,3 +22,7 @@ export 'watch_playback/watch_playback_cubit.dart';
 export 'watch_playback/watch_playback_state.dart';
 export 'watch_history/watch_history_cubit.dart';
 export 'watch_history/watch_history_state.dart';
+export 'watch_hub/watch_hub_cubit.dart';
+export 'watch_hub/watch_hub_state.dart';
+export 'video_home_rails/video_home_rails_cubit.dart';
+export 'video_home_rails/video_home_rails_state.dart';

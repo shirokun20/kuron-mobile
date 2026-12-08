@@ -9,6 +9,7 @@ import 'package:nhasixapp/core/config/config_models.dart';
 import 'package:nhasixapp/core/config/remote_config_service.dart';
 import 'package:nhasixapp/core/config/source_video_profile_resolver.dart';
 import 'package:nhasixapp/domain/value_objects/source_video_layout.dart';
+import 'package:nhasixapp/domain/value_objects/watch_role.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 void main() {
@@ -81,7 +82,13 @@ void main() {
       });
       expect(absent.videoLayout, isNull);
 
-      for (final bad in <Object?>['vertical', 42, true, <Object>[], <String, Object>{}]) {
+      for (final bad in <Object?>[
+        'vertical',
+        42,
+        true,
+        <Object>[],
+        <String, Object>{},
+      ]) {
         final decoded = UiConfig.fromJson(<String, dynamic>{
           'displayName': 'Test',
           'iconPath': 'icon.png',
@@ -103,7 +110,13 @@ void main() {
       });
       expect(absent.videoLayout, isNull);
 
-      for (final bad in <Object?>['portrait', 99, false, <Object>[], <String, Object>{}]) {
+      for (final bad in <Object?>[
+        'portrait',
+        99,
+        false,
+        <Object>[],
+        <String, Object>{},
+      ]) {
         final decoded = SourceManifestMeta.fromJson(<String, dynamic>{
           'displayName': 'Test',
           'videoLayout': bad,
@@ -114,48 +127,60 @@ void main() {
   });
 
   group('SourceVideoProfileResolver precedence', () {
-    test('explicit local ui.videoLayout wins over manifest and legacy anime', () async {
-      await remoteConfigService.applySourceConfigFromJson(
-        sourceId: 'lk21',
-        rawJson: jsonEncode(<String, dynamic>{
-          'source': 'lk21',
-          'version': '1.0.0',
-          'ui': <String, dynamic>{
-            'displayName': 'LK21',
-            'iconPath': 'icon.png',
-            'videoLayout': 'none',
+    test(
+      'explicit local ui.videoLayout wins over manifest and legacy anime',
+      () async {
+        await remoteConfigService.applySourceConfigFromJson(
+          sourceId: 'lk21',
+          rawJson: jsonEncode(<String, dynamic>{
+            'source': 'lk21',
+            'version': '1.0.0',
+            'ui': <String, dynamic>{
+              'displayName': 'LK21',
+              'iconPath': 'icon.png',
+              'videoLayout': 'none',
+            },
+          }),
+          sourceLabel: 'test',
+        );
+
+        expect(resolver.layoutFor('lk21'), SourceVideoLayout.none);
+        expect(resolver.isVideoSource('lk21'), isFalse);
+      },
+    );
+
+    test(
+      'explicit ui.videoLayout tube/poster works and updates on re-register',
+      () {
+        remoteConfigService.registerSourceConfig(
+          'custom_vid',
+          <String, dynamic>{
+            'source': 'custom_vid',
+            'version': '1.0.0',
+            'ui': <String, dynamic>{
+              'displayName': 'Custom',
+              'iconPath': 'icon.png',
+              'videoLayout': 'poster',
+            },
           },
-        }),
-        sourceLabel: 'test',
-      );
+        );
+        expect(resolver.layoutFor('custom_vid'), SourceVideoLayout.poster);
 
-      expect(resolver.layoutFor('lk21'), SourceVideoLayout.none);
-      expect(resolver.isVideoSource('lk21'), isFalse);
-    });
-
-    test('explicit ui.videoLayout tube/poster works and updates on re-register', () {
-      remoteConfigService.registerSourceConfig('custom_vid', <String, dynamic>{
-        'source': 'custom_vid',
-        'version': '1.0.0',
-        'ui': <String, dynamic>{
-          'displayName': 'Custom',
-          'iconPath': 'icon.png',
-          'videoLayout': 'poster',
-        },
-      });
-      expect(resolver.layoutFor('custom_vid'), SourceVideoLayout.poster);
-
-      remoteConfigService.registerSourceConfig('custom_vid', <String, dynamic>{
-        'source': 'custom_vid',
-        'version': '1.0.1',
-        'ui': <String, dynamic>{
-          'displayName': 'Custom',
-          'iconPath': 'icon.png',
-          'videoLayout': 'tube',
-        },
-      });
-      expect(resolver.layoutFor('custom_vid'), SourceVideoLayout.tube);
-    });
+        remoteConfigService.registerSourceConfig(
+          'custom_vid',
+          <String, dynamic>{
+            'source': 'custom_vid',
+            'version': '1.0.1',
+            'ui': <String, dynamic>{
+              'displayName': 'Custom',
+              'iconPath': 'icon.png',
+              'videoLayout': 'tube',
+            },
+          },
+        );
+        expect(resolver.layoutFor('custom_vid'), SourceVideoLayout.tube);
+      },
+    );
 
     test('invalid ui.videoLayout falls back to legacy/hanime/none', () {
       remoteConfigService.registerSourceConfig('hanime', <String, dynamic>{
@@ -166,22 +191,21 @@ void main() {
           'iconPath': 'icon.png',
           'videoLayout': 'invalid_value',
         },
-        'adapterConfig': <String, dynamic>{
-          'mode': 'hanime_catalog_v11',
-        },
+        'adapterConfig': <String, dynamic>{'mode': 'hanime_catalog_v11'},
       });
 
       expect(resolver.layoutFor('hanime'), SourceVideoLayout.tube);
     });
 
     test('legacy hanime_catalog_v11 resolves to tube without videoLayout', () {
-      remoteConfigService.registerSourceConfig('hanime_legacy', <String, dynamic>{
-        'source': 'hanime_legacy',
-        'version': '1.0.0',
-        'adapterConfig': <String, dynamic>{
-          'mode': 'hanime_catalog_v11',
+      remoteConfigService.registerSourceConfig(
+        'hanime_legacy',
+        <String, dynamic>{
+          'source': 'hanime_legacy',
+          'version': '1.0.0',
+          'adapterConfig': <String, dynamic>{'mode': 'hanime_catalog_v11'},
         },
-      });
+      );
 
       expect(resolver.layoutFor('hanime_legacy'), SourceVideoLayout.tube);
     });
@@ -203,20 +227,349 @@ void main() {
       }
     });
 
-    test('all 40 audited legacy anime source IDs resolve to poster offline', () {
-      expect(SourceVideoProfileResolver.legacyAnimeSourceIds.length, 40);
-      for (final id in SourceVideoProfileResolver.legacyAnimeSourceIds) {
-        expect(
-          resolver.layoutFor(id),
-          SourceVideoLayout.poster,
-          reason: 'legacy anime source $id must default to poster offline',
-        );
-      }
-    });
+    test(
+      'all 40 audited legacy anime source IDs resolve to poster offline',
+      () {
+        expect(SourceVideoProfileResolver.legacyAnimeSourceIds.length, 40);
+        for (final id in SourceVideoProfileResolver.legacyAnimeSourceIds) {
+          expect(
+            resolver.layoutFor(id),
+            SourceVideoLayout.poster,
+            reason: 'legacy anime source $id must default to poster offline',
+          );
+        }
+      },
+    );
 
     test('unknown source resolves to none', () {
       expect(resolver.layoutFor('unknown_new_source'), SourceVideoLayout.none);
       expect(resolver.layoutFor(''), SourceVideoLayout.none);
+    });
+  });
+
+  group('WatchRole and WatchExposure parsing', () {
+    test('WatchRole.tryParse handles valid, padded, invalid values', () {
+      expect(WatchRole.tryParse('anime'), WatchRole.anime);
+      expect(WatchRole.tryParse('MOVIE'), WatchRole.movie);
+      expect(WatchRole.tryParse(' adult '), WatchRole.adult);
+      expect(WatchRole.tryParse('drama'), isNull);
+      expect(WatchRole.tryParse(''), isNull);
+      expect(WatchRole.tryParse(null), isNull);
+      expect(WatchRole.tryParse(42), isNull);
+    });
+
+    test('WatchExposure.tryParse handles variants and invalid values', () {
+      expect(WatchExposure.tryParse('sfw'), WatchExposure.sfw);
+      expect(WatchExposure.tryParse('mixedAdult'), WatchExposure.mixedAdult);
+      expect(WatchExposure.tryParse('mixed_adult'), WatchExposure.mixedAdult);
+      expect(WatchExposure.tryParse('mixed-adult'), WatchExposure.mixedAdult);
+      expect(WatchExposure.tryParse('ADULT'), WatchExposure.adult);
+      expect(WatchExposure.tryParse('nsfw'), isNull);
+      expect(WatchExposure.tryParse(''), isNull);
+      expect(WatchExposure.tryParse(null), isNull);
+    });
+
+    test('requiresAdultUnlock is true for mixedAdult and adult only', () {
+      expect(WatchExposure.sfw.requiresAdultUnlock, isFalse);
+      expect(WatchExposure.mixedAdult.requiresAdultUnlock, isTrue);
+      expect(WatchExposure.adult.requiresAdultUnlock, isTrue);
+    });
+  });
+
+  group('Config model decoding for watchRole/exposure/homeRails', () {
+    test('VideoRailConfigDto decodes full, minimal, and invalid shapes', () {
+      final full = VideoRailConfigDto.fromJson(<String, dynamic>{
+        'id': 'trending',
+        'title': 'Trending Now',
+        'patternKey': 'home',
+        'params': {
+          'genre': 'action',
+          'tag': ['a', 'b'],
+        },
+        'paginated': false,
+      });
+      expect(full.id, 'trending');
+      expect(full.paginated, isFalse);
+      expect(full.isValid, isTrue);
+      expect(full.toJson()['patternKey'], 'home');
+
+      final minimal = VideoRailConfigDto.fromJson(<String, dynamic>{
+        'id': 'x',
+        'title': 'X',
+        'patternKey': 'home',
+      });
+      expect(minimal.paginated, isTrue);
+      expect(minimal.params, isNull);
+      expect(minimal.isValid, isTrue);
+
+      final blank = VideoRailConfigDto.fromJson(<String, dynamic>{
+        'id': ' ',
+        'title': 'X',
+        'patternKey': 'home',
+      });
+      expect(blank.isValid, isFalse);
+    });
+
+    test('UiConfig decodes watchRole, exposure, and homeRails', () {
+      final ui = UiConfig.fromJson(<String, dynamic>{
+        'displayName': 'Test',
+        'iconPath': 'icon.png',
+        'watchRole': 'anime',
+        'exposure': 'sfw',
+        'homeRails': [
+          {
+            'id': 'ongoing',
+            'title': 'Ongoing',
+            'patternKey': 'ongoing',
+            'params': {'status': 'ongoing'},
+          },
+        ],
+      });
+      expect(ui.watchRole, WatchRole.anime);
+      expect(ui.exposure, WatchExposure.sfw);
+      expect(ui.homeRails, hasLength(1));
+      expect(ui.homeRails.first.patternKey, 'ongoing');
+
+      final absent = UiConfig.fromJson(<String, dynamic>{
+        'displayName': 'Test',
+        'iconPath': 'icon.png',
+      });
+      expect(absent.watchRole, isNull);
+      expect(absent.exposure, isNull);
+      expect(absent.homeRails, isEmpty);
+
+      final bad = UiConfig.fromJson(<String, dynamic>{
+        'displayName': 'Test',
+        'iconPath': 'icon.png',
+        'watchRole': 'drama',
+        'exposure': 'nsfw',
+      });
+      expect(bad.watchRole, isNull);
+      expect(bad.exposure, isNull);
+    });
+
+    test('SourceManifestMeta decodes watchRole and exposure', () {
+      final meta = SourceManifestMeta.fromJson(<String, dynamic>{
+        'displayName': 'Test',
+        'watchRole': 'adult',
+        'exposure': 'adult',
+      });
+      expect(meta.watchRole, WatchRole.adult);
+      expect(meta.exposure, WatchExposure.adult);
+
+      final absent = SourceManifestMeta.fromJson(<String, dynamic>{
+        'displayName': 'Test',
+      });
+      expect(absent.watchRole, isNull);
+      expect(absent.exposure, isNull);
+    });
+  });
+
+  group('isPureWatchingSource / roleFor', () {
+    test('audited pure sources resolve roles, mixes and sukebei do not', () {
+      expect(resolver.roleFor('samehadaku'), WatchRole.anime);
+      expect(resolver.roleFor('nontonanimeid'), WatchRole.anime);
+      expect(resolver.roleFor('lk21'), WatchRole.movie);
+      expect(resolver.roleFor('ngefilm'), WatchRole.movie);
+      expect(resolver.roleFor('erodrama'), WatchRole.movie);
+      expect(resolver.roleFor('airugutv'), WatchRole.movie);
+      expect(resolver.roleFor('hanime'), WatchRole.adult);
+      expect(resolver.roleFor('javtiful'), WatchRole.adult);
+
+      for (final id in SourceVideoProfileResolver.excludedWatchSourceIds) {
+        expect(resolver.roleFor(id), isNull, reason: '$id must stay excluded');
+        expect(
+          resolver.isPureWatchingSource(id),
+          isFalse,
+          reason: '$id must not be pure-watching',
+        );
+      }
+      expect(resolver.roleFor('unknown_new_source'), isNull);
+      expect(resolver.roleFor(''), isNull);
+      expect(resolver.roleFor('nhentai'), isNull);
+
+      expect(resolver.isPureWatchingSource('samehadaku'), isTrue);
+      expect(resolver.isPureWatchingSource('lk21'), isTrue);
+      expect(resolver.isPureWatchingSource('hanime'), isTrue);
+      expect(resolver.isPureWatchingSource('nhentai'), isFalse);
+      expect(resolver.isPureWatchingSource(''), isFalse);
+    });
+
+    test('explicit ui.watchRole overrides the audited snapshot', () {
+      remoteConfigService.registerSourceConfig('samehadaku', <String, dynamic>{
+        'source': 'samehadaku',
+        'version': '9.9.9',
+        'ui': <String, dynamic>{
+          'displayName': 'Samehadaku',
+          'iconPath': 'icon.png',
+          'watchRole': 'movie',
+        },
+      });
+      expect(resolver.roleFor('samehadaku'), WatchRole.movie);
+      expect(resolver.isPureWatchingSource('samehadaku'), isTrue);
+    });
+
+    test('exclusion wins even when a config declares a watch role', () {
+      remoteConfigService.registerSourceConfig('sukebei', <String, dynamic>{
+        'source': 'sukebei',
+        'version': '9.9.9',
+        'ui': <String, dynamic>{
+          'displayName': 'Sukebei',
+          'iconPath': 'icon.png',
+          'watchRole': 'adult',
+        },
+      });
+      expect(resolver.roleFor('sukebei'), isNull);
+      expect(resolver.isPureWatchingSource('sukebei'), isFalse);
+    });
+  });
+
+  group('exposureFor', () {
+    test('audited SFW sources stay sfw', () {
+      for (final id in const [
+        'samehadaku',
+        'nontonanimeid',
+        'otakudesu',
+        'lk21',
+        'dutamovie21',
+        'ngefilm',
+        'pusatfilm21',
+        'aidorama',
+      ]) {
+        expect(
+          resolver.exposureFor(id),
+          WatchExposure.sfw,
+          reason: '$id must be sfw',
+        );
+      }
+    });
+
+    test('adult and mixed-adult sources require unlock', () {
+      for (final id in const ['hanime', 'javtiful', 'erodrama']) {
+        expect(
+          resolver.exposureFor(id),
+          WatchExposure.adult,
+          reason: '$id must be adult',
+        );
+      }
+      for (final id in const [
+        'airugutv',
+        'aicuncao',
+        'aiyemu',
+        'aimiqin',
+        'ailieyan',
+      ]) {
+        expect(
+          resolver.exposureFor(id),
+          WatchExposure.mixedAdult,
+          reason: '$id must be mixedAdult',
+        );
+      }
+    });
+
+    test('excluded hybrids and unknown video layouts are gated', () {
+      for (final id in SourceVideoProfileResolver.excludedWatchSourceIds) {
+        expect(
+          resolver.exposureFor(id),
+          WatchExposure.mixedAdult,
+          reason: '$id must be gated',
+        );
+      }
+      remoteConfigService.registerSourceConfig('custom_tube', <String, dynamic>{
+        'source': 'custom_tube',
+        'version': '1.0.0',
+        'ui': <String, dynamic>{
+          'displayName': 'Custom',
+          'iconPath': 'icon.png',
+          'videoLayout': 'tube',
+        },
+      });
+      expect(resolver.exposureFor('custom_tube'), WatchExposure.mixedAdult);
+    });
+
+    test('pure reading sources and blanks stay sfw', () {
+      expect(resolver.exposureFor('nhentai'), WatchExposure.sfw);
+      expect(resolver.exposureFor('unknown_new_source'), WatchExposure.sfw);
+      expect(resolver.exposureFor(''), WatchExposure.sfw);
+    });
+
+    test('explicit ui.exposure overrides the audited snapshot', () {
+      remoteConfigService.registerSourceConfig('lk21', <String, dynamic>{
+        'source': 'lk21',
+        'version': '9.9.9',
+        'ui': <String, dynamic>{
+          'displayName': 'LK21',
+          'iconPath': 'icon.png',
+          'exposure': 'adult',
+        },
+      });
+      expect(resolver.exposureFor('lk21'), WatchExposure.adult);
+    });
+  });
+
+  group('homeRailsFor', () {
+    test('returns empty when the source has no rails', () {
+      expect(resolver.homeRailsFor('samehadaku'), isEmpty);
+      expect(resolver.homeRailsFor('unknown_new_source'), isEmpty);
+      expect(resolver.homeRailsFor(''), isEmpty);
+    });
+
+    test('reads typed ui.homeRails with normalized params', () {
+      remoteConfigService.registerSourceConfig('samehadaku', <String, dynamic>{
+        'source': 'samehadaku',
+        'version': '9.9.9',
+        'ui': <String, dynamic>{
+          'displayName': 'Samehadaku',
+          'iconPath': 'icon.png',
+          'watchRole': 'anime',
+          'exposure': 'sfw',
+          'homeRails': [
+            {
+              'id': 'ongoing',
+              'title': 'Ongoing',
+              'patternKey': 'ongoing',
+              'params': {
+                'status': 'ongoing',
+                'genre': ['action', 'drama'],
+              },
+            },
+            {
+              'id': 'completed',
+              'title': 'Completed',
+              'patternKey': 'completed',
+              'paginated': false,
+            },
+            {'id': ' ', 'title': 'Bad', 'patternKey': 'home'},
+          ],
+        },
+      });
+      final rails = resolver.homeRailsFor('samehadaku');
+      expect(rails, hasLength(2));
+      expect(rails[0].id, 'ongoing');
+      expect(rails[0].params['status'], ['ongoing']);
+      expect(rails[0].params['genre'], ['action', 'drama']);
+      expect(rails[0].paginated, isTrue);
+      expect(rails[0].isAdapterRail, isFalse);
+      expect(rails[1].paginated, isFalse);
+    });
+
+    test('adapter rails are flagged', () {
+      remoteConfigService.registerSourceConfig('hanime', <String, dynamic>{
+        'source': 'hanime',
+        'version': '9.9.9',
+        'ui': <String, dynamic>{
+          'displayName': 'Hanime',
+          'iconPath': 'icon.png',
+          'watchRole': 'adult',
+          'exposure': 'adult',
+          'homeRails': [
+            {'id': 'newest', 'title': 'Newest', 'patternKey': 'adapter:recent'},
+          ],
+        },
+      });
+      final rails = resolver.homeRailsFor('hanime');
+      expect(rails, hasLength(1));
+      expect(rails.first.isAdapterRail, isTrue);
     });
   });
 }
