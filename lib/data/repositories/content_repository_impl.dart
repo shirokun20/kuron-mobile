@@ -482,6 +482,121 @@ class ContentRepositoryImpl implements ContentRepository {
   }
 
   @override
+  Future<ContentListResult> browseRailForSource({
+    required String sourceId,
+    required String patternKey,
+    Map<String, dynamic> params = const {},
+    int page = 1,
+    core.OnCancelRegister? onCancel,
+  }) async {
+    final normalizedSourceId = sourceId.trim();
+    if (normalizedSourceId.isEmpty) {
+      throw ArgumentError.value(sourceId, 'sourceId', 'must not be blank');
+    }
+    final trimmedPatternKey = patternKey.trim();
+    if (trimmedPatternKey.isEmpty) {
+      throw ArgumentError.value(patternKey, 'patternKey', 'must not be blank');
+    }
+
+    // Capture everything mutable BEFORE the first await: the resolved
+    // source instance, its id, and the installed config version. Nothing
+    // below may read `_activeSource` or the registry's current source, so
+    // concurrent rail fetches for different sources cannot be misattributed
+    // when the user switches sources mid-flight.
+    final target = contentSourceRegistry.getSource(normalizedSourceId);
+    if (target == null) {
+      final missingError = Exception(
+        'Source not found for ID: $normalizedSourceId',
+      );
+      _recordError(
+        sourceId: normalizedSourceId,
+        feature: 'browseRail',
+        error: missingError,
+      );
+      throw NetworkException('Failed to fetch rail: $missingError');
+    }
+    final capturedSourceId = target.id;
+    final capturedVersion = _configVersionOf(capturedSourceId);
+    final safePage = page < 1 ? 1 : page;
+    final filter = SearchFilter(
+      query: _buildRailRawQuery(patternKey: trimmedPatternKey, params: params),
+      page: safePage,
+    );
+
+    try {
+      _logger.i(
+        'Browsing rail "$trimmedPatternKey" for $capturedSourceId '
+        '(page $safePage, config $capturedVersion)',
+      );
+      final coreFilter = _mapToCoreSearchFilter(filter);
+      final coreResult = await _guardCancel(
+        () => target.search(coreFilter, onCancel: onCancel),
+      );
+
+      if (coreResult.contents.isNotEmpty) {
+        _markSourceHealthy(capturedSourceId, 'browseRail');
+      }
+      return _mapToAppContentListResult(coreResult);
+    } on OperationCancelledException {
+      rethrow;
+    } catch (e) {
+      _logger.w('Rail fetch failed ($capturedSourceId): $e');
+      _recordError(sourceId: capturedSourceId, feature: 'browseRail', error: e);
+      rethrow;
+    }
+  }
+
+  /// Builds the `raw:` query driving one rail fetch. Scraper rails address
+  /// their route via the `patternKey` override understood by `_searchRaw`;
+  /// `adapter:<capability>` rails target adapter catalogs, where the
+  /// capability selects the adapter sort unless `params` sets `sort`.
+  /// Same encoding as the dynamic form UI (`Uri.encodeComponent` pairs
+  /// joined by `&`, repeated keys for lists).
+  String _buildRailRawQuery({
+    required String patternKey,
+    required Map<String, dynamic> params,
+  }) {
+    final parts = <String>[];
+    var skipSortCapability = false;
+
+    const adapterPrefix = 'adapter:';
+    if (patternKey.toLowerCase().startsWith(adapterPrefix)) {
+      final capability = patternKey.substring(adapterPrefix.length).trim();
+      for (final entry in params.entries) {
+        if (entry.key.trim().toLowerCase() == 'sort') {
+          skipSortCapability = true;
+          break;
+        }
+      }
+      if (capability.isNotEmpty && !skipSortCapability) {
+        parts.add('sort=${Uri.encodeComponent(capability)}');
+      }
+    } else {
+      parts.add('patternKey=${Uri.encodeComponent(patternKey)}');
+    }
+
+    for (final entry in params.entries) {
+      final key = entry.key.trim();
+      if (key.isEmpty) continue;
+      final value = entry.value;
+      if (value is String) {
+        final v = value.trim();
+        if (v.isEmpty) continue;
+        parts.add('${Uri.encodeComponent(key)}=${Uri.encodeComponent(v)}');
+      } else if (value is List) {
+        for (final item in value) {
+          if (item is String) {
+            final v = item.trim();
+            if (v.isEmpty) continue;
+            parts.add('${Uri.encodeComponent(key)}=${Uri.encodeComponent(v)}');
+          }
+        }
+      }
+    }
+    return 'raw:${parts.join('&')}';
+  }
+
+  @override
   Future<List<Content>> getRelatedContent({
     required ContentId contentId,
     int limit = 10,

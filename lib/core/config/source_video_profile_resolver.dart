@@ -1,5 +1,7 @@
 // ignore_for_file: prefer_initializing_formals
+import '../../domain/entities/video_rail_section.dart';
 import '../../domain/value_objects/source_video_layout.dart';
+import '../../domain/value_objects/watch_role.dart';
 import 'config_models.dart';
 import 'remote_config_service.dart';
 
@@ -16,9 +18,8 @@ import 'remote_config_service.dart';
 /// profile, preserving mixed image/video sources such as mangadistrict,
 /// cosplaytele, and mitaku.
 class SourceVideoProfileResolver {
-  SourceVideoProfileResolver({
-    required RemoteConfigService remoteConfigService,
-  }) : _remoteConfigService = remoteConfigService;
+  SourceVideoProfileResolver({required RemoteConfigService remoteConfigService})
+    : _remoteConfigService = remoteConfigService;
 
   final RemoteConfigService _remoteConfigService;
 
@@ -76,14 +77,16 @@ class SourceVideoProfileResolver {
     }
 
     // 1. Installed local config (typed UiConfig first, then raw ui.videoLayout).
-    final config = _remoteConfigService.getConfig(sourceId) ??
+    final config =
+        _remoteConfigService.getConfig(sourceId) ??
         _remoteConfigService.getConfig(normalizedId);
     final typedLayout = config?.ui?.videoLayout;
     if (typedLayout != null) {
       return typedLayout;
     }
 
-    final rawConfig = _remoteConfigService.getRawConfig(sourceId) ??
+    final rawConfig =
+        _remoteConfigService.getRawConfig(sourceId) ??
         _remoteConfigService.getRawConfig(normalizedId);
     final rawUi = rawConfig?['ui'];
     if (rawUi is Map) {
@@ -110,10 +113,8 @@ class SourceVideoProfileResolver {
     }
 
     // 4. Manifest contentType == 'anime' or legacy audited snapshot.
-    final contentType =
-        manifestEntry?.meta?.contentType?.trim().toLowerCase();
-    if (contentType == 'anime' ||
-        legacyAnimeSourceIds.contains(normalizedId)) {
+    final contentType = manifestEntry?.meta?.contentType?.trim().toLowerCase();
+    if (contentType == 'anime' || legacyAnimeSourceIds.contains(normalizedId)) {
       return SourceVideoLayout.poster;
     }
 
@@ -123,6 +124,287 @@ class SourceVideoProfileResolver {
 
   /// Convenience helper: whether [sourceId] resolves to a video layout.
   bool isVideoSource(String sourceId) => layoutFor(sourceId).isVideo;
+
+  /// Sources excluded from the pure-watching flow even if a config someday
+  /// declares a watch role for them: image/video hybrids plus the
+  /// non-streaming torrent index (no video-only browse/playback contract).
+  static const Set<String> excludedWatchSourceIds = <String>{
+    'mangadistrict',
+    'cosplaytele',
+    'mitaku',
+    'sukebei',
+  };
+
+  /// Audited watch-role fallback for the 39 pure-watching sources
+  /// (2026-12-08 live audit). Explicit `ui.watchRole` / `meta.watchRole`
+  /// always wins over this snapshot.
+  static const Map<String, WatchRole> _auditedWatchRoles = <String, WatchRole>{
+    // SFW anime (9).
+    'nontonanimeid': WatchRole.anime,
+    'samehadaku': WatchRole.anime,
+    'otakudesu': WatchRole.anime,
+    'anichin': WatchRole.anime,
+    'animexin': WatchRole.anime,
+    'anisail': WatchRole.anime,
+    'anoboy': WatchRole.anime,
+    'oploverz': WatchRole.anime,
+    'animeindo': WatchRole.anime,
+    // SFW / clean-home movies & drama (5).
+    'lk21': WatchRole.movie,
+    'dutamovie21': WatchRole.movie,
+    'ngefilm': WatchRole.movie,
+    'pusatfilm21': WatchRole.movie,
+    'aidorama': WatchRole.movie,
+    // Adult-exposing movie/drama (6): catalog domain is still movies,
+    // but exposure gates them behind the adult unlock.
+    'erodrama': WatchRole.movie,
+    'airugutv': WatchRole.movie,
+    'aicuncao': WatchRole.movie,
+    'aiyemu': WatchRole.movie,
+    'aimiqin': WatchRole.movie,
+    'ailieyan': WatchRole.movie,
+    // Adult video (19 pure streaming).
+    'hanime': WatchRole.adult,
+    'hanime1': WatchRole.adult,
+    'hentaihaven': WatchRole.adult,
+    'hentaimama': WatchRole.adult,
+    'hentaimoon': WatchRole.adult,
+    'hentaiworld': WatchRole.adult,
+    'underhentai': WatchRole.adult,
+    'hstream': WatchRole.adult,
+    'oppaistream': WatchRole.adult,
+    'rule34video': WatchRole.adult,
+    'sfmcompile': WatchRole.adult,
+    'javguru': WatchRole.adult,
+    'javtiful': WatchRole.adult,
+    'missav': WatchRole.adult,
+    'anihentai': WatchRole.adult,
+    'hentaibros': WatchRole.adult,
+    'hentaigasm': WatchRole.adult,
+    'hentaiocean': WatchRole.adult,
+    'hentaitube': WatchRole.adult,
+  };
+
+  /// Audited exposure fallback (same audit). Unlisted IDs fall back to
+  /// [WatchExposure.mixedAdult] when they look like watch candidates and to
+  /// [WatchExposure.sfw] otherwise — see [exposureFor].
+  static const Set<String> _auditedSfwSourceIds = <String>{
+    'nontonanimeid',
+    'samehadaku',
+    'otakudesu',
+    'anichin',
+    'animexin',
+    'anisail',
+    'anoboy',
+    'oploverz',
+    'animeindo',
+    'lk21',
+    'dutamovie21',
+    'ngefilm',
+    'pusatfilm21',
+    'aidorama',
+  };
+
+  static const Set<String> _auditedAdultSourceIds = <String>{
+    'erodrama',
+    'hanime',
+    'hanime1',
+    'hentaihaven',
+    'hentaimama',
+    'hentaimoon',
+    'hentaiworld',
+    'underhentai',
+    'hstream',
+    'oppaistream',
+    'rule34video',
+    'sfmcompile',
+    'javguru',
+    'javtiful',
+    'missav',
+    'anihentai',
+    'hentaibros',
+    'hentaigasm',
+    'hentaiocean',
+    'hentaitube',
+  };
+
+  static const Set<String> _auditedMixedAdultSourceIds = <String>{
+    'airugutv',
+    'aicuncao',
+    'aiyemu',
+    'aimiqin',
+    'ailieyan',
+  };
+
+  /// Positive pure-watching classification: `true` only for sources with a
+  /// resolved [WatchRole]. Mixed hybrids and `sukebei` always return `false`.
+  bool isPureWatchingSource(String sourceId) => roleFor(sourceId) != null;
+
+  /// Resolved catalog domain for [sourceId], or `null` when the source is
+  /// outside the pure-watching flow.
+  ///
+  /// Precedence: explicit exclusion (always `null`) -> installed
+  /// `ui.watchRole` (typed, then raw) -> manifest `meta.watchRole` ->
+  /// audited snapshot -> `null`.
+  WatchRole? roleFor(String sourceId) {
+    final normalizedId = sourceId.trim().toLowerCase();
+    if (normalizedId.isEmpty || excludedWatchSourceIds.contains(normalizedId)) {
+      return null;
+    }
+
+    final config =
+        _remoteConfigService.getConfig(sourceId) ??
+        _remoteConfigService.getConfig(normalizedId);
+    final typedRole = config?.ui?.watchRole;
+    if (typedRole != null) return typedRole;
+
+    final rawConfig =
+        _remoteConfigService.getRawConfig(sourceId) ??
+        _remoteConfigService.getRawConfig(normalizedId);
+    final rawUi = rawConfig?['ui'];
+    if (rawUi is Map) {
+      final rawRole = WatchRole.tryParse(rawUi['watchRole']);
+      if (rawRole != null) return rawRole;
+    }
+
+    final manifestRole = _findManifestEntry(normalizedId)?.meta?.watchRole;
+    if (manifestRole != null) return manifestRole;
+
+    return _auditedWatchRoles[normalizedId];
+  }
+
+  /// Resolved age-rating boundary for [sourceId].
+  ///
+  /// Precedence: installed `ui.exposure` (typed, then raw) ->
+  /// manifest `meta.exposure` -> audited snapshot. Conservative fallback:
+  /// excluded hybrids/indexes and any other watch candidate
+  /// (resolved role, legacy anime ID, or video layout) default to
+  /// [WatchExposure.mixedAdult] (gated); pure reading sources default to
+  /// [WatchExposure.sfw] so the watch gate never locks reading.
+  WatchExposure exposureFor(String sourceId) {
+    final normalizedId = sourceId.trim().toLowerCase();
+    if (normalizedId.isEmpty) return WatchExposure.sfw;
+
+    final config =
+        _remoteConfigService.getConfig(sourceId) ??
+        _remoteConfigService.getConfig(normalizedId);
+    final typedExposure = config?.ui?.exposure;
+    if (typedExposure != null) return typedExposure;
+
+    final rawConfig =
+        _remoteConfigService.getRawConfig(sourceId) ??
+        _remoteConfigService.getRawConfig(normalizedId);
+    final rawUi = rawConfig?['ui'];
+    if (rawUi is Map) {
+      final rawExposure = WatchExposure.tryParse(rawUi['exposure']);
+      if (rawExposure != null) return rawExposure;
+    }
+
+    final manifestExposure = _findManifestEntry(normalizedId)?.meta?.exposure;
+    if (manifestExposure != null) return manifestExposure;
+
+    if (_auditedSfwSourceIds.contains(normalizedId)) {
+      return WatchExposure.sfw;
+    }
+    if (_auditedAdultSourceIds.contains(normalizedId)) {
+      return WatchExposure.adult;
+    }
+    if (_auditedMixedAdultSourceIds.contains(normalizedId) ||
+        excludedWatchSourceIds.contains(normalizedId)) {
+      return WatchExposure.mixedAdult;
+    }
+
+    final isWatchCandidate =
+        _auditedWatchRoles.containsKey(normalizedId) ||
+        legacyAnimeSourceIds.contains(normalizedId) ||
+        layoutFor(sourceId).isVideo;
+    return isWatchCandidate ? WatchExposure.mixedAdult : WatchExposure.sfw;
+  }
+
+  /// Curated home rails for [sourceId], read from the installed config's
+  /// `ui.homeRails` only (typed DTOs first, then raw JSON). Invalid entries
+  /// (blank id/title/patternKey) are skipped. Never synthesized.
+  List<VideoRailSpec> homeRailsFor(String sourceId) {
+    final normalizedId = sourceId.trim().toLowerCase();
+    if (normalizedId.isEmpty) return const [];
+
+    final config =
+        _remoteConfigService.getConfig(sourceId) ??
+        _remoteConfigService.getConfig(normalizedId);
+    final typedRails = config?.ui?.homeRails;
+    if (typedRails != null && typedRails.isNotEmpty) {
+      return _specsFromDtos(typedRails);
+    }
+
+    final rawConfig =
+        _remoteConfigService.getRawConfig(sourceId) ??
+        _remoteConfigService.getRawConfig(normalizedId);
+    final rawUi = rawConfig?['ui'];
+    if (rawUi is Map) {
+      final rawRails = rawUi['homeRails'];
+      if (rawRails is List) {
+        final dtos = <VideoRailConfigDto>[];
+        for (final entry in rawRails) {
+          if (entry is Map<String, dynamic>) {
+            try {
+              dtos.add(VideoRailConfigDto.fromJson(entry));
+            } catch (_) {
+              // Skip malformed rail entries; one bad rail must not kill
+              // the whole home.
+            }
+          }
+        }
+        if (dtos.isNotEmpty) return _specsFromDtos(dtos);
+      }
+    }
+    return const [];
+  }
+
+  List<VideoRailSpec> _specsFromDtos(List<VideoRailConfigDto> dtos) {
+    final specs = <VideoRailSpec>[];
+    for (final dto in dtos) {
+      if (!dto.isValid) continue;
+      specs.add(
+        VideoRailSpec(
+          id: dto.id.trim(),
+          title: dto.title.trim(),
+          patternKey: dto.patternKey.trim(),
+          params: _normalizeRailParams(dto.params),
+          paginated: dto.paginated,
+        ),
+      );
+    }
+    return specs;
+  }
+
+  /// Normalizes rail params (`string -> string | list<string>`) into
+  /// multi-value form. Non-string scalars are dropped; empty keys/values
+  /// are omitted so the raw query builder stays clean.
+  static Map<String, List<String>> _normalizeRailParams(
+    Map<String, dynamic>? params,
+  ) {
+    if (params == null || params.isEmpty) return const {};
+    final normalized = <String, List<String>>{};
+    for (final entry in params.entries) {
+      final key = entry.key.trim();
+      if (key.isEmpty) continue;
+      final value = entry.value;
+      if (value is String) {
+        final v = value.trim();
+        if (v.isNotEmpty) normalized[key] = <String>[v];
+      } else if (value is List) {
+        final values = <String>[];
+        for (final item in value) {
+          if (item is String) {
+            final v = item.trim();
+            if (v.isNotEmpty) values.add(v);
+          }
+        }
+        if (values.isNotEmpty) normalized[key] = values;
+      }
+    }
+    return normalized;
+  }
 
   SourceManifestEntry? _findManifestEntry(String normalizedId) {
     final sources = _remoteConfigService.manifest?.installableSources;

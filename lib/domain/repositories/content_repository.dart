@@ -1,4 +1,5 @@
 import 'package:kuron_core/kuron_core.dart' show OnCancelRegister;
+
 import '../entities/entities.dart';
 import '../value_objects/value_objects.dart';
 
@@ -36,6 +37,26 @@ abstract class ContentRepository {
     OnCancelRegister? onCancel,
   });
 
+  /// Fetches one curated video rail bound to an explicit source.
+  ///
+  /// Unlike the ambient-source list/search methods, the [ContentSource]
+  /// instance and installed config version are resolved once from
+  /// [sourceId] BEFORE any `await`, so concurrent rail fetches for
+  /// different sources never race the mutable active source.
+  ///
+  /// [patternKey] is an exact `scraper.urlPatterns` key, or an
+  /// `adapter:<capability>` token for adapter-backed catalogs (the
+  /// capability becomes the adapter sort unless [params] sets `sort`).
+  /// [params] maps field names to a single value or a list of values
+  /// (repeated keys); empty keys/values are omitted.
+  Future<ContentListResult> browseRailForSource({
+    required String sourceId,
+    required String patternKey,
+    Map<String, dynamic> params = const {},
+    int page = 1,
+    OnCancelRegister? onCancel,
+  });
+
   Future<List<Content>> getRelatedContent({
     required ContentId contentId,
     int limit = 10,
@@ -43,10 +64,7 @@ abstract class ContentRepository {
     OnCancelRegister? onCancel,
   });
 
-  Future<List<Content>> getRandomGalleries({
-    String? sourceId,
-    int count = 1,
-  });
+  Future<List<Content>> getRandomGalleries({String? sourceId, int count = 1});
 
   Future<List<Tag>> getAllTags({
     String? type,
@@ -116,17 +134,9 @@ class ContentListResult {
   }
 }
 
-enum PopularTimeframe {
-  allTime,
-  week,
-  today,
-}
+enum PopularTimeframe { allTime, week, today }
 
-enum TagSortOption {
-  count,
-  name,
-  recent,
-}
+enum TagSortOption { count, name, recent }
 
 class ContentStatistics {
   const ContentStatistics({

@@ -1,6 +1,7 @@
 import 'package:freezed_annotation/freezed_annotation.dart';
 
 import '../../domain/value_objects/source_video_layout.dart';
+import '../../domain/value_objects/watch_role.dart';
 
 part 'config_models.freezed.dart';
 part 'config_models.g.dart';
@@ -9,6 +10,15 @@ SourceVideoLayout? _sourceVideoLayoutFromJson(Object? value) =>
     SourceVideoLayout.tryParse(value);
 
 String? _sourceVideoLayoutToJson(SourceVideoLayout? value) => value?.name;
+
+WatchRole? _watchRoleFromJson(Object? value) => WatchRole.tryParse(value);
+
+String? _watchRoleToJson(WatchRole? value) => value?.name;
+
+WatchExposure? _watchExposureFromJson(Object? value) =>
+    WatchExposure.tryParse(value);
+
+String? _watchExposureToJson(WatchExposure? value) => value?.name;
 
 /// Compiled once: dotted `major[.minor...]` shape for schema versions.
 final RegExp _manifestSchemaVersionPattern = RegExp(r'^(\d+)(?:\.\d+)*$');
@@ -32,6 +42,7 @@ int parseManifestSchemaVersion(dynamic raw) {
   }
   return 1;
 }
+
 int _manifestSchemaVersionToJson(int value) => value;
 
 @JsonSerializable(explicitToJson: true)
@@ -307,11 +318,7 @@ class ScraperConfig {
   final Map<String, dynamic>? selectors;
   final Map<String, dynamic>? urlPatterns;
 
-  ScraperConfig({
-    required this.enabled,
-    this.selectors,
-    this.urlPatterns,
-  });
+  ScraperConfig({required this.enabled, this.selectors, this.urlPatterns});
 
   factory ScraperConfig.fromJson(Map<String, dynamic> json) =>
       _$ScraperConfigFromJson(json);
@@ -325,12 +332,7 @@ class NetworkConfig {
   final CloudflareConfig? cloudflare;
   final int? timeout; // For simple network configs
 
-  NetworkConfig({
-    this.rateLimit,
-    this.retry,
-    this.cloudflare,
-    this.timeout,
-  });
+  NetworkConfig({this.rateLimit, this.retry, this.cloudflare, this.timeout});
 
   factory NetworkConfig.fromJson(Map<String, dynamic> json) =>
       _$NetworkConfigFromJson(json);
@@ -378,10 +380,7 @@ class CloudflareConfig {
   final bool bypassEnabled;
   final bool antiDetection;
 
-  CloudflareConfig({
-    required this.bypassEnabled,
-    required this.antiDetection,
-  });
+  CloudflareConfig({required this.bypassEnabled, required this.antiDetection});
 
   factory CloudflareConfig.fromJson(Map<String, dynamic> json) =>
       _$CloudflareConfigFromJson(json);
@@ -427,7 +426,41 @@ class FeatureConfig {
   Map<String, dynamic> toJson() => _$FeatureConfigToJson(this);
 }
 
+/// One curated video home rail declared by a source config.
+///
+/// [patternKey] is an exact `scraper.urlPatterns` key or an
+/// `adapter:<capability>` token. [params] maps form/query field names to a
+/// single value or a list of values (repeated keys). [paginated] is `true`
+/// unless the rail is preview-only (no "See All").
 @JsonSerializable()
+class VideoRailConfigDto {
+  final String id;
+  final String title;
+  final String patternKey;
+  final Map<String, dynamic>? params;
+  @JsonKey(defaultValue: true)
+  final bool paginated;
+
+  VideoRailConfigDto({
+    required this.id,
+    required this.title,
+    required this.patternKey,
+    this.params,
+    this.paginated = true,
+  });
+
+  factory VideoRailConfigDto.fromJson(Map<String, dynamic> json) =>
+      _$VideoRailConfigDtoFromJson(json);
+  Map<String, dynamic> toJson() => _$VideoRailConfigDtoToJson(this);
+
+  /// Whether this DTO carries the minimum fields to build a rail spec.
+  bool get isValid =>
+      id.trim().isNotEmpty &&
+      title.trim().isNotEmpty &&
+      patternKey.trim().isNotEmpty;
+}
+
+@JsonSerializable(explicitToJson: true)
 class UiConfig {
   final String displayName;
   final String iconPath;
@@ -440,6 +473,21 @@ class UiConfig {
   )
   final SourceVideoLayout? videoLayout;
 
+  /// Catalog domain for pure-watching sources (`anime | movie | adult`).
+  /// Absent for reading sources and mixed hybrids.
+  @JsonKey(fromJson: _watchRoleFromJson, toJson: _watchRoleToJson)
+  final WatchRole? watchRole;
+
+  /// Independent age-rating / SFW safety boundary
+  /// (`sfw | mixedAdult | adult`).
+  @JsonKey(fromJson: _watchExposureFromJson, toJson: _watchExposureToJson)
+  final WatchExposure? exposure;
+
+  /// Curated home rails bound to verified `urlPatterns` keys
+  /// (or `adapter:<capability>` tokens). Empty/absent means no rails.
+  @JsonKey(defaultValue: [])
+  final List<VideoRailConfigDto> homeRails;
+
   UiConfig({
     required this.displayName,
     required this.iconPath,
@@ -447,6 +495,9 @@ class UiConfig {
     this.brandColor,
     this.cardStyle,
     this.videoLayout,
+    this.watchRole,
+    this.exposure,
+    this.homeRails = const [],
   });
 
   String get activeColor => themeColor ?? brandColor ?? '#000000';
@@ -473,15 +524,14 @@ class AuthConfig {
   });
 
   factory AuthConfig.fromJson(Map<String, dynamic> json) => AuthConfig(
-        enabled: json['enabled'] as bool? ?? false,
-        loginEndpoint: json['loginEndpoint'] as String?,
-        registerEndpoint: json['registerEndpoint'] as String?,
-        sessionCookies: (json['sessionCookies'] as List<dynamic>?)
-            ?.map((e) => e as String)
-            .toList(),
-        sessionDurationSeconds:
-            (json['sessionDurationSeconds'] as num?)?.toInt(),
-      );
+    enabled: json['enabled'] as bool? ?? false,
+    loginEndpoint: json['loginEndpoint'] as String?,
+    registerEndpoint: json['registerEndpoint'] as String?,
+    sessionCookies: (json['sessionCookies'] as List<dynamic>?)
+        ?.map((e) => e as String)
+        .toList(),
+    sessionDurationSeconds: (json['sessionDurationSeconds'] as num?)?.toInt(),
+  );
   Map<String, dynamic> toJson() => _$AuthConfigToJson(this);
 }
 
@@ -576,10 +626,7 @@ class ConfigManifest {
   @JsonKey(name: 'url')
   final String file;
 
-  ConfigManifest({
-    required this.version,
-    required this.file,
-  });
+  ConfigManifest({required this.version, required this.file});
 
   factory ConfigManifest.fromJson(Map<String, dynamic> json) =>
       _$ConfigManifestFromJson(json);
@@ -693,11 +740,7 @@ class AppStorage {
   final StorageFiles? files;
   final StorageLimits? limits;
 
-  AppStorage({
-    this.folders,
-    this.files,
-    this.limits,
-  });
+  AppStorage({this.folders, this.files, this.limits});
 
   factory AppStorage.fromJson(Map<String, dynamic> json) =>
       _$AppStorageFromJson(json);
@@ -726,10 +769,7 @@ class StorageFiles {
   final String metadata;
   final String config;
 
-  StorageFiles({
-    this.metadata = 'metadata.json',
-    this.config = 'config.json',
-  });
+  StorageFiles({this.metadata = 'metadata.json', this.config = 'config.json'});
 
   factory StorageFiles.fromJson(Map<String, dynamic> json) =>
       _$StorageFilesFromJson(json);
@@ -741,10 +781,7 @@ class StorageLimits {
   final int maxImageSizeKb;
   final int pdfPartsSizePages;
 
-  StorageLimits({
-    this.maxImageSizeKb = 200,
-    this.pdfPartsSizePages = 100,
-  });
+  StorageLimits({this.maxImageSizeKb = 200, this.pdfPartsSizePages = 100});
 
   factory StorageLimits.fromJson(Map<String, dynamic> json) =>
       _$StorageLimitsFromJson(json);
@@ -893,10 +930,7 @@ class SourceManifestEntry {
   MaintenanceInfo? get effectiveMaintenance {
     if (maintenance != null) return maintenance;
     if (meta?.maintenance == true) {
-      return MaintenanceInfo(
-        active: true,
-        reason: meta?.maintenanceMessage,
-      );
+      return MaintenanceInfo(active: true, reason: meta?.maintenanceMessage);
     }
     return null;
   }
@@ -958,6 +992,14 @@ class SourceManifestMeta {
   )
   final SourceVideoLayout? videoLayout;
 
+  /// Optional watch catalog domain mirrored from `ui.watchRole`.
+  @JsonKey(fromJson: _watchRoleFromJson, toJson: _watchRoleToJson)
+  final WatchRole? watchRole;
+
+  /// Optional age-rating boundary mirrored from `ui.exposure`.
+  @JsonKey(fromJson: _watchExposureFromJson, toJson: _watchExposureToJson)
+  final WatchExposure? exposure;
+
   SourceManifestMeta({
     required this.displayName,
     this.description,
@@ -972,6 +1014,8 @@ class SourceManifestMeta {
     this.maintenance = false,
     this.maintenanceMessage,
     this.videoLayout,
+    this.watchRole,
+    this.exposure,
   });
 
   factory SourceManifestMeta.fromJson(Map<String, dynamic> json) =>

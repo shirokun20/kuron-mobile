@@ -23,3 +23,4 @@ export 'reader_badge.dart';
 export 'recommendation.dart';
 export 'combined_home_feed.dart';
 export 'watch_progress.dart';
+export 'video_rail_section.dart';
