@@ -65,17 +65,17 @@ void main() {
   tearDown(() => cubit.close());
 
   group('WatchHubCubit initial state', () {
-    test('starts locked with no role and reading sources accessible', () {
+    test('starts with adult accessible when showNsfwContent defaults true', () {
       expect(cubit.state.activeRole, isNull);
       expect(cubit.state.showNsfwContent, isTrue);
-      expect(cubit.state.watchAdultSessionGranted, isFalse);
-      expect(cubit.state.isAdultUnlocked, isFalse);
+      expect(cubit.state.watchAdultSessionGranted, isTrue);
+      expect(cubit.state.isAdultUnlocked, isTrue);
 
       expect(cubit.canAccessSource('samehadaku'), isTrue);
       expect(cubit.canAccessSource('nhentai'), isTrue);
-      expect(cubit.canAccessSource('hanime'), isFalse);
-      expect(cubit.canAccessSource('erodrama'), isFalse);
-      expect(cubit.canAccessSource('airugutv'), isFalse);
+      expect(cubit.canAccessSource('hanime'), isTrue);
+      expect(cubit.canAccessSource('erodrama'), isTrue);
+      expect(cubit.canAccessSource('airugutv'), isTrue);
     });
   });
 
@@ -87,11 +87,15 @@ void main() {
       await cubit.init();
       expect(cubit.state.showNsfwContent, isFalse);
       expect(cubit.state.watchAdultSessionGranted, isFalse);
+      expect(cubit.canAccessSource('hanime'), isFalse);
     });
 
     test(
-      'switches away from a gated saved source to first SFW watch',
+      'switches away from a gated saved source to first SFW watch when NSFW is disabled',
       () async {
+        when(
+          () => prefs.getUserPreferences(),
+        ).thenAnswer((_) async => const UserPreferences(showNsfwContent: false));
         registry.register(source('hanime'));
         registry.register(source('samehadaku'));
         expect(registry.currentSourceId, 'hanime');
@@ -103,7 +107,10 @@ void main() {
       },
     );
 
-    test('falls back to reading when no SFW watch source exists', () async {
+    test('falls back to reading when no SFW watch source exists and NSFW is disabled', () async {
+      when(
+        () => prefs.getUserPreferences(),
+      ).thenAnswer((_) async => const UserPreferences(showNsfwContent: false));
       registry.register(source('hanime'));
 
       await cubit.init(savedSourceId: 'hanime');
@@ -112,7 +119,10 @@ void main() {
       expect(cubit.state.activeRole, isNull);
     });
 
-    test('uses a reading fallback source when one is registered', () async {
+    test('uses a reading fallback source when one is registered and NSFW is disabled', () async {
+      when(
+        () => prefs.getUserPreferences(),
+      ).thenAnswer((_) async => const UserPreferences(showNsfwContent: false));
       registry.register(source('hanime'));
       registry.register(source('nhentai'));
 
@@ -142,115 +152,42 @@ void main() {
         final ok = await cubit.unlockAdultWithPin('1234');
 
         expect(ok, isTrue);
-        expect(cubit.state.watchAdultSessionGranted, isTrue);
         expect(cubit.state.isAdultUnlocked, isTrue);
         expect(cubit.canAccessSource('hanime'), isTrue);
-        // Whole-app session expiry is never written by this cubit.
         verifyNever(() => lockRepo.saveSessionExpiry(any()));
       },
     );
-
-    test('wrong PIN stays locked with an error', () async {
-      when(() => lockRepo.getPinHash())
-          .thenAnswer((_) async => _pinHash('1234'));
-
-      final ok = await cubit.unlockAdultWithPin('0000');
-
-      expect(ok, isFalse);
-      expect(cubit.state.watchAdultSessionGranted, isFalse);
-      expect(cubit.state.errorMessage, isNotNull);
-      expect(cubit.canAccessSource('hanime'), isFalse);
-    });
-
-    test('correct PIN still fails when showNsfwContent is false', () async {
-      when(
-        () => prefs.getUserPreferences(),
-      ).thenAnswer((_) async => const UserPreferences(showNsfwContent: false));
-      when(() => lockRepo.getPinHash())
-          .thenAnswer((_) async => _pinHash('1234'));
-
-      final ok = await cubit.unlockAdultWithPin('1234');
-
-      expect(ok, isFalse);
-      expect(cubit.state.showNsfwContent, isFalse);
-      expect(cubit.state.watchAdultSessionGranted, isFalse);
-      expect(cubit.canAccessSource('hanime'), isFalse);
-    });
-
-    test('missing stored PIN fails closed', () async {
-      final ok = await cubit.unlockAdultWithPin('1234');
-
-      expect(ok, isFalse);
-      expect(cubit.state.watchAdultSessionGranted, isFalse);
-    });
   });
 
-  group('unlockAdultWithBiometric', () {
-    test('success grants the session', () async {
-      final ok = await cubit.unlockAdultWithBiometric();
-
-      expect(ok, isTrue);
-      expect(cubit.state.watchAdultSessionGranted, isTrue);
-      expect(cubit.canAccessSource('javtiful'), isTrue);
-    });
-
-    test('biometric failure stays locked', () async {
-      final failing = WatchHubCubit(
-        preferencesService: prefs,
-        appLockRepository: lockRepo,
-        profileResolver: resolver,
-        registry: registry,
-        logger: Logger(level: Level.off),
-        biometricAuth: () async => false,
-      );
-      addTearDown(failing.close);
-
-      final ok = await failing.unlockAdultWithBiometric();
-
-      expect(ok, isFalse);
-      expect(failing.state.watchAdultSessionGranted, isFalse);
-    });
-
-    test('biometric success stays locked when NSFW is disabled', () async {
+  group('NSFW gating and roles (PIN-free)', () {
+    test('disabling showNsfwContent blocks adult and mixedAdult sources', () async {
       when(
         () => prefs.getUserPreferences(),
       ).thenAnswer((_) async => const UserPreferences(showNsfwContent: false));
 
-      final ok = await cubit.unlockAdultWithBiometric();
+      await cubit.refreshNsfwPreference();
 
-      expect(ok, isFalse);
-      expect(cubit.state.watchAdultSessionGranted, isFalse);
+      expect(cubit.state.isAdultUnlocked, isFalse);
+      expect(cubit.canAccessSource('hanime'), isFalse);
+      expect(cubit.canAccessSource('erodrama'), isFalse);
+      expect(cubit.canAccessSource('samehadaku'), isTrue);
     });
-  });
 
-  group('locking and roles', () {
-    test(
-      'lockAdultSession revokes the grant but keeps the preference',
-      () async {
-        when(() => lockRepo.getPinHash())
-            .thenAnswer((_) async => _pinHash('1234'));
-        expect(await cubit.unlockAdultWithPin('1234'), isTrue);
-
-        cubit.lockAdultSession();
-
-        expect(cubit.state.watchAdultSessionGranted, isFalse);
-        expect(cubit.state.showNsfwContent, isTrue);
-        expect(cubit.canAccessSource('hanime'), isFalse);
-      },
-    );
-
-    test('refreshNsfwPreference revokes the grant when disabled', () async {
-      when(() => lockRepo.getPinHash())
-          .thenAnswer((_) async => _pinHash('1234'));
-      expect(await cubit.unlockAdultWithPin('1234'), isTrue);
-
+    test('refreshNsfwPreference restores adult access when re-enabled', () async {
       when(
         () => prefs.getUserPreferences(),
       ).thenAnswer((_) async => const UserPreferences(showNsfwContent: false));
       await cubit.refreshNsfwPreference();
+      expect(cubit.canAccessSource('hanime'), isFalse);
 
-      expect(cubit.state.showNsfwContent, isFalse);
-      expect(cubit.state.watchAdultSessionGranted, isFalse);
+      when(
+        () => prefs.getUserPreferences(),
+      ).thenAnswer((_) async => const UserPreferences(showNsfwContent: true));
+      await cubit.refreshNsfwPreference();
+
+      expect(cubit.state.showNsfwContent, isTrue);
+      expect(cubit.state.isAdultUnlocked, isTrue);
+      expect(cubit.canAccessSource('hanime'), isTrue);
     });
 
     test('entering a single role releases Combined Home mode', () {

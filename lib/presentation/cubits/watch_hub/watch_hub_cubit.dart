@@ -75,8 +75,7 @@ class WatchHubCubit extends BaseCubit<WatchHubState> {
       emit(
         state.copyWith(
           showNsfwContent: prefs.showNsfwContent,
-          // In-memory session never survives a restart.
-          watchAdultSessionGranted: false,
+          watchAdultSessionGranted: prefs.showNsfwContent,
           isVerifying: false,
           errorMessage: null,
         ),
@@ -87,9 +86,9 @@ class WatchHubCubit extends BaseCubit<WatchHubState> {
           : _registry.currentSourceId;
       if (saved == null || saved.isEmpty) return;
       if (!_profileResolver.isPureWatchingSource(saved)) return;
+      if (prefs.showNsfwContent) return;
       if (!_profileResolver.exposureFor(saved).requiresAdultUnlock) return;
-      // Adult session always starts locked, so a gated saved source must
-      // move away now.
+      // When NSFW content is disabled in settings, move away from a gated saved source.
       final fallback = _firstSfwWatchSource() ?? _firstReadingSourceId();
       if (fallback != null) {
         _registry.switchSource(fallback);

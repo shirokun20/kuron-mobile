@@ -21,7 +21,7 @@ abstract class WatchHubState with _$WatchHubState implements BaseCubitState {
     /// (reading / unfiltered browsing).
     WatchRole? activeRole,
     @Default(true) bool showNsfwContent,
-    @Default(false) bool watchAdultSessionGranted,
+    @Default(true) bool watchAdultSessionGranted,
     @Default(false) bool isVerifying,
     String? errorMessage,
   }) = _WatchHubState;
@@ -38,7 +38,7 @@ abstract class WatchHubState with _$WatchHubState implements BaseCubitState {
   @override
   bool? get stringify => true;
 
-  /// Whether adult/mixed-adult catalogs may be shown right now: the
-  /// persisted preference allows it AND this session unlocked it.
-  bool get isAdultUnlocked => showNsfwContent && watchAdultSessionGranted;
+  /// Whether adult/mixed-adult catalogs may be shown right now (controlled by
+  /// persisted `showNsfwContent` preference without PIN gating).
+  bool get isAdultUnlocked => showNsfwContent;
 }

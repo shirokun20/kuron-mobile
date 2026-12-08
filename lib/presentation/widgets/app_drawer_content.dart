@@ -10,13 +10,12 @@ import 'package:nhasixapp/presentation/cubits/network/network_cubit.dart';
 import 'package:kuron_core/kuron_core.dart';
 import 'package:kuron_special/kuron_special.dart';
 import 'package:nhasixapp/core/config/source_loader.dart';
-import 'package:nhasixapp/domain/value_objects/watch_role.dart';
 import 'package:nhasixapp/presentation/cubits/watch_hub/watch_hub_cubit.dart';
-import 'package:nhasixapp/presentation/cubits/watch_hub/watch_hub_state.dart';
 import 'package:nhasixapp/core/di/service_locator.dart';
 import 'package:nhasixapp/core/services/source_auth_service.dart';
 
 import '../../core/routing/app_route.dart';
+import '../../core/routing/app_router.dart';
 import '../utils/kuron_disposables.dart';
 import '../../domain/entities/reader_badge.dart';
 import '../../domain/usecases/reader_identity/reader_identity_usecases.dart';
@@ -209,7 +208,6 @@ class _AppDrawerContentState extends State<AppDrawerContent>
                     watchHubCubit: _watchHubCubit,
                   ),
                   SizedBox(height: DesignTokens.spaceSm),
-                  _buildWatchHubSection(theme, l10n),
 
                   if (context.watch<SourceCubit>().state.activeSource != null &&
                       context
@@ -522,6 +520,15 @@ class _AppDrawerContentState extends State<AppDrawerContent>
                               isSelected: isSelected(AppRoute.history),
                               theme: theme,
                             ),
+                            if (isVideoSource)
+                              _buildVideoGenresAndTagsSection(
+                                context,
+                                theme: theme,
+                                l10n: l10n,
+                                sourceId: sourceId,
+                                remoteConfig: config,
+                                resolver: resolver,
+                              ),
                           ],
                         ],
                       );
@@ -571,175 +578,128 @@ class _AppDrawerContentState extends State<AppDrawerContent>
     );
   }
 
-  /// RBAC Watch Hub role switcher (Task 5). Reads [WatchHubCubit] resolved
-  /// once in [initState]; hidden when the cubit is unavailable (widget tests).
-  /// Tapping 18+ while locked prompts for the session PIN — it never touches
-  /// the whole-app lock.
-  Widget _buildWatchHubSection(ThemeData theme, AppLocalizations l10n) {
-    final hub = _watchHubCubit;
-    if (hub == null) return const SizedBox.shrink();
-    return BlocBuilder<WatchHubCubit, WatchHubState>(
-      bloc: hub,
-      builder: (context, state) {
-        final unlocked = state.isAdultUnlocked;
-        return Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Row(
+  Widget _buildVideoGenresAndTagsSection(
+    BuildContext context, {
+    required ThemeData theme,
+    required AppLocalizations l10n,
+    required String sourceId,
+    required RemoteConfigService remoteConfig,
+    required SourceVideoProfileResolver resolver,
+  }) {
+    final rawConfig = remoteConfig.getRawConfig(sourceId);
+    final scraper = rawConfig?['scraper'] as Map<String, dynamic>?;
+    final urlPatterns =
+        (scraper?['urlPatterns'] as Map<String, dynamic>?) ?? const {};
+    final searchForm =
+        (rawConfig?['searchForm'] as Map<String, dynamic>?) ??
+        (scraper?['searchForm'] as Map<String, dynamic>?);
+    final params =
+        (searchForm?['params'] as Map<String, dynamic>?) ?? const {};
+
+    final genreEntries = <({String label, String tagQuery})>[];
+    final seenLabels = <String>{};
+
+    // 1. Curated genres/categories from searchForm.params (e.g. genre, tag, category).
+    for (final key in ['genre', 'genres', 'tag', 'tags', 'category']) {
+      final param = params[key];
+      if (param is! Map) continue;
+      final options = param['options'];
+      if (options is! List) continue;
+      for (final opt in options) {
+        String value = '';
+        String label = '';
+        if (opt is Map) {
+          value = (opt['value'] ?? opt['label'] ?? '').toString().trim();
+          label = (opt['label'] ?? opt['value'] ?? '').toString().trim();
+        } else if (opt is String) {
+          value = opt.trim();
+          label = opt.trim();
+        }
+        if (value.isEmpty || label.isEmpty) continue;
+        if (value.toLowerCase() == 'all' || label.toLowerCase() == 'all') {
+          continue;
+        }
+        if (!seenLabels.add(label.toLowerCase())) continue;
+        final prefix = urlPatterns.containsKey('genreSearch')
+            ? 'genre:'
+            : (urlPatterns.containsKey('tagSearch') ? 'tag:' : '');
+        genreEntries.add((label: label, tagQuery: '$prefix$value'));
+        if (genreEntries.length >= 18) break;
+      }
+      if (genreEntries.length >= 18) break;
+    }
+
+    // 2. Fallback to curated homeRails (genre/tag/archive sections) when options are absent.
+    final rails = resolver.homeRailsFor(sourceId);
+    final railLinks = <({String label, String tagQuery})>[];
+    for (final rail in rails) {
+      final tagVal = rail.params['genre']?.toString().trim() ??
+          rail.params['tag']?.toString().trim() ??
+          '';
+      if (tagVal.isNotEmpty && seenLabels.add(rail.title.toLowerCase())) {
+        final prefix = urlPatterns.containsKey('genreSearch') ? 'genre:' : '';
+        railLinks.add((label: rail.title, tagQuery: '$prefix$tagVal'));
+      }
+    }
+
+    if (genreEntries.isEmpty && railLinks.isEmpty) {
+      return const SizedBox.shrink();
+    }
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        SizedBox(height: DesignTokens.spaceLg),
+        _buildSectionLabel(l10n.genres.toUpperCase(), theme),
+        SizedBox(height: DesignTokens.spaceSm),
+        if (railLinks.isNotEmpty) ...[
+          for (final rail in railLinks.take(4))
+            _buildNavItem(
+              context,
+              icon: Icons.local_movies_rounded,
+              label: rail.label,
+              route: '__tag__:${rail.tagQuery}',
+              isSelected: false,
+              theme: theme,
+              onTapOverride: () {
+                if (widget.isDrawer) Navigator.pop(context);
+                AppRouter.goToContentByTag(
+                  context,
+                  rail.tagQuery,
+                  displayLabel: rail.label,
+                );
+              },
+            ),
+          if (genreEntries.isNotEmpty) SizedBox(height: DesignTokens.spaceSm),
+        ],
+        if (genreEntries.isNotEmpty)
+          Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 8),
+            child: Wrap(
+              spacing: 6,
+              runSpacing: 6,
               children: [
-                Expanded(
-                  child: _buildSectionLabel(l10n.watchHubSection, theme),
-                ),
-                if (unlocked)
-                  IconButton(
-                    tooltip: l10n.watchHubAdultLocked,
+                for (final item in genreEntries)
+                  ActionChip(
+                    label: Text(
+                      item.label,
+                      style: theme.textTheme.labelMedium,
+                    ),
                     visualDensity: VisualDensity.compact,
                     onPressed: () {
-                      hub.lockAdultSession();
-                      if (hub.state.activeRole == WatchRole.adult) {
-                        hub.setActiveRole(null);
-                      }
+                      if (widget.isDrawer) Navigator.pop(context);
+                      AppRouter.goToContentByTag(
+                        context,
+                        item.tagQuery,
+                        displayLabel: item.label,
+                      );
                     },
-                    icon: Icon(
-                      Icons.lock_open_rounded,
-                      size: 16,
-                      color: theme.colorScheme.primary,
-                    ),
                   ),
               ],
             ),
-            SizedBox(height: DesignTokens.spaceSm),
-            Wrap(
-              spacing: 8,
-              runSpacing: 8,
-              children: [
-                _hubRoleChip(
-                  theme: theme,
-                  icon: Icons.menu_book_outlined,
-                  label: l10n.watchRoleReading,
-                  selected: state.activeRole == null,
-                  onSelected: () => hub.setActiveRole(null),
-                ),
-                _hubRoleChip(
-                  theme: theme,
-                  icon: Icons.animation_rounded,
-                  label: l10n.watchRoleAnime,
-                  selected: state.activeRole == WatchRole.anime,
-                  onSelected: () => hub.setActiveRole(WatchRole.anime),
-                ),
-                _hubRoleChip(
-                  theme: theme,
-                  icon: Icons.movie_rounded,
-                  label: l10n.watchRoleMovie,
-                  selected: state.activeRole == WatchRole.movie,
-                  onSelected: () => hub.setActiveRole(WatchRole.movie),
-                ),
-                _hubRoleChip(
-                  theme: theme,
-                  icon: unlocked
-                      ? Icons.no_adult_content_rounded
-                      : Icons.lock_rounded,
-                  label: l10n.watchRoleAdult,
-                  selected: state.activeRole == WatchRole.adult,
-                  onSelected: () => _onAdultRoleTap(hub),
-                ),
-              ],
-            ),
-            if (!unlocked)
-              Padding(
-                padding: const EdgeInsets.only(left: 12, top: 4),
-                child: Text(
-                  l10n.watchHubAdultLocked,
-                  style: TextStyle(
-                    fontSize: 11,
-                    color: theme.colorScheme.onSurfaceVariant.withValues(
-                      alpha: 0.8,
-                    ),
-                  ),
-                ),
-              ),
-            SizedBox(height: DesignTokens.spaceLg),
-          ],
-        );
-      },
-    );
-  }
-
-  Widget _hubRoleChip({
-    required ThemeData theme,
-    required IconData icon,
-    required String label,
-    required bool selected,
-    required VoidCallback onSelected,
-  }) {
-    return ChoiceChip(
-      avatar: Icon(
-        icon,
-        size: 16,
-        color: selected
-            ? theme.colorScheme.onPrimary
-            : theme.colorScheme.onSurfaceVariant,
-      ),
-      label: Text(label),
-      selected: selected,
-      onSelected: (_) => onSelected(),
-      visualDensity: VisualDensity.compact,
-    );
-  }
-
-  Future<void> _onAdultRoleTap(WatchHubCubit hub) async {
-    if (hub.state.isAdultUnlocked) {
-      hub.setActiveRole(WatchRole.adult);
-      return;
-    }
-    final l10n = AppLocalizations.of(context)!;
-    if (!hub.state.showNsfwContent) {
-      if (!mounted) return;
-      ScaffoldMessenger.of(context)
-          .showSnackBar(SnackBar(content: Text(l10n.watchHubNsfwDisabled)));
-      return;
-    }
-    final controller = TextEditingController();
-    try {
-      final pin = await showDialog<String>(
-        context: context,
-        builder: (ctx) => AlertDialog(
-          title: Text(l10n.watchHubEnterPin),
-          content: TextField(
-            controller: controller,
-            obscureText: true,
-            autofocus: true,
-            keyboardType: TextInputType.number,
-            decoration: InputDecoration(hintText: l10n.watchHubPinHint),
-            onSubmitted: (value) => Navigator.of(ctx).pop(value),
           ),
-          actions: [
-            TextButton(
-              onPressed: () => Navigator.of(ctx).pop(),
-              child: Text(l10n.cancel),
-            ),
-            FilledButton(
-              onPressed: () => Navigator.of(ctx).pop(controller.text),
-              child: Text(l10n.confirmButton),
-            ),
-          ],
-        ),
-      );
-      if (pin == null || pin.isEmpty || !mounted) return;
-      final ok = await hub.unlockAdultWithPin(pin);
-      if (!mounted) return;
-      if (ok) {
-        hub.setActiveRole(WatchRole.adult);
-      } else {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            content: Text(hub.state.errorMessage ?? l10n.watchHubAdultLocked),
-          ),
-        );
-      }
-    } finally {
-      controller.dispose();
-    }
+      ],
+    );
   }
 
   Widget _buildSectionLabel(String label, ThemeData theme) {
@@ -943,6 +903,7 @@ class _AppDrawerContentState extends State<AppDrawerContent>
     required String route,
     required bool isSelected,
     required ThemeData theme,
+    VoidCallback? onTapOverride,
   }) {
     final colorScheme = theme.colorScheme;
 
@@ -951,7 +912,7 @@ class _AppDrawerContentState extends State<AppDrawerContent>
       child: Material(
         color: Colors.transparent,
         child: InkWell(
-          onTap: () => _handleNavigation(context, route),
+          onTap: onTapOverride ?? () => _handleNavigation(context, route),
           borderRadius: BorderRadius.circular(14),
           child: AnimatedContainer(
             duration: DesignTokens.durationPageTurn,
