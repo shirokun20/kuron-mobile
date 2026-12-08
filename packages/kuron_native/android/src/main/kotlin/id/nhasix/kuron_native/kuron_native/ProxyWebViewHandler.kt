@@ -447,6 +447,111 @@ class ProxyWebViewHandler(
                         })();
                     """.trimIndent()
                     view.evaluateJavascript(triggerJs, null)
+                    if (profile == "hanime") {
+                        // Install fetch/XHR tee + scan window.__NUXT__ for Hanime's
+                        // videos_manifest so all resolutions (1080/720/480/360) are
+                        // extracted cleanly without waiting for manual player switch.
+                        val hanimeExtractJs = """
+                            (function() {
+                              try {
+                                function collectManifest(obj) {
+                                  if (!obj || typeof obj !== 'object') return [];
+                                  var manifest = obj.videos_manifest || (obj.state && obj.state.data && obj.state.data.video && obj.state.data.video.videos_manifest);
+                                  if (!manifest || !Array.isArray(manifest.servers)) return [];
+                                  var out = [];
+                                  for (var i = 0; i < manifest.servers.length; i++) {
+                                    var srv = manifest.servers[i] || {};
+                                    var streams = srv.streams || [];
+                                    for (var j = 0; j < streams.length; j++) {
+                                      var st = streams[j] || {};
+                                      if (st.url && (st.is_guest_allowed === undefined || st.is_guest_allowed)) {
+                                        var h = parseInt(st.height, 10) || 0;
+                                        out.push({ url: st.url, height: h, mime: st.mime_type || 'application/vnd.apple.mpegurl' });
+                                      }
+                                    }
+                                  }
+                                  return out;
+                                }
+                                if (!window.__kuronHanimeHooked) {
+                                  window.__kuronHanimeHooked = true;
+                                  window.__kuronHanimeManifest = window.__kuronHanimeManifest || [];
+                                  var origOpen = XMLHttpRequest.prototype.open;
+                                  var origSend = XMLHttpRequest.prototype.send;
+                                  XMLHttpRequest.prototype.open = function(m, u) { this.__kuUrl = u; return origOpen.apply(this, arguments); };
+                                  XMLHttpRequest.prototype.send = function() {
+                                    this.addEventListener('load', function() {
+                                      try {
+                                        if (this.responseText && this.responseText.indexOf('videos_manifest') !== -1) {
+                                          var found = collectManifest(JSON.parse(this.responseText));
+                                          if (found.length) window.__kuronHanimeManifest = found;
+                                        }
+                                      } catch (_) {}
+                                    });
+                                    return origSend.apply(this, arguments);
+                                  };
+                                  var origFetch = window.fetch;
+                                  if (origFetch) {
+                                    window.fetch = function() {
+                                      return origFetch.apply(this, arguments).then(function(res) {
+                                        try {
+                                          res.clone().text().then(function(txt) {
+                                            if (txt && txt.indexOf('videos_manifest') !== -1) {
+                                              var found = collectManifest(JSON.parse(txt));
+                                              if (found.length) window.__kuronHanimeManifest = found;
+                                            }
+                                          }).catch(function(){});
+                                        } catch (_) {}
+                                        return res;
+                                      });
+                                    };
+                                  }
+                                }
+                                var nuxtFound = window.__NUXT__ ? collectManifest(window.__NUXT__) : [];
+                                var list = (window.__kuronHanimeManifest && window.__kuronHanimeManifest.length)
+                                  ? window.__kuronHanimeManifest
+                                  : nuxtFound;
+                                return JSON.stringify(list);
+                              } catch (_) { return '[]'; }
+                            })();
+                        """.trimIndent()
+                        fun pollHanimeManifest() {
+                            if (settled.get()) return
+                            view.evaluateJavascript(hanimeExtractJs) { rawJson ->
+                                if (settled.get() || rawJson.isNullOrBlank() || rawJson == "null") return@evaluateJavascript
+                                runCatching {
+                                    val unescaped = org.json.JSONTokener(rawJson).nextValue()?.toString() ?: return@runCatching
+                                    val arr = org.json.JSONArray(unescaped)
+                                    if (arr.length() == 0) return@runCatching
+                                    synchronized(collected) {
+                                        for (k in 0 until arr.length()) {
+                                            val item = arr.optJSONObject(k) ?: continue
+                                            val sUrl = item.optString("url").trim()
+                                            if (!sUrl.startsWith("http")) continue
+                                            val h = item.optInt("height", 0)
+                                            val mime = item.optString("mime", "application/vnd.apple.mpegurl")
+                                            val entry = mutableMapOf<String, Any>(
+                                                "url" to sUrl,
+                                                "referer" to (headerReferer ?: url),
+                                                "userAgent" to effectiveUserAgent,
+                                                "mimeHint" to mime,
+                                            )
+                                            if (h > 0) entry["qualityHeight"] = h
+                                            collected[sUrl] = entry
+                                        }
+                                    }
+                                    // Drop any non-Hanime stream entries if manifest resolved cleanly.
+                                    if (!m3u8Scheduled) {
+                                        m3u8Scheduled = true
+                                        scheduleSettle(800L)
+                                    }
+                                }
+                            }
+                        }
+                        pollHanimeManifest()
+                        for (attempt in 1..4) {
+                            main.postDelayed({ pollHanimeManifest() }, attempt * 900L)
+                        }
+                    }
                     // Retry play trigger periodically for lazy-hydrated players (Video.js, Turnstile, etc.)
                     for (attempt in 1..4) {
                         main.postDelayed({
@@ -468,10 +573,15 @@ class ProxyWebViewHandler(
                     if (!settled.get() && isSubtitleCandidate(reqUrl)) {
                         synchronized(collectedSubtitles) { collectedSubtitles.add(reqUrl) }
                     }
-                    val match = STREAM_URL_REGEX.find(reqUrl)
-                    val isHanimeHls = profile == "hanime" && HANIME_HLS_REGEX.containsMatchIn(reqUrl)
-                    if ((match != null || isHanimeHls) && !settled.get()) {
-                        val ext = if (isHanimeHls) "m3u8" else match!!.groupValues[1].lowercase()
+                    val isHanimeProfile = profile == "hanime"
+                    val isHanimeHls = isHanimeProfile && HANIME_HLS_REGEX.containsMatchIn(reqUrl)
+                    val isHanimeHostM3u8 = isHanimeProfile &&
+                        (reqUrl.contains("hanime.tv", ignoreCase = true) ||
+                            reqUrl.contains("htv-services.com", ignoreCase = true)) &&
+                        reqUrl.contains(".m3u8", ignoreCase = true)
+                    val match = if (isHanimeProfile) null else STREAM_URL_REGEX.find(reqUrl)
+                    if ((match != null || isHanimeHls || isHanimeHostM3u8) && !settled.get()) {
+                        val ext = if (isHanimeProfile) "m3u8" else match!!.groupValues[1].lowercase()
                         val mimeHint = when (ext) {
                             "m3u8" -> "application/vnd.apple.mpegurl"
                             "mpd" -> "application/dash+xml"

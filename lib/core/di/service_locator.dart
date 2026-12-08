@@ -1084,14 +1084,20 @@ void _setupDataSources() {
                           .isNotEmpty)
                         VideoStreamSource(
                           id: 'hanime-$i',
-                          label: sniffed.length > 1
-                              ? 'Stream ${i + 1}'
-                              : 'Native HLS',
+                          label: (() {
+                            final h = (sniffed[i]['qualityHeight'] as num?)?.toInt();
+                            if (h != null && h > 0) return '${h}p';
+                            return sniffed.length > 1
+                                ? 'Stream ${i + 1}'
+                                : 'Native HLS';
+                          })(),
                           url: sniffed[i]['url'].toString().trim(),
                           kind: VideoStreamKind.hls,
                           mimeType:
                               sniffed[i]['mimeHint']?.toString() ??
                               'application/x-mpegURL',
+                          qualityHeight:
+                              (sniffed[i]['qualityHeight'] as num?)?.toInt(),
                           referer:
                               sniffed[i]['referer']?.toString() ??
                               'https://hanime.tv/',
