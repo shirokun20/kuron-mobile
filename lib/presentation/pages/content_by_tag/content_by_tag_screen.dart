@@ -202,7 +202,7 @@ class _ContentByTagScreenState extends State<ContentByTagScreen> {
       // Create search filter for the tag
       final searchFilter = SearchFilter(
         query: hasStructuredTag || widget.tagQuery == '{query}'
-            ? ''
+            ? null
             : widget.tagQuery,
         tags: split.tags,
         artists: split.artists,

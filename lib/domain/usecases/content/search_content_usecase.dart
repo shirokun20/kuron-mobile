@@ -22,8 +22,21 @@ class SearchContentUseCase extends UseCase<ContentListResult, SearchFilter> {
         throw const ValidationException('Page number must be greater than 0');
       }
 
-      // Validate search query if provided
-      if (filter.query != null && filter.query!.trim().isEmpty) {
+      // Reject an explicitly empty query only when no structured filters are set
+      // (tag/artist/category/chip routes legitimately pass empty/null query).
+      final hasStructuredFilters =
+          filter.tags.isNotEmpty ||
+          filter.artists.isNotEmpty ||
+          filter.characters.isNotEmpty ||
+          filter.parodies.isNotEmpty ||
+          filter.groups.isNotEmpty ||
+          (filter.language?.trim().isNotEmpty ?? false) ||
+          (filter.category?.trim().isNotEmpty ?? false) ||
+          filter.radioGroupSelections.isNotEmpty ||
+          filter.popular;
+      if (filter.query != null &&
+          filter.query!.trim().isEmpty &&
+          !hasStructuredFilters) {
         throw const ValidationException('Search query cannot be empty');
       }
 
