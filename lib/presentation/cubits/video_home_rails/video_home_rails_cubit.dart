@@ -1,4 +1,6 @@
 // ignore_for_file: prefer_initializing_formals
+import 'dart:ui' show VoidCallback;
+
 import 'package:logger/logger.dart';
 
 import '../../../core/config/source_video_profile_resolver.dart';
@@ -36,6 +38,28 @@ class VideoHomeRailsCubit extends BaseCubit<VideoHomeRailsState> {
   final SourceVideoProfileResolver _profileResolver;
 
   int _generation = 0;
+  final List<VoidCallback> _activeCancels = <VoidCallback>[];
+
+  void _cancelActive() {
+    if (_activeCancels.isEmpty) return;
+    final pending = List<VoidCallback>.of(_activeCancels);
+    _activeCancels.clear();
+    for (final cancel in pending) {
+      try {
+        cancel();
+      } catch (_) {}
+    }
+  }
+
+  void _registerCancel(int generation, VoidCallback cancel) {
+    if (generation != _generation || isClosed) {
+      try {
+        cancel();
+      } catch (_) {}
+      return;
+    }
+    _activeCancels.add(cancel);
+  }
 
   /// Loads the rails for [sourceId] (no-op when the same source is already
   /// loaded unless [force] is set). Emits a loading shell first, then one
@@ -51,6 +75,7 @@ class VideoHomeRailsCubit extends BaseCubit<VideoHomeRailsState> {
       return;
     }
 
+    _cancelActive();
     final generation = ++_generation;
     final specs = _dedupedSpecs(_profileResolver.homeRailsFor(normalizedId));
 
@@ -141,6 +166,7 @@ class VideoHomeRailsCubit extends BaseCubit<VideoHomeRailsState> {
         patternKey: spec.patternKey,
         params: spec.params,
         page: 1,
+        onCancel: (cancel) => _registerCancel(generation, cancel),
       );
       if (generation != _generation || isClosed) return;
       if (state.sourceId != sourceId || state.requestGeneration != generation) {
@@ -196,9 +222,10 @@ class VideoHomeRailsCubit extends BaseCubit<VideoHomeRailsState> {
 
   @override
   Future<void> close() {
-    // Invalidate in-flight fetches: their completions are discarded by the
-    // generation fence instead of emitting on a closed cubit.
+    // Cancel in-flight HTTP requests and invalidate their generation so
+    // leaving the screen never leaves background Dio calls running.
     _generation++;
+    _cancelActive();
     return super.close();
   }
 }

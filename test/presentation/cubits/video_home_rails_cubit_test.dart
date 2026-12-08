@@ -115,6 +115,7 @@ void main() {
             'status': ['ongoing'],
           },
           page: 1,
+          onCancel: any(named: 'onCancel'),
         ),
       ).thenAnswer(
         (_) async => _result([
@@ -128,6 +129,7 @@ void main() {
           patternKey: 'completed',
           params: const {},
           page: 1,
+          onCancel: any(named: 'onCancel'),
         ),
       ).thenAnswer((_) async => _result([]));
 
@@ -157,6 +159,7 @@ void main() {
           patternKey: 'good',
           params: const {},
           page: 1,
+          onCancel: any(named: 'onCancel'),
         ),
       ).thenAnswer((_) async => _result([_content('samehadaku', 'c1')]));
       when(
@@ -165,6 +168,7 @@ void main() {
           patternKey: 'bad',
           params: const {},
           page: 1,
+          onCancel: any(named: 'onCancel'),
         ),
       ).thenThrow(Exception('boom'));
 
@@ -188,6 +192,7 @@ void main() {
           patternKey: any(named: 'patternKey'),
           params: any(named: 'params'),
           page: any(named: 'page'),
+          onCancel: any(named: 'onCancel'),
         ),
       ).thenAnswer((_) => pendingA.future);
       when(
@@ -196,6 +201,7 @@ void main() {
           patternKey: any(named: 'patternKey'),
           params: any(named: 'params'),
           page: any(named: 'page'),
+          onCancel: any(named: 'onCancel'),
         ),
       ).thenAnswer((_) async => _result([_content('source-b', 'cb')]));
 
@@ -228,6 +234,7 @@ void main() {
           patternKey: any(named: 'patternKey'),
           params: any(named: 'params'),
           page: any(named: 'page'),
+          onCancel: any(named: 'onCancel'),
         ),
       ).thenAnswer((_) async => _result([]));
 
@@ -240,6 +247,7 @@ void main() {
           patternKey: any(named: 'patternKey'),
           params: any(named: 'params'),
           page: any(named: 'page'),
+          onCancel: any(named: 'onCancel'),
         ),
       ).called(4);
     });
@@ -253,6 +261,7 @@ void main() {
           patternKey: 'good',
           params: const {},
           page: 1,
+          onCancel: any(named: 'onCancel'),
         ),
       ).thenAnswer((_) async => _result([_content('samehadaku', 'c1')]));
       var flakyCalls = 0;
@@ -262,6 +271,7 @@ void main() {
           patternKey: 'flaky',
           params: const {},
           page: 1,
+          onCancel: any(named: 'onCancel'),
         ),
       ).thenAnswer((_) async {
         flakyCalls++;
@@ -288,6 +298,7 @@ void main() {
           patternKey: any(named: 'patternKey'),
           params: any(named: 'params'),
           page: any(named: 'page'),
+          onCancel: any(named: 'onCancel'),
         ),
       ).thenAnswer((_) async => _result([_content('samehadaku', 'c1')]));
 
@@ -300,8 +311,39 @@ void main() {
           patternKey: any(named: 'patternKey'),
           params: any(named: 'params'),
           page: any(named: 'page'),
+          onCancel: any(named: 'onCancel'),
         ),
       ).called(1);
+    });
+
+    test('invokes registered onCancel callbacks on close', () async {
+      final completer = Completer<ContentListResult>();
+      var cancelled = false;
+      when(() => resolver.homeRailsFor('samehadaku')).thenReturn([_spec('r1')]);
+      when(
+        () => repo.browseRailForSource(
+          sourceId: any(named: 'sourceId'),
+          patternKey: any(named: 'patternKey'),
+          params: any(named: 'params'),
+          page: any(named: 'page'),
+          onCancel: any(named: 'onCancel'),
+        ),
+      ).thenAnswer((inv) {
+        final onCancel =
+            inv.namedArguments[#onCancel] as void Function(void Function())?;
+        onCancel?.call(() => cancelled = true);
+        return completer.future;
+      });
+
+      final loadFuture = cubit.load('samehadaku');
+      await Future<void>.delayed(Duration.zero);
+      expect(cancelled, isFalse);
+
+      await cubit.close();
+      expect(cancelled, isTrue);
+
+      completer.complete(_result(const []));
+      await loadFuture;
     });
   });
 }
