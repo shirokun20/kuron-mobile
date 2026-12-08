@@ -126,14 +126,21 @@ extension _GenericRestSearch on GenericRestAdapter {
     }
     final paginationCfg =
         (apiList['pagination'] as Map<String, dynamic>?) ?? {};
+    // Offset actually requested below. Responses that echo no limit/offset
+    // (e.g. Kemono/Coomer list envelopes) fall back to these values when
+    // deriving `hasNext`/`totalPages`.
+    var requestedOffset = 0;
+    var requestedPageSize = paginationCfg['pageSize'] as int? ?? 20;
     if (paginationCfg['offsetMode'] == true) {
       final pageSize = paginationCfg['pageSize'] as int? ?? 20;
+      requestedPageSize = pageSize;
       final maxOffset = paginationCfg['maxOffset'] as int?;
       var offset = ((filter.page > 0 ? filter.page : 1) - 1) * pageSize;
       // Guard offset-based sources that enforce strict query window caps.
       if (maxOffset != null && offset > maxOffset) {
         offset = maxOffset;
       }
+      requestedOffset = offset;
       url = url.replaceAll('{offset}', offset.toString());
     }
     url = _applyLanguagePlaceholder(
@@ -184,7 +191,11 @@ extension _GenericRestSearch on GenericRestAdapter {
       final fieldsConfig = (apiList['fields'] as Map<String, dynamic>?) ?? {};
       final items = rawItems
           .map((item) {
-            final fields = _extractRestFields(item, fieldsConfig);
+            final fields = _extractRestFields(
+              item,
+              fieldsConfig,
+              rawConfig: rawConfig,
+            );
             _resolveLanguageTagMap(fields, rawConfig);
             final mapped = GenericContentMapper.toListItem(
               fields,
@@ -209,11 +220,13 @@ extension _GenericRestSearch on GenericRestAdapter {
         final maxOffset = paginationCfg['maxOffset'] as int?;
 
         final total = int.tryParse(totalStr ?? '');
-        final limit = int.tryParse(limitStr ?? '');
-        final offset = int.tryParse(offsetStr ?? '');
+        // Envelopes without limit/offset echoes (Kemono/Coomer) fall back
+        // to the requested values so `hasNext` still resolves.
+        final limit = int.tryParse(limitStr ?? '') ?? requestedPageSize;
+        final offset = int.tryParse(offsetStr ?? '') ?? requestedOffset;
         totalItems = total;
 
-        if (total != null && limit != null && offset != null) {
+        if (total != null && limit > 0) {
           hasNext = (offset + limit) < total;
           totalPages = (total / limit).ceil();
 

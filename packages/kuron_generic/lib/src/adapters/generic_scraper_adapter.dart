@@ -79,6 +79,7 @@ import '../parsers/generic_html_parser.dart';
 import '../parsers/html_field_extract.dart' as shared;
 import '../parsers/html_isolate_parse.dart';
 import '../parsers/secondary_fetch.dart';
+import '../readers/base64_html_shell_decoder.dart';
 import '../readers/chapter_protector.dart';
 import '../readers/embed_host_extractor.dart';
 import '../readers/reader_image_resolver.dart';
@@ -116,13 +117,12 @@ part 'generic_scraper_adapter_reader.dart';
 /// supply this callback to load the page off-adapter, sniff its network
 /// traffic for stream URLs, and return them. Each returned map carries the
 /// stream in `'url'` with an optional per-stream `'referer'` override.
-typedef VideoStreamSniffer =
-    Future<List<Map<String, dynamic>>> Function({
-      required String url,
-      Map<String, String>? headers,
-      int? timeoutMs,
-      List<String>? allowedHosts,
-    });
+typedef VideoStreamSniffer = Future<List<Map<String, dynamic>>> Function({
+  required String url,
+  Map<String, String>? headers,
+  int? timeoutMs,
+  List<String>? allowedHosts,
+});
 
 class GenericScraperAdapter implements GenericAdapter {
   @override
@@ -305,6 +305,36 @@ class GenericScraperAdapter implements GenericAdapter {
 
     headers.putIfAbsent('Referer', () => fallbackReferer);
     return headers;
+  }
+
+  /// Default ceiling for [decodeBase64HtmlShell] when the config declares no
+  /// `responseMaxDecodedBytes`. Shells decode to ordinary catalogue HTML
+  /// (observed ~1 MB), so 4 MB leaves ample headroom.
+  static const int _defaultShellMaxDecodedBytes = 4 * 1024 * 1024;
+
+  /// Opt-in document transform for scraper HTML fetches. Declared as
+  /// `scraper.responseTransform: "base64HtmlShell"` (or equivalently
+  /// `scraper.response.transform`); any other value — or none — returns
+  /// [body] untouched. The Yeshex shell decodes to plain HTML which the
+  /// normal DOM pipeline then parses; challenge/malformed/oversized shells
+  /// pass through unchanged per the decoder contract.
+  String _applyScraperResponseTransform(
+    String body,
+    Map<String, dynamic> rawConfig,
+  ) {
+    final scraper = rawConfig['scraper'];
+    if (scraper is! Map) return body;
+    final nested = scraper['response'];
+    final transform =
+        scraper['responseTransform'] ??
+        (nested is Map ? nested['transform'] : null);
+    if (transform != 'base64HtmlShell') return body;
+    final nestedMax = nested is Map ? nested['maxDecodedBytes'] : null;
+    final maxDecodedBytes =
+        (scraper['responseMaxDecodedBytes'] as num?)?.toInt() ??
+        (nestedMax as num?)?.toInt() ??
+        _defaultShellMaxDecodedBytes;
+    return decodeBase64HtmlShell(body, maxDecodedBytes: maxDecodedBytes);
   }
 
   /// Absolute `/wp-admin/admin-ajax.php` endpoint for a page URL, keeping only

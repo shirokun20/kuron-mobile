@@ -388,6 +388,13 @@ extension _GenericScraperBrowse on GenericScraperAdapter {
                 ),
               ),
             );
+      // Opt-in Yeshex shell decode (scraper.responseTransform): the fetched
+      // document may be a base64 shell; the DOM pipeline below parses the
+      // decoded HTML. Untouched when unconfigured.
+      final listHtml = _applyScraperResponseTransform(
+        response.data ?? '',
+        rawConfig,
+      );
       // Next.js "ad-frame" family: the first response only carries a
       // short-lived token; the real list lives behind a second endpoint.
       // A successful decode is authoritative (items + total/last_page), so
@@ -401,7 +408,7 @@ extension _GenericScraperBrowse on GenericScraperAdapter {
         final secondaryPayload = await _fetchSecondaryPayload(
           spec: secondarySpec,
           pageUrl: url,
-          pageBody: response.data ?? '',
+          pageBody: listHtml,
           rawConfig: rawConfig,
           cancelToken: cancelToken,
           extra: <String, String>{'page': '$currentPage'},
@@ -487,7 +494,7 @@ extension _GenericScraperBrowse on GenericScraperAdapter {
       final lastSel = paginationConfig['last'] as String?;
 
       final parsed = await extractListPageInIsolate(
-        response.data ?? '',
+        listHtml,
         job: shared.ListPageJob(
           container: container ?? '',
           fields: fieldsConfig,

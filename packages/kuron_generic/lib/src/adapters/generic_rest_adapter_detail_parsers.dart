@@ -629,7 +629,8 @@ extension _GenericRestDetailParsers on GenericRestAdapter {
 
     final chapters = <Chapter>[];
     for (final c in rawChapters) {
-      final cFieldsExtracted = _extractRestFields(c, cFields);
+      final cFieldsExtracted =
+          _extractRestFields(c, cFields, rawConfig: rawConfig);
 
       // For multi-chapter works, prepend manga slug to chapter slug
       // Format: {mangaSlug}/{chapterSlug}
