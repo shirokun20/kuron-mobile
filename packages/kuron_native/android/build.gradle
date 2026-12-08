@@ -76,6 +76,10 @@ android {
 
     dependencies {
         testImplementation("org.jetbrains.kotlin:kotlin-test")
+        // Provides kotlin.test.Test on JUnit5 (kotlin-test alone only ships
+        // assertions on this Kotlin version). Pinned: the Flutter loader only
+        // supplies a version for kotlin-test, not for this artifact.
+        testImplementation("org.jetbrains.kotlin:kotlin-test-junit5:2.4.20")
         testImplementation("org.mockito:mockito-core:5.0.0")
 
         // Native feature dependencies
@@ -105,6 +109,9 @@ android {
     }
 
     testOptions {
+        // Media3 value objects (Format/Tracks) call into android.text.TextUtils;
+        // return defaults instead of throwing on the unit-test stub android.jar.
+        unitTests.returnDefaultValues = true
         unitTests.all {
             useJUnitPlatform()
 

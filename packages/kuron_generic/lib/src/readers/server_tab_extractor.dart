@@ -471,6 +471,32 @@ class ServerTabExtractor {
     );
   }
 
+  /// Opt-in gate for `reader.video.includeUnresolvedServerPages`: decides
+  /// whether an embed candidate that pure Dart could not resolve may be kept
+  /// as a WebView page entry (`VideoStreamKind.page`).
+  ///
+  /// Pure and isolate-safe: only string inputs are inspected. Accepts an
+  /// `https` URL with no userinfo whose host is either listed in the source's
+  /// confirmed embed hosts ([allowedHosts], lowercased) or the chapter's own
+  /// first-party host (e.g. a query-less Server 1 tab on the canonical
+  /// chapter URL). Everything else (non-HTTPS, unknown third-party hosts,
+  /// userinfo URLs) is rejected so ads/trackers never become Sources entries.
+  static bool isUnresolvedPageCandidate({
+    required String embedUrl,
+    required String chapterUrl,
+    required Set<String> allowedHosts,
+  }) {
+    final uri = Uri.tryParse(embedUrl.trim());
+    if (uri == null) return false;
+    if (uri.scheme != 'https') return false;
+    final host = uri.host.trim().toLowerCase();
+    if (host.isEmpty || uri.userInfo.isNotEmpty) return false;
+    if (allowedHosts.contains(host)) return true;
+    final chapterHost =
+        Uri.tryParse(chapterUrl)?.host.trim().toLowerCase() ?? '';
+    return chapterHost.isNotEmpty && host == chapterHost;
+  }
+
   static String? _resolveOptionEmbed({
     required String decoded,
     required String embedSelector,

@@ -1,6 +1,6 @@
 package id.nhasix.kuron_native.kuron_native.download
 
-import kotlin.test.Test
+import org.junit.jupiter.api.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertNotEquals
 

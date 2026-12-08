@@ -1184,6 +1184,9 @@ extension _GenericScraperReader on GenericScraperAdapter {
           // Phase 1: resolve every candidate with pure Dart before touching any
           // WebView. One successful host is enough to short-circuit sniffing.
           final dartHandled = List<bool>.filled(embedCandidates.length, false);
+          // Tabs Dart resolved even to an already-known stream URL: still
+          // handled, so the opt-in page fallback must not shadow them.
+          final dartResolved = List<bool>.filled(embedCandidates.length, false);
           for (var i = 0; i < embedCandidates.length; i++) {
             final candidate = embedCandidates[i];
             _throwIfCancelled(cancelToken, candidate.embedUrl);
@@ -1197,6 +1200,7 @@ extension _GenericScraperReader on GenericScraperAdapter {
               cancelToken: cancelToken,
             );
             if (directSources.isEmpty) continue;
+            dartResolved[i] = true;
             var added = false;
             for (final src in directSources) {
               if (!seenVideo.add(src.url)) continue;
@@ -1290,6 +1294,58 @@ extension _GenericScraperReader on GenericScraperAdapter {
                   ),
                 );
               }
+            }
+          }
+          // Opt-in (`reader.video.includeUnresolvedServerPages`, C3): keep
+          // valid-but-unresolved server tabs as WebView page entries so the
+          // user can still open them. Runs after Dart/sniff so native
+          // streams stay default and listed first; performs no network of
+          // its own, so a Dart success never triggers slow per-tab sniffing.
+          if (videoMap['includeUnresolvedServerPages'] == true) {
+            final resolvedTabIds = <String>{
+              for (final src in videoSources)
+                if (src.serverId != null) src.serverId!,
+            };
+            final allowedEmbedHosts = <String>{
+              ..._readAllowedHosts(videoMap['embedHosts']),
+            };
+            var appendedPages = 0;
+            for (var i = 0; i < embedCandidates.length; i++) {
+              // Dart-resolved (fresh or duplicate URL) and sniff-resolved
+              // tabs already play natively — never shadow them with a page.
+              if (dartHandled[i] || dartResolved[i]) continue;
+              final candidate = embedCandidates[i];
+              if (resolvedTabIds.contains(candidate.tabId)) continue;
+              if (!ServerTabExtractor.isUnresolvedPageCandidate(
+                embedUrl: candidate.embedUrl,
+                chapterUrl: workingUrl,
+                allowedHosts: allowedEmbedHosts,
+              )) {
+                continue;
+              }
+              final pageUrl = candidate.embedUrl.trim();
+              // Never duplicate the configured fallback page or an already
+              // surfaced stream URL in the Sources dialog.
+              if (fallbackPage != null && fallbackPage == pageUrl) continue;
+              if (!seenVideo.add(pageUrl)) continue;
+              videoSources.add(
+                VideoStreamSource(
+                  id: '${candidate.tabId}-page',
+                  label: candidate.label,
+                  url: pageUrl,
+                  kind: VideoStreamKind.page,
+                  serverId: candidate.tabId,
+                  serverLabel: candidate.label,
+                  referer: chapterReferer,
+                ),
+              );
+              appendedPages++;
+            }
+            if (appendedPages > 0) {
+              _logger.i(
+                '$_sourceId video chapter: $appendedPages unresolved '
+                'server page(s) kept after native streams',
+              );
             }
           }
         }

@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="video_quality">Quality</string>
+    <string name="video_quality_auto">Auto</string>
+    <string name="video_quality_height_format">%1$dp</string>
+</resources>

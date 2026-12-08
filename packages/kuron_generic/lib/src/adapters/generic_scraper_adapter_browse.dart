@@ -499,6 +499,7 @@ extension _GenericScraperBrowse on GenericScraperAdapter {
           linksSelector: linksSel,
           lastSelector: lastSel,
           pagedMode: (paginationConfig['mode'] as String?) == 'paged',
+          coverFallback: listConfig['coverFallback'] as String?,
         ),
         pageUrl: url,
         baseUrl: _urlBuilder.baseUrl,

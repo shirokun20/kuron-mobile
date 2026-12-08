@@ -187,6 +187,123 @@ void main() {
     });
   });
 
+  group('tanstackVideo cover fallback (A3)', () {
+    // Synthetic HentaiWorld-shaped fixture: most cards ship no <img> until the
+    // client hydrates, while the $_TSR.router script already carries slug →
+    // cover records. Record order is deliberately not DOM order.
+    const tanstackHtml = r'''
+<html><body>
+<script>
+$_TSR.router={"loading":false};
+$R[7]={slug:"dummy-two",coverUrl:"https:\/\/cdn.hentaiworld.tv\/c1\/cover-536.webp",thumbUrl:"https:\/\/cdn.hentaiworld.tv\/c1\/thumb-268.webp"};
+$R[3]={slug:"dummy-one",coverUrl:"https:\/\/cdn.hentaiworld.tv\/c2\/cover-536.webp"};
+$R[9]={slug:"dummy-three",thumbUrl:"https:\/\/cdn.hentaiworld.tv\/c3\/thumb-268.webp?w=268\u0026h=150"};
+$R[11]={slug:"dummy-evil",coverUrl:"https:\/\/evil.example\/x.webp",thumbUrl:"http:\/\/cdn.hentaiworld.tv\/x.webp"};
+$R[13]={slug:"dummy-broken",coverUrl:};
+$R[15]={title:"no slug here"};
+</script>
+<article class="card">
+  <a class="link" href="https://site.test/video/dummy-one/">Dummy One</a>
+  <img class="pic" src="https://cdn.test/dom-one.jpg" />
+</article>
+<article class="card">
+  <a class="link" href="https://site.test/video/dummy-two/">Dummy Two</a>
+</article>
+<article class="card">
+  <a class="link" href="https://site.test/video/dummy-three/">Dummy Three</a>
+</article>
+<article class="card">
+  <a class="link" href="https://site.test/video/dummy-evil/">Dummy Evil</a>
+</article>
+<article class="card">
+  <a class="link" href="https://site.test/video/dummy-unknown/">Dummy Unknown</a>
+</article>
+</body></html>
+''';
+
+    Map<String, dynamic> tanstackFields() => {
+      'id': {'selector': 'a.link', 'attribute': 'href', 'transform': 'slug'},
+      'title': {'selector': 'a.link'},
+      'coverUrl': {'selector': 'img.pic', 'attribute': 'src'},
+    };
+
+    ListPageJob tanstackJob({String? coverFallback}) => ListPageJob(
+      container: 'article.card',
+      fields: tanstackFields(),
+      coverFallback: coverFallback,
+    );
+
+    Map<String, String> coversOf(Map<String, dynamic> result) => {
+      for (final item in (result['items'] as List).cast<Map<String, dynamic>>())
+        (item['id'] as String): ((item['coverUrl'] as String?) ?? ''),
+    };
+
+    test('fills empty covers, DOM cover wins, rejects bad hosts', () async {
+      final result = await extractListPageInIsolate(
+        tanstackHtml,
+        job: tanstackJob(coverFallback: 'tanstackVideo'),
+        pageUrl: 'https://site.test/new-releases',
+        baseUrl: 'https://site.test',
+      );
+      final covers = coversOf(result);
+      // DOM cover always wins over the hydration record.
+      expect(covers['dummy-one'], 'https://cdn.test/dom-one.jpg');
+      // Empty cards are filled regardless of record order.
+      expect(
+        covers['dummy-two'],
+        'https://cdn.hentaiworld.tv/c1/cover-536.webp',
+      );
+      // coverUrl missing → thumbUrl fallback, with \u0026 decoded to &.
+      expect(
+        covers['dummy-three'],
+        'https://cdn.hentaiworld.tv/c3/thumb-268.webp?w=268&h=150',
+      );
+      // Off-CDN https and non-https records are rejected.
+      expect(covers['dummy-evil'], isEmpty);
+      // Unknown slugs keep an empty cover.
+      expect(covers['dummy-unknown'], isEmpty);
+    });
+
+    test('route without opt-in leaves empty covers untouched', () async {
+      final result = await extractListPageInIsolate(
+        tanstackHtml,
+        job: tanstackJob(),
+        pageUrl: 'https://site.test/new-releases',
+        baseUrl: 'https://site.test',
+      );
+      final covers = coversOf(result);
+      expect(covers['dummy-one'], 'https://cdn.test/dom-one.jpg');
+      expect(covers['dummy-two'], isEmpty);
+      expect(covers['dummy-three'], isEmpty);
+    });
+
+    test('isolate result matches the sync path with the fallback', () async {
+      final job = tanstackJob(coverFallback: 'tanstackVideo');
+      final viaIsolate = await extractListPageInIsolate(
+        tanstackHtml,
+        job: job,
+        pageUrl: 'https://site.test/new-releases',
+        baseUrl: 'https://site.test',
+      );
+      final parser = GenericHtmlParser(logger: Logger(level: Level.off));
+      final sync = extractListPage(
+        parser,
+        html_parser.parse(tanstackHtml),
+        job,
+        'https://site.test/new-releases',
+        'https://site.test',
+      );
+      expect(jsonEncode(viaIsolate['items']), jsonEncode(sync['items']));
+    });
+
+    test('ListPageJob toMap/fromMap round-trips coverFallback', () {
+      final job = tanstackJob(coverFallback: 'tanstackVideo');
+      final restored = ListPageJob.fromMap(job.toMap());
+      expect(restored.coverFallback, 'tanstackVideo');
+      expect(ListPageJob.fromMap(tanstackJob().toMap()).coverFallback, isNull);
+    });
+  });
+
   group('shared transforms', () {
     test('cleanText collapses whitespace like the adapter contract', () {
       expect(applyFieldTransform('  A\n   B  ', 'cleanText'), 'A B');

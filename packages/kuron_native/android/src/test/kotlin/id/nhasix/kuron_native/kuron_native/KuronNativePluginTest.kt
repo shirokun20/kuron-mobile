@@ -3,7 +3,7 @@ package id.nhasix.kuron_native.kuron_native
 import io.flutter.plugin.common.MethodCall
 import io.flutter.plugin.common.MethodChannel
 import org.mockito.Mockito
-import kotlin.test.Test
+import org.junit.jupiter.api.Test
 import id.nhasix.kuron_native.kuron_native.network.DnsResolver
 
 /*

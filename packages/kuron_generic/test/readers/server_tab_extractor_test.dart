@@ -338,5 +338,143 @@ void main() {
       expect(results[1].tabId, 'p2');
       expect(results[1].embedUrl, 'https://player.abyssplayer.com/embed/omega');
     });
+
+    test(
+      'query-less Server 1 tab keeps a stable ID no other tab may take',
+      () async {
+        final dio = Dio();
+        const chapterUrl = 'https://arringtonaccuracy.com/dreamquil-2026/';
+        dio.interceptors.add(
+          InterceptorsWrapper(
+            onRequest: (options, handler) {
+              final u = options.uri.toString();
+              if (u == chapterUrl) {
+                return handler.resolve(
+                  Response(
+                    requestOptions: options,
+                    statusCode: 200,
+                    data: '<iframe src="https://abyss.example/e/1"></iframe>',
+                  ),
+                );
+              }
+              if (u == '$chapterUrl?player=2') {
+                return handler.resolve(
+                  Response(
+                    requestOptions: options,
+                    statusCode: 200,
+                    data:
+                        '<iframe src="https://morencius.example/e/2"></iframe>',
+                  ),
+                );
+              }
+              return handler.resolve(
+                Response(requestOptions: options, statusCode: 404),
+              );
+            },
+          ),
+        );
+
+        const html =
+            '<ul class="muvipro-player-tabs">'
+            '<li><a href="https://arringtonaccuracy.com/dreamquil-2026/">Server 1</a></li>'
+            '<li><a href="https://arringtonaccuracy.com/dreamquil-2026/">Mirror 1</a></li>'
+            '<li><a href="?player=2">Server 2</a></li></ul>';
+        const config = {
+          'mode': 'formGet',
+          'tabSelector': '.muvipro-player-tabs a[href]',
+          'embedSelector': 'iframe[src]',
+        };
+
+        Future<List<ServerEmbedCandidate>> run() =>
+            ServerTabExtractor.extractFormGetEmbeds(
+              dio: dio,
+              html: html,
+              chapterUrl: chapterUrl,
+              config: config,
+            );
+
+        final first = await run();
+        // The duplicate "Mirror 1" anchor resolves to the same canonical tab
+        // URL, so it must not steal the ID or append a second candidate.
+        expect(first, hasLength(2));
+        expect(first[0].label, 'Server 1');
+        expect(first[0].embedUrl, 'https://abyss.example/e/1');
+        final server1TabId = first[0].tabId;
+        expect(server1TabId, isNotEmpty);
+        expect(server1TabId, isNot('p2'));
+        expect(first[1].tabId, 'p2');
+
+        // A second extraction yields the same stable IDs.
+        final second = await run();
+        expect(
+          second.map((c) => c.tabId).toList(),
+          first.map((c) => c.tabId).toList(),
+        );
+      },
+    );
+  });
+
+  group('ServerTabExtractor.isUnresolvedPageCandidate (A2)', () {
+    const chapterUrl = 'https://new39.ngefilm.site/omega-2026/';
+
+    test('accepts confirmed embed hosts (case-insensitive)', () {
+      expect(
+        ServerTabExtractor.isUnresolvedPageCandidate(
+          embedUrl: 'https://HGCloud.to/e/abc',
+          chapterUrl: chapterUrl,
+          allowedHosts: {'hgcloud.to'},
+        ),
+        isTrue,
+      );
+    });
+
+    test('accepts the first-party chapter host', () {
+      expect(
+        ServerTabExtractor.isUnresolvedPageCandidate(
+          embedUrl: chapterUrl,
+          chapterUrl: chapterUrl,
+          allowedHosts: const {},
+        ),
+        isTrue,
+      );
+    });
+
+    test('rejects unknown third-party hosts', () {
+      expect(
+        ServerTabExtractor.isUnresolvedPageCandidate(
+          embedUrl: 'https://ads.example.com/e/x',
+          chapterUrl: chapterUrl,
+          allowedHosts: {'hgcloud.to'},
+        ),
+        isFalse,
+      );
+    });
+
+    test('rejects non-HTTPS and userinfo URLs', () {
+      expect(
+        ServerTabExtractor.isUnresolvedPageCandidate(
+          embedUrl: 'http://hgcloud.to/e/abc',
+          chapterUrl: chapterUrl,
+          allowedHosts: {'hgcloud.to'},
+        ),
+        isFalse,
+      );
+      expect(
+        ServerTabExtractor.isUnresolvedPageCandidate(
+          embedUrl: 'https://user:pass@hgcloud.to/e/abc',
+          chapterUrl: chapterUrl,
+          allowedHosts: {'hgcloud.to'},
+        ),
+        isFalse,
+      );
+      expect(
+        ServerTabExtractor.isUnresolvedPageCandidate(
+          embedUrl: 'not a url',
+          chapterUrl: chapterUrl,
+          allowedHosts: {'hgcloud.to'},
+        ),
+        isFalse,
+      );
+    });
   });
 }

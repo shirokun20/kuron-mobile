@@ -3648,6 +3648,7 @@ void main() {
   });
 
   _mdFallbackTests();
+  _hwCoverFallbackTests();
 }
 
 // ── Detail taxonomy fallback (mangadistrict/Madara shape) ────────────────────
@@ -3668,12 +3669,8 @@ const _mdFallbackConfig = {
     'urlPatterns': {
       'detail': '/manga/{id}/',
       'chapter': '/{id}/',
-      'genreSearch': {
-        'url': '/publication-genre/{tag}/',
-      },
-      'tagSearch': {
-        'url': '/publication-tag/{tag}/',
-      },
+      'genreSearch': {'url': '/publication-genre/{tag}/'},
+      'tagSearch': {'url': '/publication-tag/{tag}/'},
     },
     'selectors': {
       'detail': {
@@ -3730,44 +3727,156 @@ void _mdFallbackTests() {
       adapter = _buildMdFallbackAdapter(dio);
     });
 
-    test(
-      'extracts genre + tag items from scoped links and JSON-LD '
-      'when the configured selector matches nothing',
-      () async {
-        dioAdapter.onGet(
-          '$_mdFallbackBaseUrl/manga/mtp-solo-leveling/',
-          (s) => s.reply(
-            200,
-            _mdFallbackDetailHtml,
-            headers: {
-              Headers.contentTypeHeader: ['text/html; charset=utf-8'],
+    test('extracts genre + tag items from scoped links and JSON-LD '
+        'when the configured selector matches nothing', () async {
+      dioAdapter.onGet(
+        '$_mdFallbackBaseUrl/manga/mtp-solo-leveling/',
+        (s) => s.reply(
+          200,
+          _mdFallbackDetailHtml,
+          headers: {
+            Headers.contentTypeHeader: ['text/html; charset=utf-8'],
+          },
+        ),
+      );
+
+      final result = await adapter.fetchDetail(
+        'mtp-solo-leveling',
+        _mdFallbackConfig,
+      );
+
+      expect(result.content.title, 'MTP Solo Leveling');
+      final byName = {for (final t in result.content.tags) t.name: t};
+      // Scoped href rows (real URLs/slugs) + the non-duplicate JSON-LD
+      // genre; chrome links and the JSON-LD "Action" twin stay out.
+      expect(byName.keys, unorderedEquals(['Action', 'Completed', 'Fantasy']));
+      expect(byName['Action']!.type, 'genre');
+      expect(byName['Action']!.slug, 'action');
+      expect(byName['Action']!.url, '/publication-genre/action/');
+      expect(byName['Completed']!.type, 'tag');
+      expect(byName['Completed']!.slug, 'completed');
+      expect(byName['Completed']!.url, '/publication-tag/completed/');
+      expect(byName['Fantasy']!.type, 'genre');
+    });
+  });
+}
+
+// ── tanstackVideo coverFallback (HentaiWorld shape, A3) ──────────────────────
+//
+// Offline: synthetic non-explicit cards — one ships a DOM <img>, two ship
+// none until the client hydrates — plus the `$_TSR.router` hydration script
+// carrying slug → cover records out of DOM order. The browse path must fill
+// the empty covers only when the list opts into `coverFallback`.
+
+const _hwCoverBaseUrl = 'https://hentaiworld.test';
+
+Map<String, dynamic> _hwCoverConfig({required bool fallback}) => {
+  'source': 'hentaiworldtest',
+  'baseUrl': _hwCoverBaseUrl,
+  'scraper': {
+    'urlPatterns': {
+      'home': {
+        'url': '/new-releases',
+        'list': {
+          'container': 'article.card',
+          'fields': {
+            'id': {
+              'selector': 'a.video-link',
+              'attribute': 'href',
+              'transform': 'slug',
             },
-          ),
-        );
-
-        final result = await adapter.fetchDetail(
-          'mtp-solo-leveling',
-          _mdFallbackConfig,
-        );
-
-        expect(result.content.title, 'MTP Solo Leveling');
-        final byName = {
-          for (final t in result.content.tags) t.name: t,
-        };
-        // Scoped href rows (real URLs/slugs) + the non-duplicate JSON-LD
-        // genre; chrome links and the JSON-LD "Action" twin stay out.
-        expect(
-          byName.keys,
-          unorderedEquals(['Action', 'Completed', 'Fantasy']),
-        );
-        expect(byName['Action']!.type, 'genre');
-        expect(byName['Action']!.slug, 'action');
-        expect(byName['Action']!.url, '/publication-genre/action/');
-        expect(byName['Completed']!.type, 'tag');
-        expect(byName['Completed']!.slug, 'completed');
-        expect(byName['Completed']!.url, '/publication-tag/completed/');
-        expect(byName['Fantasy']!.type, 'genre');
+            'title': {'selector': 'a.video-link'},
+            'coverUrl': {'selector': 'img.cover', 'attribute': 'src'},
+          },
+          if (fallback) 'coverFallback': 'tanstackVideo',
+        },
       },
-    );
+    },
+  },
+};
+
+const _hwCoverHtml = r'''
+<html><body>
+<script>
+$_TSR.router={"loading":false};
+$R[4]={slug:"dummy-two",coverUrl:"https:\/\/cdn.hentaiworld.tv\/c1\/cover-536.webp",thumbUrl:"https:\/\/cdn.hentaiworld.tv\/c1\/thumb-268.webp"};
+$R[2]={slug:"dummy-one",coverUrl:"https:\/\/cdn.hentaiworld.tv\/c2\/cover-536.webp"};
+$R[8]={slug:"dummy-three",thumbUrl:"https:\/\/cdn.hentaiworld.tv\/c3\/thumb-268.webp"};
+</script>
+<article class="card">
+  <a class="video-link" href="https://hentaiworld.test/watch/dummy-one/">Dummy One</a>
+  <img class="cover" src="https://cdn.test/dom-one.jpg" />
+</article>
+<article class="card">
+  <a class="video-link" href="https://hentaiworld.test/watch/dummy-two/">Dummy Two</a>
+</article>
+<article class="card">
+  <a class="video-link" href="https://hentaiworld.test/watch/dummy-three/">Dummy Three</a>
+</article>
+</body></html>
+''';
+
+GenericScraperAdapter _buildHwCoverAdapter(Dio dio) {
+  return GenericScraperAdapter(
+    dio: dio,
+    urlBuilder: const GenericUrlBuilder(baseUrl: _hwCoverBaseUrl),
+    parser: GenericHtmlParser(logger: Logger(level: Level.off)),
+    logger: Logger(level: Level.off),
+    sourceId: 'hentaiworldtest',
+  );
+}
+
+void _hwCoverFallbackTests() {
+  group('GenericScraperAdapter.search() — tanstackVideo coverFallback', () {
+    late Dio dio;
+    late DioAdapter dioAdapter;
+    late GenericScraperAdapter adapter;
+
+    setUp(() {
+      dio = Dio(BaseOptions(baseUrl: _hwCoverBaseUrl));
+      dioAdapter = DioAdapter(dio: dio, matcher: const UrlRequestMatcher());
+      adapter = _buildHwCoverAdapter(dio);
+    });
+
+    Future<AdapterSearchResult> searchHome({required bool fallback}) {
+      dioAdapter.onGet(
+        '$_hwCoverBaseUrl/new-releases',
+        (s) => s.reply(
+          200,
+          _hwCoverHtml,
+          headers: {
+            Headers.contentTypeHeader: ['text/html; charset=utf-8'],
+          },
+        ),
+      );
+      return adapter.search(
+        const SearchFilter(query: '', page: 1),
+        _hwCoverConfig(fallback: fallback),
+      );
+    }
+
+    test('fills empty covers from hydration, DOM cover wins', () async {
+      final result = await searchHome(fallback: true);
+      expect(result.items, hasLength(3));
+      final covers = {for (final item in result.items) item.id: item.coverUrl};
+      expect(covers['dummy-one'], 'https://cdn.test/dom-one.jpg');
+      expect(
+        covers['dummy-two'],
+        'https://cdn.hentaiworld.tv/c1/cover-536.webp',
+      );
+      expect(
+        covers['dummy-three'],
+        'https://cdn.hentaiworld.tv/c3/thumb-268.webp',
+      );
+    });
+
+    test('route without opt-in keeps empty covers', () async {
+      final result = await searchHome(fallback: false);
+      expect(result.items, hasLength(3));
+      final covers = {for (final item in result.items) item.id: item.coverUrl};
+      expect(covers['dummy-one'], 'https://cdn.test/dom-one.jpg');
+      expect(covers['dummy-two'], isEmpty);
+      expect(covers['dummy-three'], isEmpty);
+    });
   });
 }

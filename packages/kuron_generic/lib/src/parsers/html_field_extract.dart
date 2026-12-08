@@ -431,9 +431,11 @@ Map<String, dynamic> extractDocumentFields(
         // only non-empty span is a count badge like (2), read from `el`.
         final nameEl = (spans.length >= 2 && nonCountSpans.isNotEmpty)
             ? nonCountSpans.first
-            : (spans.length == 1 && countSpan == null && nonCountSpans.isNotEmpty)
-                ? nonCountSpans.first
-                : el;
+            : (spans.length == 1 &&
+                  countSpan == null &&
+                  nonCountSpans.isNotEmpty)
+            ? nonCountSpans.first
+            : el;
 
         // Honor the field's `attribute` + `transform`, otherwise fall back
         // to the element's display text as the tag name.
@@ -617,9 +619,11 @@ Map<String, dynamic> extractDocumentFields(
   // `genre` metadata and main-content taxonomy links instead of leaving
   // the detail tagless.
   final hasTaxonomyRows = allTagObjectMaps.any(
-    (row) => const {'tag', 'genre', 'category'}.contains(
-      (row['type']?.toString() ?? '').toLowerCase(),
-    ),
+    (row) => const {
+      'tag',
+      'genre',
+      'category',
+    }.contains((row['type']?.toString() ?? '').toLowerCase()),
   );
   final declaresTaxonomy =
       fieldsConfig.containsKey('tags') ||
@@ -920,8 +924,9 @@ List<Map<String, dynamic>> _jsonLdGenreRows(dom.Document doc) {
     }
   }
 
-  for (final script
-      in doc.querySelectorAll('script[type="application/ld+json"]')) {
+  for (final script in doc.querySelectorAll(
+    'script[type="application/ld+json"]',
+  )) {
     final raw = script.text.trim();
     if (raw.isEmpty) continue;
     try {
@@ -992,6 +997,11 @@ class ListPageJob {
   final String? lastSelector;
   final bool pagedMode;
 
+  /// Optional list-level cover fallback (e.g. `'tanstackVideo'` fills empty
+  /// `coverUrl` values from the page's TanStack Start hydration script).
+  /// Plain nullable string so the job stays JSON-safe across isolates.
+  final String? coverFallback;
+
   const ListPageJob({
     required this.container,
     required this.fields,
@@ -1003,6 +1013,7 @@ class ListPageJob {
     this.linksSelector,
     this.lastSelector,
     this.pagedMode = false,
+    this.coverFallback,
   });
 
   Map<String, dynamic> toMap() => {
@@ -1016,6 +1027,7 @@ class ListPageJob {
     'linksSelector': linksSelector,
     'lastSelector': lastSelector,
     'pagedMode': pagedMode,
+    'coverFallback': coverFallback,
   };
 
   factory ListPageJob.fromMap(Map<String, dynamic> map) => ListPageJob(
@@ -1033,7 +1045,121 @@ class ListPageJob {
     linksSelector: map['linksSelector'] as String?,
     lastSelector: map['lastSelector'] as String?,
     pagedMode: map['pagedMode'] as bool? ?? false,
+    coverFallback: map['coverFallback'] as String?,
   );
+}
+
+/// Builds the TanStack Start video hydration index for
+/// `coverFallback: 'tanstackVideo'` (HentaiWorld): slug → record props.
+///
+/// Only scans inline scripts carrying the `$_TSR.router` assignment marker
+/// and reads flat `$R[n]={...}` records, decoding just the escaped string
+/// props that are needed. No JavaScript is executed and no detail page is
+/// fetched; malformed records are ignored.
+Map<String, Map<String, String>> buildTanstackVideoIndex(dom.Document doc) {
+  final index = <String, Map<String, String>>{};
+  for (final script in doc.querySelectorAll('script')) {
+    if (script.attributes.containsKey('src')) continue;
+    final text = script.text;
+    if (text.isEmpty || !text.contains(r'$_TSR.router')) continue;
+    for (final record in RegExp(r'\$R\[\d+\]=\{([^}]*)\}').allMatches(text)) {
+      final props = <String, String>{};
+      for (final prop in RegExp(
+        r'([A-Za-z_$][\w$]*)\s*:\s*"((?:[^"\\]|\\.)*)"',
+      ).allMatches(record.group(1)!)) {
+        props[prop.group(1)!] = _unescapeTanstackString(prop.group(2)!);
+      }
+      final slug = props['slug'];
+      if (slug != null && slug.isNotEmpty && !index.containsKey(slug)) {
+        index[slug] = props;
+      }
+    }
+  }
+  return index;
+}
+
+/// Decodes the JS string escapes found in TanStack hydration records
+/// (`\/`, `\"`, `\\`, `\n`, `\uXXXX`, …). Unknown escapes keep their char.
+String _unescapeTanstackString(String value) {
+  final out = StringBuffer();
+  var i = 0;
+  while (i < value.length) {
+    if (value[i] != r'\') {
+      out.write(value[i]);
+      i++;
+      continue;
+    }
+    i++;
+    if (i >= value.length) break;
+    switch (value[i]) {
+      case 'n':
+        out.write('\n');
+      case 'r':
+        out.write('\r');
+      case 't':
+        out.write('\t');
+      case 'b':
+        out.write('\b');
+      case 'f':
+        out.write('\f');
+      case '/':
+        out.write('/');
+      case '"':
+        out.write('"');
+      case "'":
+        out.write("'");
+      case r'\':
+        out.write(r'\');
+      case 'u':
+        if (i + 4 < value.length) {
+          final codePoint = int.tryParse(
+            value.substring(i + 1, i + 5),
+            radix: 16,
+          );
+          if (codePoint != null) {
+            out.writeCharCode(codePoint);
+            i += 4;
+            break;
+          }
+        }
+        out.write('u');
+      default:
+        out.write(value[i]);
+    }
+    i++;
+  }
+  return out.toString();
+}
+
+/// Accepts only absolute HTTPS covers from the HentaiWorld CDN without
+/// userinfo for the `tanstackVideo` fallback.
+bool _isAllowedTanstackCover(String url) {
+  final uri = Uri.tryParse(url.trim());
+  if (uri == null) return false;
+  if (uri.scheme != 'https') return false;
+  if (uri.userInfo.isNotEmpty) return false;
+  return uri.host.toLowerCase() == 'cdn.hentaiworld.tv';
+}
+
+/// Fills an empty `coverUrl` from the TanStack video index keyed by
+/// `fields['id']` slug. Prefers `coverUrl`, then `thumbUrl`; a DOM cover
+/// always wins because non-empty covers return early.
+void _applyTanstackVideoCover(
+  Map<String, dynamic> fields,
+  Map<String, Map<String, String>> index,
+) {
+  final existing = (fields['coverUrl'] as String?) ?? '';
+  if (existing.trim().isNotEmpty) return;
+  final slug = (fields['id'] as String?) ?? '';
+  if (slug.isEmpty) return;
+  final props = index[slug];
+  if (props == null) return;
+  final cover = props['coverUrl']?.trim() ?? '';
+  final thumb = props['thumbUrl']?.trim() ?? '';
+  final chosen = cover.isNotEmpty ? cover : thumb;
+  if (chosen.isNotEmpty && _isAllowedTanstackCover(chosen)) {
+    fields['coverUrl'] = chosen;
+  }
 }
 
 /// Parses a list/search page: item field maps plus pagination signals.
@@ -1054,6 +1180,12 @@ Map<String, dynamic> extractListPage(
 ) {
   final items = <Map<String, dynamic>>[];
   final elements = parser.selectAll(doc, job.container);
+
+  // `coverFallback: 'tanstackVideo'`: one hydration-script scan per page,
+  // applied only to cards whose DOM cover is empty.
+  final tanstackIndex = job.coverFallback == 'tanstackVideo'
+      ? buildTanstackVideoIndex(doc)
+      : null;
 
   for (final el in elements) {
     if (job.sectionFilterEnabled && job.allowedSectionTitles.isNotEmpty) {
@@ -1087,6 +1219,9 @@ Map<String, dynamic> extractListPage(
         fields['id'] = fallbackId;
         id = fallbackId;
       }
+    }
+    if (tanstackIndex != null) {
+      _applyTanstackVideoCover(fields, tanstackIndex);
     }
     if (id.isNotEmpty) {
       items.add(fields);

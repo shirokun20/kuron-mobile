@@ -36,6 +36,7 @@ import androidx.media3.common.MediaItem
 import androidx.media3.common.MimeTypes
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
+import androidx.media3.common.Tracks
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.datasource.okhttp.OkHttpDataSource
 import androidx.media3.exoplayer.ExoPlayer
@@ -63,6 +64,7 @@ class VideoPlayerActivity : AppCompatActivity() {
         const val EXTRA_SOURCES_LABEL = "extra_sources_label"
 
         const val MENU_SOURCES = 1
+        const val MENU_QUALITY = 4
         const val MENU_OPEN_IN_BROWSER = 2
         const val MENU_COPY_LINK = 3
     }
@@ -96,6 +98,8 @@ class VideoPlayerActivity : AppCompatActivity() {
     private var switchGeneration: Int = 0
     private var pendingRollback: Boolean = false
     private var activeWebPageUrl: String? = null
+    private var qualityLevels: List<VideoQualityLevel> = emptyList()
+    private var selectedQualityHeight: Int? = null
 
     private val okHttpClient: OkHttpClient by lazy {
         OkHttpClient.Builder()
@@ -187,6 +191,10 @@ class VideoPlayerActivity : AppCompatActivity() {
 
         val player = ExoPlayer.Builder(this).build().apply {
             addListener(object : Player.Listener {
+                override fun onTracksChanged(tracks: Tracks) {
+                    refreshQualityMenu()
+                }
+
                 override fun onPlaybackStateChanged(playbackState: Int) {
                     if (playbackState == Player.STATE_READY) {
                         confirmedSource = currentSource
@@ -286,6 +294,9 @@ class VideoPlayerActivity : AppCompatActivity() {
         playerView?.visibility = View.VISIBLE
         currentSource = entry
         activeWebPageUrl = null
+        // A new URL starts from Auto: drop any stale manual height override.
+        selectedQualityHeight = null
+        clearVideoOverride(player)
 
         val headers = buildMap {
             putAll(entry.headers)
@@ -335,6 +346,29 @@ class VideoPlayerActivity : AppCompatActivity() {
         player.setMediaSource(mediaSource, resumePositionMs.coerceAtLeast(0L))
         player.playWhenReady = playWhenReady
         player.prepare()
+        refreshQualityMenu()
+    }
+
+    /** Re-reads the video heights on offer and updates Quality visibility. */
+    private fun updateQualityLevels() {
+        val player = exoPlayer
+        qualityLevels = if (player != null && activeWebPageUrl == null) {
+            VideoQualitySelector.collectLevels(player.currentTracks)
+        } else {
+            emptyList()
+        }
+    }
+
+    private fun refreshQualityMenu() {
+        updateQualityLevels()
+        invalidateOptionsMenu()
+    }
+
+    private fun clearVideoOverride(player: ExoPlayer) {
+        player.trackSelectionParameters =
+            player.trackSelectionParameters.buildUpon()
+                .clearOverridesOfType(C.TRACK_TYPE_VIDEO)
+                .build()
     }
 
     private fun switchToSource(target: VideoStreamEntry) {
@@ -354,9 +388,12 @@ class VideoPlayerActivity : AppCompatActivity() {
     @SuppressLint("SetJavaScriptEnabled")
     private fun openWebFallback(url: String, ref: String?) {
         exoPlayer?.pause()
+        exoPlayer?.let { clearVideoOverride(it) }
+        selectedQualityHeight = null
         playerView?.visibility = View.GONE
         sourcesChip?.visibility = View.GONE
         activeWebPageUrl = url
+        refreshQualityMenu()
 
         val wv = webView ?: WebView(this).apply {
             layoutParams = FrameLayout.LayoutParams(
@@ -514,7 +551,8 @@ class VideoPlayerActivity : AppCompatActivity() {
     private fun showSourcesDialog() {
         val options = mutableListOf<Pair<String, () -> Unit>>()
         for (entry in sources) {
-            options.add(entry.label to { switchToSource(entry) })
+            val label = VideoQualitySelector.formatSourceLabel(entry.label, entry.qualityHeight)
+            options.add(label to { switchToSource(entry) })
         }
         val fb = fallbackPageUrl
         if (!fb.isNullOrBlank() && sources.none { it.kind == "page" && it.url == fb }) {
@@ -534,6 +572,51 @@ class VideoPlayerActivity : AppCompatActivity() {
             .setSingleChoiceItems(labels, checkedIndex) { dialog, which ->
                 dialog.dismiss()
                 options[which].second.invoke()
+            }
+            .setNegativeButton(android.R.string.cancel, null)
+            .show()
+    }
+
+    private fun showQualityDialog() {
+        val player = exoPlayer ?: return
+        // Snapshot for labels; the tracks are re-read on submit so a stale
+        // dialog cannot apply an override that no longer exists.
+        val levels = VideoQualitySelector.collectLevels(player.currentTracks)
+        if (!VideoQualitySelector.hasMultipleHeights(levels)) return
+
+        val labels = ArrayList<String>(levels.size + 1)
+        labels.add(getString(R.string.video_quality_auto))
+        for (level in levels) {
+            labels.add(getString(R.string.video_quality_height_format, level.height))
+        }
+        val manualHeight = selectedQualityHeight
+        val checkedIndex = if (manualHeight != null) {
+            levels.indexOfFirst { it.height == manualHeight }.takeIf { it >= 0 }?.plus(1) ?: 0
+        } else {
+            0
+        }
+
+        AlertDialog.Builder(this)
+            .setTitle(getString(R.string.video_quality))
+            .setSingleChoiceItems(labels.toTypedArray(), checkedIndex) { dialog, which ->
+                dialog.dismiss()
+                if (which == 0) {
+                    player.trackSelectionParameters = player.trackSelectionParameters.buildUpon()
+                        .clearOverridesOfType(C.TRACK_TYPE_VIDEO)
+                        .build()
+                    selectedQualityHeight = null
+                } else {
+                    val target = levels.getOrNull(which - 1) ?: return@setSingleChoiceItems
+                    val live = VideoQualitySelector.collectLevels(player.currentTracks)
+                        .firstOrNull { it.height == target.height } ?: return@setSingleChoiceItems
+                    // Video-only override: audio/subtitle selection is untouched,
+                    // and no MediaItem change or seek happens here.
+                    player.trackSelectionParameters = player.trackSelectionParameters.buildUpon()
+                        .setOverrideForType(live.override)
+                        .build()
+                    selectedQualityHeight = target.height
+                }
+                invalidateOptionsMenu()
             }
             .setNegativeButton(android.R.string.cancel, null)
             .show()
@@ -588,13 +671,23 @@ class VideoPlayerActivity : AppCompatActivity() {
             menu.add(0, MENU_SOURCES, 0, label)
                 .setShowAsAction(MenuItem.SHOW_AS_ACTION_IF_ROOM)
         }
+        // Always created; visibility follows the tracks on offer.
+        menu.add(0, MENU_QUALITY, 1, getString(R.string.video_quality))
+            .setShowAsAction(MenuItem.SHOW_AS_ACTION_IF_ROOM)
         intent.getStringExtra(EXTRA_OPEN_IN_BROWSER_LABEL)?.let {
-            menu.add(0, MENU_OPEN_IN_BROWSER, 1, it)
+            menu.add(0, MENU_OPEN_IN_BROWSER, 2, it)
         }
         intent.getStringExtra(EXTRA_COPY_LINK_LABEL)?.let {
-            menu.add(0, MENU_COPY_LINK, 2, it)
+            menu.add(0, MENU_COPY_LINK, 3, it)
         }
         return true
+    }
+
+    override fun onPrepareOptionsMenu(menu: Menu): Boolean {
+        updateQualityLevels()
+        menu.findItem(MENU_QUALITY)?.isVisible =
+            VideoQualitySelector.hasMultipleHeights(qualityLevels)
+        return super.onPrepareOptionsMenu(menu)
     }
 
     override fun onOptionsItemSelected(item: MenuItem): Boolean {
@@ -605,6 +698,10 @@ class VideoPlayerActivity : AppCompatActivity() {
             }
             MENU_SOURCES -> {
                 showSourcesDialog()
+                true
+            }
+            MENU_QUALITY -> {
+                showQualityDialog()
                 true
             }
             MENU_COPY_LINK -> {
