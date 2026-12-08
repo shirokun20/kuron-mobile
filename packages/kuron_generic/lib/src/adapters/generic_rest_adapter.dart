@@ -17,6 +17,7 @@ import '../nhentai/nhentai_shapes.dart';
 import '../models/source_config_runtime.dart';
 import '../parsers/generic_html_parser.dart';
 import '../parsers/generic_json_parser.dart';
+import '../readers/rest_attachment_media.dart';
 import '../url_builder/generic_url_builder.dart';
 import 'generic_adapter.dart';
 import 'fetch_error_hook.dart';
@@ -385,9 +386,7 @@ class GenericRestAdapter implements GenericAdapter {
         '$_sourceId REST search: Got response status=${response.statusCode}',
       );
 
-      final data = response.data is String
-          ? jsonDecode(response.data as String)
-          : response.data;
+      final data = decodeRestJsonBody(response.data);
 
       final selectors = (rawConfig['selectors'] as Map<String, dynamic>?) ?? {};
       final items = _parseItemList(data, selectors, rawConfig);
@@ -454,7 +453,7 @@ class GenericRestAdapter implements GenericAdapter {
       );
     }
 
-    final url = _urlBuilder.buildDetailUrl(detailTemplate, contentId);
+    final url = _resolveRestUrl(detailTemplate, contentId);
     _logger.d('$_sourceId REST detail: $url');
 
     try {
@@ -465,9 +464,7 @@ class GenericRestAdapter implements GenericAdapter {
       final response = await _executeRequest<dynamic>(
         () => _dio.get<dynamic>(url, cancelToken: cancelToken),
       );
-      final data = response.data is String
-          ? jsonDecode(response.data as String)
-          : response.data;
+      final data = decodeRestJsonBody(response.data);
 
       final selectors = (rawConfig['selectors'] as Map<String, dynamic>?) ?? {};
       final imageUrls = _parseImageUrls(data, selectors, rawConfig);
@@ -534,7 +531,7 @@ class GenericRestAdapter implements GenericAdapter {
     final relatedTemplate = endpoints['related'] ?? '';
     if (relatedTemplate.isEmpty) return const [];
 
-    final url = _urlBuilder.buildDetailUrl(relatedTemplate, contentId);
+    final url = _resolveRestUrl(relatedTemplate, contentId);
     try {
       // Prepare request: apply delays + set anti-detection headers
       await _prepareRequest(rawConfig, referer: _getBaseUrl(rawConfig));
@@ -543,9 +540,7 @@ class GenericRestAdapter implements GenericAdapter {
       final response = await _executeRequest<dynamic>(
         () => _dio.get<dynamic>(url, cancelToken: cancelToken),
       );
-      final data = response.data is String
-          ? jsonDecode(response.data as String)
-          : response.data;
+      final data = decodeRestJsonBody(response.data);
 
       // New schema: `api.related` block with `items` + `fields` (e.g. MangaDex
       // /recommendation returns wrapper objects whose manga lives in
@@ -562,7 +557,11 @@ class GenericRestAdapter implements GenericAdapter {
             (apiRelated['fields'] as Map<String, dynamic>?) ?? {};
         return rawItems
             .map((item) {
-              final fields = _extractRestFields(item, fieldsConfig);
+              final fields = _extractRestFields(
+                item,
+                fieldsConfig,
+                rawConfig: rawConfig,
+              );
               final mapped = GenericContentMapper.toListItem(
                 fields,
                 sourceId: _sourceId,
@@ -596,7 +595,7 @@ class GenericRestAdapter implements GenericAdapter {
     final commentsTemplate = endpoints['comments'] ?? '';
     if (commentsTemplate.isEmpty) return const [];
 
-    final url = _urlBuilder.buildDetailUrl(commentsTemplate, contentId);
+    final url = _resolveRestUrl(commentsTemplate, contentId);
     try {
       // Prepare request: apply delays + set anti-detection headers
       await _prepareRequest(rawConfig, referer: _getBaseUrl(rawConfig));
@@ -605,9 +604,7 @@ class GenericRestAdapter implements GenericAdapter {
       final response = await _executeRequest<dynamic>(
         () => _dio.get<dynamic>(url, cancelToken: cancelToken),
       );
-      final data = response.data is String
-          ? jsonDecode(response.data as String)
-          : response.data;
+      final data = decodeRestJsonBody(response.data);
       final selectors = (rawConfig['selectors'] as Map<String, dynamic>?) ?? {};
       return _parseCommentList(data, selectors, rawConfig);
     } catch (e) {
@@ -755,9 +752,7 @@ class GenericRestAdapter implements GenericAdapter {
         final response = await _executeRequest<dynamic>(
           () => _dio.get<dynamic>(imageUrl, cancelToken: cancelToken),
         );
-        final data = response.data is String
-            ? jsonDecode(response.data as String)
-            : response.data;
+        final data = decodeRestJsonBody(response.data);
 
         // Extract HTML content from JSON
         final contentPath =
@@ -841,9 +836,7 @@ class GenericRestAdapter implements GenericAdapter {
         final detailResp = await _executeRequest<dynamic>(
           () => _dio.post<dynamic>(detailUrl, cancelToken: cancelToken),
         );
-        final detailData = detailResp.data is String
-            ? jsonDecode(detailResp.data as String)
-            : detailResp.data;
+        final detailData = decodeRestJsonBody(detailResp.data);
 
         // Navigate to quality data: dataSel = "data.1280"
         final pathParts = dataSel.replaceAll(r'$.', '').split('.');
@@ -875,9 +868,7 @@ class GenericRestAdapter implements GenericAdapter {
         final pageResp = await _executeRequest<dynamic>(
           () => _dio.get<dynamic>(pageUrl, cancelToken: cancelToken),
         );
-        final pageData = pageResp.data is String
-            ? jsonDecode(pageResp.data as String)
-            : pageResp.data;
+        final pageData = decodeRestJsonBody(pageResp.data);
         if (pageData is! Map) return null;
 
         final base = pageData['base']?.toString() ?? '';
@@ -988,9 +979,7 @@ class GenericRestAdapter implements GenericAdapter {
         final response = await _executeRequest<dynamic>(
           () => _dio.get<dynamic>(imageUrl, cancelToken: cancelToken),
         );
-        final data = response.data is String
-            ? jsonDecode(response.data as String)
-            : response.data;
+        final data = decodeRestJsonBody(response.data);
 
         // Debug: Log the data structure
         _logger.d(
@@ -1044,6 +1033,82 @@ class GenericRestAdapter implements GenericAdapter {
       } catch (e) {
         if (e is DioException && e.type == DioExceptionType.cancel) rethrow;
         _logger.w('$_sourceId fetchChapterImages (direct) failed: $e');
+      }
+    } else if (mode == 'attachments') {
+      // Creator-archive posts (Kemono/Coomer style): one chapter per post,
+      // media from the `file` object plus the `attachments` array.
+      // Config (`api.images`):
+      //   "mode": "attachments",
+      //   "filePath": "$.file",               // `{name,path}` or `{}` / null
+      //   "attachmentsPath": "$.attachments[*]",
+      //   "nameKey": "name", "pathKey": "path",
+      //   "mediaBase": "https://c1.kemono.cr/data"  // else assetHosts.media,
+      //                                            // else the API/base URL
+      //   "postPath": "$.post"                 // optional envelope unwrap
+      // Endpoint: `api.endpoints.images`, falling back to `api.endpoints.detail`,
+      // with composite-ID placeholders (`{service}/{user}/{id}`) resolved
+      // from the chapter ID. Video entries become [VideoStreamSource]s,
+      // image entries stay plain images; duplicates collapse.
+      _logger.d('$_sourceId REST attachments images mode');
+      try {
+        final dynamic endpointRaw =
+            rawConfig['api']?['endpoints']?['images'] ??
+            rawConfig['api']?['endpoints']?['detail'];
+        final endpoint = _getEndpointPath(endpointRaw);
+        if (endpoint.isEmpty) {
+          _logger.w('$_sourceId attachments: no images/detail endpoint');
+          return null;
+        }
+        final attachmentUrl = _resolveRestUrl(endpoint, chapterId.trim());
+        await _prepareRequest(rawConfig, referer: _getBaseUrl(rawConfig));
+        final response = await _executeRequest<dynamic>(
+          () => _dio.get<dynamic>(attachmentUrl, cancelToken: cancelToken),
+        );
+        final data = decodeRestJsonBody(response.data);
+        final postPath = imagesCfg['postPath']?.toString().trim() ?? '';
+        final dynamic post = (postPath.isNotEmpty)
+            ? _parser.extractRaw(data, FieldSelector(selector: postPath))
+            : data;
+        if (post == null) {
+          _logger.w('$_sourceId attachments: no post at $postPath');
+          return null;
+        }
+        final filePath = imagesCfg['filePath']?.toString() ?? r'$.file';
+        final attachmentsPath =
+            imagesCfg['attachmentsPath']?.toString() ?? r'$.attachments[*]';
+        final nameKey = imagesCfg['nameKey']?.toString() ?? 'name';
+        final pathKey = imagesCfg['pathKey']?.toString() ?? 'path';
+        final mediaBase =
+            imagesCfg['mediaBase']?.toString() ?? imagesCfg['base']?.toString();
+        final referer = _getBaseUrl(rawConfig);
+        final entries = _extractAttachmentEntries(
+          post,
+          filePath: filePath,
+          attachmentsPath: attachmentsPath,
+          nameKey: nameKey,
+          pathKey: pathKey,
+          rawConfig: rawConfig,
+          explicitBase: (mediaBase == null || mediaBase.trim().isEmpty)
+              ? null
+              : mediaBase,
+        );
+        final media = splitRestAttachmentMedia(entries, referer: referer);
+        if (media.images.isEmpty && media.videos.isEmpty) {
+          _logger.d('$_sourceId attachments: no playable media for $chapterId');
+          return ChapterData(images: const [], videoSources: const []);
+        }
+        _logger.d(
+          '$_sourceId attachments: ${media.images.length} images, '
+          '${media.videos.length} videos for $chapterId',
+        );
+        return ChapterData(
+          images: media.images,
+          videoSources: media.videos,
+          videoReferer: referer,
+        );
+      } catch (e) {
+        if (e is DioException && e.type == DioExceptionType.cancel) rethrow;
+        _logger.w('$_sourceId fetchChapterImages (attachments) failed: $e');
       }
     }
 
@@ -1154,6 +1219,95 @@ class GenericRestAdapter implements GenericAdapter {
       return request();
     }
     return _rateLimiter.execute(request);
+  }
+
+  // Resolves a REST URL template with composite-ID awareness: in addition to
+  // the full `{id}`/`{contentId}`, `{service}`/`{user}`/`{id}` and positional
+  // `{id0}`… placeholders are filled from slash-separated content IDs
+  // (Kemono/Coomer `service/user/post`). Plain IDs behave exactly like
+  // [GenericUrlBuilder.buildDetailUrl].
+  String _resolveRestUrl(String template, String contentId) =>
+      _urlBuilder.resolve(template, _compositeIdParams(contentId));
+
+  // Substitutes composite-ID placeholders in an already-absolute URL (e.g.
+  // chapter/statistics endpoints built from a base API URL).
+  String _substituteCompositeIds(String url, String contentId) {
+    var out = url;
+    _compositeIdParams(contentId).forEach((key, value) {
+      out = out.replaceAll('{$key}', value);
+    });
+    return out;
+  }
+
+  // Resolves a media path (attachment `path`, relative cover) against the
+  // configured media base: explicit [explicitBase] (config `mediaBase`),
+  // then `assetHosts.media`, then the API/base URL. Absolute, magnet and
+  // protocol-relative URLs pass through (the latter upgraded to https).
+  String _resolveRestMediaUrl(
+    String raw,
+    Map<String, dynamic> rawConfig, {
+    String? explicitBase,
+  }) {
+    final trimmed = raw.trim();
+    if (trimmed.isEmpty) return '';
+    if (trimmed.startsWith('http://') ||
+        trimmed.startsWith('https://') ||
+        trimmed.startsWith('magnet:')) {
+      return trimmed;
+    }
+    if (trimmed.startsWith('//')) return 'https:$trimmed';
+    var base = (explicitBase ?? '').trim();
+    if (base.isEmpty) {
+      final assetHosts = rawConfig['assetHosts'];
+      if (assetHosts is Map) {
+        base = assetHosts['media']?.toString().trim() ?? '';
+      }
+    }
+    if (base.isEmpty) base = _getBaseUrl(rawConfig)?.trim() ?? '';
+    base = base.replaceAll(RegExp(r'/+$'), '');
+    if (base.isEmpty) return trimmed;
+    final path = trimmed.startsWith('/') ? trimmed.substring(1) : trimmed;
+    return '$base/$path';
+  }
+
+  // Collects creator-archive media entries (`file` object first, then
+  // `attachments`) as resolved absolute [RestAttachmentEntry]s. Empty maps
+  // (`file: {}`), blank paths and unresolvable URLs are skipped; ordering
+  // is preserved so the `file` entry wins ties before dedup downstream.
+  List<RestAttachmentEntry> _extractAttachmentEntries(
+    dynamic post, {
+    required String filePath,
+    required String attachmentsPath,
+    required String nameKey,
+    required String pathKey,
+    required Map<String, dynamic> rawConfig,
+    String? explicitBase,
+  }) {
+    final raws = <Map<String, dynamic>>[];
+    final file = _parser.extractRaw(post, FieldSelector(selector: filePath));
+    if (file is Map<String, dynamic>) {
+      raws.add(file);
+    } else if (file is List) {
+      raws.addAll(file.whereType<Map<String, dynamic>>());
+    }
+    raws.addAll(
+      _parser.extractItems(post, FieldSelector(selector: attachmentsPath)),
+    );
+    final entries = <RestAttachmentEntry>[];
+    for (final raw in raws) {
+      final path = raw[pathKey]?.toString().trim() ?? '';
+      if (path.isEmpty) continue;
+      final url = _resolveRestMediaUrl(
+        path,
+        rawConfig,
+        explicitBase: explicitBase,
+      );
+      if (url.isEmpty) continue;
+      entries.add(
+        RestAttachmentEntry(name: raw[nameKey]?.toString() ?? '', url: url),
+      );
+    }
+    return entries;
   }
 
   // Extract base URL from config for referer header.
@@ -1322,4 +1476,55 @@ String _getEndpointPath(dynamic endpoint) {
     return '$path$separator$query';
   }
   return endpoint.toString();
+}
+
+// Lenient JSON body decoder for REST responses.
+//
+// Some JSON APIs answer with a non-JSON `Content-Type` (observed:
+// `text/css; charset=utf-8` on Kemono/Coomer). Dio may then hand the body
+// over as a raw [String] instead of a decoded object. This helper parses
+// such string bodies back into JSON and passes Maps/Lists through
+// untouched, so every adapter call site behaves the same regardless of the
+// declared content type. Unparseable bodies are returned as-is; the JSONPath
+// parser yields empty results for them and callers fall back to empty lists.
+dynamic decodeRestJsonBody(dynamic data) {
+  if (data is String) {
+    final trimmed = data.trim();
+    if (trimmed.isEmpty) return null;
+    try {
+      return jsonDecode(trimmed);
+    } on FormatException {
+      return data;
+    }
+  }
+  return data;
+}
+
+// Builds the placeholder map for a REST URL template from a [contentId]
+// that may be composite (`service/user/post`, e.g. Kemono/Coomer post IDs).
+//
+// Always provides `{id}`/`{contentId}` (the full composite ID) plus
+// positional `{id0}`, `{id1}`, … parts. Three-part IDs additionally fill
+// `{service}`, `{user}` and rebind `{id}` to the trailing post part, so a
+// template like `/api/v1/{service}/user/{user}/post/{id}` resolves
+// directly; two-part IDs fill `{user}`/`{id}`.
+Map<String, String> _compositeIdParams(String contentId) {
+  final parts = contentId
+      .split('/')
+      .map((s) => s.trim())
+      .where((s) => s.isNotEmpty)
+      .toList();
+  final params = <String, String>{'id': contentId, 'contentId': contentId};
+  for (var i = 0; i < parts.length; i++) {
+    params['id$i'] = parts[i];
+  }
+  if (parts.length >= 3) {
+    params['service'] = parts[0];
+    params['user'] = parts[1];
+    params['id'] = parts.sublist(2).join('/');
+  } else if (parts.length == 2) {
+    params['user'] = parts[0];
+    params['id'] = parts[1];
+  }
+  return params;
 }

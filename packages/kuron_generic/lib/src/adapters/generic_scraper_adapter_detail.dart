@@ -56,6 +56,14 @@ extension _GenericScraperDetail on GenericScraperAdapter {
         '[$_sourceId] getDetail: response.data type=${response.data.runtimeType}, length=${response.data?.length}',
       );
 
+      // Opt-in Yeshex shell decode (scraper.responseTransform): the detail
+      // document may be a base64 shell; every parse below consumes the
+      // decoded HTML. Untouched when unconfigured.
+      final detailHtml = _applyScraperResponseTransform(
+        response.data ?? '',
+        rawConfig,
+      );
+
       final selectors = (scraper?['selectors'] as Map<String, dynamic>?) ?? {};
       final detailCfg = (selectors['detail'] as Map<String, dynamic>?) ?? {};
       final fieldsConfig =
@@ -72,7 +80,7 @@ extension _GenericScraperDetail on GenericScraperAdapter {
         final secondaryPayload = await _fetchSecondaryPayload(
           spec: detailSecondarySpec,
           pageUrl: url,
-          pageBody: response.data ?? '',
+          pageBody: detailHtml,
           rawConfig: rawConfig,
           cancelToken: cancelToken,
         );
@@ -114,7 +122,7 @@ extension _GenericScraperDetail on GenericScraperAdapter {
       // carries only skeletons; content lives in `chaotic_payload`. When a
       // decode succeeds it replaces DOM extraction entirely.
       final chaoticDecoded = _readerImages.decodeChaoticPayload(
-        response.data ?? '',
+        detailHtml,
         key: detailCfg['chaoticKey'] as String?,
       );
       if (chaoticDecoded != null) {
@@ -141,7 +149,7 @@ extension _GenericScraperDetail on GenericScraperAdapter {
       // `doc` below is parsed lazily — only chapter orchestration (ajax
       // POSTs interleaved with fragment parses) needs it.
       dom.Document? cachedDoc;
-      dom.Document docOf() => cachedDoc ??= _parser.parse(response.data ?? '');
+      dom.Document docOf() => cachedDoc ??= _parser.parse(detailHtml);
 
       Logger().i(
         '[$_sourceId] getDetail: fieldsConfig keys=${fieldsConfig.keys.toList()}',
@@ -152,7 +160,7 @@ extension _GenericScraperDetail on GenericScraperAdapter {
       // fallback so main-content links under those paths are recognized.
       final fields = _materializeTagRows(
         await extractDocumentFieldsInIsolate(
-          response.data ?? '',
+          detailHtml,
           fields: fieldsConfig,
           baseUrl: _urlBuilder.baseUrl,
           genrePrefixes: GenericScraperAdapter._taxonomyPrefix(
@@ -353,7 +361,7 @@ extension _GenericScraperDetail on GenericScraperAdapter {
                 .toList();
           }
           chapters = chList;
-          final pageHtml = response.data ?? '';
+          final pageHtml = detailHtml;
           if (chapters.length <= 1 && pageHtml.contains('allEpisodes')) {
             final inlineChapters = _extractInlineAllEpisodes(
               pageHtml,
@@ -559,10 +567,16 @@ extension _GenericScraperDetail on GenericScraperAdapter {
           ),
         ),
       );
+      // Related fetch honors the same opt-in shell transform as the other
+      // scraper surfaces.
+      final relatedHtml = _applyScraperResponseTransform(
+        response.data ?? '',
+        rawConfig,
+      );
       // DOM parse + extraction runs on a worker isolate; only the raw
       // response string and JSON-safe config cross the boundary.
       final parsed = await extractListPageInIsolate(
-        response.data ?? '',
+        relatedHtml,
         job: shared.ListPageJob(container: containerSel, fields: fieldsConfig),
         pageUrl: url,
         baseUrl: _urlBuilder.baseUrl,
@@ -1109,9 +1123,8 @@ extension _GenericScraperDetail on GenericScraperAdapter {
     }
     if (decoded is! List || decoded.isEmpty) return const [];
 
-    final slugMatch = RegExp(
-      r'''const\s+animeSlug\s*=\s*(['"])([^'"]+)\1''',
-    ).firstMatch(html);
+    final slugMatch = RegExp(r'''const\s+animeSlug\s*=\s*(['"])([^'"]+)\1''')
+        .firstMatch(html);
     final slug = (slugMatch?.group(2)?.trim().isNotEmpty == true)
         ? slugMatch!.group(2)!.trim()
         : fallbackSlug;
@@ -1132,13 +1145,7 @@ extension _GenericScraperDetail on GenericScraperAdapter {
       final title = epTitle.isNotEmpty
           ? 'EP $epNum - $epTitle'
           : 'Episode $epNum';
-      out.add(
-        Chapter(
-          id: chId,
-          title: title,
-          url: '$cleanBase/$chId',
-        ),
-      );
+      out.add(Chapter(id: chId, title: title, url: '$cleanBase/$chId'));
     }
     return out;
   }

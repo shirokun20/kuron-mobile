@@ -26,15 +26,13 @@ extension _GenericRestDetail on GenericRestAdapter {
     // ── Phase 1: resolve ordered, de-duplicated target ids ───────────────
     final orderedIds = <String>[];
     try {
-      final idUrl = _urlBuilder.buildDetailUrl(idEndpoint, contentId);
+      final idUrl = _resolveRestUrl(idEndpoint, contentId);
       await _prepareRequest(rawConfig, referer: _getBaseUrl(rawConfig));
       _logger.d('$_sourceId REST related (batch phase1): $idUrl');
       final response = await _executeRequest<dynamic>(
         () => _dio.get<dynamic>(idUrl, cancelToken: cancelToken),
       );
-      final data = response.data is String
-          ? jsonDecode(response.data as String)
-          : response.data;
+      final data = decodeRestJsonBody(response.data);
       final rawItems = _parser.extractItems(
         data,
         FieldSelector(selector: idItems),
@@ -84,16 +82,18 @@ extension _GenericRestDetail on GenericRestAdapter {
       final response = await _executeRequest<dynamic>(
         () => _dio.get<dynamic>(itemsUrl, cancelToken: cancelToken),
       );
-      final data = response.data is String
-          ? jsonDecode(response.data as String)
-          : response.data;
+      final data = decodeRestJsonBody(response.data);
       final rawItems = _parser.extractItems(
         data,
         FieldSelector(selector: itemsPath),
       );
       final byId = <String, Content>{};
       for (final item in rawItems) {
-        final fields = _extractRestFields(item, fieldsConfig);
+        final fields = _extractRestFields(
+          item,
+          fieldsConfig,
+          rawConfig: rawConfig,
+        );
         final mapped = GenericContentMapper.toListItem(
           fields,
           sourceId: _sourceId,
@@ -177,7 +177,7 @@ extension _GenericRestDetail on GenericRestAdapter {
         ? contentId.substring(0, contentId.indexOf('/'))
         : contentId;
 
-    final url = _urlBuilder.buildDetailUrl(template, idForDetail);
+    final url = _resolveRestUrl(template, idForDetail);
     final detailUrl = _applyLanguagePlaceholder(url, rawConfig);
     _logger.d(
       '$_sourceId REST [new schema] detail: $detailUrl'
@@ -189,12 +189,14 @@ extension _GenericRestDetail on GenericRestAdapter {
       final response = await _executeRequest<dynamic>(
         () => _dio.get<dynamic>(detailUrl, cancelToken: cancelToken),
       );
-      final data = response.data is String
-          ? jsonDecode(response.data as String)
-          : response.data;
+      final data = decodeRestJsonBody(response.data);
 
       final fieldsConfig = (apiDetail['fields'] as Map<String, dynamic>?) ?? {};
-      final fields = _extractRestFields(data, fieldsConfig);
+      final fields = _extractRestFields(
+        data,
+        fieldsConfig,
+        rawConfig: rawConfig,
+      );
 
       // Enrich tags/artists from configurable relationship mapping so UI chips
       // can carry stable IDs (e.g., UUID for authorOrArtist navigation).
@@ -214,15 +216,13 @@ extension _GenericRestDetail on GenericRestAdapter {
               ? followsEndpoint
               : '/$followsEndpoint';
           final statsUrl =
-              '$baseApiUrl${fullPath.replaceAll('{id}', contentId)}';
+              '$baseApiUrl${_substituteCompositeIds(fullPath, contentId)}';
 
           try {
             final statsRes = await _executeRequest<dynamic>(
               () => _dio.get<dynamic>(statsUrl, cancelToken: cancelToken),
             );
-            final statsData = statsRes.data is String
-                ? jsonDecode(statsRes.data as String)
-                : statsRes.data;
+            final statsData = decodeRestJsonBody(statsRes.data);
 
             final followsPath = statsCfg['followsPath'] as String?;
             final follows = _extractIntByPath(
@@ -263,7 +263,7 @@ extension _GenericRestDetail on GenericRestAdapter {
           // Use idForDetail (parent slug) for chapter URL – the raw contentId
           // may be composite ("slug/234") which would yield an invalid URL.
           var chapterUrl =
-              '$baseApiUrl${fullPath.replaceAll('{id}', idForDetail)}';
+              '$baseApiUrl${_substituteCompositeIds(fullPath, idForDetail)}';
           chapterUrl = _applyLanguagePlaceholder(chapterUrl, rawConfig);
           final chapterQueryRules =
               (api['queryRules'] as Map<String, dynamic>?)?['chapters']
@@ -358,7 +358,8 @@ extension _GenericRestDetail on GenericRestAdapter {
           final fullPath = volEndpoint.startsWith('/')
               ? volEndpoint
               : '/$volEndpoint';
-          var volUrl = '$baseApiUrl${fullPath.replaceAll('{id}', idForDetail)}';
+          var volUrl =
+              '$baseApiUrl${_substituteCompositeIds(fullPath, idForDetail)}';
           volUrl = _applyLanguagePlaceholder(volUrl, rawConfig);
 
           try {
@@ -425,8 +426,9 @@ extension _GenericRestDetail on GenericRestAdapter {
   // - `coverBuilder`    — build cover URL via template (same as old adapter).
   Map<String, dynamic> _extractRestFields(
     dynamic data,
-    Map<String, dynamic> fieldsConfig,
-  ) {
+    Map<String, dynamic> fieldsConfig, {
+    Map<String, dynamic>? rawConfig,
+  }) {
     final result = <String, dynamic>{};
     for (final entry in fieldsConfig.entries) {
       final fieldName = entry.key;
@@ -492,7 +494,13 @@ extension _GenericRestDetail on GenericRestAdapter {
           if (multi) {
             result[fieldName] = _parser.extractList(data, sel);
           } else {
-            result[fieldName] = _parser.extractRaw(data, sel);
+            result[fieldName] = _extractRestScalarField(
+              data,
+              sel,
+              def,
+              fieldsConfig,
+              rawConfig,
+            );
           }
 
           // Support field composition: compose `id` from `$.id` + `$.key`.
@@ -516,10 +524,111 @@ extension _GenericRestDetail on GenericRestAdapter {
             }
           }
 
+          // Composite ID template: substitute sibling fields into a template.
+          // Config: `"id": { "selector": "$.id",
+          //   "composeTemplate": "{service}/{user}/{id}" }` with sibling
+          // `service`/`user` defs in the same `fields` map. Any missing or
+          // empty part keeps the plain extracted value.
+          final composeTemplate = def['composeTemplate'] as String?;
+          if (composeTemplate != null && composeTemplate.isNotEmpty) {
+            final composed = _composeIdTemplate(
+              composeTemplate,
+              fieldName,
+              result[fieldName]?.toString() ?? '',
+              fieldsConfig,
+              data,
+            );
+            if (composed != null) result[fieldName] = composed;
+          }
+
           break;
       }
     }
     return result;
+  }
+
+  // Scalar extraction with opt-in `fallbackSelectors` and media-base
+  // resolution (`resolveBase: true` or explicit `base`). Returns the raw
+  // value untouched when neither is configured, preserving the previous
+  // behavior (including non-String scalars like numeric IDs).
+  dynamic _extractRestScalarField(
+    dynamic data,
+    FieldSelector selector,
+    Map<String, dynamic> def,
+    Map<String, dynamic> fieldsConfig,
+    Map<String, dynamic>? rawConfig,
+  ) {
+    final value = _parser.extractRaw(data, selector);
+    var str = value?.toString().trim() ?? '';
+    var fromFallback = false;
+    final fallbacks = def['fallbackSelectors'];
+    if (str.isEmpty && fallbacks is List) {
+      for (final fallback in fallbacks) {
+        final fallbackPath = fallback is String
+            ? fallback
+            : fallback is Map
+            ? (fallback['selector']?.toString() ??
+                  fallback['path']?.toString() ??
+                  '')
+            : '';
+        if (fallbackPath.isEmpty) continue;
+        final fallbackValue = _parser.extractString(
+          data,
+          FieldSelector(selector: fallbackPath),
+        );
+        if (fallbackValue != null && fallbackValue.trim().isNotEmpty) {
+          str = fallbackValue.trim();
+          fromFallback = true;
+          break;
+        }
+      }
+      if (str.isEmpty) return value;
+    }
+    if (str.isEmpty) return value;
+    final base = def['base']?.toString();
+    if (def['resolveBase'] == true ||
+        (base != null && base.trim().isNotEmpty)) {
+      return _resolveRestMediaUrl(
+        str,
+        rawConfig ?? const <String, dynamic>{},
+        explicitBase: (base == null || base.trim().isEmpty) ? null : base,
+      );
+    }
+    return fromFallback ? str : value;
+  }
+
+  // Substitutes sibling fields into a composite ID template such as
+  // `{service}/{user}/{id}`. Returns null when any part is missing or when
+  // placeholders remain, letting the caller keep the plain extracted value.
+  String? _composeIdTemplate(
+    String template,
+    String fieldName,
+    String baseValue,
+    Map<String, dynamic> fieldsConfig,
+    dynamic data,
+  ) {
+    if (baseValue.isEmpty) return null;
+    final values = <String, String>{fieldName: baseValue};
+    final keys = RegExp(r'\{([^{}]+)\}')
+        .allMatches(template)
+        .map((m) => m.group(1)!)
+        .toSet();
+    for (final key in keys) {
+      if (key == fieldName) continue;
+      final sibling = fieldsConfig[key];
+      if (sibling is! Map<String, dynamic>) return null;
+      final siblingValue =
+          _parser.extractString(data, FieldSelector.fromMap(sibling))?.trim() ??
+          '';
+      if (siblingValue.isEmpty) return null;
+      values[key] = siblingValue;
+    }
+    var composed = template;
+    values.forEach((key, val) {
+      composed = composed.replaceAll('{$key}', val);
+    });
+    if (RegExp(r'\{[^{}]+\}').hasMatch(composed)) return null;
+    return composed;
   }
 
   void _applyConfiguredTagRelationsToFields({
@@ -657,16 +766,18 @@ extension _GenericRestDetail on GenericRestAdapter {
       final chapterRes = await _executeRequest<dynamic>(
         () => _dio.get<dynamic>(pageUrl, cancelToken: cancelToken),
       );
-      final cData = chapterRes.data is String
-          ? jsonDecode(chapterRes.data as String)
-          : chapterRes.data;
+      final cData = decodeRestJsonBody(chapterRes.data);
 
       final rawChapters = _parser.extractItems(
         cData,
         FieldSelector(selector: itemsSelector),
       );
       for (final c in rawChapters) {
-        final cFieldsExtracted = _extractRestFields(c, cFields);
+        final cFieldsExtracted = _extractRestFields(
+          c,
+          cFields,
+          rawConfig: rawConfig,
+        );
         _applyFallbackFields(cFieldsExtracted, c, fallbackFields);
         chapters.add(GenericContentMapper.toChapter(cFieldsExtracted));
       }

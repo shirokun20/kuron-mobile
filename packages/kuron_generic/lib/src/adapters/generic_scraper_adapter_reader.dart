@@ -48,7 +48,13 @@ extension _GenericScraperReader on GenericScraperAdapter {
           ),
         ),
       );
-      final htmlContent = response.data ?? '';
+      // Opt-in Yeshex shell decode (scraper.responseTransform): the chapter
+      // document may be a base64 shell; every parse below consumes the
+      // decoded HTML. Untouched when unconfigured.
+      final htmlContent = _applyScraperResponseTransform(
+        response.data ?? '',
+        rawConfig,
+      );
 
       // Check for captured image URLs from WebView bypass (JSON format)
       if (htmlContent.isNotEmpty && htmlContent.trimLeft().startsWith('{')) {
