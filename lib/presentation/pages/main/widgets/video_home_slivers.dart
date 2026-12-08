@@ -97,8 +97,39 @@ class VideoHomeSlivers extends StatelessWidget {
         .toList(growable: false);
   }
 
+  static String _formatTagDisplayLabel(String raw) {
+    final trimmed = raw.trim();
+    if (trimmed.isEmpty) return trimmed;
+    const upperAcronyms = {'hd', '3d', '2d', '4k', 'ova', 'ona', 'jav', 'vr'};
+    final words = trimmed.split(RegExp(r'[-_\s]+')).where((w) => w.isNotEmpty);
+    return words
+        .map((w) {
+          final lower = w.toLowerCase();
+          if (upperAcronyms.contains(lower)) return lower.toUpperCase();
+          return '${lower[0].toUpperCase()}${lower.substring(1)}';
+        })
+        .join(' ');
+  }
+
+  static double _responsiveRailCardWidth(
+    BuildContext context,
+    SourceVideoLayout layout,
+  ) {
+    final viewportWidth = MediaQuery.sizeOf(context).width;
+    if (viewportWidth >= 600) {
+      return layout == SourceVideoLayout.tube ? 240.0 : 156.0;
+    }
+    if (layout == SourceVideoLayout.tube) {
+      return (viewportWidth * 0.74).clamp(220.0, 320.0);
+    }
+    return ((viewportWidth - DesignTokens.spaceLg - DesignTokens.spaceMd * 2) /
+            2.4)
+        .clamp(124.0, 172.0);
+  }
+
   List<({String tag, List<Content> items})> _extractTagRails(
     List<Content> pool, {
+    Set<String> excludeIds = const <String>{},
     int maxRails = 2,
     int minItemsPerRail = 4,
   }) {
@@ -106,6 +137,7 @@ class VideoHomeSlivers extends StatelessWidget {
     final buckets = <String, List<Content>>{};
     final display = <String, String>{};
     for (final item in pool) {
+      if (excludeIds.contains(item.id)) continue;
       final seenInItem = <String>{};
       for (final tag in item.tags) {
         final name = tag.name.trim();
@@ -169,9 +201,15 @@ class VideoHomeSlivers extends StatelessWidget {
     final featuredRailItems = showFeaturedRail
         ? afterSpotlight.take(8).toList(growable: false)
         : const <Content>[];
+    final featuredIds = featuredRailItems.map((c) => c.id).toSet();
     final tagRails = showFeaturedRail
-        ? _extractTagRails(afterSpotlight)
+        ? _extractTagRails(afterSpotlight, excludeIds: featuredIds)
         : const <({String tag, List<Content> items})>[];
+    final isPopularSort =
+        currentSortOption == SortOption.popular ||
+        currentSortOption == SortOption.popularWeek ||
+        currentSortOption == SortOption.popularToday;
+    final featuredRailTitle = isPopularSort ? l10n.popular : l10n.sortNewest;
     final gridContents = showFeaturedRail
         ? afterSpotlight.skip(8).toList(growable: false)
         : afterSpotlight;
@@ -236,7 +274,7 @@ class VideoHomeSlivers extends StatelessWidget {
         if (showFeaturedRail)
           SliverToBoxAdapter(
             child: _FeaturedVideoRail(
-              title: l10n.popular,
+              title: featuredRailTitle,
               items: featuredRailItems,
               videoLayout: videoLayout,
               cardAspectRatio: cardAspectRatio,
@@ -249,7 +287,7 @@ class VideoHomeSlivers extends StatelessWidget {
         for (final rail in tagRails)
           SliverToBoxAdapter(
             child: _FeaturedVideoRail(
-              title: rail.tag,
+              title: _formatTagDisplayLabel(rail.tag),
               items: rail.items,
               videoLayout: videoLayout,
               cardAspectRatio: cardAspectRatio,
@@ -402,7 +440,7 @@ class _VideoQuickFilters extends StatelessWidget {
             for (final tag in topTags) ...[
               const SizedBox(width: DesignTokens.spaceSm),
               ActionChip(
-                label: Text(tag),
+                label: Text(VideoHomeSlivers._formatTagDisplayLabel(tag)),
                 onPressed: onTagTap != null ? () => onTagTap!(tag) : null,
               ),
             ],
@@ -468,6 +506,137 @@ class _WatchSpotlightCard extends StatelessWidget {
       child: LayoutBuilder(
         builder: (context, constraints) {
           final showPosterPreview = constraints.maxWidth >= 768;
+          final shouldBlur = blurThumbnails || isBlacklisted;
+
+          if (!showPosterPreview) {
+            return Container(
+              decoration: BoxDecoration(
+                color: theme.colorScheme.surfaceContainerLow,
+                borderRadius: BorderRadius.circular(DesignTokens.radiusXl),
+                border: Border.all(
+                  color: theme.colorScheme.outlineVariant.withValues(
+                    alpha: 0.45,
+                  ),
+                ),
+              ),
+              clipBehavior: Clip.antiAlias,
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  if (coverUrl.isNotEmpty)
+                    AspectRatio(
+                      aspectRatio: 16 / 9,
+                      child: Stack(
+                        fit: StackFit.expand,
+                        children: [
+                          shouldBlur
+                              ? ImageFiltered(
+                                  imageFilter: ImageFilter.blur(
+                                    sigmaX: 24,
+                                    sigmaY: 24,
+                                  ),
+                                  child: ProgressiveImageWidget(
+                                    networkUrl: coverUrl,
+                                    fit: BoxFit.cover,
+                                    httpHeaders: contentSourceRegistry
+                                        ?.getSource(content.sourceId)
+                                        ?.getImageDownloadHeaders(
+                                          imageUrl: coverUrl,
+                                        ),
+                                    errorWidget: const SizedBox.shrink(),
+                                  ),
+                                )
+                              : ProgressiveImageWidget(
+                                  networkUrl: coverUrl,
+                                  fit: BoxFit.cover,
+                                  httpHeaders: contentSourceRegistry
+                                      ?.getSource(content.sourceId)
+                                      ?.getImageDownloadHeaders(
+                                        imageUrl: coverUrl,
+                                      ),
+                                  errorWidget: const SizedBox.shrink(),
+                                ),
+                          Positioned.fill(
+                            child: DecoratedBox(
+                              decoration: BoxDecoration(
+                                gradient: LinearGradient(
+                                  begin: Alignment.topCenter,
+                                  end: Alignment.bottomCenter,
+                                  colors: [
+                                    Colors.transparent,
+                                    theme.colorScheme.surfaceContainerLow
+                                        .withValues(alpha: 0.92),
+                                  ],
+                                  stops: const [0.48, 1.0],
+                                ),
+                              ),
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  Padding(
+                    padding: const EdgeInsets.fromLTRB(
+                      DesignTokens.spaceMd,
+                      DesignTokens.spaceSm,
+                      DesignTokens.spaceMd,
+                      DesignTokens.spaceMd,
+                    ),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Text(
+                          content.getDisplayTitle(),
+                          style: theme.textTheme.titleMedium?.copyWith(
+                            fontWeight: FontWeight.w800,
+                          ),
+                          maxLines: 2,
+                          overflow: TextOverflow.ellipsis,
+                        ),
+                        if (content.subTitle != null &&
+                            content.subTitle!.trim().isNotEmpty) ...[
+                          const SizedBox(height: DesignTokens.spaceXs),
+                          Text(
+                            content.subTitle!,
+                            style: theme.textTheme.bodySmall?.copyWith(
+                              color: theme.colorScheme.onSurfaceVariant,
+                            ),
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                          ),
+                        ],
+                        const SizedBox(height: DesignTokens.spaceMd),
+                        Row(
+                          children: [
+                            Expanded(
+                              child: FilledButton.icon(
+                                onPressed: onWatchNowTap,
+                                style: FilledButton.styleFrom(
+                                  minimumSize: const Size(0, 48),
+                                ),
+                                icon: const Icon(Icons.play_arrow_rounded),
+                                label: Text(l10n.watchNow),
+                              ),
+                            ),
+                            const SizedBox(width: DesignTokens.spaceSm),
+                            OutlinedButton(
+                              onPressed: onDetailsTap,
+                              style: OutlinedButton.styleFrom(
+                                minimumSize: const Size(0, 48),
+                              ),
+                              child: Text(l10n.details),
+                            ),
+                          ],
+                        ),
+                      ],
+                    ),
+                  ),
+                ],
+              ),
+            );
+          }
 
           return Container(
             decoration: BoxDecoration(
@@ -650,7 +819,10 @@ class _FeaturedVideoRail extends StatelessWidget {
   Widget build(BuildContext context) {
     final l10n = AppLocalizations.of(context)!;
     final theme = Theme.of(context);
-    final cardWidth = videoLayout == SourceVideoLayout.tube ? 228.0 : 148.0;
+    final cardWidth = VideoHomeSlivers._responsiveRailCardWidth(
+      context,
+      videoLayout,
+    );
     final railHeight = cardWidth / cardAspectRatio;
 
     return Column(
@@ -818,7 +990,10 @@ class _RailsSkeleton extends StatelessWidget {
     final placeholder = colorScheme.surfaceContainerHighest.withValues(
       alpha: 0.6,
     );
-    final cardWidth = videoLayout == SourceVideoLayout.tube ? 228.0 : 148.0;
+    final cardWidth = VideoHomeSlivers._responsiveRailCardWidth(
+      context,
+      videoLayout,
+    );
     final railHeight = cardWidth / cardAspectRatio;
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
@@ -938,7 +1113,10 @@ class _VideoRailCarousel extends StatelessWidget {
   Widget build(BuildContext context) {
     final l10n = AppLocalizations.of(context)!;
     final theme = Theme.of(context);
-    final cardWidth = videoLayout == SourceVideoLayout.tube ? 228.0 : 148.0;
+    final cardWidth = VideoHomeSlivers._responsiveRailCardWidth(
+      context,
+      videoLayout,
+    );
     final railHeight = cardWidth / cardAspectRatio;
 
     return Column(
