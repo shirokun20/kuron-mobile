@@ -4,26 +4,35 @@ import 'package:flutter/services.dart';
 import 'package:kuron_special/kuron_special.dart';
 import 'package:url_launcher/url_launcher.dart';
 
+import '../../../domain/value_objects/source_video_layout.dart';
 import '../../../domain/value_objects/value_objects.dart';
 import '../../../domain/usecases/content/content_usecases.dart';
+import '../../../domain/usecases/content/get_chapter_images_usecase.dart';
 import '../../../domain/usecases/favorites/favorites_usecases.dart';
+import '../../../domain/usecases/history/watch_progress_usecases.dart';
 import '../../../domain/repositories/repositories.dart';
 import '../../../core/models/image_metadata.dart';
 import '../../../core/utils/offline_content_manager.dart';
 import '../../../core/services/image_metadata_service.dart';
+import '../../../core/services/notification_service.dart';
 import '../../cubits/base/base_cubit.dart';
 
 import 'package:kuron_core/kuron_core.dart';
 
 import '../../../core/utils/error_message_utils.dart';
 import '../../../domain/entities/history.dart';
+import '../../../domain/entities/watch_progress.dart';
 import '../../../core/config/config_models.dart';
 import '../../../core/config/remote_config_service.dart';
+import '../../../core/config/source_video_profile_resolver.dart';
 import '../../../core/services/source_auth_service.dart';
 import '../../../core/services/language_service.dart';
 import '../../../core/utils/source_url_resolver.dart';
 import '../../utils/chapter_language_presenter.dart';
 import '../../cubits/comments/comments_cubit.dart';
+import 'detail_video_state.dart';
+
+export 'detail_video_state.dart';
 
 part 'detail_state.dart';
 
@@ -72,6 +81,10 @@ class DetailCubit extends BaseCubit<DetailState> {
     this._remoteConfigService,
     this._languageService,
     this._commentsCubitFactory,
+    this._sourceVideoProfileResolver,
+    this._getWatchEpisodesUseCase,
+    this._getChapterImagesUseCase,
+    this._notificationService,
     required super.logger,
   }) : super(initialState: const DetailInitial());
 
@@ -88,11 +101,24 @@ class DetailCubit extends BaseCubit<DetailState> {
   final RemoteConfigService? _remoteConfigService;
   final LanguageService? _languageService;
   final CommentsCubit Function()? _commentsCubitFactory;
+  final SourceVideoProfileResolver? _sourceVideoProfileResolver;
+  final GetWatchEpisodesUseCase? _getWatchEpisodesUseCase;
+  final GetChapterImagesUseCase? _getChapterImagesUseCase;
+  final NotificationService? _notificationService;
 
   String? _lastSourceId;
   int _loadGeneration = 0;
+  int _episodeResolveGeneration = 0;
 
   RemoteConfigService? get remoteConfigService => _remoteConfigService;
+  NotificationService? get notificationService => _notificationService;
+
+  SourceVideoLayout resolveVideoLayout(String? sourceId) {
+    final normalized = sourceId?.trim() ?? '';
+    if (normalized.isEmpty) return SourceVideoLayout.none;
+    return _sourceVideoProfileResolver?.layoutFor(normalized) ??
+        SourceVideoLayout.none;
+  }
 
   CommentsCubit createCommentsCubit() {
     if (_commentsCubitFactory != null) {
@@ -431,6 +457,30 @@ class DetailCubit extends BaseCubit<DetailState> {
       if (isClosed || generation != _loadGeneration) return;
 
       final shouldLoadChaptersAsync = content.chapters?.isEmpty ?? true;
+      final videoLayout = resolveVideoLayout(content.sourceId);
+      var watchEpisodes = const <WatchProgress>[];
+      if (videoLayout.isVideo && _getWatchEpisodesUseCase != null) {
+        try {
+          watchEpisodes = await _getWatchEpisodesUseCase(
+            GetWatchEpisodesParams(
+              sourceId: content.sourceId,
+              contentId: content.id,
+            ),
+          );
+        } catch (e) {
+          logWarning('Failed to load watch episodes for ${content.id}: $e');
+        }
+      }
+
+      if (isClosed || generation != _loadGeneration) return;
+
+      final chapters = content.chapters ?? const <Chapter>[];
+      final initialCta = videoLayout.isVideo
+          ? resolveVideoPrimaryCta(
+              chapters: chapters,
+              watchEpisodes: watchEpisodes,
+            )
+          : null;
 
       emit(
         DetailLoaded(
@@ -442,6 +492,13 @@ class DetailCubit extends BaseCubit<DetailState> {
           chapterHistory: chapterHistory,
           relatedContent: relatedContent,
           comments: comments,
+          videoState: DetailVideoState(
+            videoLayout: videoLayout,
+            watchEpisodes: watchEpisodes,
+            selectedEpisodeId:
+                initialCta?.chapter.id ??
+                (chapters.isNotEmpty ? chapters.first.id : null),
+          ),
         ),
       );
 
@@ -690,6 +747,23 @@ class DetailCubit extends BaseCubit<DetailState> {
         return;
       }
 
+      final resolvedChapters = incoming.isEmpty
+          ? (latestState.content.chapters ?? const <Chapter>[])
+          : incoming;
+      final updatedVideoState =
+          latestState.videoState.videoLayout.isVideo &&
+              latestState.videoState.selectedEpisodeId == null &&
+              resolvedChapters.isNotEmpty
+          ? latestState.videoState.copyWith(
+              selectedEpisodeId:
+                  resolveVideoPrimaryCta(
+                    chapters: resolvedChapters,
+                    watchEpisodes: latestState.videoState.watchEpisodes,
+                  )?.chapter.id ??
+                  resolvedChapters.first.id,
+            )
+          : latestState.videoState;
+
       emit(
         latestState.copyWith(
           content: latestState.content.copyWith(
@@ -701,6 +775,7 @@ class DetailCubit extends BaseCubit<DetailState> {
           clearChaptersError: true,
           clearChaptersChallengeUrl: true,
           clearChaptersChallengeUserAgent: true,
+          videoState: updatedVideoState,
           lastUpdated: DateTime.now(),
         ),
       );
@@ -1027,6 +1102,9 @@ class DetailCubit extends BaseCubit<DetailState> {
           lastUpdated: currentState.lastUpdated,
           imageMetadata: currentState.imageMetadata,
           chapterHistory: currentState.chapterHistory,
+          relatedContent: currentState.relatedContent,
+          comments: currentState.comments,
+          videoState: currentState.videoState,
         ),
       );
 
@@ -1099,6 +1177,9 @@ class DetailCubit extends BaseCubit<DetailState> {
             lastUpdated: currentState.lastUpdated,
             imageMetadata: currentState.imageMetadata,
             chapterHistory: currentState.chapterHistory,
+            relatedContent: currentState.relatedContent,
+            comments: currentState.comments,
+            videoState: currentState.videoState,
             needsLogin: needsLogin,
           ),
         );
@@ -1127,7 +1208,9 @@ class DetailCubit extends BaseCubit<DetailState> {
           lastUpdated: currentState.lastUpdated,
           imageMetadata: currentState.imageMetadata,
           chapterHistory: currentState.chapterHistory,
-
+          relatedContent: currentState.relatedContent,
+          comments: currentState.comments,
+          videoState: currentState.videoState,
           chapterData: chapterData,
           currentChapter: chapter, // Add this field to DetailReaderReady state
           initialPage: initialPage,
@@ -1145,6 +1228,9 @@ class DetailCubit extends BaseCubit<DetailState> {
           lastUpdated: currentState.lastUpdated,
           imageMetadata: currentState.imageMetadata,
           chapterHistory: currentState.chapterHistory,
+          relatedContent: currentState.relatedContent,
+          comments: currentState.comments,
+          videoState: currentState.videoState,
           error: e,
         ),
       );
@@ -1164,6 +1250,7 @@ class DetailCubit extends BaseCubit<DetailState> {
           chapterHistory: currentState.chapterHistory,
           relatedContent: currentState.relatedContent,
           comments: currentState.comments,
+          videoState: currentState.videoState,
         ),
       );
     } else if (currentState is DetailActionFailure) {
@@ -1176,8 +1263,169 @@ class DetailCubit extends BaseCubit<DetailState> {
           chapterHistory: currentState.chapterHistory,
           relatedContent: currentState.relatedContent,
           comments: currentState.comments,
+          videoState: currentState.videoState,
         ),
       );
+    }
+  }
+
+  /// Toggles ascending/descending episode display order without changing the
+  /// default primary CTA target.
+  void toggleEpisodeSortOrder() {
+    final currentState = state;
+    if (currentState is! DetailLoaded) return;
+    emit(
+      currentState.copyWith(
+        videoState: currentState.videoState.copyWith(
+          episodesAscending: !currentState.videoState.episodesAscending,
+        ),
+      ),
+    );
+  }
+
+  /// Selects a server/quality index for the currently resolved episode.
+  void selectServerIndex(int index) {
+    final currentState = state;
+    if (currentState is! DetailLoaded) return;
+    final sources =
+        currentState.videoState.selectedChapterData?.effectiveVideoSources ??
+        const <VideoStreamSource>[];
+    final clamped = sources.isEmpty ? 0 : index.clamp(0, sources.length - 1);
+    emit(
+      currentState.copyWith(
+        videoState: currentState.videoState.copyWith(
+          selectedServerIndex: clamped,
+        ),
+      ),
+    );
+  }
+
+  /// Selects [chapter] as the active episode and optionally resolves its
+  /// streams using [GetChapterImagesUseCase] with explicit `sourceId`.
+  Future<ChapterData?> selectEpisode(
+    Chapter chapter, {
+    bool resolveStreams = true,
+  }) async {
+    final currentState = state;
+    if (currentState is! DetailLoaded) return null;
+
+    final loadGen = _loadGeneration;
+    final resolveGen = ++_episodeResolveGeneration;
+    final sourceId = currentState.content.sourceId;
+
+    emit(
+      currentState.copyWith(
+        videoState: currentState.videoState.copyWith(
+          selectedEpisodeId: chapter.id,
+          selectedServerIndex: 0,
+          selectedChapterData: null,
+          isResolvingEpisode: resolveStreams,
+          episodeResolveError: null,
+        ),
+      ),
+    );
+
+    if (!resolveStreams) return null;
+
+    try {
+      ChapterData? chapterData;
+      if (_getChapterImagesUseCase != null) {
+        chapterData = await _getChapterImagesUseCase(
+          GetChapterImagesParams.fromString(chapter.id, sourceId: sourceId),
+        );
+      } else {
+        chapterData = await _contentSourceRegistry
+            .getSource(sourceId)
+            ?.getChapterImages(chapter.id);
+      }
+
+      if (isClosed ||
+          loadGen != _loadGeneration ||
+          resolveGen != _episodeResolveGeneration) {
+        return null;
+      }
+
+      final latestState = state;
+      if (latestState is! DetailLoaded) return null;
+
+      final hasPlayable =
+          chapterData != null &&
+          (chapterData.images.isNotEmpty ||
+              chapterData.effectiveVideoSources.isNotEmpty ||
+              (chapterData.fallbackPageUrl?.trim().isNotEmpty ?? false));
+
+      emit(
+        latestState.copyWith(
+          videoState: latestState.videoState.copyWith(
+            selectedEpisodeId: chapter.id,
+            selectedChapterData: hasPlayable ? chapterData : null,
+            selectedServerIndex: 0,
+            isResolvingEpisode: false,
+            episodeResolveError: hasPlayable
+                ? null
+                : 'No playable stream or pages available for this episode.',
+          ),
+        ),
+      );
+      return hasPlayable ? chapterData : null;
+    } catch (e) {
+      if (isClosed ||
+          loadGen != _loadGeneration ||
+          resolveGen != _episodeResolveGeneration) {
+        return null;
+      }
+      final latestState = state;
+      if (latestState is! DetailLoaded) return null;
+      emit(
+        latestState.copyWith(
+          videoState: latestState.videoState.copyWith(
+            selectedEpisodeId: chapter.id,
+            isResolvingEpisode: false,
+            episodeResolveError: ErrorMessageUtils.getFriendlyErrorMessage(e),
+          ),
+        ),
+      );
+      return null;
+    }
+  }
+
+  /// Returns cached [ChapterData] for [chapter] if already resolved, or resolves
+  /// it now.
+  Future<ChapterData?> resolveChapterDataForPlay(Chapter chapter) async {
+    final currentState = state;
+    if (currentState is! DetailLoaded) return null;
+    if (currentState.videoState.selectedEpisodeId == chapter.id &&
+        currentState.videoState.selectedChapterData != null) {
+      return currentState.videoState.selectedChapterData;
+    }
+    return selectEpisode(chapter);
+  }
+
+  /// Refreshes per-episode [WatchProgress] for the currently loaded video title.
+  Future<void> refreshWatchProgress() async {
+    final currentState = state;
+    if (currentState is! DetailLoaded || _getWatchEpisodesUseCase == null) {
+      return;
+    }
+    final generation = _loadGeneration;
+    try {
+      final episodes = await _getWatchEpisodesUseCase(
+        GetWatchEpisodesParams(
+          sourceId: currentState.content.sourceId,
+          contentId: currentState.content.id,
+        ),
+      );
+      if (isClosed || generation != _loadGeneration) return;
+      final latestState = state;
+      if (latestState is! DetailLoaded) return;
+      emit(
+        latestState.copyWith(
+          videoState: latestState.videoState.copyWith(watchEpisodes: episodes),
+          lastUpdated: DateTime.now(),
+        ),
+      );
+    } catch (e) {
+      logWarning('Failed to refresh watch progress: $e');
     }
   }
 

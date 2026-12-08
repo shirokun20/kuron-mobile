@@ -3824,5 +3824,41 @@
         "example": "3"
       }
     }
-  }
+  },
+  "readingTab": "Bacaan",
+  "watchingTab": "Tontonan",
+  "bookmarksTab": "Markah",
+  "watchlistTab": "Daftar Tonton",
+  "watchHistory": "Riwayat Tontonan",
+  "watchNow": "Tonton Sekarang",
+  "continueWatching": "Lanjut Menonton",
+  "resumeEpisodeAt": "Lanjutkan {episode} pada {time}",
+  "@resumeEpisodeAt": {
+    "placeholders": {
+      "episode": {
+        "type": "String"
+      },
+      "time": {
+        "type": "String"
+      }
+    }
+  },
+  "watchProgressTime": "{position} / {duration}",
+  "@watchProgressTime": {
+    "placeholders": {
+      "position": {
+        "type": "String"
+      },
+      "duration": {
+        "type": "String"
+      }
+    }
+  },
+  "watchEpisodeUnavailable": "Episode tidak tersedia",
+  "watchProgressUnavailable": "Progres menonton tidak tersedia",
+  "watchHistoryEmpty": "Belum ada riwayat tontonan. Episode yang kamu tonton akan muncul di sini.",
+  "watchlistEmpty": "Daftar tonton kosong. Simpan video untuk ditonton nanti.",
+  "clearWatchingHistory": "Hapus riwayat tontonan?",
+  "removeWatchHistoryItem": "Hapus judul ini dari riwayat tontonan?",
+  "videoBrowseSubtitle": "Film, serial, dan episode"
 }

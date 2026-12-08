@@ -6,6 +6,7 @@ import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:nhasixapp/core/constants/colors_const.dart' show AppColors;
 import 'package:nhasixapp/core/constants/design_tokens.dart';
 import 'package:nhasixapp/core/constants/text_style_const.dart';
+import 'package:nhasixapp/domain/value_objects/source_video_layout.dart';
 import 'package:nhasixapp/presentation/widgets/animated_status_border_frame.dart';
 import 'package:nhasixapp/presentation/downloads/state/download_bloc.dart';
 import 'package:nhasixapp/domain/entities/download_status.dart';
@@ -26,12 +27,16 @@ class MainGridCard extends StatefulWidget {
     required this.onTap,
     this.blurThumbnails = false,
     this.isBlacklisted = false,
+    this.videoLayout = SourceVideoLayout.none,
+    this.contentSourceRegistry,
   });
 
   final Content content;
   final VoidCallback onTap;
   final bool blurThumbnails;
   final bool isBlacklisted;
+  final SourceVideoLayout videoLayout;
+  final ContentSourceRegistry? contentSourceRegistry;
 
   @override
   State<MainGridCard> createState() => _MainGridCardState();
@@ -44,6 +49,7 @@ class _MainGridCardState extends State<MainGridCard> {
   late Future<List<bool>> _statusFutures;
 
   Future<List<bool>> _resolveStatusFutures() {
+    final isVideo = widget.videoLayout.isVideo;
     return Future.wait([
       ContentDownloadCache.isDownloaded(
         content.id,
@@ -51,8 +57,11 @@ class _MainGridCardState extends State<MainGridCard> {
         allowFilesystemFallback: false,
         context: context,
       ),
-      ContentReadCache.readProgress(content)
-          .then((progress) => progress != null && progress > 0),
+      if (isVideo)
+        Future<bool>.value(false)
+      else
+        ContentReadCache.readProgress(content)
+            .then((progress) => progress != null && progress > 0),
     ]);
   }
 
@@ -66,7 +75,8 @@ class _MainGridCardState extends State<MainGridCard> {
   @override
   void didUpdateWidget(MainGridCard oldWidget) {
     super.didUpdateWidget(oldWidget);
-    if (oldWidget.content.id != widget.content.id) {
+    if (oldWidget.content.id != widget.content.id ||
+        oldWidget.videoLayout != widget.videoLayout) {
       _statusFutures = _resolveStatusFutures();
     }
   }
@@ -96,9 +106,16 @@ class _MainGridCardState extends State<MainGridCard> {
           future: _statusFutures,
           builder: (context, snapshot) {
             final results = snapshot.data;
+            final isVideo = widget.videoLayout.isVideo;
+            final cardAspectRatio = switch (widget.videoLayout) {
+              SourceVideoLayout.poster => 2 / 3,
+              SourceVideoLayout.tube => 16 / 9,
+              SourceVideoLayout.none => 0.7,
+            };
             final isDownloaded =
                 results != null && results.length > 1 && results[0];
-            final isRead = results != null && results.length > 1 && results[1];
+            final isRead =
+                !isVideo && results != null && results.length > 1 && results[1];
             final theme = Theme.of(context);
             const readGoldColor = AppColors.readGold;
             const downloadBorderColor = AppColors.success;
@@ -142,7 +159,7 @@ class _MainGridCardState extends State<MainGridCard> {
             };
 
             final innerCard = AspectRatio(
-              aspectRatio: 0.7,
+              aspectRatio: cardAspectRatio,
               child: Container(
                 decoration: BoxDecoration(
                   borderRadius: BorderRadius.circular(DesignTokens.radiusLg),
@@ -264,7 +281,7 @@ class _MainGridCardState extends State<MainGridCard> {
                             const SizedBox(height: 4),
                             Row(
                               children: [
-                                if (content.pageCount > 1) ...[
+                                if (!isVideo && content.pageCount > 1) ...[
                                   Icon(
                                     Icons.menu_book,
                                     size: 12,
@@ -455,6 +472,11 @@ class _MainGridCardState extends State<MainGridCard> {
     required String coverUrl,
     String? fallbackUrl,
   }) {
+    final registry =
+        widget.contentSourceRegistry ??
+        (getIt.isRegistered<ContentSourceRegistry>()
+            ? getIt<ContentSourceRegistry>()
+            : null);
     return ProgressiveImageWidget(
       networkUrl: coverUrl,
       onImageLoaded: () {
@@ -467,8 +489,8 @@ class _MainGridCardState extends State<MainGridCard> {
           }
         });
       },
-      httpHeaders: getIt<ContentSourceRegistry>()
-          .getSource(content.sourceId)
+      httpHeaders: registry
+          ?.getSource(content.sourceId)
           ?.getImageDownloadHeaders(imageUrl: coverUrl),
       fit: BoxFit.cover,
       memCacheWidth: 400,
@@ -479,8 +501,8 @@ class _MainGridCardState extends State<MainGridCard> {
           (fallbackUrl != null && fallbackUrl != coverUrl)
           ? ProgressiveImageWidget(
               networkUrl: fallbackUrl,
-              httpHeaders: getIt<ContentSourceRegistry>()
-                  .getSource(content.sourceId)
+              httpHeaders: registry
+                  ?.getSource(content.sourceId)
                   ?.getImageDownloadHeaders(imageUrl: fallbackUrl),
               fit: BoxFit.cover,
               memCacheWidth: 400,

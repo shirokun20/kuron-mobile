@@ -620,9 +620,27 @@ class _ReaderContentWidgetState extends State<_ReaderContentWidget> {
     // The image pager, end-of-chapter overlay and per-page translation all
     // assume a non-empty imageUrls list.
     if (isVideoChapter(state.chapterData)) {
+      WatchPlaybackCubit? watchCubit;
+      try {
+        watchCubit = context.read<WatchPlaybackCubit>();
+      } catch (_) {}
+      final content = state.content;
+      final chapter = state.currentChapter;
       return ReaderVideoChapter(
         chapterData: state.chapterData!,
         cubit: widget.cubit,
+        onPlaySelected: watchCubit != null && content != null
+            ? (selectedIndex) => watchCubit!.play(
+                  sourceId: content.sourceId,
+                  contentId: widget.cubit.parentContent?.id ?? content.id,
+                  chapterId: chapter?.id ?? content.id,
+                  chapterData: state.chapterData,
+                  chapterTitle: chapter?.title,
+                  title: content.title,
+                  coverUrl: content.coverUrl,
+                  selectedIndex: selectedIndex,
+                )
+            : null,
       );
     }
 

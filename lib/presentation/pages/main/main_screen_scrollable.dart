@@ -53,6 +53,13 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 // New imports for dynamic sorting
 import 'package:nhasixapp/core/config/config_models.dart';
+import 'package:nhasixapp/core/config/source_video_profile_resolver.dart';
+import 'package:nhasixapp/domain/usecases/content/get_content_detail_usecase.dart';
+import 'package:nhasixapp/domain/value_objects/source_video_layout.dart';
+import 'package:nhasixapp/presentation/cubits/watch_history/watch_history_cubit.dart';
+import 'package:nhasixapp/presentation/cubits/watch_playback/watch_playback_cubit.dart';
+import 'package:nhasixapp/presentation/cubits/watch_playback/watch_playback_state.dart';
+import 'package:nhasixapp/presentation/pages/main/widgets/video_home_slivers.dart';
 import 'package:nhasixapp/presentation/widgets/dynamic_sorting_widget.dart';
 import 'package:nhasixapp/core/config/remote_config_service.dart';
 import 'package:nhasixapp/core/config/source_loader.dart';
@@ -67,7 +74,7 @@ class MainScreenScrollable extends StatefulWidget {
 }
 
 class _MainScreenScrollableState extends State<MainScreenScrollable>
-    with OfflineManagementMixin<MainScreenScrollable> {
+    with OfflineManagementMixin<MainScreenScrollable>, WidgetsBindingObserver {
   late final HomeBloc _homeBloc;
   late final CombinedHomeCubit _combinedHomeCubit;
   late final ContentBloc _contentBloc;
@@ -75,6 +82,11 @@ class _MainScreenScrollableState extends State<MainScreenScrollable>
   late final OfflineSearchCubit _offlineSearchCubit;
   late final UpdateCubit _updateCubit;
   late final TagBlacklistService _tagBlacklistService;
+  late final WatchHistoryCubit _watchHistoryCubit;
+  late final SourceVideoProfileResolver _videoProfileResolver;
+  late final GetContentDetailUseCase _getContentDetailUseCase;
+  late final ContentSourceRegistry _contentSourceRegistry;
+  late final RemoteConfigService _remoteConfigService;
   StreamSubscription<List<ConnectivityResult>>? _connectivitySubscription;
 
   bool _isShowingSearchResults = false;
@@ -120,11 +132,18 @@ class _MainScreenScrollableState extends State<MainScreenScrollable>
     });
     _tagBlacklistService = getIt<TagBlacklistService>()
       ..addListener(_handleTagBlacklistChanged);
+    _watchHistoryCubit = getIt<WatchHistoryCubit>();
+    _videoProfileResolver = getIt<SourceVideoProfileResolver>();
+    _getContentDetailUseCase = getIt<GetContentDetailUseCase>();
+    _contentSourceRegistry = getIt<ContentSourceRegistry>();
+    _remoteConfigService = getIt<RemoteConfigService>();
+    WidgetsBinding.instance.addObserver(this);
 
     _checkConnectivity();
     _observeConnectivity();
 
     _initializeContent();
+    _loadContinueWatchingIfVideo();
     WidgetsBinding.instance.addPostFrameCallback((_) {
       unawaited(_refreshBlacklistForActiveSource());
     });
@@ -334,7 +353,15 @@ class _MainScreenScrollableState extends State<MainScreenScrollable>
   }
 
   @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed && mounted) {
+      _loadContinueWatchingIfVideo(force: true);
+    }
+  }
+
+  @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
     _finishSweepTimer?.cancel();
     _showFinishSweep.dispose();
     _tagBlacklistService.removeListener(_handleTagBlacklistChanged);
@@ -371,7 +398,25 @@ class _MainScreenScrollableState extends State<MainScreenScrollable>
     _isShowingSearchResults = false;
     _currentSearchFilter = null;
     await _initializeContent();
+    _loadContinueWatchingIfVideo(force: true);
     await _refreshBlacklistForActiveSource(forceRefresh: true);
+  }
+
+  void _loadContinueWatchingIfVideo({bool force = false}) {
+    if (_isOffline || !mounted) return;
+    final sourceId = context.read<SourceCubit>().state.activeSource?.id;
+    if (sourceId == null ||
+        !_videoProfileResolver.layoutFor(sourceId).isVideo) {
+      return;
+    }
+    unawaited(
+      _watchHistoryCubit.load(
+        sourceId: sourceId,
+        inProgressSeriesOnly: true,
+        limit: 10,
+        force: force,
+      ),
+    );
   }
 
   void _clearSwitchingSource() {
@@ -442,9 +487,16 @@ class _MainScreenScrollableState extends State<MainScreenScrollable>
           BlocProvider.value(value: _searchBloc),
           BlocProvider.value(value: _offlineSearchCubit),
           BlocProvider.value(value: _updateCubit),
+          BlocProvider.value(value: _watchHistoryCubit),
         ],
         child: MultiBlocListener(
           listeners: [
+            BlocListener<WatchPlaybackCubit, WatchPlaybackState>(
+              listenWhen: (previous, current) =>
+                  previous.progressRevision != current.progressRevision,
+              listener: (context, state) =>
+                  _loadContinueWatchingIfVideo(force: true),
+            ),
             BlocListener<UpdateCubit, UpdateState>(
               listener: (context, state) {
                 if (state is UpdateAvailable) {
@@ -894,6 +946,17 @@ class _MainScreenScrollableState extends State<MainScreenScrollable>
 
   // Build the main scrollable content grid with integrated components
   Widget _buildScrollableContentGrid(ContentLoaded state) {
+    final activeSourceId = context.watch<SourceCubit>().state.activeSource?.id;
+    final videoLayout = (activeSourceId != null && !_isShowingSearchResults)
+        ? _videoProfileResolver.layoutFor(activeSourceId)
+        : SourceVideoLayout.none;
+    final matchesActiveSource =
+        activeSourceId != null &&
+        (state.contents.isEmpty ||
+            state.contents.first.sourceId == activeSourceId);
+    final isVideoBrowse =
+        videoLayout.isVideo && !_isShowingSearchResults && matchesActiveSource;
+
     return RefreshIndicator(
       onRefresh: _handleRefresh,
       child: CustomScrollView(
@@ -903,71 +966,118 @@ class _MainScreenScrollableState extends State<MainScreenScrollable>
           if (_isShowingSearchResults)
             SliverToBoxAdapter(child: _buildSearchResultsHeader()),
 
-          // Sorting widget
-          if (_shouldShowSorting(state))
-            SliverToBoxAdapter(
-              child: BlocBuilder<SourceCubit, SourceState>(
-                builder: (context, sourceState) {
-                  final sourceId = sourceState.activeSource?.id;
-                  final sourceConfig = sourceId != null
-                      ? getIt<RemoteConfigService>().getConfig(sourceId)
-                      : null;
-                  final searchConfig = sourceConfig?.searchConfig;
-                  final sortingConfig = searchConfig?.sortingConfig;
+          if (isVideoBrowse)
+            Builder(
+              builder: (context) {
+                final sourceConfig = _remoteConfigService.getConfig(
+                  activeSourceId,
+                );
+                final sortingConfig = sourceConfig?.searchConfig?.sortingConfig;
+                final hasSearchFilter = sourceConfig?.features?.search ?? false;
 
-                  if (sortingConfig == null) {
-                    return const SizedBox.shrink();
-                  }
+                return BlocBuilder<SettingsCubit, SettingsState>(
+                  builder: (context, settingsState) {
+                    final blurThumbnails = settingsState is SettingsLoaded
+                        ? settingsState.preferences.blurThumbnails
+                        : false;
+                    final localBlacklistEntries =
+                        settingsState is SettingsLoaded
+                        ? settingsState.preferences.blacklistedTags
+                        : const <String>[];
+                    return VideoHomeSlivers(
+                      sourceId: activeSourceId,
+                      videoLayout: videoLayout,
+                      contents: state.contents,
+                      currentSortOption: _currentSortOption,
+                      sortingConfig: sortingConfig,
+                      hasSearchFilterSupport: hasSearchFilter,
+                      blurThumbnails: blurThumbnails,
+                      isBlacklisted: (c) =>
+                          _shouldBlurContent(c, localBlacklistEntries),
+                      onContentTap: _onContentTap,
+                      onWatchNowTap: _handleSpotlightWatchNow,
+                      onSortChanged: _onSortingChanged,
+                      onNavigateToSearch: _handleSearchPressed,
+                      onResumeTap: _resumeContinueWatching,
+                      onSeeAllWatchingTap: () => AppRouter.goToHistory(
+                        context,
+                        tab: 'watching',
+                        sourceId: activeSourceId,
+                      ),
+                      watchHistoryCubit: _watchHistoryCubit,
+                      contentSourceRegistry: _contentSourceRegistry,
+                    );
+                  },
+                );
+              },
+            )
+          else ...[
+            // Sorting widget
+            if (_shouldShowSorting(state))
+              SliverToBoxAdapter(
+                child: BlocBuilder<SourceCubit, SourceState>(
+                  builder: (context, sourceState) {
+                    final sourceId = sourceState.activeSource?.id;
+                    final sourceConfig = sourceId != null
+                        ? getIt<RemoteConfigService>().getConfig(sourceId)
+                        : null;
+                    final searchConfig = sourceConfig?.searchConfig;
+                    final sortingConfig = searchConfig?.sortingConfig;
 
-                  return DynamicSortingWidget(
-                    currentSortValue: _mapSortOptionToConfigValue(
-                      _currentSortOption,
-                      sortingConfig,
-                    ),
-                    config: sortingConfig,
-                    onSortChanged: (val) =>
-                        _handleDynamicSortChange(val, sortingConfig),
-                    onNavigateToSearch: () async {
-                      final result = await context.push(AppRoute.search);
-                      if (result == true && context.mounted) {
-                        await _reloadSearchFilter();
-                      }
-                    },
-                    resultCount: state.totalCount,
-                    infoText: _isShowingSearchResults
-                        ? AppLocalizations.of(context)!.tapToChangeFilters
-                        : null,
-                  );
-                },
+                    if (sortingConfig == null) {
+                      return const SizedBox.shrink();
+                    }
+
+                    return DynamicSortingWidget(
+                      currentSortValue: _mapSortOptionToConfigValue(
+                        _currentSortOption,
+                        sortingConfig,
+                      ),
+                      config: sortingConfig,
+                      onSortChanged: (val) =>
+                          _handleDynamicSortChange(val, sortingConfig),
+                      onNavigateToSearch: () async {
+                        final result = await context.push(AppRoute.search);
+                        if (result == true && context.mounted) {
+                          await _reloadSearchFilter();
+                        }
+                      },
+                      resultCount: state.totalCount,
+                      infoText: _isShowingSearchResults
+                          ? AppLocalizations.of(context)!.tapToChangeFilters
+                          : null,
+                    );
+                  },
+                ),
               ),
-            ),
 
-          // Recommended for You (personalized; own cubit, never blocks grid)
-          if (!_isShowingSearchResults)
-            SliverToBoxAdapter(
-              child: RecommendedSection(
-                excludeIds: {for (final c in state.contents) c.id},
-                sourceId: context.watch<SourceCubit>().state.activeSource?.id,
-                onBrowse: () => context.push(AppRoute.search),
+            // Recommended for You (personalized; own cubit, never blocks grid)
+            if (!_isShowingSearchResults)
+              SliverToBoxAdapter(
+                child: RecommendedSection(
+                  excludeIds: {for (final c in state.contents) c.id},
+                  sourceId: context.watch<SourceCubit>().state.activeSource?.id,
+                  onBrowse: () => context.push(AppRoute.search),
+                ),
               ),
-            ),
 
-          // Hybrid Pinterest-style Grid Layout
-          BlocBuilder<SettingsCubit, SettingsState>(
-            builder: (context, settingsState) {
-              final blurThumbnails = settingsState is SettingsLoaded
-                  ? settingsState.preferences.blurThumbnails
-                  : false;
-              final localBlacklistEntries = settingsState is SettingsLoaded
-                  ? settingsState.preferences.blacklistedTags
-                  : const <String>[];
-              return _buildHybridMasonryGrid(
-                state.contents,
-                blurThumbnails,
-                localBlacklistEntries,
-              );
-            },
-          ),
+            // Hybrid Pinterest-style Grid Layout
+            BlocBuilder<SettingsCubit, SettingsState>(
+              builder: (context, settingsState) {
+                final blurThumbnails = settingsState is SettingsLoaded
+                    ? settingsState.preferences.blurThumbnails
+                    : false;
+                final localBlacklistEntries = settingsState is SettingsLoaded
+                    ? settingsState.preferences.blacklistedTags
+                    : const <String>[];
+                return _buildHybridMasonryGrid(
+                  state.contents,
+                  blurThumbnails,
+                  localBlacklistEntries,
+                );
+              },
+            ),
+          ],
 
           // Pagination footer
           SliverToBoxAdapter(child: _buildContentFooter(state)),
@@ -1203,6 +1313,83 @@ class _MainScreenScrollableState extends State<MainScreenScrollable>
     );
   }
 
+  Future<void> _handleSpotlightWatchNow(Content content) async {
+    try {
+      var target = content;
+      var chapters = target.chapters ?? const <Chapter>[];
+      if (chapters.isEmpty) {
+        final detail = await _getContentDetailUseCase(
+          GetContentDetailParams.fromString(
+            content.id,
+            sourceId: content.sourceId,
+          ),
+        );
+        target = detail;
+        chapters = detail.chapters ?? const <Chapter>[];
+      }
+      if (!mounted) return;
+      if (chapters.isEmpty) {
+        _onContentTap(content);
+        return;
+      }
+      if (chapters.length == 1) {
+        final ch = chapters.first;
+        await context.read<WatchPlaybackCubit>().play(
+          sourceId: target.sourceId,
+          contentId: target.id,
+          chapterId: ch.id,
+          chapterTitle: ch.title,
+          title: target.getDisplayTitle(),
+          coverUrl: target.coverUrl,
+        );
+        return;
+      }
+
+      final selected = await showModalBottomSheet<Chapter>(
+        context: context,
+        builder: (sheetContext) => SafeArea(
+          child: ListView.builder(
+            shrinkWrap: true,
+            itemCount: chapters.length,
+            itemBuilder: (_, index) {
+              final ch = chapters[index];
+              return ListTile(
+                leading: const Icon(Icons.play_arrow_rounded),
+                title: Text(ch.title),
+                onTap: () => Navigator.of(sheetContext).pop(ch),
+              );
+            },
+          ),
+        ),
+      );
+      if (selected == null || !mounted) return;
+      await context.read<WatchPlaybackCubit>().play(
+        sourceId: target.sourceId,
+        contentId: target.id,
+        chapterId: selected.id,
+        chapterTitle: selected.title,
+        title: target.getDisplayTitle(),
+        coverUrl: target.coverUrl,
+      );
+    } catch (e) {
+      Logger().w('MainScreen: Spotlight Watch Now fallback to detail: $e');
+      if (mounted) {
+        _onContentTap(content);
+      }
+    }
+  }
+
+  Future<void> _resumeContinueWatching(WatchProgress progress) async {
+    await context.read<WatchPlaybackCubit>().play(
+      sourceId: progress.sourceId,
+      contentId: progress.contentId,
+      chapterId: progress.chapterId,
+      chapterTitle: progress.chapterTitle,
+      title: progress.title,
+      coverUrl: progress.coverUrl,
+    );
+  }
+
   // Handle content tap to navigate to detail screen
   void _onContentTap(Content content) async {
     final searchFilter = await AppRouter.goToContentDetail(
@@ -1304,6 +1491,7 @@ class _MainScreenScrollableState extends State<MainScreenScrollable>
           currentPage: currentPage,
         ),
       );
+      _loadContinueWatchingIfVideo(force: true);
     } catch (e) {
       Logger().e('MainScreen: Error during refresh: $e');
       // Error handling is managed by ContentBloc state changes

@@ -86,7 +86,7 @@ class KuronBackupParser {
       throw const FormatException('Kuron backup is not a JSON object');
     }
     final version = int.tryParse('${decoded['formatVersion']}') ??
-        kuronBackupSupportedVersion;
+        kuronBackupDefaultReadVersion;
     if (version > kuronBackupSupportedVersion) {
       throw UnsupportedBackupVersionException(
         version,
@@ -137,6 +137,7 @@ class KuronBackupParser {
           rows('collectionMembers', KuronBackupCollectionMember.fromJson),
       history: rows('history', KuronBackupHistory.fromJson),
       positions: rows('positions', KuronBackupPosition.fromJson),
+      watchHistory: rows('watchHistory', KuronBackupWatchHistory.fromJson),
       settings: settings,
       malformedRows: malformed,
     );

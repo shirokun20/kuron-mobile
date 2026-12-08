@@ -1306,6 +1306,7 @@ class DetailRelatedSection extends StatelessWidget {
     required this.onTap,
     required this.shouldBlurCover,
     required this.resolveHeaders,
+    this.cardAspectRatio,
   });
 
   final String title;
@@ -1313,6 +1314,10 @@ class DetailRelatedSection extends StatelessWidget {
   final ValueChanged<Content> onTap;
   final bool Function(Content content) shouldBlurCover;
   final Map<String, String>? Function(Content content) resolveHeaders;
+
+  /// Optional card cover aspect ratio (width / height). When `null`, preserves
+  /// the default portrait 160x200 layout used by comic detail.
+  final double? cardAspectRatio;
 
   @override
   Widget build(BuildContext context) {
@@ -1343,91 +1348,103 @@ class DetailRelatedSection extends StatelessWidget {
             ],
           )
         else
-          SizedBox(
-            height: 280,
-            child: ListView.builder(
-              scrollDirection: Axis.horizontal,
-              itemCount: items.length,
-              itemBuilder: (context, index) {
-                final relatedContent = items[index];
-                return Container(
-                  width: 160,
-                  margin: const EdgeInsets.only(right: 12),
-                  child: GestureDetector(
-                    onTap: () => onTap(relatedContent),
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Container(
-                          height: 200,
-                          decoration: BoxDecoration(
-                            borderRadius: BorderRadius.circular(
-                              DesignTokens.radiusMd,
-                            ),
-                            color: colorScheme.surfaceContainer,
-                          ),
-                          child: ClipRRect(
-                            borderRadius: BorderRadius.circular(
-                              DesignTokens.radiusMd,
-                            ),
-                            child: Stack(
-                              fit: StackFit.expand,
-                              children: [
-                                ProgressiveImageWidget(
-                                  networkUrl: relatedContent.coverUrl,
-                                  contentId: relatedContent.id,
-                                  isThumbnail: true,
-                                  width: double.infinity,
-                                  height: 200,
-                                  fit: BoxFit.cover,
-                                  memCacheWidth: 320,
-                                  memCacheHeight: 400,
-                                  httpHeaders: resolveHeaders(relatedContent),
-                                  placeholder: const KuroThumbPlaceholder(),
-                                  errorWidget: Container(
-                                    color: colorScheme.surfaceContainer,
-                                    child: Center(
-                                      child: Icon(
-                                        Icons.broken_image,
-                                        size: 32,
-                                        color: colorScheme.onSurfaceVariant,
+          Builder(
+            builder: (context) {
+              final ratio = cardAspectRatio;
+              final cardWidth = ratio == null
+                  ? 160.0
+                  : (ratio > 1.2 ? 220.0 : 148.0);
+              final imageHeight = ratio == null ? 200.0 : (cardWidth / ratio);
+              final listHeight = imageHeight + 80.0;
+              return SizedBox(
+                height: listHeight,
+                child: ListView.builder(
+                  scrollDirection: Axis.horizontal,
+                  itemCount: items.length,
+                  itemBuilder: (context, index) {
+                    final relatedContent = items[index];
+                    return Container(
+                      width: cardWidth,
+                      margin: const EdgeInsets.only(right: 12),
+                      child: GestureDetector(
+                        onTap: () => onTap(relatedContent),
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Container(
+                              height: imageHeight,
+                              decoration: BoxDecoration(
+                                borderRadius: BorderRadius.circular(
+                                  DesignTokens.radiusMd,
+                                ),
+                                color: colorScheme.surfaceContainer,
+                              ),
+                              child: ClipRRect(
+                                borderRadius: BorderRadius.circular(
+                                  DesignTokens.radiusMd,
+                                ),
+                                child: Stack(
+                                  fit: StackFit.expand,
+                                  children: [
+                                    ProgressiveImageWidget(
+                                      networkUrl: relatedContent.coverUrl,
+                                      contentId: relatedContent.id,
+                                      isThumbnail: true,
+                                      width: double.infinity,
+                                      height: imageHeight,
+                                      fit: BoxFit.cover,
+                                      memCacheWidth: 320,
+                                      memCacheHeight: 400,
+                                      httpHeaders: resolveHeaders(
+                                        relatedContent,
+                                      ),
+                                      placeholder: const KuroThumbPlaceholder(),
+                                      errorWidget: Container(
+                                        color: colorScheme.surfaceContainer,
+                                        child: Center(
+                                          child: Icon(
+                                            Icons.broken_image,
+                                            size: 32,
+                                            color: colorScheme.onSurfaceVariant,
+                                          ),
+                                        ),
                                       ),
                                     ),
-                                  ),
+                                    if (shouldBlurCover(relatedContent))
+                                      const DetailBlacklistedCoverOverlay(
+                                        compact: true,
+                                      ),
+                                  ],
                                 ),
-                                if (shouldBlurCover(relatedContent))
-                                  const DetailBlacklistedCoverOverlay(
-                                    compact: true,
-                                  ),
-                              ],
+                              ),
                             ),
-                          ),
-                        ),
-                        const SizedBox(height: 8),
-                        Text(
-                          relatedContent.title,
-                          style: TextStyleConst.bodyMedium.copyWith(
-                            color: colorScheme.onSurface,
-                          ),
-                          maxLines: 2,
-                          overflow: TextOverflow.ellipsis,
-                        ),
-                        const SizedBox(height: 4),
-                        if (relatedContent.artists.isNotEmpty)
-                          Text(
-                            relatedContent.artists.first,
-                            style: TextStyleConst.overline.copyWith(
-                              color: colorScheme.onSurfaceVariant,
+                            const SizedBox(height: 8),
+                            Text(
+                              relatedContent.title,
+                              style: TextStyleConst.bodyMedium.copyWith(
+                                color: colorScheme.onSurface,
+                              ),
+                              maxLines: 2,
+                              overflow: TextOverflow.ellipsis,
                             ),
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                          ),
-                      ],
-                    ),
-                  ),
-                );
-              },
-            ),
+                            const SizedBox(height: 4),
+                            if (relatedContent.artists.isNotEmpty)
+                              Text(
+                                relatedContent.artists.first,
+                                style: TextStyleConst.overline.copyWith(
+                                  color: colorScheme.onSurfaceVariant,
+                                ),
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                              ),
+                          ],
+                        ),
+                      ),
+                    );
+                  },
+                ),
+              );
+            },
           ),
       ],
     );

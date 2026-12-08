@@ -12,8 +12,11 @@ import 'package:nhasixapp/core/constants/text_style_const.dart';
 import 'package:nhasixapp/l10n/app_localizations.dart';
 import 'package:nhasixapp/core/routing/app_router.dart';
 import 'package:nhasixapp/core/routing/app_route.dart';
+import 'package:kuron_core/kuron_core.dart' show VideoStreamSource;
 import 'package:nhasixapp/domain/entities/entities.dart';
+import 'package:nhasixapp/domain/value_objects/source_video_layout.dart';
 import 'package:nhasixapp/presentation/cubits/comments/comments_cubit.dart';
+import 'package:nhasixapp/presentation/cubits/watch_playback/watch_playback_cubit.dart';
 import 'package:nhasixapp/presentation/detail/state/detail_cubit.dart';
 import 'package:nhasixapp/presentation/cubits/favorite/favorite_cubit.dart';
 import 'package:nhasixapp/presentation/downloads/state/download_bloc.dart';
@@ -35,10 +38,12 @@ import 'widgets/chapter_list_bottom_sheet.dart';
 import 'widgets/chapter_continue_fab.dart';
 import 'widgets/comments_section_widget.dart';
 import 'widgets/detail_content_view.dart';
+import 'widgets/video_detail_view.dart';
 import 'widgets/similar_content_section.dart';
 import 'widgets/detail_info_sections.dart';
 import 'widgets/detail_wide_view.dart';
 import 'widgets/detail_state_views.dart';
+import '../reader/reader_video_chapter.dart';
 import 'services/detail_tag_query_resolver.dart';
 import 'services/reader_launch_payload_builder.dart';
 import 'services/detail_mangafire_coordinator.dart';
@@ -75,7 +80,8 @@ class DetailScreen extends StatefulWidget {
           previous.relatedContent != current.relatedContent ||
           previous.comments != current.comments ||
           previous.chaptersError != current.chaptersError ||
-          previous.chaptersChallengeUrl != current.chaptersChallengeUrl;
+          previous.chaptersChallengeUrl != current.chaptersChallengeUrl ||
+          previous.videoState != current.videoState;
     }
     return previous.runtimeType != current.runtimeType || previous != current;
   }
@@ -242,6 +248,8 @@ class _DetailScreenState extends State<DetailScreen> {
   final ScrollController _scrollController = ScrollController();
   bool _isNavigating =
       false; // Add navigation lock to prevent multiple simultaneous navigation
+  bool _isSavingDirectVideo = false;
+  double? _directVideoSaveProgress;
   int _historyRefreshToken = 0;
   late final DetailMangaFireCoordinator _mangaFireCoordinator;
 
@@ -316,7 +324,8 @@ class _DetailScreenState extends State<DetailScreen> {
       return Stack(
         children: [
           _buildDetailContent(state, isOfflineMode),
-          if (state is! DetailOpeningChapter)
+          if (state is! DetailOpeningChapter &&
+              !state.videoState.videoLayout.isVideo)
             Positioned.fill(
               child: Builder(
                 builder: (context) {
@@ -365,18 +374,32 @@ class _DetailScreenState extends State<DetailScreen> {
         ? _buildDetailAppBarActions(preloaded, isOfflineMode)
         : <Widget>[];
     final preloadedSourceId = preloaded?.sourceId;
+    final resolvedSourceId = preloadedSourceId ?? widget.sourceId ?? '';
+    final imageHeaders = preloadedSourceId != null && preloadedCover.isNotEmpty
+        ? _detailCubit.getImageDownloadHeaders(
+            preloadedSourceId,
+            imageUrl: preloadedCover,
+          )
+        : null;
+    if (_detailCubit.resolveVideoLayout(resolvedSourceId).isVideo) {
+      return VideoDetailLoadingView(
+        scrollController: _scrollController,
+        isOfflineMode: isOfflineMode,
+        contentId: widget.contentId,
+        headerImageUrl: preloadedCover,
+        imageHeaders: imageHeaders,
+        onBack: context.pop,
+        onGoOnline: () => _showGoOnlineDialog(context),
+        appBarActions: appBarActions,
+      );
+    }
     return DetailContentView(
       scrollController: _scrollController,
       isOfflineMode: isOfflineMode,
       headerImageUrl: preloadedCover,
       contentId: widget.contentId,
-      sourceId: preloadedSourceId ?? widget.sourceId ?? '',
-      imageHeaders: preloadedSourceId != null && preloadedCover.isNotEmpty
-          ? _detailCubit.getImageDownloadHeaders(
-              preloadedSourceId,
-              imageUrl: preloadedCover,
-            )
-          : null,
+      sourceId: resolvedSourceId,
+      imageHeaders: imageHeaders,
       onBack: context.pop,
       onGoOnline: () => _showGoOnlineDialog(context),
       appBarActions: appBarActions,
@@ -1010,6 +1033,60 @@ class _DetailScreenState extends State<DetailScreen> {
         ? const DetailBlacklistedCoverOverlay(compact: false)
         : null;
     final appBarActions = _buildDetailAppBarActions(content, isOfflineMode);
+
+    if (state.videoState.videoLayout.isVideo) {
+      final videoHeaderUrl = content.coverUrl.isNotEmpty
+          ? content.coverUrl
+          : headerImageUrl;
+      final videoHeaderHeaders = _detailCubit.getImageDownloadHeaders(
+        content.sourceId,
+        imageUrl: videoHeaderUrl,
+      );
+      final relatedCardRatio =
+          state.videoState.videoLayout == SourceVideoLayout.tube
+          ? 16 / 9
+          : 2 / 3;
+      return VideoDetailView(
+        scrollController: _scrollController,
+        isOfflineMode: isOfflineMode,
+        content: content,
+        headerImageUrl: videoHeaderUrl,
+        imageHeaders: videoHeaderHeaders,
+        blurOverlay: blurOverlay,
+        blacklistBanner: _buildBlacklistMatchBanner(content),
+        videoState: state.videoState,
+        onBack: context.pop,
+        onGoOnline: () => _showGoOnlineDialog(context),
+        appBarActions: appBarActions,
+        isChaptersLoading: state.isChaptersLoading,
+        chaptersError: state.chaptersError,
+        canDownload: _detailCubit.isFeatureEnabled(
+          content.sourceId,
+          (f) => f.download,
+        ),
+        onPlayCta: (cta) =>
+            _playVideoEpisode(state, cta.chapter, startOver: cta.startOver),
+        onEpisodeTap: (chapter) => _playVideoEpisode(state, chapter),
+        onInspectEpisodeServers: (chapter) =>
+            _detailCubit.selectEpisode(chapter),
+        onToggleEpisodeSort: _detailCubit.toggleEpisodeSortOrder,
+        onSelectServerIndex: _detailCubit.selectServerIndex,
+        onRetryChapters: _detailCubit.retryChapters,
+        onOpenInBrowser: () => _handleMenuAction('open_browser', content),
+        onSaveDirectVideo: (stream) => _saveDirectVideo(content, stream),
+        isSavingVideo: _isSavingDirectVideo,
+        savingProgress: _directVideoSaveProgress,
+        tagsSection: _buildTagsSection(content),
+        relatedSection: _buildRelatedContentSection(
+          state,
+          cardAspectRatio: relatedCardRatio,
+        ),
+        commentsSection: _buildCommentsGate(
+          content,
+          preloadedComments: state.comments ?? const [],
+        ),
+      );
+    }
     // Wide screens (>900dp: tablet landscape, desktop/macOS) get the two-pane
     // layout: info rail left, chapters/related/comments right. The action
     // area holds the chapter section for chapter sources (right pane) or the
@@ -1803,7 +1880,10 @@ class _DetailScreenState extends State<DetailScreen> {
     );
   }
 
-  Widget _buildRelatedContentSection(DetailLoaded state) {
+  Widget _buildRelatedContentSection(
+    DetailLoaded state, {
+    double? cardAspectRatio,
+  }) {
     final content = state.content;
     final relatedContent = state.relatedContent ?? [];
 
@@ -1822,11 +1902,90 @@ class _DetailScreenState extends State<DetailScreen> {
       items: relatedContent,
       onTap: _navigateToRelatedContent,
       shouldBlurCover: _shouldBlurCover,
+      cardAspectRatio: cardAspectRatio,
       resolveHeaders: (relatedContent) => _detailCubit.getImageDownloadHeaders(
         relatedContent.sourceId,
         imageUrl: relatedContent.coverUrl,
       ),
     );
+  }
+
+  Future<void> _playVideoEpisode(
+    DetailLoaded state,
+    Chapter chapter, {
+    bool startOver = false,
+  }) async {
+    final chapterData = await _detailCubit.resolveChapterDataForPlay(chapter);
+    if (!mounted || chapterData == null) return;
+
+    // Mixed chapters (images + video) continue through the existing reader.
+    if (chapterData.images.isNotEmpty) {
+      await _detailCubit.openChapter(chapter);
+      return;
+    }
+
+    WatchPlaybackCubit? watchPlaybackCubit;
+    try {
+      watchPlaybackCubit = context.read<WatchPlaybackCubit>();
+    } catch (_) {
+      watchPlaybackCubit = null;
+    }
+    if (watchPlaybackCubit == null) {
+      return;
+    }
+
+    final latestState = _detailCubit.state;
+    final selectedServerIndex = latestState is DetailLoaded
+        ? latestState.videoState.selectedServerIndex
+        : state.videoState.selectedServerIndex;
+
+    await watchPlaybackCubit.play(
+      sourceId: state.content.sourceId,
+      contentId: state.content.id,
+      chapterId: chapter.id,
+      chapterData: chapterData,
+      chapterTitle: chapter.title,
+      title: state.content.title,
+      coverUrl: state.content.coverUrl,
+      selectedIndex: selectedServerIndex,
+      startOver: startOver,
+    );
+
+    if (mounted) {
+      await _detailCubit.refreshWatchProgress();
+    }
+  }
+
+  Future<void> _saveDirectVideo(
+    Content content,
+    VideoStreamSource stream,
+  ) async {
+    if (_isSavingDirectVideo) return;
+    setState(() {
+      _isSavingDirectVideo = true;
+      _directVideoSaveProgress = null;
+    });
+    try {
+      await saveChapterVideo(
+        context,
+        stream.url,
+        title: content.title,
+        referer: stream.referer,
+        notificationService: _detailCubit.notificationService,
+        onProgress: (value) {
+          if (!mounted) return;
+          setState(() => _directVideoSaveProgress = value);
+        },
+        isMounted: () => mounted,
+      );
+    } finally {
+      if (mounted) {
+        setState(() {
+          _isSavingDirectVideo = false;
+          _directVideoSaveProgress = null;
+        });
+      }
+    }
   }
 
   // Gate widget for the comments section.

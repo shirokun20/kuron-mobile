@@ -1,7 +1,14 @@
 import 'package:freezed_annotation/freezed_annotation.dart';
 
+import '../../domain/value_objects/source_video_layout.dart';
+
 part 'config_models.freezed.dart';
 part 'config_models.g.dart';
+
+SourceVideoLayout? _sourceVideoLayoutFromJson(Object? value) =>
+    SourceVideoLayout.tryParse(value);
+
+String? _sourceVideoLayoutToJson(SourceVideoLayout? value) => value?.name;
 
 /// Compiled once: dotted `major[.minor...]` shape for schema versions.
 final RegExp _manifestSchemaVersionPattern = RegExp(r'^(\d+)(?:\.\d+)*$');
@@ -427,6 +434,11 @@ class UiConfig {
   final String? themeColor;
   final String? brandColor;
   final String? cardStyle;
+  @JsonKey(
+    fromJson: _sourceVideoLayoutFromJson,
+    toJson: _sourceVideoLayoutToJson,
+  )
+  final SourceVideoLayout? videoLayout;
 
   UiConfig({
     required this.displayName,
@@ -434,6 +446,7 @@ class UiConfig {
     this.themeColor,
     this.brandColor,
     this.cardStyle,
+    this.videoLayout,
   });
 
   String get activeColor => themeColor ?? brandColor ?? '#000000';
@@ -937,6 +950,14 @@ class SourceManifestMeta {
   /// Human-readable maintenance message synced from the config.
   final String? maintenanceMessage;
 
+  /// Optional video layout hint mirrored from `ui.videoLayout`.
+  /// Unknown or non-string values decode as `null`.
+  @JsonKey(
+    fromJson: _sourceVideoLayoutFromJson,
+    toJson: _sourceVideoLayoutToJson,
+  )
+  final SourceVideoLayout? videoLayout;
+
   SourceManifestMeta({
     required this.displayName,
     this.description,
@@ -950,6 +971,7 @@ class SourceManifestMeta {
     this.requiresBypass = false,
     this.maintenance = false,
     this.maintenanceMessage,
+    this.videoLayout,
   });
 
   factory SourceManifestMeta.fromJson(Map<String, dynamic> json) =>

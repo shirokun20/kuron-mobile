@@ -34,6 +34,7 @@ class KuronBackupSerializer {
 
   static const int _historyPageSize = 200;
   static const int _positionPageSize = 200;
+  static const int _watchHistoryPageSize = 200;
 
   Future<Uint8List> toZipBytes({KuronExportProgress? onProgress}) async {
     final payload = await toBackup(onProgress: onProgress);
@@ -74,16 +75,25 @@ class KuronBackupSerializer {
     final positions = await _exportAllPositions();
     onProgress?.call('positions', positions.length, positions.length);
 
+    onProgress?.call('watchHistory', 0, 1);
+    final watchHistory = await _exportAllWatchHistory();
+    onProgress?.call('watchHistory', watchHistory.length, watchHistory.length);
+
     onProgress?.call('settings', 0, 1);
     final settings = await _settings.exportSettingsKeys();
     onProgress?.call('settings', settings.length, settings.length);
 
+    final hasV2VideoData = watchHistory.isNotEmpty ||
+        favorites.any((f) => f.mediaKind != null && f.mediaKind!.isNotEmpty);
+
     return KuronBackup(
+      formatVersion: hasV2VideoData ? 2 : 1,
       favorites: favorites,
       collections: collections,
       collectionMembers: members,
       history: history,
       positions: positions,
+      watchHistory: watchHistory,
       settings: settings,
     );
   }
@@ -166,15 +176,47 @@ class KuronBackupSerializer {
     return out;
   }
 
+  Future<List<KuronBackupWatchHistory>> _exportAllWatchHistory() async {
+    final out = <KuronBackupWatchHistory>[];
+    var page = 1;
+    while (true) {
+      final batch = await _userData.getWatchProgressForExport(
+        page: page,
+        limit: _watchHistoryPageSize,
+      );
+      if (batch.isEmpty) break;
+      for (final w in batch) {
+        out.add(KuronBackupWatchHistory(
+          sourceId: w.sourceId,
+          contentId: w.contentId,
+          chapterId: w.chapterId,
+          chapterTitle: w.chapterTitle,
+          title: w.title,
+          coverUrl: w.coverUrl,
+          positionMs: w.positionMs,
+          durationMs: w.durationMs,
+          lastViewed: w.lastViewed,
+          isCompleted: w.isCompleted,
+        ));
+      }
+      if (batch.length < _watchHistoryPageSize) break;
+      page++;
+    }
+    return out;
+  }
+
   KuronBackupFavorite? _favoriteFromRow(Map<String, dynamic> row) {
     final id = row['id']?.toString() ?? '';
     if (id.isEmpty) return null;
+    final mediaKind = row['media_kind']?.toString();
     return KuronBackupFavorite(
       id: id,
       sourceId: row['source_id']?.toString() ?? 'nhentai',
       title: row['title']?.toString(),
       coverUrl: row['cover_url']?.toString(),
       addedAt: _dateOrNull(row['added_at']),
+      mediaKind:
+          mediaKind != null && mediaKind.isNotEmpty ? mediaKind : null,
     );
   }
 

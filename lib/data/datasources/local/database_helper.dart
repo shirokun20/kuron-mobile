@@ -9,7 +9,7 @@ import 'package:nhasixapp/core/di/service_locator.dart';
 class DatabaseHelper {
   static const String _databaseName = 'nhasix_app.db';
   static const int _databaseVersion =
-      17; // v17: anomaly_records + error_log (source-anomaly-report Grup 1)
+      18; // v18: watch_history + favorites.media_kind
 
   static Database? _database;
   static final Logger _logger = getIt<Logger>();
@@ -125,6 +125,7 @@ class DatabaseHelper {
     _createRecommendationHistoryTable(batch);
     _createAnomalyRecordsTable(batch);
     _createErrorLogTable(batch);
+    _createWatchHistoryTable(batch);
 
     // Create indexes
     _createIndexes(batch);
@@ -592,7 +593,57 @@ class DatabaseHelper {
         rethrow;
       }
     }
+
+    if (oldVersion < 18 && newVersion >= 18) {
+      _logger.i(
+          'Upgrading to version 18: Adding watch_history table + favorites.media_kind');
+      await applyV18Migration(db);
+      _logger.i('Version 18 migration completed successfully');
+    }
   }
+
+  /// DDL for v18 migration (`watch_history` + `favorites.media_kind`), shared
+  /// between [_onUpgrade] and migration tests. Runs inside `openDatabase`'s
+  /// upgrade transaction and propagates any DDL failure.
+  static Future<void> applyV18Migration(DatabaseExecutor db) async {
+    await db.execute(watchHistoryTableDdl);
+    await db.execute(watchHistorySeriesIndexDdl);
+    await db.execute(watchHistoryLatestIndexDdl);
+
+    final columns = await db.rawQuery('PRAGMA table_info(favorites)');
+    final hasMediaKind = columns.any((col) => col['name'] == 'media_kind');
+    if (!hasMediaKind) {
+      await db.execute(
+        "ALTER TABLE favorites ADD COLUMN media_kind TEXT NULL CHECK(media_kind IN ('reading', 'video'))",
+      );
+    }
+    await db.execute(favoritesMediaKindIndexDdl);
+  }
+
+  static const String watchHistoryTableDdl = '''
+    CREATE TABLE IF NOT EXISTS watch_history (
+      source_id TEXT NOT NULL,
+      content_id TEXT NOT NULL,
+      chapter_id TEXT NOT NULL,
+      chapter_title TEXT,
+      title TEXT,
+      cover_url TEXT,
+      position_ms INTEGER NOT NULL CHECK(position_ms >= 0),
+      duration_ms INTEGER CHECK(duration_ms > 0),
+      last_viewed INTEGER NOT NULL,
+      is_completed INTEGER NOT NULL DEFAULT 0 CHECK(is_completed IN (0, 1)),
+      PRIMARY KEY (source_id, content_id, chapter_id)
+    )
+  ''';
+
+  static const String watchHistorySeriesIndexDdl =
+      'CREATE INDEX IF NOT EXISTS idx_watch_history_series_latest ON watch_history (source_id, content_id, last_viewed DESC, chapter_id)';
+
+  static const String watchHistoryLatestIndexDdl =
+      'CREATE INDEX IF NOT EXISTS idx_watch_history_latest ON watch_history (last_viewed DESC, source_id, content_id, chapter_id)';
+
+  static const String favoritesMediaKindIndexDdl =
+      'CREATE INDEX IF NOT EXISTS idx_favorites_media_kind_added_at ON favorites (media_kind, added_at DESC)';
 
   // Create favorites table with source_id for multi-source support
   void _createFavoritesTable(Batch batch) {
@@ -603,6 +654,7 @@ class DatabaseHelper {
         title TEXT,
         cover_url TEXT,
         added_at INTEGER,
+        media_kind TEXT NULL CHECK(media_kind IN ('reading', 'video')),
         PRIMARY KEY (id, source_id)
       )
     ''');
@@ -817,12 +869,17 @@ class DatabaseHelper {
     ''');
   }
 
+  void _createWatchHistoryTable(Batch batch) {
+    batch.execute(watchHistoryTableDdl);
+  }
+
   // Create database indexes for performance
   void _createIndexes(Batch batch) {
     // Favorites indexes
     batch.execute(
         'CREATE INDEX idx_favorites_added_at ON favorites (added_at DESC)');
     batch.execute('CREATE INDEX idx_favorites_source ON favorites (source_id)');
+    batch.execute(favoritesMediaKindIndexDdl);
     batch.execute(
         'CREATE INDEX idx_favorite_collections_name ON favorite_collections (name)');
     batch.execute(
@@ -844,6 +901,10 @@ class DatabaseHelper {
     batch.execute(
         'CREATE INDEX idx_history_is_completed ON history (is_completed)');
     batch.execute('CREATE INDEX idx_history_source ON history (source_id)');
+
+    // Watch history indexes
+    batch.execute(watchHistorySeriesIndexDdl);
+    batch.execute(watchHistoryLatestIndexDdl);
 
     // Search history indexes
     batch.execute(

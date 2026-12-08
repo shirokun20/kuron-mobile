@@ -36,6 +36,7 @@ class DetailLoaded extends DetailState {
     this.chaptersError,
     this.chaptersChallengeUrl,
     this.chaptersChallengeUserAgent,
+    this.videoState = const DetailVideoState(),
   });
 
   final Content content;
@@ -60,6 +61,8 @@ class DetailLoaded extends DetailState {
   /// can be User-Agent bound, so the dialog must match the proxy request.
   final String? chaptersChallengeUserAgent;
 
+  final DetailVideoState videoState;
+
   @override
   List<Object?> get props => [
     content,
@@ -74,6 +77,7 @@ class DetailLoaded extends DetailState {
     chaptersError,
     chaptersChallengeUrl,
     chaptersChallengeUserAgent,
+    videoState,
   ];
 
   // Create a copy with updated properties
@@ -90,6 +94,7 @@ class DetailLoaded extends DetailState {
     String? chaptersError,
     String? chaptersChallengeUrl,
     String? chaptersChallengeUserAgent,
+    DetailVideoState? videoState,
     bool clearChaptersError = false,
     bool clearChaptersChallengeUrl = false,
     bool clearChaptersChallengeUserAgent = false,
@@ -113,6 +118,7 @@ class DetailLoaded extends DetailState {
       chaptersChallengeUserAgent: clearChaptersChallengeUserAgent
           ? null
           : (chaptersChallengeUserAgent ?? this.chaptersChallengeUserAgent),
+      videoState: videoState ?? this.videoState,
     );
   }
 
@@ -255,6 +261,7 @@ class DetailOpeningChapter extends DetailLoaded {
     super.chapterHistory,
     super.relatedContent,
     super.comments,
+    super.videoState,
   });
 }
 
@@ -269,6 +276,7 @@ class DetailReaderReady extends DetailLoaded {
     super.chapterHistory,
     super.relatedContent,
     super.comments,
+    super.videoState,
     this.chapterData,
     this.currentChapter,
     this.initialPage = 1,
@@ -308,6 +316,7 @@ class DetailActionFailure extends DetailLoaded {
     super.chapterHistory,
     super.relatedContent,
     super.comments,
+    super.videoState,
     this.needsLogin = false,
     this.error,
   });

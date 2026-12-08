@@ -407,10 +407,12 @@ class ReaderVideoChapter extends StatefulWidget {
     super.key,
     required this.chapterData,
     required this.cubit,
+    this.onPlaySelected,
   });
 
   final ChapterData chapterData;
   final ReaderCubit cubit;
+  final Future<void> Function(int selectedIndex)? onPlaySelected;
 
   @override
   State<ReaderVideoChapter> createState() => _ReaderVideoChapterState();
@@ -493,13 +495,19 @@ class _ReaderVideoChapterState extends State<ReaderVideoChapter> {
               selectedIndex: selected,
               onSelectStream: (index) => setState(() => _selected = index),
               isMagnet: magnet,
-              onPlay: () => openChapterPlaylist(
-                context,
-                sources: sources,
-                selectedIndex: selected,
-                fallbackPageUrl: widget.chapterData.fallbackPageUrl,
-                title: widget.cubit.state.content?.title,
-              ),
+              onPlay: () {
+                final onPlaySelected = widget.onPlaySelected;
+                if (onPlaySelected != null) {
+                  return onPlaySelected(selected);
+                }
+                return openChapterPlaylist(
+                  context,
+                  sources: sources,
+                  selectedIndex: selected,
+                  fallbackPageUrl: widget.chapterData.fallbackPageUrl,
+                  title: widget.cubit.state.content?.title,
+                );
+              },
               onSave: !magnet && isDirectFileStream(stream)
                   ? () => _handleSave(stream)
                   : null,

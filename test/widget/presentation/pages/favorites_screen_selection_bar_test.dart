@@ -172,6 +172,7 @@ void main() {
       initialState: StreakState(referenceDate: DateTime(2026, 1, 1)),
     );
     when(() => mockCubit.loadFavorites()).thenAnswer((_) async {});
+    when(() => mockCubit.setMediaFilter(any())).thenAnswer((_) async {});
     when(() => mockCubit.selectCollection(any())).thenAnswer((_) async {});
     when(
       () => mockCubit.addBatchToCollections(

@@ -6690,4 +6690,58 @@ class AppLocalizationsId extends AppLocalizations {
   String kuronNotifDownloadGroupDoneTitle(String count) {
     return '$count unduhan selesai';
   }
+
+  @override
+  String get readingTab => 'Bacaan';
+
+  @override
+  String get watchingTab => 'Tontonan';
+
+  @override
+  String get bookmarksTab => 'Markah';
+
+  @override
+  String get watchlistTab => 'Daftar Tonton';
+
+  @override
+  String get watchHistory => 'Riwayat Tontonan';
+
+  @override
+  String get watchNow => 'Tonton Sekarang';
+
+  @override
+  String get continueWatching => 'Lanjut Menonton';
+
+  @override
+  String resumeEpisodeAt(String episode, String time) {
+    return 'Lanjutkan $episode pada $time';
+  }
+
+  @override
+  String watchProgressTime(String position, String duration) {
+    return '$position / $duration';
+  }
+
+  @override
+  String get watchEpisodeUnavailable => 'Episode tidak tersedia';
+
+  @override
+  String get watchProgressUnavailable => 'Progres menonton tidak tersedia';
+
+  @override
+  String get watchHistoryEmpty =>
+      'Belum ada riwayat tontonan. Episode yang kamu tonton akan muncul di sini.';
+
+  @override
+  String get watchlistEmpty =>
+      'Daftar tonton kosong. Simpan video untuk ditonton nanti.';
+
+  @override
+  String get clearWatchingHistory => 'Hapus riwayat tontonan?';
+
+  @override
+  String get removeWatchHistoryItem => 'Hapus judul ini dari riwayat tontonan?';
+
+  @override
+  String get videoBrowseSubtitle => 'Film, serial, dan episode';
 }

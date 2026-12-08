@@ -45,6 +45,7 @@ import 'package:nhasixapp/core/network/kuron_user_agent.dart';
 import 'package:nhasixapp/core/utils/tag_data_manager.dart';
 import 'package:nhasixapp/core/utils/offline_content_manager.dart';
 import 'package:nhasixapp/core/config/remote_config_service.dart';
+import 'package:nhasixapp/core/config/source_video_profile_resolver.dart';
 import 'package:nhasixapp/core/config/source_loader.dart';
 import 'package:nhasixapp/core/network/source_health_monitor.dart';
 import 'package:nhasixapp/core/di/webview_session_registry.dart';
@@ -88,6 +89,8 @@ import 'package:nhasixapp/domain/repositories/crotpedia/crotpedia_feature_reposi
 import 'package:nhasixapp/domain/repositories/tag_repository.dart';
 import 'package:nhasixapp/data/repositories/content_repository_impl.dart';
 import 'package:nhasixapp/data/repositories/user_data_repository_impl.dart';
+import 'package:nhasixapp/data/repositories/video_playback_repository_impl.dart';
+import 'package:nhasixapp/domain/repositories/video_playback_repository.dart';
 import 'package:nhasixapp/data/repositories/recommendation_repository_impl.dart';
 import 'package:nhasixapp/data/repositories/combined_home_repository_impl.dart';
 import 'package:nhasixapp/data/repositories/settings_repository_impl.dart';
@@ -123,6 +126,7 @@ import 'package:nhasixapp/domain/usecases/combined_home/combined_home_usecases.d
 import 'package:nhasixapp/domain/usecases/history/get_all_chapter_history_usecase.dart';
 import 'package:nhasixapp/domain/usecases/history/get_history_usecase.dart';
 import 'package:nhasixapp/domain/usecases/history/clear_history_usecase.dart';
+import 'package:nhasixapp/domain/usecases/history/watch_progress_usecases.dart';
 import 'package:nhasixapp/domain/usecases/history/remove_history_item_usecase.dart';
 import 'package:nhasixapp/domain/usecases/history/get_history_count_usecase.dart';
 import 'package:nhasixapp/domain/usecases/settings/get_user_preferences_usecase.dart';
@@ -300,6 +304,13 @@ void _setupCore() {
     () => RemoteConfigService(dio: getIt<Dio>(), logger: getIt<Logger>()),
   );
 
+  // Source Video Profile Resolver — resolves presentation layout per source
+  getIt.registerLazySingleton<SourceVideoProfileResolver>(
+    () => SourceVideoProfileResolver(
+      remoteConfigService: getIt<RemoteConfigService>(),
+    ),
+  );
+
   // Source Loader — applies manifest-driven enable/maintenance flags to registry
   getIt.registerLazySingleton<SourceLoader>(
     () => SourceLoader(
@@ -390,6 +401,7 @@ void _setupServices() {
       preferencesService: getIt<PreferencesService>(),
       clearHistoryUseCase: getIt<ClearHistoryUseCase>(),
       getHistoryCountUseCase: getIt<GetHistoryCountUseCase>(),
+      userDataRepository: getIt<UserDataRepository>(),
       logger: getIt<Logger>(),
     ),
   );
@@ -1308,7 +1320,16 @@ void _setupRepositories() {
 
   // User Data Repository
   getIt.registerLazySingleton<UserDataRepository>(
-    () => UserDataRepositoryImpl(localDataSource: getIt(), logger: getIt()),
+    () => UserDataRepositoryImpl(
+      localDataSource: getIt(),
+      logger: getIt(),
+      videoProfileResolver: getIt<SourceVideoProfileResolver>(),
+    ),
+  );
+
+  // Video Playback Repository
+  getIt.registerLazySingleton<VideoPlaybackRepository>(
+    () => VideoPlaybackRepositoryImpl(),
   );
 
   // Recommendation Repository (local content-based engine)
@@ -1652,6 +1673,24 @@ void _setupUseCases() {
   getIt.registerLazySingleton<GetHistoryCountUseCase>(
     () => GetHistoryCountUseCase(getIt()),
   );
+  getIt.registerLazySingleton<SaveWatchProgressUseCase>(
+    () => SaveWatchProgressUseCase(getIt()),
+  );
+  getIt.registerLazySingleton<GetWatchProgressUseCase>(
+    () => GetWatchProgressUseCase(getIt()),
+  );
+  getIt.registerLazySingleton<GetWatchEpisodesUseCase>(
+    () => GetWatchEpisodesUseCase(getIt()),
+  );
+  getIt.registerLazySingleton<GetWatchHistoryUseCase>(
+    () => GetWatchHistoryUseCase(getIt()),
+  );
+  getIt.registerLazySingleton<RemoveWatchHistoryUseCase>(
+    () => RemoveWatchHistoryUseCase(getIt()),
+  );
+  getIt.registerLazySingleton<ClearWatchHistoryUseCase>(
+    () => ClearWatchHistoryUseCase(getIt()),
+  );
 
   // Recommendation Use Cases
   getIt.registerLazySingleton<GetRecommendationsUseCase>(
@@ -1830,6 +1869,10 @@ void _setupCubits() {
       remoteConfigService: getIt<RemoteConfigService>(),
       languageService: getIt<LanguageService>(),
       commentsCubitFactory: () => getIt<CommentsCubit>(),
+      sourceVideoProfileResolver: getIt<SourceVideoProfileResolver>(),
+      getWatchEpisodesUseCase: getIt<GetWatchEpisodesUseCase>(),
+      getChapterImagesUseCase: getIt<GetChapterImagesUseCase>(),
+      notificationService: getIt<NotificationService>(),
       logger: getIt<Logger>(),
     ),
   );
@@ -1930,6 +1973,7 @@ void _setupCubits() {
           getIt<RemoveBatchFromFavoriteCollectionUseCase>(),
       userDataRepository: getIt<UserDataRepository>(),
       logger: getIt<Logger>(),
+      videoProfileResolver: getIt<SourceVideoProfileResolver>(),
     ),
   );
 
@@ -1995,6 +2039,25 @@ void _setupCubits() {
   getIt.registerFactory<StreakCubit>(
     () => StreakCubit(
       getReadingStreakUseCase: getIt<GetReadingStreakUseCase>(),
+      logger: getIt<Logger>(),
+    ),
+  );
+
+  // WatchPlaybackCubit — app-wide single tracked playback owner
+  getIt.registerLazySingleton<WatchPlaybackCubit>(
+    () => WatchPlaybackCubit(
+      videoPlaybackRepository: getIt<VideoPlaybackRepository>(),
+      userDataRepository: getIt<UserDataRepository>(),
+      getChapterImagesUseCase: getIt<GetChapterImagesUseCase>(),
+      logger: getIt<Logger>(),
+    ),
+  );
+  // WatchHistoryCubit — app-wide watch history list (rail + Watching tab)
+  getIt.registerLazySingleton<WatchHistoryCubit>(
+    () => WatchHistoryCubit(
+      getWatchHistoryUseCase: getIt<GetWatchHistoryUseCase>(),
+      removeWatchHistoryUseCase: getIt<RemoveWatchHistoryUseCase>(),
+      clearWatchHistoryUseCase: getIt<ClearWatchHistoryUseCase>(),
       logger: getIt<Logger>(),
     ),
   );

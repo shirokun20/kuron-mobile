@@ -98,5 +98,20 @@ void main() {
         );
       }
     });
+
+    test('accepts extra metadata fields in GlobalManifestEntry and SourcePackageManifest', () {
+      final entryMap = entryFor('lk21');
+      (entryMap['meta'] as Map<String, Object?>)['videoLayout'] = 'poster';
+      (entryMap['meta'] as Map<String, Object?>)['futureField'] = 123;
+      final entry = GlobalManifestEntry.fromMap(entryMap);
+      expect(entry.id, 'lk21');
+      expect(entry.checksumSha256, isNotEmpty);
+
+      final pkgMap = packageFor('lk21');
+      pkgMap['videoLayout'] = 'poster';
+      final pkg = SourcePackageManifest.fromMap(pkgMap);
+      expect(pkg.sourceId, 'lk21');
+      expect(pkg.checksumSha256, 'abc');
+    });
   });
 }

@@ -4420,5 +4420,41 @@
         "example": "3"
       }
     }
-  }
+  },
+  "readingTab": "阅读",
+  "watchingTab": "观看",
+  "bookmarksTab": "收藏",
+  "watchlistTab": "待看清单",
+  "watchHistory": "观看记录",
+  "watchNow": "立即观看",
+  "continueWatching": "继续观看",
+  "resumeEpisodeAt": "在 {time} 继续观看{episode}",
+  "@resumeEpisodeAt": {
+    "placeholders": {
+      "episode": {
+        "type": "String"
+      },
+      "time": {
+        "type": "String"
+      }
+    }
+  },
+  "watchProgressTime": "{position} / {duration}",
+  "@watchProgressTime": {
+    "placeholders": {
+      "position": {
+        "type": "String"
+      },
+      "duration": {
+        "type": "String"
+      }
+    }
+  },
+  "watchEpisodeUnavailable": "剧集不可用",
+  "watchProgressUnavailable": "观看进度不可用",
+  "watchHistoryEmpty": "暂无观看记录。你观看的剧集会显示在这里。",
+  "watchlistEmpty": "待看清单为空。收藏视频以便稍后观看。",
+  "clearWatchingHistory": "清除观看记录？",
+  "removeWatchHistoryItem": "从观看记录中移除此标题？",
+  "videoBrowseSubtitle": "电影、剧集与分集"
 }

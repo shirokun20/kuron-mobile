@@ -4,14 +4,19 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:kuron_core/kuron_core.dart';
 import 'package:logger/logger.dart';
 import 'package:mocktail/mocktail.dart';
+import 'package:nhasixapp/core/config/source_video_profile_resolver.dart';
 import 'package:nhasixapp/core/models/image_metadata.dart';
 import 'package:nhasixapp/core/services/image_metadata_service.dart';
 import 'package:nhasixapp/core/utils/offline_content_manager.dart';
 import 'package:nhasixapp/domain/entities/history.dart';
+import 'package:nhasixapp/domain/entities/watch_progress.dart';
 import 'package:nhasixapp/domain/repositories/repositories.dart';
+import 'package:nhasixapp/domain/value_objects/source_video_layout.dart';
 import 'package:nhasixapp/domain/value_objects/value_objects.dart';
 import 'package:nhasixapp/domain/usecases/content/content_usecases.dart';
+import 'package:nhasixapp/domain/usecases/content/get_chapter_images_usecase.dart';
 import 'package:nhasixapp/domain/usecases/favorites/favorites_usecases.dart';
+import 'package:nhasixapp/domain/usecases/history/watch_progress_usecases.dart';
 import 'package:nhasixapp/presentation/detail/state/detail_cubit.dart';
 
 class _MockGetContentDetailUseCase extends Mock
@@ -37,6 +42,15 @@ class _MockOfflineContentManager extends Mock
     implements OfflineContentManager {}
 
 class _MockContentSource extends Mock implements ContentSource {}
+
+class _MockSourceVideoProfileResolver extends Mock
+    implements SourceVideoProfileResolver {}
+
+class _MockGetWatchEpisodesUseCase extends Mock
+    implements GetWatchEpisodesUseCase {}
+
+class _MockGetChapterImagesUseCase extends Mock
+    implements GetChapterImagesUseCase {}
 
 void main() {
   Content content({
@@ -311,5 +325,301 @@ void main() {
         expect(state.content.title, 'Newer B Title');
       },
     );
+  });
+
+  group('DetailCubit video detail state and CTA resolution', () {
+    late _MockGetContentDetailUseCase getContentDetailUseCase;
+    late _MockGetRelatedContentUseCase getRelatedContentUseCase;
+    late _MockGetContentChaptersUseCase getContentChaptersUseCase;
+    late _MockAddToFavoritesUseCase addToFavoritesUseCase;
+    late _MockRemoveFromFavoritesUseCase removeFromFavoritesUseCase;
+    late _MockUserDataRepository userDataRepository;
+    late _MockImageMetadataService imageMetadataService;
+    late _MockOfflineContentManager offlineContentManager;
+    late _MockSourceVideoProfileResolver profileResolver;
+    late _MockGetWatchEpisodesUseCase getWatchEpisodesUseCase;
+    late _MockGetChapterImagesUseCase getChapterImagesUseCase;
+    late ContentSourceRegistry registry;
+    late _MockContentSource videoSource;
+    late _MockContentSource comicSource;
+    late DetailCubit cubit;
+
+    setUpAll(() {
+      registerFallbackValue(
+        const GetWatchEpisodesParams(
+          sourceId: 'fallback',
+          contentId: 'fallback',
+        ),
+      );
+      registerFallbackValue(
+        GetChapterImagesParams.fromString('fallback', sourceId: 'fallback'),
+      );
+    });
+
+    setUp(() {
+      getContentDetailUseCase = _MockGetContentDetailUseCase();
+      getRelatedContentUseCase = _MockGetRelatedContentUseCase();
+      getContentChaptersUseCase = _MockGetContentChaptersUseCase();
+      addToFavoritesUseCase = _MockAddToFavoritesUseCase();
+      removeFromFavoritesUseCase = _MockRemoveFromFavoritesUseCase();
+      userDataRepository = _MockUserDataRepository();
+      imageMetadataService = _MockImageMetadataService();
+      offlineContentManager = _MockOfflineContentManager();
+      profileResolver = _MockSourceVideoProfileResolver();
+      getWatchEpisodesUseCase = _MockGetWatchEpisodesUseCase();
+      getChapterImagesUseCase = _MockGetChapterImagesUseCase();
+      registry = ContentSourceRegistry();
+      videoSource = _MockContentSource();
+      comicSource = _MockContentSource();
+
+      when(() => videoSource.id).thenReturn('otakudesu');
+      when(() => videoSource.displayName).thenReturn('Otakudesu');
+      when(() => videoSource.getRelated(any()))
+          .thenAnswer((_) async => const []);
+      when(() => videoSource.getComments(any()))
+          .thenAnswer((_) async => const []);
+
+      when(() => comicSource.id).thenReturn('nhentai');
+      when(() => comicSource.displayName).thenReturn('nhentai');
+      when(() => comicSource.getRelated(any()))
+          .thenAnswer((_) async => const []);
+      when(() => comicSource.getComments(any()))
+          .thenAnswer((_) async => const []);
+
+      registry.register(videoSource);
+      registry.register(comicSource);
+      registry.switchSource('nhentai');
+
+      when(() => profileResolver.layoutFor('otakudesu'))
+          .thenReturn(SourceVideoLayout.poster);
+      when(() => profileResolver.layoutFor('nhentai'))
+          .thenReturn(SourceVideoLayout.none);
+      when(() => profileResolver.layoutFor(any()))
+          .thenReturn(SourceVideoLayout.none);
+      when(() => profileResolver.layoutFor('otakudesu'))
+          .thenReturn(SourceVideoLayout.poster);
+
+      when(
+        () => userDataRepository.isFavorite(
+          any(),
+          sourceId: any(named: 'sourceId'),
+        ),
+      ).thenAnswer((_) async => false);
+      when(() => userDataRepository.getAllChapterHistory(any()))
+          .thenAnswer((_) async => const <History>[]);
+      when(
+        () => imageMetadataService.generateMetadataBatch(
+          contentId: any(named: 'contentId'),
+          imageUrls: any(named: 'imageUrls'),
+        ),
+      ).thenAnswer((_) async => const <ImageMetadata>[]);
+      when(() => getContentChaptersUseCase(any()))
+          .thenAnswer((_) async => const <Chapter>[]);
+      when(() => getWatchEpisodesUseCase(any()))
+          .thenAnswer((_) async => const <WatchProgress>[]);
+
+      cubit = DetailCubit(
+        getContentDetailUseCase: getContentDetailUseCase,
+        getRelatedContentUseCase: getRelatedContentUseCase,
+        getContentChaptersUseCase: getContentChaptersUseCase,
+        addToFavoritesUseCase: addToFavoritesUseCase,
+        removeFromFavoritesUseCase: removeFromFavoritesUseCase,
+        userDataRepository: userDataRepository,
+        imageMetadataService: imageMetadataService,
+        contentSourceRegistry: registry,
+        offlineContentManager: offlineContentManager,
+        sourceVideoProfileResolver: profileResolver,
+        getWatchEpisodesUseCase: getWatchEpisodesUseCase,
+        getChapterImagesUseCase: getChapterImagesUseCase,
+        logger: Logger(level: Level.off),
+      );
+    });
+
+    tearDown(() async {
+      await cubit.close();
+    });
+
+    test('video item opened from different active source resolves layout and watch progress for content source', () async {
+      final videoContent = content(sourceId: 'otakudesu').copyWith(
+        id: 'ep-series-1',
+        title: 'Anime Title',
+        chapters: const [
+          Chapter(id: 'ep-1', title: 'Episode 1', url: '/ep-1'),
+          Chapter(id: 'ep-2', title: 'Episode 2', url: '/ep-2'),
+        ],
+      );
+      when(() => getContentDetailUseCase(any()))
+          .thenAnswer((_) async => videoContent);
+      when(() => getWatchEpisodesUseCase(any())).thenAnswer(
+        (_) async => [
+          WatchProgress(
+            sourceId: 'otakudesu',
+            contentId: 'ep-series-1',
+            chapterId: 'ep-1',
+            chapterTitle: 'Episode 1',
+            positionMs: 125000,
+            durationMs: 1440000,
+            lastViewed: DateTime(2026, 12, 8),
+          ),
+        ],
+      );
+
+      await cubit.loadContentDetail('ep-series-1', sourceId: 'otakudesu');
+
+      expect(cubit.state, isA<DetailLoaded>());
+      final loaded = cubit.state as DetailLoaded;
+      expect(loaded.videoState.videoLayout, SourceVideoLayout.poster);
+      expect(loaded.videoState.watchEpisodes, hasLength(1));
+      expect(loaded.videoState.episodesAscending, isTrue);
+
+      final cta = resolveVideoPrimaryCta(
+        chapters: loaded.content.chapters ?? const [],
+        watchEpisodes: loaded.videoState.watchEpisodes,
+      );
+      expect(cta, isNotNull);
+      expect(cta!.mode, VideoCtaMode.resume);
+      expect(cta.chapter.id, 'ep-1');
+      expect(cta.positionMs, 125000);
+      expect(cta.startOver, isFalse);
+    });
+
+    test('CTA offers Next Episode when latest is completed and Play Again at 0 ms for last episode', () {
+      const chapters = [
+        Chapter(id: 'ep-1', title: 'Episode 1', url: '/ep-1'),
+        Chapter(id: 'ep-2', title: 'Episode 2', url: '/ep-2'),
+      ];
+
+      final nextCta = resolveVideoPrimaryCta(
+        chapters: chapters,
+        watchEpisodes: [
+          WatchProgress(
+            sourceId: 'otakudesu',
+            contentId: 's1',
+            chapterId: 'ep-1',
+            positionMs: 1440000,
+            durationMs: 1440000,
+            lastViewed: DateTime(2026, 12, 8, 10),
+            isCompleted: true,
+          ),
+        ],
+      );
+      expect(nextCta!.mode, VideoCtaMode.nextEpisode);
+      expect(nextCta.chapter.id, 'ep-2');
+      expect(nextCta.positionMs, 0);
+      expect(nextCta.startOver, isFalse);
+
+      final playAgainCta = resolveVideoPrimaryCta(
+        chapters: chapters,
+        watchEpisodes: [
+          WatchProgress(
+            sourceId: 'otakudesu',
+            contentId: 's1',
+            chapterId: 'ep-2',
+            positionMs: 1440000,
+            durationMs: 1440000,
+            lastViewed: DateTime(2026, 12, 8, 11),
+            isCompleted: true,
+          ),
+        ],
+      );
+      expect(playAgainCta!.mode, VideoCtaMode.playAgain);
+      expect(playAgainCta.chapter.id, 'ep-2');
+      expect(playAgainCta.positionMs, 0);
+      expect(playAgainCta.startOver, isTrue);
+    });
+
+    test('CTA detects missing history episode and falls back to first available episode', () {
+      const chapters = [
+        Chapter(id: 'ep-1', title: 'Episode 1', url: '/ep-1'),
+        Chapter(id: 'ep-2', title: 'Episode 2', url: '/ep-2'),
+      ];
+      final cta = resolveVideoPrimaryCta(
+        chapters: chapters,
+        watchEpisodes: [
+          WatchProgress(
+            sourceId: 'otakudesu',
+            contentId: 's1',
+            chapterId: 'ep-99-removed',
+            chapterTitle: 'Episode 99',
+            positionMs: 60000,
+            lastViewed: DateTime(2026, 12, 8),
+          ),
+        ],
+      );
+      expect(cta, isNotNull);
+      expect(cta!.missingHistoryEpisode, isTrue);
+      expect(cta.mode, VideoCtaMode.watchNow);
+      expect(cta.chapter.id, 'ep-1');
+    });
+
+    test('toggleEpisodeSortOrder flips display order without changing default CTA choice', () async {
+      final videoContent = content(sourceId: 'otakudesu').copyWith(
+        id: 's1',
+        chapters: const [
+          Chapter(id: 'ep-1', title: 'Episode 1', url: '/ep-1'),
+          Chapter(id: 'ep-2', title: 'Episode 2', url: '/ep-2'),
+        ],
+      );
+      when(() => getContentDetailUseCase(any()))
+          .thenAnswer((_) async => videoContent);
+      await cubit.loadContentDetail('s1', sourceId: 'otakudesu');
+
+      cubit.toggleEpisodeSortOrder();
+      final loaded = cubit.state as DetailLoaded;
+      expect(loaded.videoState.episodesAscending, isFalse);
+      final displayed = sortVideoEpisodes(
+        loaded.content.chapters ?? const [],
+        ascending: loaded.videoState.episodesAscending,
+      );
+      expect(displayed.map((c) => c.id), ['ep-2', 'ep-1']);
+
+      final cta = resolveVideoPrimaryCta(
+        chapters: loaded.content.chapters ?? const [],
+        watchEpisodes: loaded.videoState.watchEpisodes,
+      );
+      expect(cta!.chapter.id, 'ep-1');
+    });
+
+    test('selectEpisode resolves streams with explicit sourceId and handles no-stream error', () async {
+      final videoContent = content(sourceId: 'otakudesu').copyWith(
+        id: 's1',
+        chapters: const [Chapter(id: 'ep-1', title: 'Episode 1', url: '/ep-1')],
+      );
+      when(() => getContentDetailUseCase(any()))
+          .thenAnswer((_) async => videoContent);
+      when(() => getChapterImagesUseCase(any())).thenAnswer(
+        (_) async => const ChapterData(
+          images: [],
+          videoSources: [
+            VideoStreamSource(
+              id: 'srv-1',
+              url: 'https://cdn.example/1.mp4',
+              kind: VideoStreamKind.progressive,
+              label: '720p',
+            ),
+            VideoStreamSource(
+              id: 'srv-2',
+              url: 'https://cdn.example/2.m3u8',
+              kind: VideoStreamKind.hls,
+              label: '1080p HLS',
+            ),
+          ],
+        ),
+      );
+
+      await cubit.loadContentDetail('s1', sourceId: 'otakudesu');
+      await cubit.selectEpisode(videoContent.chapters!.first);
+
+      final loaded = cubit.state as DetailLoaded;
+      expect(loaded.videoState.selectedEpisodeId, 'ep-1');
+      expect(loaded.videoState.selectedChapterData?.videoSources, hasLength(2));
+      expect(loaded.videoState.episodeResolveError, isNull);
+
+      when(() => getChapterImagesUseCase(any()))
+          .thenAnswer((_) async => const ChapterData(images: []));
+      await cubit.selectEpisode(videoContent.chapters!.first);
+      final noStreamState = cubit.state as DetailLoaded;
+      expect(noStreamState.videoState.episodeResolveError, isNotNull);
+    });
   });
 }

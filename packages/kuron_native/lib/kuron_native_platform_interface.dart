@@ -176,6 +176,33 @@ abstract class KuronNativePlatform extends PlatformInterface {
     throw UnimplementedError('openVideoPlaylist() has not been implemented.');
   }
 
+  /// Play a chapter's structured [sources] in [VideoPlayerActivity] with
+  /// progress tracking bound to [sessionId] and optional [initialPositionMs].
+  /// Completes with the terminal progress snapshot when the player exits.
+  Future<Map<String, dynamic>?> openTrackedVideoPlaylist({
+    required String sessionId,
+    required List<Map<String, dynamic>> sources,
+    int initialPositionMs = 0,
+    String? selectedSourceId,
+    String? fallbackPageUrl,
+    String? title,
+    String? sourcesLabel,
+    String? openInBrowserLabel,
+    String? copyLinkLabel,
+  }) {
+    throw UnimplementedError(
+      'openTrackedVideoPlaylist() has not been implemented.',
+    );
+  }
+
+  /// Broadcast stream of progress snapshots emitted by the native player via
+  /// `kuron_native/video_progress`.
+  Stream<Map<String, dynamic>> get videoProgressEvents {
+    throw UnimplementedError(
+      'videoProgressEvents has not been implemented.',
+    );
+  }
+
   // Clears all cookies from the native WebView.
   Future<void> clearCookies() {
     throw UnimplementedError('clearCookies() has not been implemented.');

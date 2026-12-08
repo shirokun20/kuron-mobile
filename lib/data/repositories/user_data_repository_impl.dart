@@ -1,3 +1,4 @@
+// ignore_for_file: prefer_initializing_formals
 import 'dart:async';
 import 'dart:convert';
 
@@ -6,9 +7,12 @@ import 'package:logger/logger.dart';
 import '../../domain/entities/entities.dart';
 import '../../domain/repositories/user_data_repository.dart';
 import '../../domain/value_objects/favorite_key.dart';
+import '../../domain/value_objects/favorite_media_filter.dart';
+import '../../core/config/source_video_profile_resolver.dart';
 import '../datasources/local/local_data_source.dart';
 import '../models/download_status_model.dart';
 import '../models/history_model.dart';
+import '../models/watch_progress_model.dart';
 import '../../core/utils/storage_settings.dart';
 import '../../core/services/streak_widget_sync_service.dart';
 
@@ -17,10 +21,39 @@ class UserDataRepositoryImpl implements UserDataRepository {
   UserDataRepositoryImpl({
     required this.localDataSource,
     Logger? logger,
-  }) : _logger = logger ?? Logger();
+    SourceVideoProfileResolver? videoProfileResolver,
+  }) : _logger = logger ?? Logger(),
+       _videoProfileResolver = videoProfileResolver;
 
   final LocalDataSource localDataSource;
   final Logger _logger;
+  final SourceVideoProfileResolver? _videoProfileResolver;
+
+  /// Resolves which of [sourceIds] are video sources for `media_kind`
+  /// fallback classification of pre-v18/import/unknown rows.
+  ///
+  /// Explicitly classified rows are untouched by this. Falls back to the
+  /// audited legacy list when no resolver is wired (e.g. unit tests).
+  Set<String> _resolveVideoSourceIds(Set<String> sourceIds) {
+    final resolver = _videoProfileResolver;
+    if (resolver == null) {
+      return sourceIds
+          .where(SourceVideoProfileResolver.legacyAnimeSourceIds.contains)
+          .toSet();
+    }
+    return sourceIds.where(resolver.isVideoSource).toSet();
+  }
+
+  /// Video source ids among rows with `media_kind IS NULL`, for fallback
+  /// classification. Empty when no scope filter is applied.
+  Future<Set<String>> _videoSourceIdsForScope(
+    FavoriteMediaFilter? mediaFilter,
+  ) async {
+    if (mediaFilter == null) return const {};
+    final nullKindSourceIds = await localDataSource.getNullMediaKindSourceIds();
+    if (nullKindSourceIds.isEmpty) return const {};
+    return _resolveVideoSourceIds(nullKindSourceIds);
+  }
 
   static const _kStreakCount = 'reading_streak_count';
   static const _kStreakLastDate = 'reading_last_date';
@@ -36,6 +69,7 @@ class UserDataRepositoryImpl implements UserDataRepository {
     required String sourceId,
     required String coverUrl,
     String? title,
+    String? mediaKind,
   }) async {
     try {
       _logger.i('Adding content $id to favorites');
@@ -44,6 +78,7 @@ class UserDataRepositoryImpl implements UserDataRepository {
         sourceId: sourceId,
         coverUrl: coverUrl,
         title: title,
+        mediaKind: mediaKind,
       );
       _logger.d('Successfully added to favorites');
     } catch (e, stackTrace) {
@@ -59,8 +94,11 @@ class UserDataRepositoryImpl implements UserDataRepository {
       await localDataSource.removeFromFavorites(id, sourceId: sourceId);
       _logger.d('Successfully removed from favorites');
     } catch (e, stackTrace) {
-      _logger.e('Failed to remove from favorites',
-          error: e, stackTrace: stackTrace);
+      _logger.e(
+        'Failed to remove from favorites',
+        error: e,
+        stackTrace: stackTrace,
+      );
       rethrow;
     }
   }
@@ -71,14 +109,18 @@ class UserDataRepositoryImpl implements UserDataRepository {
     int limit = 20,
     String? collectionId,
     bool uncategorizedOnly = false,
+    FavoriteMediaFilter? mediaFilter,
   }) async {
     try {
       _logger.i('Getting favorites, page: $page, limit: $limit');
+      final videoSourceIds = await _videoSourceIdsForScope(mediaFilter);
       final favorites = await localDataSource.getFavorites(
         page: page,
         limit: limit,
         collectionId: collectionId,
         uncategorizedOnly: uncategorizedOnly,
+        mediaFilter: mediaFilter,
+        videoSourceIds: videoSourceIds,
       );
       _logger.d('Retrieved ${favorites.length} favorites');
       return favorites;
@@ -93,8 +135,11 @@ class UserDataRepositoryImpl implements UserDataRepository {
     try {
       return await localDataSource.isFavorited(id, sourceId: sourceId);
     } catch (e, stackTrace) {
-      _logger.e('Failed to check if favorite',
-          error: e, stackTrace: stackTrace);
+      _logger.e(
+        'Failed to check if favorite',
+        error: e,
+        stackTrace: stackTrace,
+      );
       return false;
     }
   }
@@ -103,15 +148,22 @@ class UserDataRepositoryImpl implements UserDataRepository {
   Future<int> getFavoritesCount({
     String? collectionId,
     bool uncategorizedOnly = false,
+    FavoriteMediaFilter? mediaFilter,
   }) async {
     try {
+      final videoSourceIds = await _videoSourceIdsForScope(mediaFilter);
       return await localDataSource.getFavoritesCount(
         collectionId: collectionId,
         uncategorizedOnly: uncategorizedOnly,
+        mediaFilter: mediaFilter,
+        videoSourceIds: videoSourceIds,
       );
     } catch (e, stackTrace) {
-      _logger.e('Failed to get favorites count',
-          error: e, stackTrace: stackTrace);
+      _logger.e(
+        'Failed to get favorites count',
+        error: e,
+        stackTrace: stackTrace,
+      );
       return 0;
     }
   }
@@ -125,8 +177,11 @@ class UserDataRepositoryImpl implements UserDataRepository {
       _logger.d('Retrieved ${favorites.length} favorites for export');
       return favorites;
     } catch (e, stackTrace) {
-      _logger.e('Failed to get all favorites for export',
-          error: e, stackTrace: stackTrace);
+      _logger.e(
+        'Failed to get all favorites for export',
+        error: e,
+        stackTrace: stackTrace,
+      );
       return [];
     }
   }
@@ -142,8 +197,11 @@ class UserDataRepositoryImpl implements UserDataRepository {
         collectionId: collectionId,
       );
     } catch (e, stackTrace) {
-      _logger.e('Failed to create favorite collection',
-          error: e, stackTrace: stackTrace);
+      _logger.e(
+        'Failed to create favorite collection',
+        error: e,
+        stackTrace: stackTrace,
+      );
       rethrow;
     }
   }
@@ -159,8 +217,11 @@ class UserDataRepositoryImpl implements UserDataRepository {
         name: name,
       );
     } catch (e, stackTrace) {
-      _logger.e('Failed to rename favorite collection',
-          error: e, stackTrace: stackTrace);
+      _logger.e(
+        'Failed to rename favorite collection',
+        error: e,
+        stackTrace: stackTrace,
+      );
       rethrow;
     }
   }
@@ -170,19 +231,31 @@ class UserDataRepositoryImpl implements UserDataRepository {
     try {
       await localDataSource.deleteFavoriteCollection(collectionId);
     } catch (e, stackTrace) {
-      _logger.e('Failed to delete favorite collection',
-          error: e, stackTrace: stackTrace);
+      _logger.e(
+        'Failed to delete favorite collection',
+        error: e,
+        stackTrace: stackTrace,
+      );
       rethrow;
     }
   }
 
   @override
-  Future<List<FavoriteCollection>> getFavoriteCollections() async {
+  Future<List<FavoriteCollection>> getFavoriteCollections({
+    FavoriteMediaFilter? mediaFilter,
+  }) async {
     try {
-      return await localDataSource.getFavoriteCollections();
+      final videoSourceIds = await _videoSourceIdsForScope(mediaFilter);
+      return await localDataSource.getFavoriteCollections(
+        mediaFilter: mediaFilter,
+        videoSourceIds: videoSourceIds,
+      );
     } catch (e, stackTrace) {
-      _logger.e('Failed to get favorite collections',
-          error: e, stackTrace: stackTrace);
+      _logger.e(
+        'Failed to get favorite collections',
+        error: e,
+        stackTrace: stackTrace,
+      );
       return [];
     }
   }
@@ -198,8 +271,11 @@ class UserDataRepositoryImpl implements UserDataRepository {
         sourceId: sourceId,
       );
     } catch (e, stackTrace) {
-      _logger.e('Failed to get favorite collection ids',
-          error: e, stackTrace: stackTrace);
+      _logger.e(
+        'Failed to get favorite collection ids',
+        error: e,
+        stackTrace: stackTrace,
+      );
       return [];
     }
   }
@@ -217,8 +293,11 @@ class UserDataRepositoryImpl implements UserDataRepository {
         collectionIds: collectionIds,
       );
     } catch (e, stackTrace) {
-      _logger.e('Failed to set favorite collection ids',
-          error: e, stackTrace: stackTrace);
+      _logger.e(
+        'Failed to set favorite collection ids',
+        error: e,
+        stackTrace: stackTrace,
+      );
       rethrow;
     }
   }
@@ -232,26 +311,40 @@ class UserDataRepositoryImpl implements UserDataRepository {
   Future<List<Map<String, dynamic>>> getUncategorizedFavorites({
     int page = 1,
     int limit = 20,
+    FavoriteMediaFilter? mediaFilter,
   }) async {
     try {
+      final videoSourceIds = await _videoSourceIdsForScope(mediaFilter);
       return await localDataSource.getUncategorizedFavorites(
         page: page,
         limit: limit,
+        mediaFilter: mediaFilter,
+        videoSourceIds: videoSourceIds,
       );
     } catch (e, stackTrace) {
-      _logger.e('Failed to get uncategorized favorites',
-          error: e, stackTrace: stackTrace);
+      _logger.e(
+        'Failed to get uncategorized favorites',
+        error: e,
+        stackTrace: stackTrace,
+      );
       return [];
     }
   }
 
   @override
-  Future<int> getUncategorizedCount() async {
+  Future<int> getUncategorizedCount({FavoriteMediaFilter? mediaFilter}) async {
     try {
-      return await localDataSource.getUncategorizedCount();
+      final videoSourceIds = await _videoSourceIdsForScope(mediaFilter);
+      return await localDataSource.getUncategorizedCount(
+        mediaFilter: mediaFilter,
+        videoSourceIds: videoSourceIds,
+      );
     } catch (e, stackTrace) {
-      _logger.e('Failed to get uncategorized count',
-          error: e, stackTrace: stackTrace);
+      _logger.e(
+        'Failed to get uncategorized count',
+        error: e,
+        stackTrace: stackTrace,
+      );
       return 0;
     }
   }
@@ -269,8 +362,11 @@ class UserDataRepositoryImpl implements UserDataRepository {
         removeFromCollectionId: removeFromCollectionId,
       );
     } catch (e, stackTrace) {
-      _logger.e('Failed to batch-add favorites to collections',
-          error: e, stackTrace: stackTrace);
+      _logger.e(
+        'Failed to batch-add favorites to collections',
+        error: e,
+        stackTrace: stackTrace,
+      );
       rethrow;
     }
   }
@@ -286,20 +382,26 @@ class UserDataRepositoryImpl implements UserDataRepository {
         collectionId: collectionId,
       );
     } catch (e, stackTrace) {
-      _logger.e('Failed to batch-remove favorites from collection',
-          error: e, stackTrace: stackTrace);
+      _logger.e(
+        'Failed to batch-remove favorites from collection',
+        error: e,
+        stackTrace: stackTrace,
+      );
       rethrow;
     }
   }
 
   @override
   Future<List<Map<String, dynamic>>>
-      getFavoriteCollectionMembershipsForExport() async {
+  getFavoriteCollectionMembershipsForExport() async {
     try {
       return await localDataSource.getFavoriteCollectionMembershipsForExport();
     } catch (e, stackTrace) {
-      _logger.e('Failed to export favorite collection memberships',
-          error: e, stackTrace: stackTrace);
+      _logger.e(
+        'Failed to export favorite collection memberships',
+        error: e,
+        stackTrace: stackTrace,
+      );
       return [];
     }
   }
@@ -311,8 +413,11 @@ class UserDataRepositoryImpl implements UserDataRepository {
     try {
       await localDataSource.saveContentTags(tags);
     } catch (e, stackTrace) {
-      _logger.e('Failed to save content tags',
-          error: e, stackTrace: stackTrace);
+      _logger.e(
+        'Failed to save content tags',
+        error: e,
+        stackTrace: stackTrace,
+      );
       rethrow;
     }
   }
@@ -328,20 +433,26 @@ class UserDataRepositoryImpl implements UserDataRepository {
   // ==================== RECOMMENDATION HISTORY ====================
 
   @override
-  Future<void> recordRecommendationShown(String contentId,
-      {String? sourceId}) async {
+  Future<void> recordRecommendationShown(
+    String contentId, {
+    String? sourceId,
+  }) async {
     await localDataSource.recordRecommendationShown(contentId, sourceId);
   }
 
   @override
-  Future<void> recordRecommendationTapped(String contentId,
-      {String? sourceId}) async {
+  Future<void> recordRecommendationTapped(
+    String contentId, {
+    String? sourceId,
+  }) async {
     await localDataSource.recordRecommendationTapped(contentId, sourceId);
   }
 
   @override
-  Future<void> recordRecommendationDismissed(String contentId,
-      {String? sourceId}) async {
+  Future<void> recordRecommendationDismissed(
+    String contentId, {
+    String? sourceId,
+  }) async {
     await localDataSource.recordRecommendationDismissed(contentId, sourceId);
   }
 
@@ -361,8 +472,11 @@ class UserDataRepositoryImpl implements UserDataRepository {
       final statusModel = DownloadStatusModel.fromEntity(status);
       await localDataSource.saveDownloadStatus(statusModel);
     } catch (e, stackTrace) {
-      _logger.e('Failed to save download status',
-          error: e, stackTrace: stackTrace);
+      _logger.e(
+        'Failed to save download status',
+        error: e,
+        stackTrace: stackTrace,
+      );
       rethrow;
     }
   }
@@ -373,8 +487,11 @@ class UserDataRepositoryImpl implements UserDataRepository {
       final statusModel = await localDataSource.getDownloadStatus(id);
       return statusModel?.toEntity();
     } catch (e, stackTrace) {
-      _logger.e('Failed to get download status',
-          error: e, stackTrace: stackTrace);
+      _logger.e(
+        'Failed to get download status',
+        error: e,
+        stackTrace: stackTrace,
+      );
       return null;
     }
   }
@@ -404,8 +521,11 @@ class UserDataRepositoryImpl implements UserDataRepository {
       // _logger.d('Retrieved ${downloads.length} downloads');
       return downloads;
     } catch (e, stackTrace) {
-      _logger.e('Failed to get all downloads',
-          error: e, stackTrace: stackTrace);
+      _logger.e(
+        'Failed to get all downloads',
+        error: e,
+        stackTrace: stackTrace,
+      );
       return [];
     }
   }
@@ -417,21 +537,31 @@ class UserDataRepositoryImpl implements UserDataRepository {
       await localDataSource.deleteDownloadStatus(id);
       _logger.d('Download status deleted');
     } catch (e, stackTrace) {
-      _logger.e('Failed to delete download status',
-          error: e, stackTrace: stackTrace);
+      _logger.e(
+        'Failed to delete download status',
+        error: e,
+        stackTrace: stackTrace,
+      );
       rethrow;
     }
   }
 
   @override
-  Future<int> getDownloadsCount(
-      {DownloadState? state, String? sourceId}) async {
+  Future<int> getDownloadsCount({
+    DownloadState? state,
+    String? sourceId,
+  }) async {
     try {
       return await localDataSource.getDownloadsCount(
-          state: state, sourceId: sourceId);
+        state: state,
+        sourceId: sourceId,
+      );
     } catch (e, stackTrace) {
-      _logger.e('Failed to get downloads count',
-          error: e, stackTrace: stackTrace);
+      _logger.e(
+        'Failed to get downloads count',
+        error: e,
+        stackTrace: stackTrace,
+      );
       return 0;
     }
   }
@@ -441,21 +571,31 @@ class UserDataRepositoryImpl implements UserDataRepository {
     try {
       return await localDataSource.getDownloadCountsBySource();
     } catch (e, stackTrace) {
-      _logger.e('Failed to get download counts by source',
-          error: e, stackTrace: stackTrace);
+      _logger.e(
+        'Failed to get download counts by source',
+        error: e,
+        stackTrace: stackTrace,
+      );
       return const {};
     }
   }
 
   @override
-  Future<int> getTotalDownloadSize(
-      {DownloadState? state, String? sourceId}) async {
+  Future<int> getTotalDownloadSize({
+    DownloadState? state,
+    String? sourceId,
+  }) async {
     try {
       return await localDataSource.getTotalDownloadSize(
-          state: state, sourceId: sourceId);
+        state: state,
+        sourceId: sourceId,
+      );
     } catch (e, stackTrace) {
-      _logger.e('Failed to get total download size',
-          error: e, stackTrace: stackTrace);
+      _logger.e(
+        'Failed to get total download size',
+        error: e,
+        stackTrace: stackTrace,
+      );
       return 0;
     }
   }
@@ -472,7 +612,8 @@ class UserDataRepositoryImpl implements UserDataRepository {
   }) async {
     try {
       _logger.i(
-          'Searching downloads for query: $query, limit: $limit, offset: $offset');
+        'Searching downloads for query: $query, limit: $limit, offset: $offset',
+      );
       return await localDataSource.searchDownloads(
         query: query,
         state: state,
@@ -519,8 +660,11 @@ class UserDataRepositoryImpl implements UserDataRepository {
         sourceId: sourceId,
       );
     } catch (e, stackTrace) {
-      _logger.e('Failed to get search download size',
-          error: e, stackTrace: stackTrace);
+      _logger.e(
+        'Failed to get search download size',
+        error: e,
+        stackTrace: stackTrace,
+      );
       return 0;
     }
   }
@@ -546,10 +690,7 @@ class UserDataRepositoryImpl implements UserDataRepository {
   }
 
   @override
-  Future<List<History>> getHistory({
-    int page = 1,
-    int limit = 50,
-  }) async {
+  Future<List<History>> getHistory({int page = 1, int limit = 50}) async {
     try {
       _logger.i('Getting history - page: $page, limit: $limit');
 
@@ -571,12 +712,16 @@ class UserDataRepositoryImpl implements UserDataRepository {
   Future<History?> getHistoryEntry(String id) async {
     try {
       final historyModel = await localDataSource.getHistory(id);
-      _logger
-          .w('isi file dari getHistoryEntry db: ${historyModel?.toEntity()}');
+      _logger.w(
+        'isi file dari getHistoryEntry db: ${historyModel?.toEntity()}',
+      );
       return historyModel?.toEntity();
     } catch (e, stackTrace) {
-      _logger.e('Failed to get history entry',
-          error: e, stackTrace: stackTrace);
+      _logger.e(
+        'Failed to get history entry',
+        error: e,
+        stackTrace: stackTrace,
+      );
       return null;
     }
   }
@@ -584,12 +729,17 @@ class UserDataRepositoryImpl implements UserDataRepository {
   @override
   Future<History?> getChapterHistoryEntry(String id, String chapterId) async {
     try {
-      final historyModel =
-          await localDataSource.getChapterHistory(id, chapterId);
+      final historyModel = await localDataSource.getChapterHistory(
+        id,
+        chapterId,
+      );
       return historyModel?.toEntity();
     } catch (e, stackTrace) {
-      _logger.e('Failed to get chapter history entry',
-          error: e, stackTrace: stackTrace);
+      _logger.e(
+        'Failed to get chapter history entry',
+        error: e,
+        stackTrace: stackTrace,
+      );
       return null;
     }
   }
@@ -600,8 +750,11 @@ class UserDataRepositoryImpl implements UserDataRepository {
       final historyModels = await localDataSource.getContentChaptersHistory(id);
       return historyModels.map((model) => model.toEntity()).toList();
     } catch (e, stackTrace) {
-      _logger.e('Failed to get all chapter history',
-          error: e, stackTrace: stackTrace);
+      _logger.e(
+        'Failed to get all chapter history',
+        error: e,
+        stackTrace: stackTrace,
+      );
       return [];
     }
   }
@@ -613,8 +766,11 @@ class UserDataRepositoryImpl implements UserDataRepository {
       await localDataSource.deleteHistory(id);
       _logger.d('Removed from history');
     } catch (e, stackTrace) {
-      _logger.e('Failed to remove from history',
-          error: e, stackTrace: stackTrace);
+      _logger.e(
+        'Failed to remove from history',
+        error: e,
+        stackTrace: stackTrace,
+      );
       rethrow;
     }
   }
@@ -636,8 +792,11 @@ class UserDataRepositoryImpl implements UserDataRepository {
     try {
       return await localDataSource.getHistoryCount();
     } catch (e, stackTrace) {
-      _logger.e('Failed to get history count',
-          error: e, stackTrace: stackTrace);
+      _logger.e(
+        'Failed to get history count',
+        error: e,
+        stackTrace: stackTrace,
+      );
       return 0;
     }
   }
@@ -647,9 +806,181 @@ class UserDataRepositoryImpl implements UserDataRepository {
     try {
       return await localDataSource.getCompletedHistoryCount();
     } catch (e, stackTrace) {
-      _logger.e('Failed to get completed history count',
-          error: e, stackTrace: stackTrace);
+      _logger.e(
+        'Failed to get completed history count',
+        error: e,
+        stackTrace: stackTrace,
+      );
       return 0;
+    }
+  }
+
+  // ==================== WATCH HISTORY ====================
+
+  @override
+  Future<void> saveWatchProgress(
+    WatchProgress progress, {
+    bool overwriteIfEqualTimestamp = true,
+  }) async {
+    try {
+      final model = WatchProgressModel.fromEntity(progress);
+      await localDataSource.saveWatchProgress(
+        model,
+        overwriteIfEqualTimestamp: overwriteIfEqualTimestamp,
+      );
+    } catch (e, stackTrace) {
+      _logger.e(
+        'Failed to save watch progress',
+        error: e,
+        stackTrace: stackTrace,
+      );
+      rethrow;
+    }
+  }
+
+  @override
+  Future<WatchProgress?> getWatchProgress(
+    String sourceId,
+    String contentId,
+    String chapterId,
+  ) async {
+    try {
+      final model = await localDataSource.getWatchProgress(
+        sourceId,
+        contentId,
+        chapterId,
+      );
+      return model?.toEntity();
+    } catch (e, stackTrace) {
+      _logger.e(
+        'Failed to get watch progress',
+        error: e,
+        stackTrace: stackTrace,
+      );
+      rethrow;
+    }
+  }
+
+  @override
+  Future<List<WatchProgress>> getWatchEpisodes(
+    String sourceId,
+    String contentId,
+  ) async {
+    try {
+      final models = await localDataSource.getWatchEpisodes(
+        sourceId,
+        contentId,
+      );
+      return models.map((m) => m.toEntity()).toList();
+    } catch (e, stackTrace) {
+      _logger.e(
+        'Failed to get watch episodes',
+        error: e,
+        stackTrace: stackTrace,
+      );
+      rethrow;
+    }
+  }
+
+  @override
+  Future<List<WatchProgress>> getWatchHistory({
+    String? sourceId,
+    bool inProgressSeriesOnly = false,
+    int page = 1,
+    int limit = 50,
+  }) async {
+    try {
+      final models = await localDataSource.getWatchHistory(
+        sourceId: sourceId,
+        inProgressSeriesOnly: inProgressSeriesOnly,
+        page: page,
+        limit: limit,
+      );
+      return models.map((m) => m.toEntity()).toList();
+    } catch (e, stackTrace) {
+      _logger.e(
+        'Failed to get watch history',
+        error: e,
+        stackTrace: stackTrace,
+      );
+      rethrow;
+    }
+  }
+
+  @override
+  Future<List<WatchProgress>> getWatchProgressForExport({
+    required int page,
+    required int limit,
+  }) async {
+    try {
+      final models = await localDataSource.getWatchProgressForExport(
+        page: page,
+        limit: limit,
+      );
+      return models.map((m) => m.toEntity()).toList();
+    } catch (e, stackTrace) {
+      _logger.e(
+        'Failed to export watch progress',
+        error: e,
+        stackTrace: stackTrace,
+      );
+      rethrow;
+    }
+  }
+
+  @override
+  Future<void> removeWatchHistory(String sourceId, String contentId) async {
+    try {
+      await localDataSource.removeWatchHistory(sourceId, contentId);
+    } catch (e, stackTrace) {
+      _logger.e(
+        'Failed to remove watch history',
+        error: e,
+        stackTrace: stackTrace,
+      );
+      rethrow;
+    }
+  }
+
+  @override
+  Future<void> clearWatchHistory() async {
+    try {
+      await localDataSource.clearWatchHistory();
+    } catch (e, stackTrace) {
+      _logger.e(
+        'Failed to clear watch history',
+        error: e,
+        stackTrace: stackTrace,
+      );
+      rethrow;
+    }
+  }
+
+  @override
+  Future<int> getWatchHistoryCount() async {
+    try {
+      return await localDataSource.getWatchHistoryCount();
+    } catch (e, stackTrace) {
+      _logger.e(
+        'Failed to get watch history count',
+        error: e,
+        stackTrace: stackTrace,
+      );
+      rethrow;
+    }
+  }
+
+  @override
+  Future<void> clearAllHistoryAtomically() async {
+    try {
+      await localDataSource.clearAllHistoryAtomically();
+    } catch (e, stackTrace) {
+      _logger.e(
+        'Failed to clear all history atomically',
+        error: e,
+        stackTrace: stackTrace,
+      );
+      rethrow;
     }
   }
 
@@ -658,8 +989,11 @@ class UserDataRepositoryImpl implements UserDataRepository {
     try {
       return await localDataSource.getReadCountsBySource();
     } catch (e, stackTrace) {
-      _logger.e('Failed to get read counts by source',
-          error: e, stackTrace: stackTrace);
+      _logger.e(
+        'Failed to get read counts by source',
+        error: e,
+        stackTrace: stackTrace,
+      );
       return const {};
     }
   }
@@ -669,8 +1003,11 @@ class UserDataRepositoryImpl implements UserDataRepository {
     try {
       return await localDataSource.getTopDownloadSource();
     } catch (e, stackTrace) {
-      _logger.e('Failed to get top download source',
-          error: e, stackTrace: stackTrace);
+      _logger.e(
+        'Failed to get top download source',
+        error: e,
+        stackTrace: stackTrace,
+      );
       return null;
     }
   }
@@ -684,8 +1021,11 @@ class UserDataRepositoryImpl implements UserDataRepository {
       await localDataSource.saveUserPreferences(preferences);
       _logger.d('User preferences saved');
     } catch (e, stackTrace) {
-      _logger.e('Failed to save user preferences',
-          error: e, stackTrace: stackTrace);
+      _logger.e(
+        'Failed to save user preferences',
+        error: e,
+        stackTrace: stackTrace,
+      );
       rethrow;
     }
   }
@@ -702,7 +1042,8 @@ class UserDataRepositoryImpl implements UserDataRepository {
         if (customRoot != null && customRoot.isNotEmpty) {
           if (userPrefs.customStorageRoot != customRoot) {
             _logger.d(
-                'Syncing customStorageRoot from StorageSettings: $customRoot');
+              'Syncing customStorageRoot from StorageSettings: $customRoot',
+            );
             userPrefs = userPrefs.copyWith(customStorageRoot: customRoot);
 
             // Optional: Sync back to DB if needed, but for now just returning correct value is enough
@@ -715,8 +1056,11 @@ class UserDataRepositoryImpl implements UserDataRepository {
 
       return userPrefs;
     } catch (e, stackTrace) {
-      _logger.e('Failed to get user preferences',
-          error: e, stackTrace: stackTrace);
+      _logger.e(
+        'Failed to get user preferences',
+        error: e,
+        stackTrace: stackTrace,
+      );
       return const UserPreferences(); // Return default preferences
     }
   }
@@ -749,24 +1093,33 @@ class UserDataRepositoryImpl implements UserDataRepository {
     final ref = now ?? DateTime.now();
     final today = DateTime(ref.year, ref.month, ref.day);
 
-    final storedStreak = int.tryParse(
-            await localDataSource.getPreference(_kStreakCount) ?? '') ??
+    final storedStreak =
+        int.tryParse(
+          await localDataSource.getPreference(_kStreakCount) ?? '',
+        ) ??
         0;
-    final last =
-        _parseDay(await localDataSource.getPreference(_kStreakLastDate));
-    final readDays =
-        _parseDays(await localDataSource.getPreference(_kStreakReadDays));
+    final last = _parseDay(
+      await localDataSource.getPreference(_kStreakLastDate),
+    );
+    final readDays = _parseDays(
+      await localDataSource.getPreference(_kStreakReadDays),
+    );
     // Streak survives only when the last read is today or yesterday.
-    final readingStreak =
-        (last == null || _dayDiff(today, last) > 1) ? 0 : storedStreak;
+    final readingStreak = (last == null || _dayDiff(today, last) > 1)
+        ? 0
+        : storedStreak;
 
-    final monday =
-        DateTime(today.year, today.month, today.day - (today.weekday - 1));
+    final monday = DateTime(
+      today.year,
+      today.month,
+      today.day - (today.weekday - 1),
+    );
     final sunday = DateTime(monday.year, monday.month, monday.day + 6);
-    final weekDays = readDays
-        .where((d) => !d.isBefore(monday) && !d.isAfter(sunday))
-        .toList()
-      ..sort();
+    final weekDays =
+        readDays
+            .where((d) => !d.isBefore(monday) && !d.isAfter(sunday))
+            .toList()
+          ..sort();
 
     final totalContentRead = await localDataSource.getHistoryCount();
     final completedContent = await localDataSource.getCompletedHistoryCount();
@@ -788,13 +1141,17 @@ class UserDataRepositoryImpl implements UserDataRepository {
     final ref = date ?? DateTime.now();
     final today = DateTime(ref.year, ref.month, ref.day);
 
-    final storedStreak = int.tryParse(
-            await localDataSource.getPreference(_kStreakCount) ?? '') ??
+    final storedStreak =
+        int.tryParse(
+          await localDataSource.getPreference(_kStreakCount) ?? '',
+        ) ??
         0;
-    var lastReadDate =
-        _parseDay(await localDataSource.getPreference(_kStreakLastDate));
-    var readDays =
-        _parseDays(await localDataSource.getPreference(_kStreakReadDays));
+    var lastReadDate = _parseDay(
+      await localDataSource.getPreference(_kStreakLastDate),
+    );
+    var readDays = _parseDays(
+      await localDataSource.getPreference(_kStreakReadDays),
+    );
 
     // Drop future dates so a clock reset / backdated record recovers cleanly.
     readDays = readDays.where((d) => !d.isAfter(today)).toList();
@@ -829,7 +1186,9 @@ class UserDataRepositoryImpl implements UserDataRepository {
     await localDataSource.savePreference(_kStreakCount, newStreak.toString());
     await localDataSource.savePreference(_kStreakLastDate, _formatDay(today));
     await localDataSource.savePreference(
-        _kStreakReadDays, jsonEncode(readDays.map(_formatDay).toList()));
+      _kStreakReadDays,
+      jsonEncode(readDays.map(_formatDay).toList()),
+    );
     if (contentId != null && contentId.trim().isNotEmpty) {
       await localDataSource.savePreference(_kStreakLastContentId, contentId);
     }
@@ -849,16 +1208,20 @@ class UserDataRepositoryImpl implements UserDataRepository {
       if (stored != null && stored.trim().isNotEmpty) return stored;
       return await localDataSource.getLatestHistoryContentId();
     } catch (e, stackTrace) {
-      _logger.e('Failed to get last read content id',
-          error: e, stackTrace: stackTrace);
+      _logger.e(
+        'Failed to get last read content id',
+        error: e,
+        stackTrace: stackTrace,
+      );
       return null;
     }
   }
 
-  static int _dayDiff(DateTime a, DateTime b) =>
-      DateTime.utc(a.year, a.month, a.day)
-          .difference(DateTime.utc(b.year, b.month, b.day))
-          .inDays;
+  static int _dayDiff(DateTime a, DateTime b) => DateTime.utc(
+    a.year,
+    a.month,
+    a.day,
+  ).difference(DateTime.utc(b.year, b.month, b.day)).inDays;
 
   static DateTime? _parseDay(String? value) {
     if (value == null || value.trim().isEmpty) return null;
@@ -899,8 +1262,11 @@ class UserDataRepositoryImpl implements UserDataRepository {
       _logger.d('Adding search history: $query');
       await localDataSource.addSearchHistory(query);
     } catch (e, stackTrace) {
-      _logger.e('Failed to add search history',
-          error: e, stackTrace: stackTrace);
+      _logger.e(
+        'Failed to add search history',
+        error: e,
+        stackTrace: stackTrace,
+      );
     }
   }
 
@@ -909,8 +1275,11 @@ class UserDataRepositoryImpl implements UserDataRepository {
     try {
       return await localDataSource.getSearchHistory(limit: limit);
     } catch (e, stackTrace) {
-      _logger.e('Failed to get search history',
-          error: e, stackTrace: stackTrace);
+      _logger.e(
+        'Failed to get search history',
+        error: e,
+        stackTrace: stackTrace,
+      );
       return [];
     }
   }
@@ -922,8 +1291,11 @@ class UserDataRepositoryImpl implements UserDataRepository {
       await localDataSource.clearSearchHistory();
       _logger.d('Search history cleared');
     } catch (e, stackTrace) {
-      _logger.e('Failed to clear search history',
-          error: e, stackTrace: stackTrace);
+      _logger.e(
+        'Failed to clear search history',
+        error: e,
+        stackTrace: stackTrace,
+      );
     }
   }
 
@@ -933,8 +1305,11 @@ class UserDataRepositoryImpl implements UserDataRepository {
       _logger.d('Deleting search history: $query');
       await localDataSource.deleteSearchHistory(query);
     } catch (e, stackTrace) {
-      _logger.e('Failed to delete search history',
-          error: e, stackTrace: stackTrace);
+      _logger.e(
+        'Failed to delete search history',
+        error: e,
+        stackTrace: stackTrace,
+      );
     }
   }
 
@@ -945,8 +1320,11 @@ class UserDataRepositoryImpl implements UserDataRepository {
     try {
       return await localDataSource.getDatabaseStats();
     } catch (e, stackTrace) {
-      _logger.e('Failed to get database stats',
-          error: e, stackTrace: stackTrace);
+      _logger.e(
+        'Failed to get database stats',
+        error: e,
+        stackTrace: stackTrace,
+      );
       return {};
     }
   }
@@ -983,8 +1361,11 @@ class UserDataRepositoryImpl implements UserDataRepository {
       await localDataSource.saveSearchFilter(sourceId, filter.toJson());
       _logger.d('Search filter state saved');
     } catch (e, stackTrace) {
-      _logger.e('Failed to save search filter',
-          error: e, stackTrace: stackTrace);
+      _logger.e(
+        'Failed to save search filter',
+        error: e,
+        stackTrace: stackTrace,
+      );
       rethrow;
     }
   }
@@ -998,8 +1379,11 @@ class UserDataRepositoryImpl implements UserDataRepository {
       }
       return null;
     } catch (e, stackTrace) {
-      _logger.e('Failed to get last search filter',
-          error: e, stackTrace: stackTrace);
+      _logger.e(
+        'Failed to get last search filter',
+        error: e,
+        stackTrace: stackTrace,
+      );
       return null;
     }
   }
@@ -1011,8 +1395,11 @@ class UserDataRepositoryImpl implements UserDataRepository {
       await localDataSource.removeLastSearchFilter(sourceId);
       _logger.d('Search filter state cleared');
     } catch (e, stackTrace) {
-      _logger.e('Failed to clear search filter',
-          error: e, stackTrace: stackTrace);
+      _logger.e(
+        'Failed to clear search filter',
+        error: e,
+        stackTrace: stackTrace,
+      );
     }
   }
 
@@ -1025,8 +1412,11 @@ class UserDataRepositoryImpl implements UserDataRepository {
       await localDataSource.savePreference('sorting_preference', sortBy.name);
       _logger.d('Sorting preference saved');
     } catch (e, stackTrace) {
-      _logger.e('Failed to save sorting preference',
-          error: e, stackTrace: stackTrace);
+      _logger.e(
+        'Failed to save sorting preference',
+        error: e,
+        stackTrace: stackTrace,
+      );
       rethrow;
     }
   }
@@ -1034,8 +1424,9 @@ class UserDataRepositoryImpl implements UserDataRepository {
   @override
   Future<SortOption> getSortingPreference() async {
     try {
-      final sortName =
-          await localDataSource.getPreference('sorting_preference');
+      final sortName = await localDataSource.getPreference(
+        'sorting_preference',
+      );
       if (sortName != null) {
         return SortOption.values.firstWhere(
           (e) => e.name == sortName,
@@ -1044,8 +1435,11 @@ class UserDataRepositoryImpl implements UserDataRepository {
       }
       return SortOption.newest; // Default sort option
     } catch (e, stackTrace) {
-      _logger.e('Failed to get sorting preference',
-          error: e, stackTrace: stackTrace);
+      _logger.e(
+        'Failed to get sorting preference',
+        error: e,
+        stackTrace: stackTrace,
+      );
       return SortOption.newest; // Default sort option
     }
   }
@@ -1071,15 +1465,21 @@ class UserDataRepositoryImpl implements UserDataRepository {
 
       _logger.i('Offline data sync completed');
     } catch (e, stackTrace) {
-      _logger.e('Failed to sync offline data',
-          error: e, stackTrace: stackTrace);
+      _logger.e(
+        'Failed to sync offline data',
+        error: e,
+        stackTrace: stackTrace,
+      );
       rethrow;
     }
   }
 
   @override
   Future<void> markForSync(
-      String dataType, String operation, String contentId) async {
+    String dataType,
+    String operation,
+    String contentId,
+  ) async {
     try {
       _logger.d('Marking for sync: $dataType $operation $contentId');
 
@@ -1109,8 +1509,11 @@ class UserDataRepositoryImpl implements UserDataRepository {
       // In a real implementation, this would query a sync table
       return [];
     } catch (e, stackTrace) {
-      _logger.e('Failed to get pending sync items',
-          error: e, stackTrace: stackTrace);
+      _logger.e(
+        'Failed to get pending sync items',
+        error: e,
+        stackTrace: stackTrace,
+      );
       return [];
     }
   }

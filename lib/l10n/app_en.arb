@@ -4930,5 +4930,41 @@
         "example": "3"
       }
     }
-  }
+  },
+  "readingTab": "Reading",
+  "watchingTab": "Watching",
+  "bookmarksTab": "Bookmarks",
+  "watchlistTab": "Watchlist",
+  "watchHistory": "Watch History",
+  "watchNow": "Watch Now",
+  "continueWatching": "Continue Watching",
+  "resumeEpisodeAt": "Resume {episode} at {time}",
+  "@resumeEpisodeAt": {
+    "placeholders": {
+      "episode": {
+        "type": "String"
+      },
+      "time": {
+        "type": "String"
+      }
+    }
+  },
+  "watchProgressTime": "{position} / {duration}",
+  "@watchProgressTime": {
+    "placeholders": {
+      "position": {
+        "type": "String"
+      },
+      "duration": {
+        "type": "String"
+      }
+    }
+  },
+  "watchEpisodeUnavailable": "Episode unavailable",
+  "watchProgressUnavailable": "Watch progress unavailable",
+  "watchHistoryEmpty": "No watch history yet. Episodes you watch will appear here.",
+  "watchlistEmpty": "Your watchlist is empty. Save videos to watch them later.",
+  "clearWatchingHistory": "Clear watch history?",
+  "removeWatchHistoryItem": "Remove this title from watch history?",
+  "videoBrowseSubtitle": "Movies, series, and episodes"
 }

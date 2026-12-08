@@ -428,6 +428,39 @@ void main() {
       expect(find.text('Saving 42%'), findsOneWidget);
       expect(find.byType(CircularProgressIndicator), findsOneWidget);
     });
+
+    testWidgets('VideoPosterCard invokes onPlay after selecting a stream server', (
+      tester,
+    ) async {
+      var selected = 0;
+      int? playedIndex;
+      await tester.pumpWidget(
+        _app(
+          StatefulBuilder(
+            builder: (context, setState) => VideoPosterCard(
+              title: 'Episode 1',
+              streamCount: 2,
+              streamUrls: const [
+                'https://cdn1.example/a.m3u8',
+                'https://cdn2.example/b.m3u8',
+              ],
+              streamLabels: const ['Server 1', 'Server 2'],
+              selectedIndex: selected,
+              onSelectStream: (idx) => setState(() => selected = idx),
+              onPlay: () async => playedIndex = selected,
+            ),
+          ),
+        ),
+      );
+
+      await tester.tap(find.text('Server 2'));
+      await tester.pump();
+      await tester.tap(find.text('Play video'));
+      await tester.pump();
+
+      expect(playedIndex, 1);
+      expect(tester.takeException(), isNull);
+    });
   });
 }
 

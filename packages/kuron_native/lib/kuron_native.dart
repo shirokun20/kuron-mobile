@@ -209,6 +209,37 @@ class KuronNative {
     );
   }
 
+  /// Open [VideoPlayerActivity] with progress tracking bound to [sessionId]
+  /// and optional [initialPositionMs]. Resolves with the terminal snapshot when
+  /// the player exits.
+  Future<Map<String, dynamic>?> openTrackedVideoPlaylist({
+    required String sessionId,
+    required List<Map<String, dynamic>> sources,
+    int initialPositionMs = 0,
+    String? selectedSourceId,
+    String? fallbackPageUrl,
+    String? title,
+    String? sourcesLabel,
+    String? openInBrowserLabel,
+    String? copyLinkLabel,
+  }) {
+    return KuronNativePlatform.instance.openTrackedVideoPlaylist(
+      sessionId: sessionId,
+      sources: sources,
+      initialPositionMs: initialPositionMs,
+      selectedSourceId: selectedSourceId,
+      fallbackPageUrl: fallbackPageUrl,
+      title: title,
+      sourcesLabel: sourcesLabel,
+      openInBrowserLabel: openInBrowserLabel,
+      copyLinkLabel: copyLinkLabel,
+    );
+  }
+
+  /// Stream of native playback progress snapshots from `kuron_native/video_progress`.
+  Stream<Map<String, dynamic>> get videoProgressEvents =>
+      KuronNativePlatform.instance.videoProgressEvents;
+
   // Clears all cookies from the native WebView storage.
   // Useful for logout.
   Future<void> clearCookies() {

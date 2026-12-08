@@ -1,0 +1,59 @@
+/// Decoded native playback progress checkpoint from `kuron_native`.
+class VideoProgressEvent {
+  const VideoProgressEvent({
+    required this.sessionId,
+    required this.sequence,
+    required this.positionMs,
+    this.durationMs,
+    this.completed = false,
+  });
+
+  final String sessionId;
+  final int sequence;
+  final int positionMs;
+  final int? durationMs;
+  final bool completed;
+}
+
+/// Request payload to launch native video playback.
+class VideoPlaybackLaunchRequest {
+  const VideoPlaybackLaunchRequest({
+    required this.sessionId,
+    required this.sources,
+    this.initialPositionMs = 0,
+    this.selectedSourceId,
+    this.fallbackPageUrl,
+    this.title,
+    this.sourcesLabel,
+    this.openInBrowserLabel,
+    this.copyLinkLabel,
+  });
+
+  final String sessionId;
+  final List<Map<String, dynamic>> sources;
+  final int initialPositionMs;
+  final String? selectedSourceId;
+  final String? fallbackPageUrl;
+  final String? title;
+  final String? sourcesLabel;
+  final String? openInBrowserLabel;
+  final String? copyLinkLabel;
+}
+
+/// Abstraction over native/external video playback and progress telemetry.
+abstract class VideoPlaybackRepository {
+  /// Broadcast stream of progress checkpoints from the native player.
+  Stream<VideoProgressEvent> get progressEvents;
+
+  /// Launches the native player in tracked mode and resolves with the terminal
+  /// snapshot (if native playback actually started) when the player exits.
+  Future<VideoProgressEvent?> openTrackedPlaylist(
+    VideoPlaybackLaunchRequest request,
+  );
+
+  /// Launches the native player in fire-and-forget legacy mode.
+  Future<void> openLegacyPlaylist(VideoPlaybackLaunchRequest request);
+
+  /// Opens a magnet/external browser URL outside the native Media3 player.
+  Future<bool> openExternalUrl(String url);
+}

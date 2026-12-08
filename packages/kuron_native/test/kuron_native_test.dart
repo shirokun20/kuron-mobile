@@ -157,6 +157,22 @@ class MockKuronNativePlatform
   }
 
   @override
+  Future<Map<String, dynamic>?> openTrackedVideoPlaylist({
+    required String sessionId,
+    required List<Map<String, dynamic>> sources,
+    int initialPositionMs = 0,
+    String? selectedSourceId,
+    String? fallbackPageUrl,
+    String? title,
+    String? sourcesLabel,
+    String? openInBrowserLabel,
+    String? copyLinkLabel,
+  }) async => null;
+
+  @override
+  Stream<Map<String, dynamic>> get videoProgressEvents => const Stream.empty();
+
+  @override
   Future<void> openPdf({
     required String filePath,
     String? title,

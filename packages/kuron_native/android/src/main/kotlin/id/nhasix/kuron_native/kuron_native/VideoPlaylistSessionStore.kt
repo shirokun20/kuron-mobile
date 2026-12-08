@@ -1,5 +1,8 @@
 package id.nhasix.kuron_native.kuron_native
 
+import android.os.Handler
+import android.os.Looper
+import io.flutter.plugin.common.EventChannel
 import java.util.UUID
 import java.util.concurrent.ConcurrentHashMap
 
@@ -32,7 +35,71 @@ data class VideoPlaylistSession(
     val sources: List<VideoStreamEntry>,
     val selectedSourceId: String?,
     val fallbackPageUrl: String?,
+    val trackingSessionId: String? = null,
+    val initialPositionMs: Long = 0L,
 )
+
+data class VideoProgressSnapshot(
+    val sessionId: String,
+    val sequence: Long,
+    val positionMs: Long,
+    val durationMs: Long?,
+    val completed: Boolean,
+) {
+    fun toMap(): Map<String, Any?> = mapOf(
+        "sessionId" to sessionId,
+        "sequence" to sequence,
+        "positionMs" to positionMs,
+        "durationMs" to durationMs,
+        "completed" to completed,
+    )
+}
+
+object VideoProgressSanitizer {
+    fun normalizeDuration(rawDurationMs: Long): Long? =
+        if (rawDurationMs > 0L) rawDurationMs else null
+
+    fun clampPosition(positionMs: Long, durationMs: Long?): Long {
+        val nonNegative = positionMs.coerceAtLeast(0L)
+        return if (durationMs != null && durationMs > 0L) {
+            nonNegative.coerceAtMost(durationMs)
+        } else {
+            nonNegative
+        }
+    }
+
+    fun resolveInitialSeekMs(
+        requestedMs: Long,
+        durationMs: Long?,
+        isSeekable: Boolean,
+        isLive: Boolean,
+    ): Long? {
+        if (requestedMs <= 0L || !isSeekable || isLive) return null
+        return clampPosition(requestedMs, durationMs)
+    }
+}
+
+object VideoProgressDispatcher {
+    @Volatile
+    private var eventSink: EventChannel.EventSink? = null
+    private val mainHandler = Handler(Looper.getMainLooper())
+
+    fun setSink(sink: EventChannel.EventSink?) {
+        eventSink = sink
+    }
+
+    fun emit(snapshot: VideoProgressSnapshot) {
+        val sink = eventSink ?: return
+        val payload = snapshot.toMap()
+        if (Looper.myLooper() == Looper.getMainLooper()) {
+            sink.success(payload)
+        } else {
+            mainHandler.post {
+                eventSink?.success(payload)
+            }
+        }
+    }
+}
 
 /**
  * Holds active video playlist payloads in memory keyed by an opaque token so

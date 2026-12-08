@@ -6662,4 +6662,58 @@ class AppLocalizationsEn extends AppLocalizations {
   String kuronNotifDownloadGroupDoneTitle(String count) {
     return '$count downloads completed';
   }
+
+  @override
+  String get readingTab => 'Reading';
+
+  @override
+  String get watchingTab => 'Watching';
+
+  @override
+  String get bookmarksTab => 'Bookmarks';
+
+  @override
+  String get watchlistTab => 'Watchlist';
+
+  @override
+  String get watchHistory => 'Watch History';
+
+  @override
+  String get watchNow => 'Watch Now';
+
+  @override
+  String get continueWatching => 'Continue Watching';
+
+  @override
+  String resumeEpisodeAt(String episode, String time) {
+    return 'Resume $episode at $time';
+  }
+
+  @override
+  String watchProgressTime(String position, String duration) {
+    return '$position / $duration';
+  }
+
+  @override
+  String get watchEpisodeUnavailable => 'Episode unavailable';
+
+  @override
+  String get watchProgressUnavailable => 'Watch progress unavailable';
+
+  @override
+  String get watchHistoryEmpty =>
+      'No watch history yet. Episodes you watch will appear here.';
+
+  @override
+  String get watchlistEmpty =>
+      'Your watchlist is empty. Save videos to watch them later.';
+
+  @override
+  String get clearWatchingHistory => 'Clear watch history?';
+
+  @override
+  String get removeWatchHistoryItem => 'Remove this title from watch history?';
+
+  @override
+  String get videoBrowseSubtitle => 'Movies, series, and episodes';
 }

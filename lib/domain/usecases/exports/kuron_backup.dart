@@ -4,7 +4,10 @@ part 'kuron_backup.freezed.dart';
 part 'kuron_backup.g.dart';
 
 /// Highest backup payload version this app can restore.
-const int kuronBackupSupportedVersion = 1;
+const int kuronBackupSupportedVersion = 2;
+
+/// Default version assumed when a payload omits `formatVersion`.
+const int kuronBackupDefaultReadVersion = 1;
 
 /// A Kuron backup payload: everything needed to rebuild a library on another
 /// device except image files (metadata only, same call as NClient import).
@@ -15,13 +18,15 @@ const int kuronBackupSupportedVersion = 1;
 @freezed
 abstract class KuronBackup with _$KuronBackup {
   const factory KuronBackup({
-    @Default(kuronBackupSupportedVersion) int formatVersion,
+    @Default(kuronBackupDefaultReadVersion) int formatVersion,
     @Default(<KuronBackupFavorite>[]) List<KuronBackupFavorite> favorites,
     @Default(<KuronBackupCollection>[]) List<KuronBackupCollection> collections,
     @Default(<KuronBackupCollectionMember>[])
     List<KuronBackupCollectionMember> collectionMembers,
     @Default(<KuronBackupHistory>[]) List<KuronBackupHistory> history,
     @Default(<KuronBackupPosition>[]) List<KuronBackupPosition> positions,
+    @Default(<KuronBackupWatchHistory>[])
+    List<KuronBackupWatchHistory> watchHistory,
     @Default(<String, String>{}) Map<String, String> settings,
     @Default(0) int malformedRows,
   }) = _KuronBackup;
@@ -39,6 +44,7 @@ abstract class KuronBackupFavorite with _$KuronBackupFavorite {
     String? title,
     String? coverUrl,
     DateTime? addedAt,
+    String? mediaKind,
   }) = _KuronBackupFavorite;
 
   factory KuronBackupFavorite.fromJson(Map<String, dynamic> json) =>
@@ -115,4 +121,24 @@ abstract class KuronBackupPosition with _$KuronBackupPosition {
 
   factory KuronBackupPosition.fromJson(Map<String, dynamic> json) =>
       _$KuronBackupPositionFromJson(json);
+}
+
+/// `watch_history` row (v2).
+@freezed
+abstract class KuronBackupWatchHistory with _$KuronBackupWatchHistory {
+  const factory KuronBackupWatchHistory({
+    required String sourceId,
+    required String contentId,
+    required String chapterId,
+    String? chapterTitle,
+    String? title,
+    String? coverUrl,
+    @Default(0) int positionMs,
+    int? durationMs,
+    DateTime? lastViewed,
+    @Default(false) bool isCompleted,
+  }) = _KuronBackupWatchHistory;
+
+  factory KuronBackupWatchHistory.fromJson(Map<String, dynamic> json) =>
+      _$KuronBackupWatchHistoryFromJson(json);
 }

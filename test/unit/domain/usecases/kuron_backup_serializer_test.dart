@@ -58,7 +58,7 @@ void main() {
       final bytes = KuronBackupSerializer.toZipBytesFromBackup(sample());
       final parsed = parser.parseBytes(bytes);
 
-      expect(parsed.formatVersion, kuronBackupSupportedVersion);
+      expect(parsed.formatVersion, kuronBackupDefaultReadVersion);
       expect(parsed.favorites.single.id, '123');
       expect(parsed.favorites.single.coverUrl, contains('cover.webp'));
       expect(parsed.collections.single.name, 'Reading');
@@ -120,12 +120,68 @@ void main() {
       expect(parser.parseBytes(Uint8List.fromList(payload)).formatVersion, 1);
     });
 
-    test('missing formatVersion defaults to the supported version', () {
+    test('missing formatVersion defaults to 1 (default read version)', () {
       final payload = utf8.encode(jsonEncode({'favorites': <Object>[]}));
       expect(
         parser.parseBytes(Uint8List.fromList(payload)).formatVersion,
-        kuronBackupSupportedVersion,
+        kuronBackupDefaultReadVersion,
       );
+    });
+
+    test('v2 payload with watchHistory and mediaKind round-trips without stream secrets', () {
+      final v2 = KuronBackup(
+        formatVersion: 2,
+        favorites: const [
+          KuronBackupFavorite(
+            id: 'ep-series',
+            sourceId: 'lk21',
+            mediaKind: 'video',
+          ),
+        ],
+        watchHistory: [
+          KuronBackupWatchHistory(
+            sourceId: 'lk21',
+            contentId: 'ep-series',
+            chapterId: 'ep-1',
+            chapterTitle: 'Episode 1',
+            title: 'Series A',
+            positionMs: 734000,
+            durationMs: 1440000,
+            lastViewed: DateTime.utc(2026, 12, 8, 10, 0),
+            isCompleted: false,
+          ),
+        ],
+      );
+      final jsonStr = jsonEncode(v2.toJson());
+      expect(jsonStr, isNot(contains('referer')));
+      expect(jsonStr, isNot(contains('cookie')));
+      expect(jsonStr, isNot(contains('headers')));
+
+      final parsed = parser.parseBytes(
+        KuronBackupSerializer.toZipBytesFromBackup(v2),
+      );
+      expect(parsed.formatVersion, 2);
+      expect(parsed.favorites.single.mediaKind, 'video');
+      expect(parsed.watchHistory.single.positionMs, 734000);
+      expect(parsed.watchHistory.single.durationMs, 1440000);
+    });
+
+    test('malformed watchHistory row increments malformedRows without aborting', () {
+      final payload = utf8.encode(jsonEncode({
+        'formatVersion': 2,
+        'watchHistory': [
+          {
+            'sourceId': 'lk21',
+            'contentId': 's1',
+            'chapterId': 'ep1',
+            'positionMs': 1000,
+          },
+          {'sourceId': 'lk21'}, // missing required contentId/chapterId
+        ],
+      }));
+      final parsed = parser.parseBytes(Uint8List.fromList(payload));
+      expect(parsed.watchHistory.length, 1);
+      expect(parsed.malformedRows, 1);
     });
   });
 

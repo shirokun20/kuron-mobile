@@ -39,6 +39,7 @@ class AddToFavoritesUseCase extends UseCase<void, AddToFavoritesParams> {
         sourceId: params.content.sourceId,
         coverUrl: params.content.coverUrl,
         title: params.content.title,
+        mediaKind: params.mediaKind,
       );
 
       // Best-effort tag seeding for the recommendation engine (same
@@ -69,41 +70,46 @@ class AddToFavoritesParams extends UseCaseParams {
     required this.content,
     this.checkDuplicate = true,
     this.throwIfDuplicate = false,
+    this.mediaKind,
   });
 
   final Content content;
   final bool checkDuplicate;
   final bool throwIfDuplicate;
 
+  /// Explicit media scope recorded to `favorites.media_kind`
+  /// ('reading' / 'video'). Null = unknown (classified on read).
+  final String? mediaKind;
+
   @override
   List<Object?> get props => [
-        content,
-        checkDuplicate,
-        throwIfDuplicate,
-      ];
+    content,
+    checkDuplicate,
+    throwIfDuplicate,
+    mediaKind,
+  ];
 
   AddToFavoritesParams copyWith({
     Content? content,
     bool? checkDuplicate,
     bool? throwIfDuplicate,
+    String? mediaKind,
   }) {
     return AddToFavoritesParams(
       content: content ?? this.content,
       checkDuplicate: checkDuplicate ?? this.checkDuplicate,
       throwIfDuplicate: throwIfDuplicate ?? this.throwIfDuplicate,
+      mediaKind: mediaKind ?? this.mediaKind,
     );
   }
 
   // Create params for content
-  factory AddToFavoritesParams.create(Content content) {
-    return AddToFavoritesParams(content: content);
+  factory AddToFavoritesParams.create(Content content, {String? mediaKind}) {
+    return AddToFavoritesParams(content: content, mediaKind: mediaKind);
   }
 
   // Create params with duplicate check disabled
   factory AddToFavoritesParams.force(Content content) {
-    return AddToFavoritesParams(
-      content: content,
-      checkDuplicate: false,
-    );
+    return AddToFavoritesParams(content: content, checkDuplicate: false);
   }
 }

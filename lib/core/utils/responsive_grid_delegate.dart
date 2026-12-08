@@ -1,5 +1,6 @@
 import 'package:material_ui/material_ui.dart';
 
+import '../../domain/value_objects/source_video_layout.dart';
 import '../../presentation/cubits/settings/settings_cubit.dart';
 
 // Helper class for creating responsive grid delegates based on user settings
@@ -145,5 +146,37 @@ class ResponsiveGridDelegate {
         : 1;
 
     return columns > 0 ? columns : 1;
+  }
+
+  /// Adaptive column count for video home grids.
+  ///
+  /// [availableWidth] is the effective body width after sidebar (when
+  /// `shellWidth > wideBreakpoint`) and horizontal padding.
+  ///
+  /// - Compact (`!isWide`): 2 columns if each card is at least 144 dp, else 1.
+  /// - Wide (`isWide`): `floor((availableWidth + gap) / (target + gap))`
+  ///   clamped to `2–6` for `poster` (`target = 144 dp`) or `2–4` for `tube`
+  ///   (`target = 200 dp`), falling back to `1` if two 144 dp cards do not fit.
+  static int getVideoColumnCount({
+    required double availableWidth,
+    required SourceVideoLayout layout,
+    required bool isWide,
+    double gap = 12.0,
+  }) {
+    if (availableWidth <= 0) return 1;
+
+    const double minCardWidth = 144.0;
+    final bool fitsTwoCards = (availableWidth - gap) / 2 >= minCardWidth;
+    if (!fitsTwoCards) return 1;
+
+    if (!isWide) {
+      return 2;
+    }
+
+    final bool isTube = layout == SourceVideoLayout.tube;
+    final double targetCardWidth = isTube ? 200.0 : 144.0;
+    final int maxColumns = isTube ? 4 : 6;
+    final int raw = ((availableWidth + gap) / (targetCardWidth + gap)).floor();
+    return raw.clamp(2, maxColumns);
   }
 }

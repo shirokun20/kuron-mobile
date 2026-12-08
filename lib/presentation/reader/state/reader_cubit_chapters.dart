@@ -603,6 +603,12 @@ extension ReaderChapters on ReaderCubit {
 
   void updateCurrentPageSilent(int page) async {
     if (!isClosed && state.content == null) return;
+    final chapterData = state.chapterData;
+    if (chapterData != null &&
+        chapterData.images.isEmpty &&
+        chapterData.hasVideo) {
+      return;
+    }
 
     final totalPages = state.content!.pageCount;
     final validPage = _clampToPages(page, totalPages);

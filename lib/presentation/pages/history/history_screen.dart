@@ -15,9 +15,14 @@ import '../../../core/services/analytics_service.dart';
 import '../../cubits/history/history_cubit.dart';
 import '../../cubits/history/history_cubit_factory.dart';
 import '../../cubits/history/history_state.dart';
+import '../../cubits/watch_history/watch_history_cubit.dart';
+import '../../cubits/watch_history/watch_history_state.dart';
+import '../../cubits/watch_playback/watch_playback_cubit.dart';
 import '../../cubits/settings/settings_cubit.dart';
 import '../../widgets/widgets.dart';
+import '../../../domain/entities/watch_progress.dart';
 import '../history/widgets/history_item_widget.dart';
+import '../history/widgets/watch_history_item_widget.dart';
 import '../history/widgets/history_empty_widget.dart';
 import '../history/widgets/history_cleanup_info_widget.dart';
 
@@ -26,9 +31,20 @@ import 'package:nhasixapp/presentation/widgets/app_scaffold_with_offline.dart';
 import '../../../domain/entities/history.dart';
 import '../../../core/services/tag_blacklist_service.dart';
 
-// Screen for displaying reading history with auto-cleanup features
+/// History scope tab. Route `?tab=reading|watching` selects the initial tab;
+/// without it the default follows the active single-source video profile.
+enum HistoryTab { reading, watching }
+
+// Screen for displaying reading/watching history with auto-cleanup features
 class HistoryScreen extends StatefulWidget {
-  const HistoryScreen({super.key});
+  const HistoryScreen({
+    super.key,
+    this.initialTab = HistoryTab.reading,
+    this.initialSourceId,
+  });
+
+  final HistoryTab initialTab;
+  final String? initialSourceId;
 
   @override
   State<HistoryScreen> createState() => _HistoryScreenState();
@@ -36,9 +52,13 @@ class HistoryScreen extends StatefulWidget {
 
 class _HistoryScreenState extends State<HistoryScreen> {
   late final HistoryCubit _historyCubit;
+  late final WatchHistoryCubit _watchHistoryCubit;
+  late final WatchPlaybackCubit _watchPlaybackCubit;
   late final ScrollController _scrollController;
   late final AnalyticsService _analyticsService;
   late final TagBlacklistService _tagBlacklistService;
+  late HistoryTab _tab;
+  String? _sourceFilterId;
 
   @override
   void initState() {
@@ -47,6 +67,14 @@ class _HistoryScreenState extends State<HistoryScreen> {
     _tagBlacklistService = getIt<TagBlacklistService>()
       ..addListener(_handleBlacklistChanged);
     _historyCubit = HistoryCubitFactory.create();
+    _watchHistoryCubit = getIt<WatchHistoryCubit>();
+    _watchPlaybackCubit = getIt<WatchPlaybackCubit>();
+    _tab = widget.initialTab;
+    _sourceFilterId =
+        (widget.initialSourceId != null &&
+            widget.initialSourceId!.trim().isNotEmpty)
+        ? widget.initialSourceId!.trim()
+        : null;
     _scrollController = ScrollController();
 
     // Setup scroll listener for pagination
@@ -58,8 +86,37 @@ class _HistoryScreenState extends State<HistoryScreen> {
     // Keep online blacklist IDs current for history blur checks.
     unawaited(_tagBlacklistService.syncAllAvailableSources());
 
-    // Load initial history
-    _historyCubit.loadHistory();
+    // Load initial scope
+    if (_tab == HistoryTab.watching) {
+      _watchHistoryCubit.load(sourceId: _sourceFilterId);
+    } else {
+      _historyCubit.loadHistory();
+    }
+  }
+
+  @override
+  void didUpdateWidget(HistoryScreen oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (widget.initialTab != oldWidget.initialTab &&
+        widget.initialTab != _tab) {
+      _switchTab(widget.initialTab);
+    }
+  }
+
+  void _switchTab(HistoryTab tab) {
+    if (_tab == tab) return;
+    setState(() {
+      _tab = tab;
+    });
+    if (_scrollController.hasClients) {
+      _scrollController.jumpTo(0);
+    }
+    if (tab == HistoryTab.watching) {
+      // No-op when the same scope is already loaded.
+      _watchHistoryCubit.load(sourceId: _sourceFilterId);
+    } else if (_historyCubit.state is HistoryInitial) {
+      _historyCubit.loadHistory();
+    }
   }
 
   Future<void> _trackScreenView() async {
@@ -87,8 +144,13 @@ class _HistoryScreenState extends State<HistoryScreen> {
   }
 
   void _onScroll() {
-    if (_isBottomReached && _historyCubit.canLoadMore) {
-      _historyCubit.loadMoreHistory();
+    if (!_isBottomReached) return;
+    if (_tab == HistoryTab.reading) {
+      if (_historyCubit.canLoadMore) {
+        _historyCubit.loadMoreHistory();
+      }
+    } else {
+      _watchHistoryCubit.loadMore();
     }
   }
 
@@ -101,36 +163,79 @@ class _HistoryScreenState extends State<HistoryScreen> {
 
   @override
   Widget build(BuildContext context) {
-    return BlocProvider<HistoryCubit>.value(
-      value: _historyCubit,
+    final loc = AppLocalizations.of(context)!;
+    return MultiBlocProvider(
+      providers: [
+        BlocProvider<HistoryCubit>.value(value: _historyCubit),
+        BlocProvider<WatchHistoryCubit>.value(value: _watchHistoryCubit),
+      ],
       child: AppScaffoldWithOffline(
-        title: AppLocalizations.of(context)!.readingHistory,
+        title: _tab == HistoryTab.watching
+            ? loc.watchHistory
+            : loc.readingHistory,
         appBar: _buildAppBar(context),
         drawer: AppMainDrawerWidget(context: context),
-        body: BlocBuilder<HistoryCubit, HistoryState>(
-          builder: (context, state) {
-            // LayoutBuilder is already handled by AppScaffoldWithOffline
-            return RefreshIndicator(
-              onRefresh: () => _historyCubit.refreshHistory(),
-              child: _buildBody(context, state),
-            );
-          },
+        body: Column(
+          children: [
+            _buildTabSwitch(context),
+            Expanded(
+              child: _tab == HistoryTab.reading
+                  ? RefreshIndicator(
+                      onRefresh: () => _historyCubit.refreshHistory(),
+                      child: _buildReadingBody(context),
+                    )
+                  : RefreshIndicator(
+                      onRefresh: () => _watchHistoryCubit.refresh(),
+                      child: _buildWatchingBody(context),
+                    ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _buildTabSwitch(BuildContext context) {
+    final loc = AppLocalizations.of(context)!;
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(16, 12, 16, 4),
+      child: SegmentedButton<HistoryTab>(
+        segments: [
+          ButtonSegment(
+            value: HistoryTab.reading,
+            label: Text(loc.readingTab),
+            icon: const Icon(Icons.menu_book_outlined),
+          ),
+          ButtonSegment(
+            value: HistoryTab.watching,
+            label: Text(loc.watchingTab),
+            icon: const Icon(Icons.play_circle_outline),
+          ),
+        ],
+        selected: {_tab},
+        onSelectionChanged: (selected) => _switchTab(selected.first),
+        showSelectedIcon: false,
+        style: ButtonStyle(
+          visualDensity: VisualDensity.compact,
+          tapTargetSize: MaterialTapTargetSize.shrinkWrap,
         ),
       ),
     );
   }
 
   PreferredSizeWidget _buildAppBar(BuildContext context) {
+    final loc = AppLocalizations.of(context)!;
+    final isWatching = _tab == HistoryTab.watching;
     return AppBar(
-      title: Text(AppLocalizations.of(context)!.readingHistory),
+      title: Text(isWatching ? loc.watchHistory : loc.readingHistory),
       actions: [
         // Cleanup info button
         IconButton(
           icon: const Icon(Icons.info_outline),
           onPressed: () => _showCleanupInfo(context),
-          tooltip: AppLocalizations.of(context)?.cleanupInfo ?? 'Cleanup Info',
+          tooltip: loc.cleanupInfo,
         ),
-        // Clear all button
+        // Clear button scoped to the active tab
         PopupMenuButton<String>(
           onSelected: (value) => _handleMenuAction(context, value),
           itemBuilder: (context) => [
@@ -140,7 +245,9 @@ class _HistoryScreenState extends State<HistoryScreen> {
                 children: [
                   const Icon(Icons.clear_all, size: 20),
                   const SizedBox(width: 8),
-                  Text(AppLocalizations.of(context)!.clearAllHistory),
+                  Text(
+                    isWatching ? loc.clearWatchingHistory : loc.clearAllHistory,
+                  ),
                 ],
               ),
             ),
@@ -150,7 +257,7 @@ class _HistoryScreenState extends State<HistoryScreen> {
                 children: [
                   const Icon(Icons.cleaning_services, size: 20),
                   const SizedBox(width: 8),
-                  Text(AppLocalizations.of(context)!.manualCleanup),
+                  Text(loc.manualCleanup),
                 ],
               ),
             ),
@@ -160,7 +267,7 @@ class _HistoryScreenState extends State<HistoryScreen> {
                 children: [
                   const Icon(Icons.settings, size: 20),
                   const SizedBox(width: 8),
-                  Text(AppLocalizations.of(context)!.cleanupSettings),
+                  Text(loc.cleanupSettings),
                 ],
               ),
             ),
@@ -170,7 +277,13 @@ class _HistoryScreenState extends State<HistoryScreen> {
     );
   }
 
-  Widget _buildBody(BuildContext context, HistoryState state) {
+  Widget _buildReadingBody(BuildContext context) {
+    return BlocBuilder<HistoryCubit, HistoryState>(
+      builder: (context, state) => _buildReadingState(context, state),
+    );
+  }
+
+  Widget _buildReadingState(BuildContext context, HistoryState state) {
     // Rebuild list when blur preferences change.
     context.watch<SettingsCubit>().state;
 
@@ -257,7 +370,7 @@ class _HistoryScreenState extends State<HistoryScreen> {
                 blurThumbnails: blurThumbnails,
                 isBlurred: _isHistoryItemBlacklisted(
                   historyItem,
-                  localBlacklistEntries: localBlacklistEntries,
+                  localEntries: localBlacklistEntries,
                 ),
               );
             },
@@ -267,9 +380,132 @@ class _HistoryScreenState extends State<HistoryScreen> {
     );
   }
 
+  Widget _buildWatchingBody(BuildContext context) {
+    return BlocBuilder<WatchHistoryCubit, WatchHistoryState>(
+      builder: (context, state) => _buildWatchingState(context, state),
+    );
+  }
+
+  Widget _buildWatchingState(BuildContext context, WatchHistoryState state) {
+    // Rebuild list when blur preferences change.
+    context.watch<SettingsCubit>().state;
+    final loc = AppLocalizations.of(context)!;
+
+    if (state.isLoading && state.items.isEmpty) {
+      return const ListShimmer(itemCount: 8);
+    }
+
+    if (state.errorMessage != null && state.items.isEmpty) {
+      return AppErrorWidget(
+        title: loc.watchProgressUnavailable,
+        message: state.errorMessage!,
+        onRetry: () => _watchHistoryCubit.refresh(),
+        icon: Icons.history,
+      );
+    }
+
+    if (state.items.isEmpty) {
+      return Center(
+        child: Padding(
+          padding: const EdgeInsets.all(32),
+          child: Text(
+            loc.watchHistoryEmpty,
+            style: Theme.of(context).textTheme.bodyMedium?.copyWith(
+              color: Theme.of(context).colorScheme.onSurfaceVariant,
+            ),
+            textAlign: TextAlign.center,
+          ),
+        ),
+      );
+    }
+
+    final settingsState = context.read<SettingsCubit>().state;
+    final blurThumbnails = settingsState is SettingsLoaded
+        ? settingsState.preferences.blurThumbnails
+        : false;
+    final localBlacklistEntries = settingsState is SettingsLoaded
+        ? settingsState.preferences.blacklistedTags
+        : const <String>[];
+
+    return Column(
+      children: [
+        if (_sourceFilterId != null)
+          Padding(
+            padding: const EdgeInsets.fromLTRB(16, 12, 16, 0),
+            child: Row(
+              children: [
+                InputChip(
+                  label: Text(_sourceFilterId!),
+                  onDeleted: () {
+                    setState(() => _sourceFilterId = null);
+                    _watchHistoryCubit.load(sourceId: null, force: true);
+                  },
+                ),
+                const SizedBox(width: 8),
+                TextButton(
+                  onPressed: () {
+                    setState(() => _sourceFilterId = null);
+                    _watchHistoryCubit.load(sourceId: null, force: true);
+                  },
+                  child: Text(loc.allSources),
+                ),
+              ],
+            ),
+          ),
+        Expanded(
+          child: ListView.builder(
+            controller: _scrollController,
+            padding: const EdgeInsets.all(16),
+            itemCount: state.items.length + (state.isLoadingMore ? 1 : 0),
+            itemBuilder: (context, index) {
+              if (index >= state.items.length) {
+                return const Padding(
+                  padding: EdgeInsets.symmetric(vertical: 8),
+                  child: ListShimmer(itemCount: 2),
+                );
+              }
+              final item = state.items[index];
+              return WatchHistoryItemWidget(
+                progress: item,
+                onTap: () => _resumeWatch(item),
+                onRemove: () =>
+                    _removeWatchHistoryItem(item.sourceId, item.contentId),
+                blurThumbnails: blurThumbnails,
+                isBlurred: _isWatchItemBlacklisted(
+                  item,
+                  localEntries: localBlacklistEntries,
+                ),
+              );
+            },
+          ),
+        ),
+      ],
+    );
+  }
+
+  Future<void> _resumeWatch(WatchProgress item) async {
+    await _watchPlaybackCubit.play(
+      sourceId: item.sourceId,
+      contentId: item.contentId,
+      chapterId: item.chapterId,
+      chapterTitle: item.chapterTitle,
+      title: item.title,
+      coverUrl: item.coverUrl,
+    );
+    if (!mounted) return;
+    final error = _watchPlaybackCubit.state.errorMessage;
+    if (error != null && error.isNotEmpty) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(AppLocalizations.of(context)!.watchEpisodeUnavailable),
+        ),
+      );
+    }
+  }
+
   bool _isHistoryItemBlacklisted(
     History historyItem, {
-    required List<String> localBlacklistEntries,
+    required List<String> localEntries,
   }) {
     final contentId =
         (historyItem.isChapterMode &&
@@ -296,7 +532,33 @@ class _HistoryScreenState extends State<HistoryScreen> {
 
     return _tagBlacklistService.isContentBlacklisted(
       minimalContent,
-      localEntries: localBlacklistEntries,
+      localEntries: localEntries,
+    );
+  }
+
+  bool _isWatchItemBlacklisted(
+    WatchProgress item, {
+    required List<String> localEntries,
+  }) {
+    final minimalContent = Content(
+      id: item.contentId,
+      sourceId: item.sourceId,
+      title: item.title ?? item.contentId,
+      coverUrl: item.coverUrl ?? '',
+      tags: const [],
+      artists: const [],
+      characters: const [],
+      parodies: const [],
+      groups: const [],
+      language: '',
+      pageCount: 0,
+      imageUrls: const [],
+      uploadDate: item.lastViewed,
+    );
+
+    return _tagBlacklistService.isContentBlacklisted(
+      minimalContent,
+      localEntries: localEntries,
     );
   }
 
@@ -315,22 +577,27 @@ class _HistoryScreenState extends State<HistoryScreen> {
   }
 
   void _showClearAllDialog(BuildContext context) {
+    final loc = AppLocalizations.of(context)!;
+    final isWatching = _tab == HistoryTab.watching;
     showDialog(
       context: context,
       builder: (context) => AlertDialog(
-        title: Text(AppLocalizations.of(context)!.clearAllHistory),
-        content: Text(AppLocalizations.of(context)!.areYouSureClearHistory),
+        title: Text(isWatching ? loc.watchHistory : loc.clearAllHistory),
+        content: Text(
+          isWatching ? loc.clearWatchingHistory : loc.areYouSureClearHistory,
+        ),
         actions: [
-          TextButton(
-            onPressed: () => context.pop(),
-            child: Text(AppLocalizations.of(context)!.cancel),
-          ),
+          TextButton(onPressed: () => context.pop(), child: Text(loc.cancel)),
           FilledButton(
             onPressed: () {
               context.pop();
-              _historyCubit.clearHistory();
+              if (isWatching) {
+                _watchHistoryCubit.clear();
+              } else {
+                _historyCubit.clearHistory();
+              }
             },
-            child: Text(AppLocalizations.of(context)!.clearAll),
+            child: Text(loc.clearAll),
           ),
         ],
       ),
@@ -375,6 +642,32 @@ class _HistoryScreenState extends State<HistoryScreen> {
             onPressed: () {
               context.pop();
               _historyCubit.removeHistoryItem(contentId);
+            },
+            child: Text(AppLocalizations.of(context)!.remove),
+          ),
+        ],
+      ),
+    );
+  }
+
+  void _removeWatchHistoryItem(String sourceId, String contentId) {
+    showDialog(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: Text(AppLocalizations.of(context)!.watchHistory),
+        content: Text(AppLocalizations.of(context)!.removeWatchHistoryItem),
+        actions: [
+          TextButton(
+            onPressed: () => context.pop(),
+            child: Text(AppLocalizations.of(context)!.cancel),
+          ),
+          FilledButton(
+            onPressed: () {
+              context.pop();
+              _watchHistoryCubit.removeItem(
+                sourceId: sourceId,
+                contentId: contentId,
+              );
             },
             child: Text(AppLocalizations.of(context)!.remove),
           ),

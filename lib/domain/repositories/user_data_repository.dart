@@ -1,5 +1,6 @@
 import '../entities/entities.dart';
 import '../value_objects/favorite_key.dart';
+import '../value_objects/favorite_media_filter.dart';
 
 abstract class UserDataRepository {
   // ==================== FAVORITES ====================
@@ -9,6 +10,7 @@ abstract class UserDataRepository {
     required String sourceId,
     required String coverUrl,
     String? title,
+    String? mediaKind,
   });
 
   Future<void> removeFromFavorites(String id, {String? sourceId});
@@ -18,6 +20,7 @@ abstract class UserDataRepository {
     int limit = 20,
     String? collectionId,
     bool uncategorizedOnly = false,
+    FavoriteMediaFilter? mediaFilter,
   });
 
   Future<bool> isFavorite(String id, {String? sourceId});
@@ -25,6 +28,7 @@ abstract class UserDataRepository {
   Future<int> getFavoritesCount({
     String? collectionId,
     bool uncategorizedOnly = false,
+    FavoriteMediaFilter? mediaFilter,
   });
 
   Future<List<Map<String, dynamic>>> getAllFavoritesForExport();
@@ -46,8 +50,10 @@ abstract class UserDataRepository {
   /// Recording never throws — failures are logged and swallowed.
   Future<void> recordRecommendationShown(String contentId, {String? sourceId});
   Future<void> recordRecommendationTapped(String contentId, {String? sourceId});
-  Future<void> recordRecommendationDismissed(String contentId,
-      {String? sourceId});
+  Future<void> recordRecommendationDismissed(
+    String contentId, {
+    String? sourceId,
+  });
 
   /// Raw dedup rows (content_id, source_id, shown_at, tapped_at,
   /// dismissed, dismissed_at). Small bounded table.
@@ -65,7 +71,9 @@ abstract class UserDataRepository {
 
   Future<void> deleteFavoriteCollection(String collectionId);
 
-  Future<List<FavoriteCollection>> getFavoriteCollections();
+  Future<List<FavoriteCollection>> getFavoriteCollections({
+    FavoriteMediaFilter? mediaFilter,
+  });
 
   Future<List<String>> getFavoriteCollectionIds({
     required String favoriteId,
@@ -81,16 +89,17 @@ abstract class UserDataRepository {
   Future<List<FavoriteCollection>> getFavoriteCollectionsForExport();
 
   Future<List<Map<String, dynamic>>>
-      getFavoriteCollectionMembershipsForExport();
+  getFavoriteCollectionMembershipsForExport();
 
   /// Favorites that belong to no collection (virtual "Uncategorized" filter).
   Future<List<Map<String, dynamic>>> getUncategorizedFavorites({
     int page = 1,
     int limit = 20,
+    FavoriteMediaFilter? mediaFilter,
   });
 
   /// Count of favorites that belong to no collection.
-  Future<int> getUncategorizedCount();
+  Future<int> getUncategorizedCount({FavoriteMediaFilter? mediaFilter});
 
   /// Batch-add favorites to collections. When [removeFromCollectionId] is
   /// set, memberships in that collection are removed atomically ("Move").
@@ -123,19 +132,13 @@ abstract class UserDataRepository {
 
   Future<void> deleteDownloadStatus(String id);
 
-  Future<int> getDownloadsCount({
-    DownloadState? state,
-    String? sourceId,
-  });
+  Future<int> getDownloadsCount({DownloadState? state, String? sourceId});
 
   /// Distinct completed-download counts per source id, keyed by source id
   /// (includes the 'local' bucket for manually imported content).
   Future<Map<String, int>> getDownloadCountsBySource();
 
-  Future<int> getTotalDownloadSize({
-    DownloadState? state,
-    String? sourceId,
-  });
+  Future<int> getTotalDownloadSize({DownloadState? state, String? sourceId});
 
   Future<List<Map<String, dynamic>>> searchDownloads({
     required String query,
@@ -163,10 +166,7 @@ abstract class UserDataRepository {
 
   Future<void> saveHistory(History history);
 
-  Future<List<History>> getHistory({
-    int page = 1,
-    int limit = 50,
-  });
+  Future<List<History>> getHistory({int page = 1, int limit = 50});
 
   Future<History?> getHistoryEntry(String id);
 
@@ -191,6 +191,44 @@ abstract class UserDataRepository {
   /// Top completed-download source `(sourceId, distinctCount)` for the
   /// reader badge fans label. Null when nothing completed.
   Future<({String sourceId, int count})?> getTopDownloadSource();
+
+  // ==================== WATCH HISTORY ====================
+
+  Future<void> saveWatchProgress(
+    WatchProgress progress, {
+    bool overwriteIfEqualTimestamp = true,
+  });
+
+  Future<WatchProgress?> getWatchProgress(
+    String sourceId,
+    String contentId,
+    String chapterId,
+  );
+
+  Future<List<WatchProgress>> getWatchEpisodes(
+    String sourceId,
+    String contentId,
+  );
+
+  Future<List<WatchProgress>> getWatchHistory({
+    String? sourceId,
+    bool inProgressSeriesOnly = false,
+    int page = 1,
+    int limit = 50,
+  });
+
+  Future<List<WatchProgress>> getWatchProgressForExport({
+    required int page,
+    required int limit,
+  });
+
+  Future<void> removeWatchHistory(String sourceId, String contentId);
+
+  Future<void> clearWatchHistory();
+
+  Future<int> getWatchHistoryCount();
+
+  Future<void> clearAllHistoryAtomically();
 
   // ==================== PREFERENCES ====================
 

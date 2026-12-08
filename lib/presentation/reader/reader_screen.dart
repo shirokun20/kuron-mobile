@@ -43,6 +43,7 @@ import 'state/reader_cubit.dart';
 import 'state/reader_prefetch_cubit.dart';
 import 'decode_queue.dart';
 import '../cubits/theme/theme_cubit.dart';
+import '../cubits/watch_playback/watch_playback_cubit.dart';
 import '../widgets/reader_shortcut_help.dart';
 
 import '../utils/chapter_language_presenter.dart';

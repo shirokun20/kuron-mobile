@@ -22,3 +22,4 @@ export 'kuro_mood.dart';
 export 'reader_badge.dart';
 export 'recommendation.dart';
 export 'combined_home_feed.dart';
+export 'watch_progress.dart';

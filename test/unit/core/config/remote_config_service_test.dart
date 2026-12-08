@@ -1,3 +1,4 @@
+import 'dart:convert';
 import 'dart:io';
 
 import 'package:dio/dio.dart';
@@ -9,6 +10,7 @@ import '../../../support/ext_config_loader.dart';
 import 'package:kuron_core/kuron_core.dart' show CompatibilityStatus;
 import 'package:logger/logger.dart';
 import 'package:nhasixapp/core/config/remote_config_service.dart';
+import 'package:nhasixapp/domain/value_objects/source_video_layout.dart';
 import 'package:path/path.dart' as p;
 import 'package:shared_preferences/shared_preferences.dart';
 
@@ -240,6 +242,33 @@ void main() {
     expect(
       await File(p.join(tempDir.path, 'configs', 'app-config.json')).exists(),
       isFalse,
+    );
+  });
+
+  test('caches typed UiConfig.videoLayout and raw ui.videoLayout with unknown fields', () async {
+    final rawJson = jsonEncode(<String, dynamic>{
+      'source': 'lk21',
+      'version': '1.0.2',
+      'ui': <String, dynamic>{
+        'displayName': 'LK21',
+        'iconPath': 'assets/lk21.png',
+        'videoLayout': 'poster',
+        'futureUiField': 'ignored',
+      },
+      'futureRootField': <String, dynamic>{'nested': true},
+    });
+
+    final config = await service.applySourceConfigFromJson(
+      sourceId: 'lk21',
+      rawJson: rawJson,
+      sourceLabel: 'test',
+    );
+
+    expect(config.ui?.videoLayout, SourceVideoLayout.poster);
+    expect(service.getConfig('lk21')?.ui?.videoLayout, SourceVideoLayout.poster);
+    expect(
+      (service.getRawConfig('lk21')?['ui'] as Map?)?['videoLayout'],
+      'poster',
     );
   });
 }

@@ -22,6 +22,7 @@ import '../../../core/utils/error_message_utils.dart';
 import '../../../core/utils/storage_settings.dart';
 import '../../../domain/entities/entities.dart';
 import '../../../domain/value_objects/favorite_key.dart';
+import '../../../domain/value_objects/favorite_media_filter.dart';
 import '../../../l10n/app_localizations.dart';
 import '../../../core/utils/responsive_grid_delegate.dart';
 import '../../../core/services/source_auth_service.dart';
@@ -35,9 +36,18 @@ import '../../widgets/highlighted_text_widget.dart';
 
 // Screen for managing user's favorite content
 // Features: favorites list, search, batch operations, export/import
-class FavoritesScreen extends StatefulWidget {
-  const FavoritesScreen({super.key});
 
+/// Local scope tab: reading saves (Bookmarks) vs video saves (Watchlist).
+/// Route `?tab=bookmarks|watchlist` selects the initial scope; without it the
+/// default follows the active single-source video profile.
+enum FavoritesMediaScope { bookmarks, watchlist }
+
+class FavoritesScreen extends StatefulWidget {
+  const FavoritesScreen({super.key, this.initialScope});
+
+  /// Initial local scope tab. `?tab=watchlist|bookmarks` selects it;
+  /// null defaults to Bookmarks unless the active source is a video profile.
+  final FavoritesMediaScope? initialScope;
   @override
   State<FavoritesScreen> createState() => _FavoritesScreenState();
 }
@@ -77,6 +87,33 @@ class _FavoritesScreenState extends State<FavoritesScreen> {
   }
 
   int _activeTabIndex = 0;
+
+  /// Active local scope (Bookmarks vs Watchlist). Drives
+  /// [FavoriteCubit.setMediaFilter]; the outer Online tab is untouched.
+  late FavoritesMediaScope _mediaScope;
+
+  static FavoritesMediaScope _scopeFor(FavoritesMediaScope? initial) =>
+      initial ?? FavoritesMediaScope.bookmarks;
+
+  static FavoriteMediaFilter _filterFor(FavoritesMediaScope scope) {
+    switch (scope) {
+      case FavoritesMediaScope.bookmarks:
+        return FavoriteMediaFilter.reading;
+      case FavoritesMediaScope.watchlist:
+        return FavoriteMediaFilter.video;
+    }
+  }
+
+  void _applyMediaScope(FavoritesMediaScope scope) {
+    if (_mediaScope == scope) return;
+    setState(() {
+      _mediaScope = scope;
+      _isSelectionMode = false;
+      _selectedItems.clear();
+    });
+    unawaited(_favoriteCubit.setMediaFilter(_filterFor(scope)));
+  }
+
   String? _onlineFavoriteSourceId;
   bool _onlineHasSession = false;
   bool _onlineLoading = false;
@@ -96,6 +133,10 @@ class _FavoritesScreenState extends State<FavoritesScreen> {
     super.initState();
     _favoriteCubit = getIt<FavoriteCubit>();
     _sourceAuthService = getIt<SourceAuthService>();
+    _mediaScope = _scopeFor(widget.initialScope);
+    // Single entry point for the first load; also applies the initial scope
+    // filter before any page is fetched.
+    unawaited(_favoriteCubit.setMediaFilter(_filterFor(_mediaScope)));
     unawaited(_initializeOnlineFavorites());
   }
 
@@ -1208,9 +1249,18 @@ class _FavoritesScreenState extends State<FavoritesScreen> {
   }
 
   @override
+  void didUpdateWidget(FavoritesScreen oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    final next = _scopeFor(widget.initialScope);
+    if (next != _mediaScope) {
+      _applyMediaScope(next);
+    }
+  }
+
+  @override
   Widget build(BuildContext context) {
     return BlocProvider(
-      create: (context) => _favoriteCubit..loadFavorites(),
+      create: (context) => _favoriteCubit,
       child: DefaultTabController(
         length: 2,
         child: AppScaffoldWithOffline(
@@ -1253,6 +1303,7 @@ class _FavoritesScreenState extends State<FavoritesScreen> {
                         return Column(
                           children: [
                             _buildSearchBar(),
+                            _buildMediaScopeSwitch(),
                             if (_isSelectionMode) _buildSelectionToolbar(state),
                             Expanded(child: _buildContent(state)),
                           ],
@@ -2105,6 +2156,36 @@ class _FavoritesScreenState extends State<FavoritesScreen> {
     );
   }
 
+  /// Bookmarks vs Watchlist scope switch for the local tab.
+  /// Online favorites keep their own auth flow and are unaffected.
+  Widget _buildMediaScopeSwitch() {
+    final loc = AppLocalizations.of(context)!;
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
+      child: SegmentedButton<FavoritesMediaScope>(
+        segments: [
+          ButtonSegment(
+            value: FavoritesMediaScope.bookmarks,
+            label: Text(loc.bookmarksTab),
+            icon: const Icon(Icons.bookmark_outline),
+          ),
+          ButtonSegment(
+            value: FavoritesMediaScope.watchlist,
+            label: Text(loc.watchlistTab),
+            icon: const Icon(Icons.play_circle_outline),
+          ),
+        ],
+        selected: {_mediaScope},
+        onSelectionChanged: (selected) => _applyMediaScope(selected.first),
+        showSelectedIcon: false,
+        style: ButtonStyle(
+          visualDensity: VisualDensity.compact,
+          tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+        ),
+      ),
+    );
+  }
+
   Widget _buildContent(FavoriteState state) {
     if (state is FavoriteLoading) {
       return const ListShimmer(itemCount: 8);
@@ -2122,7 +2203,7 @@ class _FavoritesScreenState extends State<FavoritesScreen> {
 
     if (state is FavoriteLoaded) {
       final contentKey = ValueKey<String>(
-        'offline-${state.activeCollectionId ?? 'all'}-${state.searchQuery?.trim() ?? ''}',
+        'offline-${state.activeCollectionId ?? 'all'}-${state.searchQuery?.trim() ?? ''}-${state.mediaFilter?.name ?? _mediaScope.name}',
       );
 
       return Column(
@@ -2164,9 +2245,12 @@ class _FavoritesScreenState extends State<FavoritesScreen> {
 
   Widget _buildEmptyState(FavoriteLoaded state) {
     final l10n = AppLocalizations.of(context)!;
+    final scopeFilter = state.mediaFilter;
     final emptyMessage = !state.isSearching && _isInsideCollection(state)
         ? l10n.emptyCollection
-        : state.getEmptyMessage(l10n);
+        : (!state.isSearching && scopeFilter == FavoriteMediaFilter.video
+              ? l10n.watchlistEmpty
+              : state.getEmptyMessage(l10n));
     return Center(
       child: Padding(
         padding: const EdgeInsets.all(32),

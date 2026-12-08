@@ -10,6 +10,8 @@ import android.content.res.Configuration
 import android.graphics.Color
 import android.net.Uri
 import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
 import android.view.Menu
 import android.view.MenuItem
 import android.view.View
@@ -63,6 +65,22 @@ class VideoPlayerActivity : AppCompatActivity() {
         const val EXTRA_PLAYLIST_SESSION_TOKEN = "extra_playlist_session_token"
         const val EXTRA_SOURCES_LABEL = "extra_sources_label"
 
+        const val RESULT_SESSION_ID = "result_session_id"
+        const val RESULT_SEQUENCE = "result_sequence"
+        const val RESULT_POSITION_MS = "result_position_ms"
+        const val RESULT_DURATION_MS = "result_duration_ms"
+        const val RESULT_COMPLETED = "result_completed"
+
+        private const val STATE_SESSION_ID = "state_tracking_session_id"
+        private const val STATE_INITIAL_SEEK_MS = "state_initial_seek_ms"
+        private const val STATE_INITIAL_SEEK_APPLIED = "state_initial_seek_applied"
+        private const val STATE_HAS_STARTED = "state_has_started"
+        private const val STATE_LAST_POS_MS = "state_last_pos_ms"
+        private const val STATE_LAST_DUR_MS = "state_last_dur_ms"
+        private const val STATE_LAST_COMPLETED = "state_last_completed"
+        private const val STATE_NEXT_SEQ = "state_next_seq"
+        private const val PROGRESS_INTERVAL_MS = 15_000L
+
         const val MENU_SOURCES = 1
         const val MENU_QUALITY = 4
         const val MENU_OPEN_IN_BROWSER = 2
@@ -101,6 +119,27 @@ class VideoPlayerActivity : AppCompatActivity() {
     private var qualityLevels: List<VideoQualityLevel> = emptyList()
     private var selectedQualityHeight: Int? = null
 
+    private var trackingSessionId: String? = null
+    private var pendingInitialSeekMs: Long = 0L
+    private var initialSeekApplied: Boolean = false
+    private var hasStartedNativePlayback: Boolean = false
+    private var lastValidPositionMs: Long = 0L
+    private var lastValidDurationMs: Long? = null
+    private var lastValidCompleted: Boolean = false
+    private var nextSequence: Long = 1L
+    private var terminalResultDelivered: Boolean = false
+
+    private val progressHandler = Handler(Looper.getMainLooper())
+    private val progressRunnable = object : Runnable {
+        override fun run() {
+            val player = exoPlayer
+            if (player != null && player.isPlaying && !pendingRollback) {
+                captureAndEmitProgress(completedOverride = null)
+                progressHandler.postDelayed(this, PROGRESS_INTERVAL_MS)
+            }
+        }
+    }
+
     private val okHttpClient: OkHttpClient by lazy {
         OkHttpClient.Builder()
             .connectTimeout(15, TimeUnit.SECONDS)
@@ -122,6 +161,8 @@ class VideoPlayerActivity : AppCompatActivity() {
             fallbackPageUrl = session.fallbackPageUrl
             currentSource = sources.firstOrNull { it.id == session.selectedSourceId }
                 ?: sources.firstOrNull()
+            trackingSessionId = session.trackingSessionId
+            pendingInitialSeekMs = session.initialPositionMs.coerceAtLeast(0L)
         } else if (legacyUrl.isNotBlank()) {
             val inferredKind = inferKind(legacyUrl)
             val entry = VideoStreamEntry(
@@ -176,9 +217,22 @@ class VideoPlayerActivity : AppCompatActivity() {
         setSupportActionBar(toolbar)
         supportActionBar?.setDisplayHomeAsUpEnabled(true)
 
+        if (savedInstanceState != null) {
+            trackingSessionId = savedInstanceState.getString(STATE_SESSION_ID) ?: trackingSessionId
+            pendingInitialSeekMs = savedInstanceState.getLong(STATE_INITIAL_SEEK_MS, pendingInitialSeekMs)
+            initialSeekApplied = savedInstanceState.getBoolean(STATE_INITIAL_SEEK_APPLIED, false)
+            hasStartedNativePlayback = savedInstanceState.getBoolean(STATE_HAS_STARTED, false)
+            lastValidPositionMs = savedInstanceState.getLong(STATE_LAST_POS_MS, 0L)
+            val savedDur = savedInstanceState.getLong(STATE_LAST_DUR_MS, -1L)
+            lastValidDurationMs = if (savedDur > 0L) savedDur else null
+            lastValidCompleted = savedInstanceState.getBoolean(STATE_LAST_COMPLETED, false)
+            nextSequence = savedInstanceState.getLong(STATE_NEXT_SEQ, 1L)
+        }
+
         val initial = currentSource
         if (initial != null && initial.isNativePlayable) {
-            playNativeSource(initial, resumePositionMs = 0L, playWhenReady = true)
+            val resumeMs = if (hasStartedNativePlayback) lastValidPositionMs else 0L
+            playNativeSource(initial, resumePositionMs = resumeMs, playWhenReady = true)
         } else {
             val targetUrl = initial?.url ?: fallbackPageUrl.orEmpty()
             openWebFallback(targetUrl, initial?.referer ?: legacyReferer)
@@ -196,9 +250,52 @@ class VideoPlayerActivity : AppCompatActivity() {
                 }
 
                 override fun onPlaybackStateChanged(playbackState: Int) {
+                    val player = exoPlayer ?: return
                     if (playbackState == Player.STATE_READY) {
                         confirmedSource = currentSource
                         pendingRollback = false
+                        if (!initialSeekApplied && pendingInitialSeekMs > 0L) {
+                            val dur = VideoProgressSanitizer.normalizeDuration(player.duration)
+                            val seekMs = VideoProgressSanitizer.resolveInitialSeekMs(
+                                requestedMs = pendingInitialSeekMs,
+                                durationMs = dur,
+                                isSeekable = player.isCurrentMediaItemSeekable,
+                                isLive = player.isCurrentMediaItemLive,
+                            )
+                            if (seekMs != null) {
+                                player.seekTo(seekMs)
+                            }
+                            initialSeekApplied = true
+                        }
+                        if (player.isPlaying) {
+                            hasStartedNativePlayback = true
+                            captureAndEmitProgress(completedOverride = false)
+                            startProgressTicker()
+                        }
+                    } else if (playbackState == Player.STATE_ENDED && !pendingRollback) {
+                        stopProgressTicker()
+                        hasStartedNativePlayback = true
+                        captureAndEmitProgress(completedOverride = true)
+                    }
+                }
+
+                override fun onIsPlayingChanged(isPlaying: Boolean) {
+                    if (isPlaying) {
+                        if (!pendingRollback && exoPlayer?.playbackState == Player.STATE_READY) {
+                            hasStartedNativePlayback = true
+                            captureAndEmitProgress(completedOverride = false)
+                        }
+                        startProgressTicker()
+                    } else {
+                        stopProgressTicker()
+                        val state = exoPlayer?.playbackState ?: Player.STATE_IDLE
+                        if (hasStartedNativePlayback &&
+                            !pendingRollback &&
+                            state != Player.STATE_IDLE &&
+                            state != Player.STATE_ENDED
+                        ) {
+                            captureAndEmitProgress(completedOverride = null)
+                        }
                     }
                 }
 
@@ -373,6 +470,9 @@ class VideoPlayerActivity : AppCompatActivity() {
 
     private fun switchToSource(target: VideoStreamEntry) {
         if (target.id == currentSource?.id && activeWebPageUrl == null) return
+        if (hasStartedNativePlayback && !pendingRollback) {
+            captureAndEmitProgress(completedOverride = null)
+        }
         confirmedPositionMs = exoPlayer?.currentPosition?.coerceAtLeast(0L) ?: 0L
         val wasPlaying = exoPlayer?.playWhenReady ?: true
         switchGeneration++
@@ -387,6 +487,10 @@ class VideoPlayerActivity : AppCompatActivity() {
 
     @SuppressLint("SetJavaScriptEnabled")
     private fun openWebFallback(url: String, ref: String?) {
+        stopProgressTicker()
+        if (hasStartedNativePlayback && !pendingRollback) {
+            captureAndEmitProgress(completedOverride = null)
+        }
         exoPlayer?.pause()
         exoPlayer?.let { clearVideoOverride(it) }
         selectedQualityHeight = null
@@ -743,19 +847,112 @@ class VideoPlayerActivity : AppCompatActivity() {
         super.onBackPressed()
     }
 
+    override fun onSaveInstanceState(outState: Bundle) {
+        super.onSaveInstanceState(outState)
+        outState.putString(STATE_SESSION_ID, trackingSessionId)
+        outState.putLong(STATE_INITIAL_SEEK_MS, pendingInitialSeekMs)
+        outState.putBoolean(STATE_INITIAL_SEEK_APPLIED, initialSeekApplied)
+        outState.putBoolean(STATE_HAS_STARTED, hasStartedNativePlayback)
+        outState.putLong(STATE_LAST_POS_MS, lastValidPositionMs)
+        outState.putLong(STATE_LAST_DUR_MS, lastValidDurationMs ?: -1L)
+        outState.putBoolean(STATE_LAST_COMPLETED, lastValidCompleted)
+        outState.putLong(STATE_NEXT_SEQ, nextSequence)
+    }
+
     override fun onPause() {
         super.onPause()
+        stopProgressTicker()
+        if (!isChangingConfigurations && hasStartedNativePlayback && !pendingRollback) {
+            captureAndEmitProgress(completedOverride = null)
+        }
         exoPlayer?.pause()
     }
 
+    override fun finish() {
+        stopProgressTicker()
+        deliverTerminalResultIfNeeded()
+        super.finish()
+    }
+
     override fun onDestroy() {
+        stopProgressTicker()
         if (customView != null) {
             webView?.webChromeClient?.onHideCustomView()
         }
         teardownWebView()
         exoPlayer?.release()
         exoPlayer = null
-        VideoPlaylistSessionStore.remove(sessionToken)
+        if (!isChangingConfigurations) {
+            VideoPlaylistSessionStore.remove(sessionToken)
+        }
         super.onDestroy()
+    }
+
+    private fun startProgressTicker() {
+        progressHandler.removeCallbacks(progressRunnable)
+        if (trackingSessionId != null) {
+            progressHandler.postDelayed(progressRunnable, PROGRESS_INTERVAL_MS)
+        }
+    }
+
+    private fun stopProgressTicker() {
+        progressHandler.removeCallbacks(progressRunnable)
+    }
+
+    private fun captureAndEmitProgress(completedOverride: Boolean?): VideoProgressSnapshot? {
+        val sessionId = trackingSessionId ?: return null
+        if (!hasStartedNativePlayback) return null
+
+        val player = exoPlayer
+        if (player != null && !pendingRollback && activeWebPageUrl == null) {
+            val dur = VideoProgressSanitizer.normalizeDuration(player.duration)
+            if (dur != null) {
+                lastValidDurationMs = dur
+            }
+            val rawPos = if (completedOverride == true && lastValidDurationMs != null) {
+                lastValidDurationMs!!
+            } else {
+                player.currentPosition
+            }
+            lastValidPositionMs = VideoProgressSanitizer.clampPosition(rawPos, lastValidDurationMs)
+        }
+        if (completedOverride != null) {
+            lastValidCompleted = completedOverride
+        }
+
+        val snapshot = VideoProgressSnapshot(
+            sessionId = sessionId,
+            sequence = nextSequence++,
+            positionMs = lastValidPositionMs,
+            durationMs = lastValidDurationMs,
+            completed = lastValidCompleted,
+        )
+        VideoProgressDispatcher.emit(snapshot)
+        return snapshot
+    }
+
+    private fun deliverTerminalResultIfNeeded() {
+        if (terminalResultDelivered) return
+        terminalResultDelivered = true
+        val sessionId = trackingSessionId ?: return
+        if (!hasStartedNativePlayback) {
+            setResult(RESULT_CANCELED)
+            return
+        }
+        val snapshot = captureAndEmitProgress(completedOverride = null) ?: VideoProgressSnapshot(
+            sessionId = sessionId,
+            sequence = nextSequence++,
+            positionMs = lastValidPositionMs,
+            durationMs = lastValidDurationMs,
+            completed = lastValidCompleted,
+        )
+        val data = Intent().apply {
+            putExtra(RESULT_SESSION_ID, snapshot.sessionId)
+            putExtra(RESULT_SEQUENCE, snapshot.sequence)
+            putExtra(RESULT_POSITION_MS, snapshot.positionMs)
+            snapshot.durationMs?.let { putExtra(RESULT_DURATION_MS, it) }
+            putExtra(RESULT_COMPLETED, snapshot.completed)
+        }
+        setResult(RESULT_OK, data)
     }
 }

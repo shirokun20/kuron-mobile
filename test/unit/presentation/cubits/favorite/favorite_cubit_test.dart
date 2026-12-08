@@ -15,6 +15,7 @@ import 'package:nhasixapp/domain/usecases/favorites/delete_favorite_collection_u
 import 'package:nhasixapp/domain/usecases/favorites/add_to_favorite_collection_usecase.dart';
 import 'package:nhasixapp/domain/usecases/favorites/add_batch_to_favorite_collections_usecase.dart';
 import 'package:nhasixapp/domain/usecases/favorites/remove_batch_from_favorite_collection_usecase.dart';
+import 'package:nhasixapp/domain/value_objects/favorite_media_filter.dart';
 import 'package:nhasixapp/presentation/cubits/favorite/favorite_cubit.dart';
 
 class MockAddToFavoritesUseCase extends Mock implements AddToFavoritesUseCase {}
@@ -60,9 +61,9 @@ void main() {
   late MockDeleteFavoriteCollectionUseCase mockDeleteFavoriteCollectionUseCase;
   late MockAddToFavoriteCollectionUseCase mockAddToFavoriteCollectionUseCase;
   late MockAddBatchToFavoriteCollectionsUseCase
-      mockAddBatchToFavoriteCollectionsUseCase;
+  mockAddBatchToFavoriteCollectionsUseCase;
   late MockRemoveBatchFromFavoriteCollectionUseCase
-      mockRemoveBatchFromFavoriteCollectionUseCase;
+  mockRemoveBatchFromFavoriteCollectionUseCase;
   late MockUserDataRepository mockUserDataRepository;
   late MockLogger mockLogger;
 
@@ -93,12 +94,8 @@ void main() {
 
   setUpAll(() {
     registerFallbackValue(AddToFavoritesParams.create(tContent));
-    registerFallbackValue(
-      const GetFavoritesParams(page: 1, limit: 20),
-    );
-    registerFallbackValue(
-      RemoveFromFavoritesParams.fromString('123'),
-    );
+    registerFallbackValue(const GetFavoritesParams(page: 1, limit: 20));
+    registerFallbackValue(RemoveFromFavoritesParams.fromString('123'));
   });
 
   setUp(() {
@@ -154,68 +151,78 @@ void main() {
     blocTest<FavoriteCubit, FavoriteState>(
       'loadFavorites emits loaded state with collections and active collection',
       build: () {
-        when(() => mockGetFavoriteCollectionsUseCase())
+        when(() => mockGetFavoriteCollectionsUseCase(any()))
             .thenAnswer((_) async => [tCollection]);
-        when(() => mockGetFavoritesUseCase(any())).thenAnswer((_) async => [
-              {
-                'id': '123',
-                'source_id': 'nhentai',
-                'title': 'Test Title',
-                'cover_url': 'https://example.com/cover.jpg',
-              }
-            ]);
-        when(() => mockUserDataRepository.getFavoritesCount(
-              collectionId: 'collection_1',
-            )).thenAnswer((_) async => 1);
+        when(() => mockGetFavoritesUseCase(any())).thenAnswer(
+          (_) async => [
+            {
+              'id': '123',
+              'source_id': 'nhentai',
+              'title': 'Test Title',
+              'cover_url': 'https://example.com/cover.jpg',
+            },
+          ],
+        );
+        when(
+          () => mockUserDataRepository.getFavoritesCount(
+            collectionId: 'collection_1',
+          ),
+        ).thenAnswer((_) async => 1);
 
         return cubit;
       },
-      act: (cubit) => cubit.loadFavorites(
-        refresh: true,
-        collectionId: 'collection_1',
-      ),
+      act: (cubit) =>
+          cubit.loadFavorites(refresh: true, collectionId: 'collection_1'),
       expect: () => [
         isA<FavoriteLoading>(),
         isA<FavoriteLoaded>()
             .having((s) => s.collections.length, 'collections length', 1)
             .having((s) => s.favorites.length, 'favorites length', 1)
-            .having((s) => s.activeCollectionId, 'activeCollectionId',
-                'collection_1')
+            .having(
+              (s) => s.activeCollectionId,
+              'activeCollectionId',
+              'collection_1',
+            )
             .having((s) => s.totalCount, 'totalCount', 1),
       ],
       verify: (_) {
-        verify(() => mockGetFavoriteCollectionsUseCase()).called(1);
-        verify(() => mockUserDataRepository.getFavoritesCount(
-              collectionId: 'collection_1',
-            )).called(1);
+        verify(() => mockGetFavoriteCollectionsUseCase(any())).called(1);
+        verify(
+          () => mockUserDataRepository.getFavoritesCount(
+            collectionId: 'collection_1',
+          ),
+        ).called(1);
       },
     );
 
     blocTest<FavoriteCubit, FavoriteState>(
       'createCollection refreshes current list after repository succeeds',
       build: () {
-        when(() => mockCreateFavoriteCollectionUseCase(
-              any(),
-            )).thenAnswer((_) async => FavoriteCollection(
+        when(() => mockCreateFavoriteCollectionUseCase(any())).thenAnswer(
+          (_) async => FavoriteCollection(
+            id: 'collection_2',
+            name: 'Favorites 2',
+            createdAt: DateTime(2026, 4, 12),
+            updatedAt: DateTime(2026, 4, 12),
+          ),
+        );
+        when(() => mockGetFavoriteCollectionsUseCase(any())).thenAnswer(
+          (_) async => [
+            tCollection,
+            FavoriteCollection(
               id: 'collection_2',
               name: 'Favorites 2',
               createdAt: DateTime(2026, 4, 12),
               updatedAt: DateTime(2026, 4, 12),
-            ));
-        when(() => mockGetFavoriteCollectionsUseCase())
-            .thenAnswer((_) async => [
-                  tCollection,
-                  FavoriteCollection(
-                    id: 'collection_2',
-                    name: 'Favorites 2',
-                    createdAt: DateTime(2026, 4, 12),
-                    updatedAt: DateTime(2026, 4, 12),
-                  ),
-                ]);
+            ),
+          ],
+        );
         when(() => mockGetFavoritesUseCase(any())).thenAnswer((_) async => []);
-        when(() => mockUserDataRepository.getFavoritesCount(
-              collectionId: any(named: 'collectionId'),
-            )).thenAnswer((_) async => 0);
+        when(
+          () => mockUserDataRepository.getFavoritesCount(
+            collectionId: any(named: 'collectionId'),
+          ),
+        ).thenAnswer((_) async => 0);
 
         return cubit;
       },
@@ -231,50 +238,50 @@ void main() {
         ),
       ],
       verify: (_) {
-        verify(() => mockCreateFavoriteCollectionUseCase(
-              any(),
-            )).called(1);
+        verify(() => mockCreateFavoriteCollectionUseCase(any())).called(1);
       },
     );
 
     blocTest<FavoriteCubit, FavoriteState>(
       'loadMoreFavorites deduplicates merged favorites by source and id',
       build: () {
-        when(() => mockGetFavoriteCollectionsUseCase())
+        when(() => mockGetFavoriteCollectionsUseCase(any()))
             .thenAnswer((_) async => []);
-        when(() => mockUserDataRepository.getFavoritesCount(
-              collectionId: any(named: 'collectionId'),
-            )).thenAnswer((_) async => 40);
+        when(
+          () => mockUserDataRepository.getFavoritesCount(
+            collectionId: any(named: 'collectionId'),
+          ),
+        ).thenAnswer((_) async => 40);
         when(() => mockGetFavoritesUseCase(any()))
             .thenAnswer((invocation) async {
-          final params =
-              invocation.positionalArguments.first as GetFavoritesParams;
-          if (params.page == 1) {
-            return List.generate(20, (index) {
-              return {
-                'id': '${123 + index}',
-                'source_id': 'nhentai',
-                'title': 'Title $index',
-                'cover_url': 'https://example.com/cover-$index.jpg',
-              };
-            });
-          }
+              final params =
+                  invocation.positionalArguments.first as GetFavoritesParams;
+              if (params.page == 1) {
+                return List.generate(20, (index) {
+                  return {
+                    'id': '${123 + index}',
+                    'source_id': 'nhentai',
+                    'title': 'Title $index',
+                    'cover_url': 'https://example.com/cover-$index.jpg',
+                  };
+                });
+              }
 
-          return [
-            {
-              'id': '130',
-              'source_id': 'nhentai',
-              'title': 'Title 7',
-              'cover_url': 'https://example.com/cover-7.jpg',
-            },
-            {
-              'id': '200',
-              'source_id': 'nhentai',
-              'title': 'Third Title',
-              'cover_url': 'https://example.com/cover-3.jpg',
-            },
-          ];
-        });
+              return [
+                {
+                  'id': '130',
+                  'source_id': 'nhentai',
+                  'title': 'Title 7',
+                  'cover_url': 'https://example.com/cover-7.jpg',
+                },
+                {
+                  'id': '200',
+                  'source_id': 'nhentai',
+                  'title': 'Third Title',
+                  'cover_url': 'https://example.com/cover-3.jpg',
+                },
+              ];
+            });
 
         return cubit;
       },
@@ -303,45 +310,47 @@ void main() {
     blocTest<FavoriteCubit, FavoriteState>(
       'searchFavorites finds items outside currently loaded page',
       build: () {
-        when(() => mockGetFavoriteCollectionsUseCase())
+        when(() => mockGetFavoriteCollectionsUseCase(any()))
             .thenAnswer((_) async => []);
-        when(() => mockUserDataRepository.getFavoritesCount(
-              collectionId: any(named: 'collectionId'),
-            )).thenAnswer((_) async => 40);
+        when(
+          () => mockUserDataRepository.getFavoritesCount(
+            collectionId: any(named: 'collectionId'),
+          ),
+        ).thenAnswer((_) async => 40);
 
         when(() => mockGetFavoritesUseCase(any()))
             .thenAnswer((invocation) async {
-          final params =
-              invocation.positionalArguments.first as GetFavoritesParams;
+              final params =
+                  invocation.positionalArguments.first as GetFavoritesParams;
 
-          // Initial load page (20 items) does not include target text.
-          if (params.limit == 20) {
-            return [
-              {
-                'id': '1',
-                'source_id': 'nhentai',
-                'title': 'Alpha',
-                'cover_url': 'https://example.com/a.jpg',
-              },
-            ];
-          }
+              // Initial load page (20 items) does not include target text.
+              if (params.limit == 20) {
+                return [
+                  {
+                    'id': '1',
+                    'source_id': 'nhentai',
+                    'title': 'Alpha',
+                    'cover_url': 'https://example.com/a.jpg',
+                  },
+                ];
+              }
 
-          // Search base load (full dataset) contains the target.
-          return [
-            {
-              'id': '1',
-              'source_id': 'nhentai',
-              'title': 'Alpha',
-              'cover_url': 'https://example.com/a.jpg',
-            },
-            {
-              'id': '2',
-              'source_id': 'nhentai',
-              'title': 'Target Match',
-              'cover_url': 'https://example.com/b.jpg',
-            },
-          ];
-        });
+              // Search base load (full dataset) contains the target.
+              return [
+                {
+                  'id': '1',
+                  'source_id': 'nhentai',
+                  'title': 'Alpha',
+                  'cover_url': 'https://example.com/a.jpg',
+                },
+                {
+                  'id': '2',
+                  'source_id': 'nhentai',
+                  'title': 'Target Match',
+                  'cover_url': 'https://example.com/b.jpg',
+                },
+              ];
+            });
 
         return cubit;
       },
@@ -367,43 +376,45 @@ void main() {
     blocTest<FavoriteCubit, FavoriteState>(
       'searchFavorites matches source_id',
       build: () {
-        when(() => mockGetFavoriteCollectionsUseCase())
+        when(() => mockGetFavoriteCollectionsUseCase(any()))
             .thenAnswer((_) async => []);
-        when(() => mockUserDataRepository.getFavoritesCount(
-              collectionId: any(named: 'collectionId'),
-            )).thenAnswer((_) async => 40);
+        when(
+          () => mockUserDataRepository.getFavoritesCount(
+            collectionId: any(named: 'collectionId'),
+          ),
+        ).thenAnswer((_) async => 40);
 
         when(() => mockGetFavoritesUseCase(any()))
             .thenAnswer((invocation) async {
-          final params =
-              invocation.positionalArguments.first as GetFavoritesParams;
+              final params =
+                  invocation.positionalArguments.first as GetFavoritesParams;
 
-          if (params.limit == 20) {
-            return [
-              {
-                'id': '1',
-                'source_id': 'nhentai',
-                'title': 'Alpha',
-                'cover_url': 'https://example.com/a.jpg',
-              },
-            ];
-          }
+              if (params.limit == 20) {
+                return [
+                  {
+                    'id': '1',
+                    'source_id': 'nhentai',
+                    'title': 'Alpha',
+                    'cover_url': 'https://example.com/a.jpg',
+                  },
+                ];
+              }
 
-          return [
-            {
-              'id': '1',
-              'source_id': 'nhentai',
-              'title': 'Alpha',
-              'cover_url': 'https://example.com/a.jpg',
-            },
-            {
-              'id': '2',
-              'source_id': 'mangadex',
-              'title': 'Beta',
-              'cover_url': 'https://example.com/b.jpg',
-            },
-          ];
-        });
+              return [
+                {
+                  'id': '1',
+                  'source_id': 'nhentai',
+                  'title': 'Alpha',
+                  'cover_url': 'https://example.com/a.jpg',
+                },
+                {
+                  'id': '2',
+                  'source_id': 'mangadex',
+                  'title': 'Beta',
+                  'cover_url': 'https://example.com/b.jpg',
+                },
+              ];
+            });
 
         return cubit;
       },
@@ -425,27 +436,148 @@ void main() {
       ],
     );
 
+    group('FavoriteCubit media scope (Bookmarks vs Watchlist)', () {
+      blocTest<FavoriteCubit, FavoriteState>(
+        'setMediaFilter reloads with video scope and records it in state',
+        build: () {
+          when(() => mockGetFavoriteCollectionsUseCase(any()))
+              .thenAnswer((_) async => []);
+          when(() => mockGetFavoritesUseCase(any()))
+              .thenAnswer((_) async => []);
+          when(
+            () => mockUserDataRepository.getFavoritesCount(
+              mediaFilter: FavoriteMediaFilter.video,
+            ),
+          ).thenAnswer((_) async => 0);
+          when(
+            () => mockUserDataRepository.getUncategorizedCount(
+              mediaFilter: FavoriteMediaFilter.video,
+            ),
+          ).thenAnswer((_) async => 0);
+          return cubit;
+        },
+        act: (cubit) => cubit.setMediaFilter(FavoriteMediaFilter.video),
+        expect: () => [
+          isA<FavoriteLoading>(),
+          isA<FavoriteLoaded>().having(
+            (s) => s.mediaFilter,
+            'mediaFilter',
+            FavoriteMediaFilter.video,
+          ),
+        ],
+        verify: (_) {
+          final params =
+              verify(() => mockGetFavoritesUseCase(captureAny()))
+                      .captured
+                      .single
+                  as GetFavoritesParams;
+          expect(params.mediaFilter, FavoriteMediaFilter.video);
+          verify(
+            () => mockGetFavoriteCollectionsUseCase(FavoriteMediaFilter.video),
+          ).called(1);
+        },
+      );
+
+      blocTest<FavoriteCubit, FavoriteState>(
+        'setMediaFilter with same scope does not reload',
+        build: () {
+          when(() => mockGetFavoriteCollectionsUseCase(any()))
+              .thenAnswer((_) async => []);
+          when(() => mockGetFavoritesUseCase(any()))
+              .thenAnswer((_) async => []);
+          when(
+            () => mockUserDataRepository.getFavoritesCount(
+              mediaFilter: any(named: 'mediaFilter'),
+            ),
+          ).thenAnswer((_) async => 0);
+          when(
+            () => mockUserDataRepository.getUncategorizedCount(
+              mediaFilter: any(named: 'mediaFilter'),
+            ),
+          ).thenAnswer((_) async => 0);
+          return cubit;
+        },
+        act: (cubit) async {
+          await cubit.setMediaFilter(FavoriteMediaFilter.reading);
+          await cubit.setMediaFilter(FavoriteMediaFilter.reading);
+        },
+        expect: () => [isA<FavoriteLoading>(), isA<FavoriteLoaded>()],
+        verify: (_) {
+          verify(() => mockGetFavoritesUseCase(any())).called(1);
+        },
+      );
+
+      blocTest<FavoriteCubit, FavoriteState>(
+        'searchFavorites stays inside the active media scope',
+        build: () {
+          when(() => mockGetFavoriteCollectionsUseCase(any()))
+              .thenAnswer((_) async => []);
+          when(
+            () => mockUserDataRepository.getFavoritesCount(
+              mediaFilter: any(named: 'mediaFilter'),
+            ),
+          ).thenAnswer((_) async => 1);
+          when(() => mockGetFavoritesUseCase(any())).thenAnswer(
+            (_) async => [
+              {
+                'id': 'v1',
+                'source_id': 'lk21',
+                'title': 'Scoped Video',
+                'cover_url': 'https://example.com/v.jpg',
+              },
+            ],
+          );
+          return cubit;
+        },
+        act: (cubit) async {
+          await cubit.setMediaFilter(FavoriteMediaFilter.video);
+          await cubit.searchFavorites('scoped');
+        },
+        verify: (_) {
+          final params =
+              verify(() => mockGetFavoritesUseCase(captureAny())).captured.last
+                  as GetFavoritesParams;
+          expect(params.mediaFilter, FavoriteMediaFilter.video);
+        },
+      );
+
+      test('addToFavorites without resolver records unknown kind', () async {
+        when(() => mockAddToFavoritesUseCase(any())).thenAnswer((_) async {});
+        await cubit.addToFavorites(tContent);
+        final params =
+            verify(() => mockAddToFavoritesUseCase(captureAny()))
+                    .captured
+                    .single
+                as AddToFavoritesParams;
+        expect(params.mediaKind, isNull);
+      });
+    });
+
     test('exportFavorites includes collections and memberships', () async {
-      when(() => mockUserDataRepository.getAllFavoritesForExport())
-          .thenAnswer((_) async => [
-                {
-                  'id': '123',
-                  'source_id': 'nhentai',
-                  'title': 'Test Title',
-                  'cover_url': 'https://example.com/cover.jpg',
-                }
-              ]);
+      when(() => mockUserDataRepository.getAllFavoritesForExport()).thenAnswer(
+        (_) async => [
+          {
+            'id': '123',
+            'source_id': 'nhentai',
+            'title': 'Test Title',
+            'cover_url': 'https://example.com/cover.jpg',
+          },
+        ],
+      );
       when(() => mockUserDataRepository.getFavoriteCollectionsForExport())
           .thenAnswer((_) async => [tCollection]);
-      when(() => mockUserDataRepository
-              .getFavoriteCollectionMembershipsForExport())
-          .thenAnswer((_) async => [
-                {
-                  'collection_id': 'collection_1',
-                  'favorite_id': '123',
-                  'source_id': 'nhentai',
-                }
-              ]);
+      when(
+        () =>
+            mockUserDataRepository.getFavoriteCollectionMembershipsForExport(),
+      ).thenAnswer(
+        (_) async => [
+          {
+            'collection_id': 'collection_1',
+            'favorite_id': '123',
+            'source_id': 'nhentai',
+          },
+        ],
+      );
 
       final result = await cubit.exportFavorites();
 

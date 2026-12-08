@@ -5,6 +5,7 @@ import 'package:mocktail/mocktail.dart';
 import 'package:nhasixapp/domain/entities/favorite_collection.dart';
 import 'package:nhasixapp/domain/entities/history.dart';
 import 'package:nhasixapp/domain/entities/reader_position.dart';
+import 'package:nhasixapp/domain/entities/watch_progress.dart';
 import 'package:nhasixapp/domain/repositories/reader_repository.dart';
 import 'package:nhasixapp/domain/repositories/settings_repository.dart';
 import 'package:nhasixapp/domain/repositories/user_data_repository.dart';
@@ -73,6 +74,12 @@ void main() {
     registerFallbackValue(History(contentId: 'x', lastViewed: DateTime(2024)));
     registerFallbackValue(
         ReaderPosition.create(contentId: 'x', currentPage: 1, totalPages: 1));
+    registerFallbackValue(WatchProgress(
+      sourceId: 'lk21',
+      contentId: 'x',
+      chapterId: 'ep1',
+      lastViewed: DateTime(2024),
+    ));
   });
 
   setUp(() {
@@ -244,5 +251,100 @@ void main() {
     final parsed = await useCase.parseBytesAsync(zip);
     expect(parsed.favorites.length, 2);
     expect(parsed.positions.first.currentPage, 6);
+  });
+
+  group('watchHistory v2 restore', () {
+    test('restores fresh watchHistory, skips equal/older timestamp, updates newer', () async {
+      stubFresh();
+      final t100 = DateTime.fromMillisecondsSinceEpoch(100000);
+      final t200 = DateTime.fromMillisecondsSinceEpoch(200000);
+      final t050 = DateTime.fromMillisecondsSinceEpoch(50000);
+
+      final store = <String, WatchProgress>{
+        'lk21|s1|ep-equal': WatchProgress(
+          sourceId: 'lk21',
+          contentId: 's1',
+          chapterId: 'ep-equal',
+          positionMs: 5000,
+          lastViewed: t100,
+        ),
+        'lk21|s1|ep-older-in-backup': WatchProgress(
+          sourceId: 'lk21',
+          contentId: 's1',
+          chapterId: 'ep-older-in-backup',
+          positionMs: 9000,
+          lastViewed: t200,
+        ),
+        'lk21|s1|ep-newer-in-backup': WatchProgress(
+          sourceId: 'lk21',
+          contentId: 's1',
+          chapterId: 'ep-newer-in-backup',
+          positionMs: 1000,
+          lastViewed: t050,
+        ),
+      };
+
+      when(() => userData.getWatchProgress(any(), any(), any()))
+          .thenAnswer((inv) async {
+        final key =
+            '${inv.positionalArguments[0]}|${inv.positionalArguments[1]}|${inv.positionalArguments[2]}';
+        return store[key];
+      });
+      when(
+        () => userData.saveWatchProgress(
+          any(),
+          overwriteIfEqualTimestamp: any(named: 'overwriteIfEqualTimestamp'),
+        ),
+      ).thenAnswer((inv) async {
+        final p = inv.positionalArguments[0] as WatchProgress;
+        store['${p.sourceId}|${p.contentId}|${p.chapterId}'] = p;
+      });
+
+      final backup = KuronBackup(
+        formatVersion: 2,
+        watchHistory: [
+          KuronBackupWatchHistory(
+            sourceId: 'lk21',
+            contentId: 's1',
+            chapterId: 'ep-fresh',
+            positionMs: 734000,
+            durationMs: 1440000,
+            lastViewed: t100,
+          ),
+          KuronBackupWatchHistory(
+            sourceId: 'lk21',
+            contentId: 's1',
+            chapterId: 'ep-equal',
+            positionMs: 9999,
+            lastViewed: t100,
+          ),
+          KuronBackupWatchHistory(
+            sourceId: 'lk21',
+            contentId: 's1',
+            chapterId: 'ep-older-in-backup',
+            positionMs: 1234,
+            lastViewed: t100,
+          ),
+          KuronBackupWatchHistory(
+            sourceId: 'lk21',
+            contentId: 's1',
+            chapterId: 'ep-newer-in-backup',
+            positionMs: 42000,
+            lastViewed: t200,
+          ),
+        ],
+      );
+
+      final summary = await useCase.restore(backup);
+      expect(summary['watchHistory'], (success: 2, skipped: 2, failed: 0));
+      expect(store['lk21|s1|ep-fresh']?.positionMs, 734000);
+      expect(store['lk21|s1|ep-equal']?.positionMs, 5000);
+      expect(store['lk21|s1|ep-older-in-backup']?.positionMs, 9000);
+      expect(store['lk21|s1|ep-newer-in-backup']?.positionMs, 42000);
+
+      // Idempotent second restore skips all 4
+      final second = await useCase.restore(backup);
+      expect(second['watchHistory'], (success: 0, skipped: 4, failed: 0));
+    });
   });
 }

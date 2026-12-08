@@ -29,6 +29,8 @@ import 'package:nhasixapp/presentation/cubits/offline_search/offline_search_cubi
 import 'package:nhasixapp/presentation/downloads/state/download_bloc.dart';
 import 'package:nhasixapp/presentation/cubits/source_auth/source_auth_cubit.dart';
 import 'package:nhasixapp/presentation/pages/history/history_screen.dart';
+import 'package:nhasixapp/core/config/source_video_profile_resolver.dart';
+import 'package:nhasixapp/presentation/cubits/source/source_cubit.dart';
 import 'package:nhasixapp/presentation/pages/about/about_screen.dart';
 import 'package:nhasixapp/core/config/remote_config_service.dart';
 import 'package:nhasixapp/core/utils/offline_content_manager.dart';
@@ -50,6 +52,19 @@ import 'package:nhasixapp/presentation/pages/settings/doh_test_page.dart';
 class AppRouter {
   // Global navigator key untuk Cloudflare bypass dialog
   static final navigatorKey = GlobalKey<NavigatorState>();
+
+  /// Whether the active single source resolves to a video profile.
+  /// Combined/unknown/no-service states fall back to `false`
+  /// (Reading/Bookmarks default).
+  static bool _activeSourceIsVideo() {
+    try {
+      final sourceId = getIt<SourceCubit>().state.activeSource?.id;
+      if (sourceId == null) return false;
+      return getIt<SourceVideoProfileResolver>().isVideoSource(sourceId);
+    } catch (_) {
+      return false;
+    }
+  }
 
   static final GoRouter router = GoRouter(
     initialLocation: AppRoute.defaultRoute,
@@ -276,16 +291,27 @@ class AppRouter {
         },
       ),
 
-      // Favorites Screen
+      // Favorites Screen (Bookmarks vs Watchlist via `?tab=`).
       GoRoute(
         path: AppRoute.favorites,
         name: AppRoute.favoritesName,
-        pageBuilder: (context, state) => AppAnimations.animatedPageBuilder(
-          context,
-          state,
-          const FavoritesScreen(),
-          kind: RouteKind.tab,
-        ),
+        pageBuilder: (context, state) {
+          final tab = state.uri.queryParameters['tab']?.toLowerCase();
+          final initialScope = switch (tab) {
+            'watchlist' => FavoritesMediaScope.watchlist,
+            'bookmarks' => FavoritesMediaScope.bookmarks,
+            _ =>
+              _activeSourceIsVideo()
+                  ? FavoritesMediaScope.watchlist
+                  : FavoritesMediaScope.bookmarks,
+          };
+          return AppAnimations.animatedPageBuilder(
+            context,
+            state,
+            FavoritesScreen(initialScope: initialScope),
+            kind: RouteKind.tab,
+          );
+        },
       ),
 
       // Downloads Screen
@@ -368,16 +394,29 @@ class AppRouter {
         },
       ),
 
-      // History Screen
+      // History Screen (Reading vs Watching via `?tab=`).
       GoRoute(
         path: AppRoute.history,
         name: AppRoute.historyName,
-        pageBuilder: (context, state) => AppAnimations.animatedPageBuilder(
-          context,
-          state,
-          const HistoryScreen(),
-          kind: RouteKind.tab,
-        ),
+        pageBuilder: (context, state) {
+          final tab = state.uri.queryParameters['tab']?.toLowerCase();
+          final sourceFilter = state.uri.queryParameters['source'];
+          final initialTab = switch (tab) {
+            'watching' => HistoryTab.watching,
+            'reading' => HistoryTab.reading,
+            _ =>
+              _activeSourceIsVideo() ? HistoryTab.watching : HistoryTab.reading,
+          };
+          return AppAnimations.animatedPageBuilder(
+            context,
+            state,
+            HistoryScreen(
+              initialTab: initialTab,
+              initialSourceId: sourceFilter,
+            ),
+            kind: RouteKind.tab,
+          );
+        },
       ),
 
       // Settings Screen
@@ -720,8 +759,14 @@ class AppRouter {
     );
   }
 
-  static void goToFavorites(BuildContext context) {
-    context.go(AppRoute.favorites);
+  static void goToFavorites(BuildContext context, {String? tab}) {
+    final location = tab == null
+        ? AppRoute.favorites
+        : Uri(
+            path: AppRoute.favorites,
+            queryParameters: {'tab': tab},
+          ).toString();
+    context.go(location);
   }
 
   static void goToDownloads(BuildContext context) {
@@ -764,8 +809,19 @@ class AppRouter {
     return context.push<bool>(location, extra: contentGroup);
   }
 
-  static void goToHistory(BuildContext context) {
-    context.go(AppRoute.history);
+  static void goToHistory(
+    BuildContext context, {
+    String? tab,
+    String? sourceId,
+  }) {
+    final params = <String, String>{
+      'tab': ?tab,
+      if (sourceId != null && sourceId.isNotEmpty) 'source': sourceId,
+    };
+    final location = params.isEmpty
+        ? AppRoute.history
+        : Uri(path: AppRoute.history, queryParameters: params).toString();
+    context.go(location);
   }
 
   static void goToSettings(BuildContext context) {

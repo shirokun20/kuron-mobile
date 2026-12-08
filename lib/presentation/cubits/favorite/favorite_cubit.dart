@@ -1,5 +1,7 @@
 import '../../../domain/entities/entities.dart';
 import '../../../domain/value_objects/favorite_key.dart';
+import '../../../domain/value_objects/favorite_media_filter.dart';
+import '../../../core/config/source_video_profile_resolver.dart';
 import '../../../domain/usecases/favorites/favorites_usecases.dart';
 import '../../../domain/usecases/favorites/get_favorite_collections_usecase.dart';
 import '../../../domain/usecases/favorites/create_favorite_collection_usecase.dart';
@@ -12,7 +14,6 @@ import '../../../domain/repositories/repositories.dart';
 import '../../../l10n/app_localizations.dart';
 import '../base/base_cubit.dart';
 import '../recommendations/recommendation_refresh_bus.dart';
-
 part 'favorite_state.dart';
 
 // Cubit for managing favorites with simple CRUD operations
@@ -32,9 +33,8 @@ class FavoriteCubit extends BaseCubit<FavoriteState> {
     required this._userDataRepository,
     required super.logger,
     this.localizations,
-  })  : super(
-          initialState: const FavoriteInitial(),
-        );
+    this.videoProfileResolver,
+  }) : super(initialState: const FavoriteInitial());
 
   final AddToFavoritesUseCase _addToFavoritesUseCase;
   final GetFavoritesUseCase _getFavoritesUseCase;
@@ -45,11 +45,22 @@ class FavoriteCubit extends BaseCubit<FavoriteState> {
   final DeleteFavoriteCollectionUseCase _deleteFavoriteCollectionUseCase;
   final AddToFavoriteCollectionUseCase _addToFavoriteCollectionUseCase;
   final AddBatchToFavoriteCollectionsUseCase
-      _addBatchToFavoriteCollectionsUseCase;
+  _addBatchToFavoriteCollectionsUseCase;
   final RemoveBatchFromFavoriteCollectionUseCase
-      _removeBatchFromFavoriteCollectionUseCase;
+  _removeBatchFromFavoriteCollectionUseCase;
   final UserDataRepository _userDataRepository;
   final AppLocalizations? localizations;
+
+  /// Resolves the source profile for classifying saves into the
+  /// Bookmarks/Watchlist scope. Null (tests, Detail saves) records an
+  /// unknown kind classified on read via the central source list.
+  final SourceVideoProfileResolver? videoProfileResolver;
+
+  /// Active media scope tab. Null = all (existing behavior).
+  FavoriteMediaFilter? _mediaFilter;
+
+  /// Currently selected media scope, or null for the combined list.
+  FavoriteMediaFilter? get mediaFilter => _mediaFilter;
 
   // Current page for pagination
   int _currentPage = 1;
@@ -85,11 +96,23 @@ class FavoriteCubit extends BaseCubit<FavoriteState> {
     return deduped.values.toList(growable: false);
   }
 
+  /// Switches the Bookmarks/Watchlist scope tab. Resets the page (and, via
+  /// the screen, the batch selection) and reloads scoped results.
+  Future<void> setMediaFilter(FavoriteMediaFilter? filter) async {
+    if (_mediaFilter == filter && state is FavoriteLoaded) return;
+    _mediaFilter = filter;
+    _currentPage = 1;
+    await loadFavorites(refresh: true, collectionId: _activeCollectionId);
+  }
+
   Future<List<Map<String, dynamic>>> _loadSearchBaseFavorites() async {
     final totalCount = _isUncategorizedView
-        ? await _userDataRepository.getUncategorizedCount()
+        ? await _userDataRepository.getUncategorizedCount(
+            mediaFilter: _mediaFilter,
+          )
         : await _userDataRepository.getFavoritesCount(
             collectionId: _activeCollectionId,
+            mediaFilter: _mediaFilter,
           );
     if (totalCount <= 0) {
       return const [];
@@ -99,6 +122,7 @@ class FavoriteCubit extends BaseCubit<FavoriteState> {
       limit: totalCount,
       collectionId: _effectiveCollectionId,
       uncategorizedOnly: _isUncategorizedView,
+      mediaFilter: _mediaFilter,
     );
 
     return _dedupeFavorites(await _getFavoritesUseCase(params));
@@ -124,49 +148,65 @@ class FavoriteCubit extends BaseCubit<FavoriteState> {
         emit(const FavoriteLoading());
       }
 
-      final collections = await _getFavoriteCollectionsUseCase();
+      final collections = await _getFavoriteCollectionsUseCase(_mediaFilter);
       final params = GetFavoritesParams.page(
         _currentPage,
         limit: _itemsPerPage,
         collectionId: _effectiveCollectionId,
         uncategorizedOnly: _isUncategorizedView,
+        mediaFilter: _mediaFilter,
       );
       final favorites = _dedupeFavorites(await _getFavoritesUseCase(params));
       final totalCount = _isUncategorizedView
-          ? await _userDataRepository.getUncategorizedCount()
+          ? await _userDataRepository.getUncategorizedCount(
+              mediaFilter: _mediaFilter,
+            )
           : await _userDataRepository.getFavoritesCount(
               collectionId: _activeCollectionId,
+              mediaFilter: _mediaFilter,
             );
-      final totalAllCount = await _userDataRepository.getFavoritesCount();
-      final uncategorizedCount =
-          await _userDataRepository.getUncategorizedCount();
+      // Strip chips stay consistent with the active scope: scoped when a
+      // media tab is selected, global otherwise.
+      final totalAllCount = await _userDataRepository.getFavoritesCount(
+        mediaFilter: _mediaFilter,
+      );
+      final uncategorizedCount = await _userDataRepository
+          .getUncategorizedCount(mediaFilter: _mediaFilter);
 
       final hasMore = favorites.length == _itemsPerPage;
 
-      emit(FavoriteLoaded(
-        favorites: favorites,
-        collections: collections,
-        currentPage: _currentPage,
-        hasMore: hasMore,
-        totalCount: totalCount,
-        totalAllCount: totalAllCount,
-        uncategorizedCount: uncategorizedCount,
-        lastUpdated: DateTime.now(),
-        activeCollectionId: _activeCollectionId,
-      ));
+      emit(
+        FavoriteLoaded(
+          favorites: favorites,
+          collections: collections,
+          currentPage: _currentPage,
+          hasMore: hasMore,
+          totalCount: totalCount,
+          totalAllCount: totalAllCount,
+          uncategorizedCount: uncategorizedCount,
+          lastUpdated: DateTime.now(),
+          activeCollectionId: _activeCollectionId,
+          mediaFilter: _mediaFilter,
+        ),
+      );
 
-      logInfo('Successfully loaded ${favorites.length} favorites '
-          '(page $_currentPage, collection=${_activeCollectionId ?? 'all'})');
+      logInfo(
+        'Successfully loaded ${favorites.length} favorites '
+        '(page $_currentPage, collection=${_activeCollectionId ?? 'all'})',
+      );
     } catch (e, stackTrace) {
       handleError(e, stackTrace, 'load favorites');
 
       final errorType = determineErrorType(e);
-      emit(FavoriteError(
-        message: localizations?.failedToLoadFavorites(e.toString()) ??
-            'Failed to load favorites: ${e.toString()}',
-        errorType: errorType,
-        canRetry: isRetryableError(errorType),
-      ));
+      emit(
+        FavoriteError(
+          message:
+              localizations?.failedToLoadFavorites(e.toString()) ??
+              'Failed to load favorites: ${e.toString()}',
+          errorType: errorType,
+          canRetry: isRetryableError(errorType),
+        ),
+      );
     }
   }
 
@@ -190,6 +230,7 @@ class FavoriteCubit extends BaseCubit<FavoriteState> {
         limit: _itemsPerPage,
         collectionId: _effectiveCollectionId,
         uncategorizedOnly: _isUncategorizedView,
+        mediaFilter: _mediaFilter,
       );
       final newFavorites = _dedupeFavorites(await _getFavoritesUseCase(params));
 
@@ -199,15 +240,17 @@ class FavoriteCubit extends BaseCubit<FavoriteState> {
       ]);
       final hasMore = newFavorites.length == _itemsPerPage;
 
-      emit(currentState.copyWith(
-        favorites: allFavorites,
-        collections: currentState.collections,
-        currentPage: _currentPage,
-        hasMore: hasMore,
-        isLoadingMore: false,
-        lastUpdated: DateTime.now(),
-        activeCollectionId: _activeCollectionId,
-      ));
+      emit(
+        currentState.copyWith(
+          favorites: allFavorites,
+          collections: currentState.collections,
+          currentPage: _currentPage,
+          hasMore: hasMore,
+          isLoadingMore: false,
+          lastUpdated: DateTime.now(),
+          activeCollectionId: _activeCollectionId,
+        ),
+      );
 
       logInfo('Successfully loaded ${newFavorites.length} more favorites');
     } catch (e, stackTrace) {
@@ -228,13 +271,20 @@ class FavoriteCubit extends BaseCubit<FavoriteState> {
     try {
       logInfo('Adding content to favorites: ${content.title}');
 
-      final params = AddToFavoritesParams.create(content);
+      final resolver = videoProfileResolver;
+      final params = AddToFavoritesParams.create(
+        content,
+        mediaKind: resolver == null
+            ? null
+            : (resolver.isVideoSource(content.sourceId) ? 'video' : 'reading'),
+      );
       await _addToFavoritesUseCase(params);
 
       if (_activeCollectionId != null) {
         await loadFavorites(refresh: true, collectionId: _activeCollectionId);
         logInfo(
-            'Favorite added while collection filter active; list refreshed');
+          'Favorite added while collection filter active; list refreshed',
+        );
         return;
       }
 
@@ -248,6 +298,7 @@ class FavoriteCubit extends BaseCubit<FavoriteState> {
           'title': content.title,
           'cover_url': content.coverUrl,
           'added_at': DateTime.now().millisecondsSinceEpoch,
+          'media_kind': params.mediaKind,
         };
 
         final updatedFavorites = _dedupeFavorites([
@@ -255,11 +306,13 @@ class FavoriteCubit extends BaseCubit<FavoriteState> {
           ...currentState.favorites,
         ]);
 
-        emit(currentState.copyWith(
-          favorites: updatedFavorites,
-          totalCount: currentState.totalCount + 1,
-          lastUpdated: DateTime.now(),
-        ));
+        emit(
+          currentState.copyWith(
+            favorites: updatedFavorites,
+            totalCount: currentState.totalCount + 1,
+            lastUpdated: DateTime.now(),
+          ),
+        );
       }
 
       logInfo('Successfully added to favorites: ${content.title}');
@@ -298,28 +351,34 @@ class FavoriteCubit extends BaseCubit<FavoriteState> {
       final currentState = state;
       if (currentState is FavoriteLoaded) {
         logInfo(
-            'Updating favorites list in state, removing contentId: $contentId');
+          'Updating favorites list in state, removing contentId: $contentId',
+        );
 
         final beforeCount = currentState.favorites.length;
         final updatedFavorites = currentState.favorites
-            .where((favorite) =>
-                favorite['id'] != contentId ||
-                (sourceId != null && favorite['source_id'] != sourceId))
+            .where(
+              (favorite) =>
+                  favorite['id'] != contentId ||
+                  (sourceId != null && favorite['source_id'] != sourceId),
+            )
             .toList();
         final afterCount = updatedFavorites.length;
 
         logInfo('Favorites count: before=$beforeCount, after=$afterCount');
 
-        emit(currentState.copyWith(
-          favorites: updatedFavorites,
-          totalCount: currentState.totalCount - 1,
-          lastUpdated: DateTime.now(),
-        ));
+        emit(
+          currentState.copyWith(
+            favorites: updatedFavorites,
+            totalCount: currentState.totalCount - 1,
+            lastUpdated: DateTime.now(),
+          ),
+        );
 
         logInfo('State updated successfully');
       } else {
         logWarning(
-            'Current state is not FavoriteLoaded, state type: ${state.runtimeType}');
+          'Current state is not FavoriteLoaded, state type: ${state.runtimeType}',
+        );
       }
 
       logInfo('Successfully removed from favorites: $contentId');
@@ -373,21 +432,27 @@ class FavoriteCubit extends BaseCubit<FavoriteState> {
       if (currentState is FavoriteLoaded) {
         final removedIds = contentKeys.map((key) => key.id).toSet();
         final updatedFavorites = currentState.favorites
-            .where((favorite) =>
-                !removedIds.contains(favorite['id']?.toString()) ||
-                !contentKeys.any((key) =>
-                    key.id == favorite['id']?.toString() &&
-                    key.sourceId == favorite['source_id']?.toString()))
+            .where(
+              (favorite) =>
+                  !removedIds.contains(favorite['id']?.toString()) ||
+                  !contentKeys.any(
+                    (key) =>
+                        key.id == favorite['id']?.toString() &&
+                        key.sourceId == favorite['source_id']?.toString(),
+                  ),
+            )
             .toList();
         final removedCount =
             currentState.favorites.length - updatedFavorites.length;
 
-        emit(currentState.copyWith(
-          favorites: updatedFavorites,
-          totalCount: currentState.totalCount - removedCount,
-          isBatchOperating: false,
-          lastUpdated: DateTime.now(),
-        ));
+        emit(
+          currentState.copyWith(
+            favorites: updatedFavorites,
+            totalCount: currentState.totalCount - removedCount,
+            isBatchOperating: false,
+            lastUpdated: DateTime.now(),
+          ),
+        );
       }
 
       logInfo('Successfully removed ${contentKeys.length} favorites in batch');
@@ -416,8 +481,10 @@ class FavoriteCubit extends BaseCubit<FavoriteState> {
     if (favorites.isEmpty || collectionIds.isEmpty) return;
 
     try {
-      logInfo('Adding ${favorites.length} favorites to '
-          '${collectionIds.length} collections in batch');
+      logInfo(
+        'Adding ${favorites.length} favorites to '
+        '${collectionIds.length} collections in batch',
+      );
 
       final currentState = state;
       if (currentState is FavoriteLoaded) {
@@ -454,8 +521,10 @@ class FavoriteCubit extends BaseCubit<FavoriteState> {
     if (favorites.isEmpty) return;
 
     try {
-      logInfo('Removing ${favorites.length} favorites from '
-          'collection $collectionId in batch');
+      logInfo(
+        'Removing ${favorites.length} favorites from '
+        'collection $collectionId in batch',
+      );
 
       final currentState = state;
       if (currentState is FavoriteLoaded) {
@@ -503,22 +572,27 @@ class FavoriteCubit extends BaseCubit<FavoriteState> {
       final searchBaseFavorites = await _loadSearchBaseFavorites();
 
       final lowerQuery = query.toLowerCase();
-      final filteredFavorites = searchBaseFavorites.where((favorite) {
-        final id = favorite['id']?.toString().toLowerCase() ?? '';
-        final title = favorite['title']?.toString().toLowerCase() ?? '';
-        final sourceId = favorite['source_id']?.toString().toLowerCase() ?? '';
-        return id.contains(lowerQuery) ||
-            title.contains(lowerQuery) ||
-            sourceId.contains(lowerQuery);
-      }).toList(growable: false);
+      final filteredFavorites = searchBaseFavorites
+          .where((favorite) {
+            final id = favorite['id']?.toString().toLowerCase() ?? '';
+            final title = favorite['title']?.toString().toLowerCase() ?? '';
+            final sourceId =
+                favorite['source_id']?.toString().toLowerCase() ?? '';
+            return id.contains(lowerQuery) ||
+                title.contains(lowerQuery) ||
+                sourceId.contains(lowerQuery);
+          })
+          .toList(growable: false);
 
-      emit(currentState.copyWith(
-        favorites: _dedupeFavorites(filteredFavorites),
-        currentPage: 1,
-        hasMore: false,
-        searchQuery: query,
-        lastUpdated: DateTime.now(),
-      ));
+      emit(
+        currentState.copyWith(
+          favorites: _dedupeFavorites(filteredFavorites),
+          currentPage: 1,
+          hasMore: false,
+          searchQuery: query,
+          lastUpdated: DateTime.now(),
+        ),
+      );
 
       logInfo('Found ${filteredFavorites.length} favorites matching query');
     } catch (e, stackTrace) {
@@ -604,10 +678,10 @@ class FavoriteCubit extends BaseCubit<FavoriteState> {
 
       // Get all favorites at once (no pagination - much faster!)
       final allFavorites = await _userDataRepository.getAllFavoritesForExport();
-      final collections =
-          await _userDataRepository.getFavoriteCollectionsForExport();
-      final collectionItems =
-          await _userDataRepository.getFavoriteCollectionMembershipsForExport();
+      final collections = await _userDataRepository
+          .getFavoriteCollectionsForExport();
+      final collectionItems = await _userDataRepository
+          .getFavoriteCollectionMembershipsForExport();
 
       final exportData = {
         'version': '2.0',
@@ -688,18 +762,19 @@ class FavoriteCubit extends BaseCubit<FavoriteState> {
           );
           final favoriteId = rawMap['favorite_id']?.toString();
           final sourceId = rawMap['source_id']?.toString() ?? 'nhentai';
-          final importedCollectionId = importedCollectionIdsBySource[
-              rawMap['collection_id']?.toString()];
+          final importedCollectionId =
+              importedCollectionIdsBySource[rawMap['collection_id']
+                  ?.toString()];
 
           if (favoriteId == null || importedCollectionId == null) {
             continue;
           }
 
-          final existingIds =
-              await _userDataRepository.getFavoriteCollectionIds(
-            favoriteId: favoriteId,
-            sourceId: sourceId,
-          );
+          final existingIds = await _userDataRepository
+              .getFavoriteCollectionIds(
+                favoriteId: favoriteId,
+                sourceId: sourceId,
+              );
           await _userDataRepository.setFavoriteCollectionIds(
             favoriteId: favoriteId,
             sourceId: sourceId,

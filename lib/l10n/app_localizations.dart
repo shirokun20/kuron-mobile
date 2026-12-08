@@ -11348,6 +11348,102 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'{count} downloads completed'**
   String kuronNotifDownloadGroupDoneTitle(String count);
+
+  /// No description provided for @readingTab.
+  ///
+  /// In en, this message translates to:
+  /// **'Reading'**
+  String get readingTab;
+
+  /// No description provided for @watchingTab.
+  ///
+  /// In en, this message translates to:
+  /// **'Watching'**
+  String get watchingTab;
+
+  /// No description provided for @bookmarksTab.
+  ///
+  /// In en, this message translates to:
+  /// **'Bookmarks'**
+  String get bookmarksTab;
+
+  /// No description provided for @watchlistTab.
+  ///
+  /// In en, this message translates to:
+  /// **'Watchlist'**
+  String get watchlistTab;
+
+  /// No description provided for @watchHistory.
+  ///
+  /// In en, this message translates to:
+  /// **'Watch History'**
+  String get watchHistory;
+
+  /// No description provided for @watchNow.
+  ///
+  /// In en, this message translates to:
+  /// **'Watch Now'**
+  String get watchNow;
+
+  /// No description provided for @continueWatching.
+  ///
+  /// In en, this message translates to:
+  /// **'Continue Watching'**
+  String get continueWatching;
+
+  /// No description provided for @resumeEpisodeAt.
+  ///
+  /// In en, this message translates to:
+  /// **'Resume {episode} at {time}'**
+  String resumeEpisodeAt(String episode, String time);
+
+  /// No description provided for @watchProgressTime.
+  ///
+  /// In en, this message translates to:
+  /// **'{position} / {duration}'**
+  String watchProgressTime(String position, String duration);
+
+  /// No description provided for @watchEpisodeUnavailable.
+  ///
+  /// In en, this message translates to:
+  /// **'Episode unavailable'**
+  String get watchEpisodeUnavailable;
+
+  /// No description provided for @watchProgressUnavailable.
+  ///
+  /// In en, this message translates to:
+  /// **'Watch progress unavailable'**
+  String get watchProgressUnavailable;
+
+  /// No description provided for @watchHistoryEmpty.
+  ///
+  /// In en, this message translates to:
+  /// **'No watch history yet. Episodes you watch will appear here.'**
+  String get watchHistoryEmpty;
+
+  /// No description provided for @watchlistEmpty.
+  ///
+  /// In en, this message translates to:
+  /// **'Your watchlist is empty. Save videos to watch them later.'**
+  String get watchlistEmpty;
+
+  /// No description provided for @clearWatchingHistory.
+  ///
+  /// In en, this message translates to:
+  /// **'Clear watch history?'**
+  String get clearWatchingHistory;
+
+  /// No description provided for @removeWatchHistoryItem.
+  ///
+  /// In en, this message translates to:
+  /// **'Remove this title from watch history?'**
+  String get removeWatchHistoryItem;
+
+  /// No description provided for @videoBrowseSubtitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Movies, series, and episodes'**
+  String get videoBrowseSubtitle;
 }
 
 class _AppLocalizationsDelegate

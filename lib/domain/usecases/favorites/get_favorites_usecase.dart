@@ -1,15 +1,13 @@
 import 'package:kuron_core/kuron_core.dart';
 
+import '../../value_objects/favorite_media_filter.dart';
 import '../base_usecase.dart';
 import '../../repositories/repositories.dart';
 
 // Use case for getting user's favorite content (simplified)
 class GetFavoritesUseCase
     extends UseCase<List<Map<String, dynamic>>, GetFavoritesParams> {
-  GetFavoritesUseCase(
-    this._userDataRepository,
-    this._contentSourceRegistry,
-  );
+  GetFavoritesUseCase(this._userDataRepository, this._contentSourceRegistry);
 
   final UserDataRepository _userDataRepository;
   final ContentSourceRegistry _contentSourceRegistry;
@@ -26,12 +24,14 @@ class GetFavoritesUseCase
         throw const ValidationException('Limit must be greater than 0');
       }
 
-      // Get favorites from repository (simplified)
+      // Get favorites from repository, scoped to the media tab when set
+      // (predicate applied before LIMIT/OFFSET in SQL).
       final result = await _userDataRepository.getFavorites(
         page: params.page,
         limit: params.limit,
         collectionId: params.collectionId,
         uncategorizedOnly: params.uncategorizedOnly,
+        mediaFilter: params.mediaFilter,
       );
 
       // Filter out favorites from non-installed sources
@@ -57,6 +57,7 @@ class GetFavoritesParams extends UseCaseParams {
     this.limit = 20,
     this.collectionId,
     this.uncategorizedOnly = false,
+    this.mediaFilter,
   });
 
   final int page;
@@ -67,46 +68,65 @@ class GetFavoritesParams extends UseCaseParams {
   /// (virtual "Uncategorized" filter); [collectionId] is ignored.
   final bool uncategorizedOnly;
 
+  /// Scope tab filter (null = all). Threaded to the repository so the
+  /// predicate applies before LIMIT/OFFSET and counts stay consistent.
+  final FavoriteMediaFilter? mediaFilter;
+
   @override
-  List<Object?> get props =>
-      [page, limit, collectionId, uncategorizedOnly];
+  List<Object?> get props => [
+    page,
+    limit,
+    collectionId,
+    uncategorizedOnly,
+    mediaFilter,
+  ];
 
   GetFavoritesParams copyWith({
     int? page,
     int? limit,
     String? collectionId,
     bool? uncategorizedOnly,
+    FavoriteMediaFilter? mediaFilter,
   }) {
     return GetFavoritesParams(
       page: page ?? this.page,
       limit: limit ?? this.limit,
       collectionId: collectionId ?? this.collectionId,
       uncategorizedOnly: uncategorizedOnly ?? this.uncategorizedOnly,
+      mediaFilter: mediaFilter ?? this.mediaFilter,
     );
   }
 
   // Create params for first page
-  factory GetFavoritesParams.firstPage(
-      {int limit = 20,
-      String? collectionId,
-      bool uncategorizedOnly = false}) {
+  factory GetFavoritesParams.firstPage({
+    int limit = 20,
+    String? collectionId,
+    bool uncategorizedOnly = false,
+    FavoriteMediaFilter? mediaFilter,
+  }) {
     return GetFavoritesParams(
-        page: 1,
-        limit: limit,
-        collectionId: collectionId,
-        uncategorizedOnly: uncategorizedOnly);
+      page: 1,
+      limit: limit,
+      collectionId: collectionId,
+      uncategorizedOnly: uncategorizedOnly,
+      mediaFilter: mediaFilter,
+    );
   }
 
   // Create params for specific page
-  factory GetFavoritesParams.page(int page,
-      {int limit = 20,
-      String? collectionId,
-      bool uncategorizedOnly = false}) {
+  factory GetFavoritesParams.page(
+    int page, {
+    int limit = 20,
+    String? collectionId,
+    bool uncategorizedOnly = false,
+    FavoriteMediaFilter? mediaFilter,
+  }) {
     return GetFavoritesParams(
       page: page,
       limit: limit,
       collectionId: collectionId,
       uncategorizedOnly: uncategorizedOnly,
+      mediaFilter: mediaFilter,
     );
   }
 

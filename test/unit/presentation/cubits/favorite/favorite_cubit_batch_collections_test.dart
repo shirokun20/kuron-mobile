@@ -149,7 +149,7 @@ void main() {
             removeFromCollectionId: any(named: 'removeFromCollectionId'),
           ),
         ).thenAnswer((_) async {});
-        when(() => mockGetFavoriteCollectionsUseCase())
+        when(() => mockGetFavoriteCollectionsUseCase(any()))
             .thenAnswer((_) async => [tCollection]);
         when(() => mockGetFavoritesUseCase(any()))
             .thenAnswer((_) async => row('1', 'nhentai'));
@@ -196,7 +196,7 @@ void main() {
             removeFromCollectionId: any(named: 'removeFromCollectionId'),
           ),
         ).thenAnswer((_) async {});
-        when(() => mockGetFavoriteCollectionsUseCase())
+        when(() => mockGetFavoriteCollectionsUseCase(any()))
             .thenAnswer((_) async => [tCollection]);
         when(() => mockGetFavoritesUseCase(any())).thenAnswer((_) async => []);
         when(
@@ -251,7 +251,7 @@ void main() {
             collectionId: any(named: 'collectionId'),
           ),
         ).thenAnswer((_) async {});
-        when(() => mockGetFavoriteCollectionsUseCase())
+        when(() => mockGetFavoriteCollectionsUseCase(any()))
             .thenAnswer((_) async => [tCollection]);
         when(() => mockGetFavoritesUseCase(any())).thenAnswer((_) async => []);
         when(
@@ -287,7 +287,7 @@ void main() {
     blocTest<FavoriteCubit, FavoriteState>(
       'removeBatchFavorites deletes exact (id, sourceId) pairs only',
       build: () {
-        when(() => mockGetFavoriteCollectionsUseCase())
+        when(() => mockGetFavoriteCollectionsUseCase(any()))
             .thenAnswer((_) async => [tCollection]);
         when(() => mockGetFavoritesUseCase(any())).thenAnswer(
           (_) async => [
@@ -344,7 +344,7 @@ void main() {
     blocTest<FavoriteCubit, FavoriteState>(
       'selectCollection with uncategorized sentinel queries uncategorized only',
       build: () {
-        when(() => mockGetFavoriteCollectionsUseCase())
+        when(() => mockGetFavoriteCollectionsUseCase(any()))
             .thenAnswer((_) async => [tCollection]);
         when(() => mockGetFavoritesUseCase(any()))
             .thenAnswer((_) async => row('9', 'nhentai'));

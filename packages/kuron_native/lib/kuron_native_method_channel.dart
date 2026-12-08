@@ -9,6 +9,11 @@ class MethodChannelKuronNative extends KuronNativePlatform {
   @visibleForTesting
   final methodChannel = const MethodChannel('kuron_native');
 
+  @visibleForTesting
+  final videoProgressChannel = const EventChannel('kuron_native/video_progress');
+
+  Stream<Map<String, dynamic>>? _videoProgressStream;
+
   // Progress callback for PDF conversion
   Function(int progress, String message)? _onPdfProgress;
 
@@ -330,6 +335,43 @@ class MethodChannelKuronNative extends KuronNativePlatform {
       'openInBrowserLabel': openInBrowserLabel,
       'copyLinkLabel': copyLinkLabel,
     });
+  }
+
+  @override
+  Future<Map<String, dynamic>?> openTrackedVideoPlaylist({
+    required String sessionId,
+    required List<Map<String, dynamic>> sources,
+    int initialPositionMs = 0,
+    String? selectedSourceId,
+    String? fallbackPageUrl,
+    String? title,
+    String? sourcesLabel,
+    String? openInBrowserLabel,
+    String? copyLinkLabel,
+  }) async {
+    final result = await methodChannel.invokeMapMethod<String, dynamic>(
+      'openTrackedVideoPlaylist',
+      {
+        'sessionId': sessionId,
+        'sources': sources,
+        'initialPositionMs': initialPositionMs < 0 ? 0 : initialPositionMs,
+        'selectedSourceId': selectedSourceId,
+        'fallbackPageUrl': fallbackPageUrl,
+        'title': title,
+        'sourcesLabel': sourcesLabel,
+        'openInBrowserLabel': openInBrowserLabel,
+        'copyLinkLabel': copyLinkLabel,
+      },
+    );
+    return result;
+  }
+
+  @override
+  Stream<Map<String, dynamic>> get videoProgressEvents {
+    return _videoProgressStream ??= videoProgressChannel
+        .receiveBroadcastStream()
+        .where((event) => event is Map)
+        .map((event) => Map<String, dynamic>.from(event as Map));
   }
 
   @override

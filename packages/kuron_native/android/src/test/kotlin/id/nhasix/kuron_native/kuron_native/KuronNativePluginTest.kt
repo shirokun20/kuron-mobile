@@ -3,6 +3,8 @@ package id.nhasix.kuron_native.kuron_native
 import io.flutter.plugin.common.MethodCall
 import io.flutter.plugin.common.MethodChannel
 import org.mockito.Mockito
+import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Test
 import id.nhasix.kuron_native.kuron_native.network.DnsResolver
 
@@ -60,5 +62,67 @@ internal class KuronNativePluginTest {
 
         Mockito.verify(mockResolver).getDohProvider()
         Mockito.verify(mockResult).success(2)
+    }
+
+    @Test
+    fun onMethodCall_openTrackedVideoPlaylist_requiresSessionId() {
+        val plugin = KuronNativePlugin()
+        val call = MethodCall(
+            "openTrackedVideoPlaylist",
+            mapOf(
+                "sources" to listOf(mapOf("url" to "https://cdn.example/a.m3u8")),
+            ),
+        )
+        val mockResult: MethodChannel.Result = Mockito.mock(MethodChannel.Result::class.java)
+        plugin.onMethodCall(call, mockResult)
+
+        Mockito.verify(mockResult).error("INVALID_ARGS", "sessionId is required", null)
+    }
+
+    @Test
+    fun onMethodCall_openTrackedVideoPlaylist_requiresActivityBinding() {
+        val plugin = KuronNativePlugin()
+        val call = MethodCall(
+            "openTrackedVideoPlaylist",
+            mapOf(
+                "sessionId" to "sess-1",
+                "sources" to listOf(mapOf("url" to "https://cdn.example/a.m3u8")),
+            ),
+        )
+        val mockResult: MethodChannel.Result = Mockito.mock(MethodChannel.Result::class.java)
+        plugin.onMethodCall(call, mockResult)
+
+        Mockito.verify(mockResult).error("NO_ACTIVITY", "No foreground activity available", null)
+    }
+
+    @Test
+    fun onDetachedFromActivity_completesPendingTrackedVideoResultAndCleansSession() {
+        val plugin = KuronNativePlugin()
+        val mockResult: MethodChannel.Result = Mockito.mock(MethodChannel.Result::class.java)
+        val token = VideoPlaylistSessionStore.put(
+            VideoPlaylistSession(
+                sources = emptyList(),
+                selectedSourceId = null,
+                fallbackPageUrl = "https://example.com",
+                trackingSessionId = "sess-detach",
+            )
+        )
+
+        val resField = KuronNativePlugin::class.java.getDeclaredField("pendingVideoResult")
+        resField.isAccessible = true
+        resField.set(plugin, mockResult)
+
+        val tokenField = KuronNativePlugin::class.java.getDeclaredField("pendingVideoSessionToken")
+        tokenField.isAccessible = true
+        tokenField.set(plugin, token)
+
+        // Config change detach must NOT clear pendingVideoResult
+        plugin.onDetachedFromActivityForConfigChanges()
+        Mockito.verify(mockResult, Mockito.never()).success(Mockito.any())
+
+        // Permanent detach MUST complete with null and remove session
+        plugin.onDetachedFromActivity()
+        Mockito.verify(mockResult).success(null)
+        assertNull(VideoPlaylistSessionStore.get(token))
     }
 }

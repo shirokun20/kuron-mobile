@@ -690,6 +690,12 @@ class ReaderCubit extends BaseCubit<ReaderState> {
 
   Future<void> _saveToHistory() async {
     if (state.isOfflineMode == true) return;
+    final chapterData = state.chapterData;
+    if (chapterData != null &&
+        chapterData.images.isEmpty &&
+        chapterData.hasVideo) {
+      return;
+    }
 
     try {
       _logger.d('📝 _saveToHistory called');
@@ -809,6 +815,12 @@ class ReaderCubit extends BaseCubit<ReaderState> {
 
   Future<void> _saveReaderPosition() async {
     if (state.content == null) return;
+    final chapterData = state.chapterData;
+    if (chapterData != null &&
+        chapterData.images.isEmpty &&
+        chapterData.hasVideo) {
+      return;
+    }
 
     try {
       final position = ReaderPosition.create(

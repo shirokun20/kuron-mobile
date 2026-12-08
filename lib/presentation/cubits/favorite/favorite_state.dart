@@ -36,6 +36,7 @@ class FavoriteLoaded extends FavoriteState {
     this.searchQuery,
     this.totalAllCount = 0,
     this.uncategorizedCount = 0,
+    this.mediaFilter,
   });
 
   final List<Map<String, dynamic>> favorites;
@@ -55,21 +56,25 @@ class FavoriteLoaded extends FavoriteState {
   /// Favorites in no collection (for the "Uncategorized" strip chip).
   final int uncategorizedCount;
 
+  /// Active Bookmarks/Watchlist scope, or null for the combined list.
+  final FavoriteMediaFilter? mediaFilter;
+
   @override
   List<Object?> get props => [
-        favorites,
-        collections,
-        currentPage,
-        hasMore,
-        totalCount,
-        lastUpdated,
-        isLoadingMore,
-        isBatchOperating,
-        activeCollectionId,
-        searchQuery,
-        totalAllCount,
-        uncategorizedCount,
-      ];
+    favorites,
+    collections,
+    currentPage,
+    hasMore,
+    totalCount,
+    lastUpdated,
+    isLoadingMore,
+    isBatchOperating,
+    activeCollectionId,
+    searchQuery,
+    totalAllCount,
+    uncategorizedCount,
+    mediaFilter,
+  ];
 
   FavoriteLoaded copyWith({
     List<Map<String, dynamic>>? favorites,
@@ -84,6 +89,7 @@ class FavoriteLoaded extends FavoriteState {
     String? searchQuery,
     int? totalAllCount,
     int? uncategorizedCount,
+    FavoriteMediaFilter? mediaFilter,
   }) {
     return FavoriteLoaded(
       favorites: favorites ?? this.favorites,
@@ -98,6 +104,7 @@ class FavoriteLoaded extends FavoriteState {
       searchQuery: searchQuery ?? this.searchQuery,
       totalAllCount: totalAllCount ?? this.totalAllCount,
       uncategorizedCount: uncategorizedCount ?? this.uncategorizedCount,
+      mediaFilter: mediaFilter ?? this.mediaFilter,
     );
   }
 
@@ -155,12 +162,7 @@ class FavoriteError extends FavoriteState {
   final StackTrace? stackTrace;
 
   @override
-  List<Object?> get props => [
-        message,
-        errorType,
-        canRetry,
-        stackTrace,
-      ];
+  List<Object?> get props => [message, errorType, canRetry, stackTrace];
 
   FavoriteError copyWith({
     String? message,

@@ -63,6 +63,7 @@ class KuronNativePlugin :
     
     private lateinit var channel: MethodChannel
     private lateinit var downloadEventChannel: io.flutter.plugin.common.EventChannel
+    private lateinit var videoProgressEventChannel: io.flutter.plugin.common.EventChannel
     private lateinit var context: Context
     private var activityBinding: ActivityPluginBinding? = null
     private var pendingResult: Result? = null
@@ -95,8 +96,11 @@ class KuronNativePlugin :
     private val PICK_FILE_REQUEST_CODE = 1003
     private val CAPTCHA_WEBVIEW_REQUEST_CODE = 1004
     private val CCT_FALLBACK_REQUEST_CODE = 1005
+    private val TRACKED_VIDEO_REQUEST_CODE = 1006
 
     private var pendingWebViewResultData: Map<String, Any?>? = null
+    private var pendingVideoResult: Result? = null
+    private var pendingVideoSessionToken: String? = null
 
     @SuppressLint("SetJavaScriptEnabled")
     private fun handleHeadlessGetClearance(call: MethodCall, result: Result) {
@@ -276,6 +280,25 @@ class KuronNativePlugin :
         downloadEventChannel = io.flutter.plugin.common.EventChannel(flutterPluginBinding.binaryMessenger, "kuron_native/download_progress")
         downloadHandler = id.nhasix.kuron_native.kuron_native.download.DownloadHandler(context, downloadEventChannel)
 
+        videoProgressEventChannel = io.flutter.plugin.common.EventChannel(
+            flutterPluginBinding.binaryMessenger,
+            "kuron_native/video_progress",
+        )
+        videoProgressEventChannel.setStreamHandler(
+            object : io.flutter.plugin.common.EventChannel.StreamHandler {
+                override fun onListen(
+                    arguments: Any?,
+                    events: io.flutter.plugin.common.EventChannel.EventSink?,
+                ) {
+                    VideoProgressDispatcher.setSink(events)
+                }
+
+                override fun onCancel(arguments: Any?) {
+                    VideoProgressDispatcher.setSink(null)
+                }
+            }
+        )
+
         // Initialize DNS resolver
         val prefs = context.getSharedPreferences("kuron_dns", Context.MODE_PRIVATE)
         dnsResolver = id.nhasix.kuron_native.kuron_native.network.DnsResolver(context, prefs)
@@ -324,6 +347,9 @@ class KuronNativePlugin :
             }
             "openVideoPlaylist" -> {
                 handleOpenVideoPlaylist(call, result)
+            }
+            "openTrackedVideoPlaylist" -> {
+                handleOpenTrackedVideoPlaylist(call, result)
             }
             "openPdf" -> {
                 handleOpenPdf(call, result)
@@ -1606,6 +1632,84 @@ class KuronNativePlugin :
         }
     }
 
+    private fun handleOpenTrackedVideoPlaylist(call: MethodCall, result: Result) {
+        try {
+            val sessionId = call.argument<String>("sessionId")?.trim()?.takeIf { it.isNotEmpty() }
+            if (sessionId == null) {
+                result.error("INVALID_ARGS", "sessionId is required", null)
+                return
+            }
+            val rawSources = call.argument<List<Map<*, *>>>("sources")
+            val sources = VideoPlaylistSessionStore.parseSources(rawSources)
+            val fallbackPageUrl = call.argument<String>("fallbackPageUrl")?.trim()?.takeIf { it.isNotEmpty() }
+            if (sources.isEmpty() && fallbackPageUrl == null) {
+                result.error("INVALID_ARGS", "At least one source or fallbackPageUrl is required", null)
+                return
+            }
+
+            val activity = activityBinding?.activity
+            if (activity == null) {
+                result.error("NO_ACTIVITY", "No foreground activity available", null)
+                return
+            }
+
+            // Complete any stale in-flight tracked result before registering a new one.
+            pendingVideoResult?.success(null)
+            pendingVideoResult = null
+            pendingVideoSessionToken?.let { VideoPlaylistSessionStore.remove(it) }
+            pendingVideoSessionToken = null
+
+            val selectedId = call.argument<String>("selectedSourceId")?.trim()?.takeIf { it.isNotEmpty() }
+            val initialPositionMs =
+                ((call.argument<Number>("initialPositionMs"))?.toLong() ?: 0L).coerceAtLeast(0L)
+            val sessionToken = VideoPlaylistSessionStore.put(
+                VideoPlaylistSession(
+                    sources = sources,
+                    selectedSourceId = selectedId,
+                    fallbackPageUrl = fallbackPageUrl,
+                    trackingSessionId = sessionId,
+                    initialPositionMs = initialPositionMs,
+                )
+            )
+            val initialUrl = sources.firstOrNull { it.id == selectedId }?.url
+                ?: sources.firstOrNull()?.url
+                ?: fallbackPageUrl!!
+
+            val playerIntent = android.content.Intent(
+                activity,
+                id.nhasix.kuron_native.kuron_native.VideoPlayerActivity::class.java
+            ).apply {
+                putExtra(VideoPlayerActivity.EXTRA_PLAYLIST_SESSION_TOKEN, sessionToken)
+                putExtra(VideoPlayerActivity.EXTRA_URL, initialUrl)
+                call.argument<String>("title")?.let {
+                    putExtra(VideoPlayerActivity.EXTRA_TITLE, it)
+                }
+                call.argument<String>("sourcesLabel")?.let {
+                    putExtra(VideoPlayerActivity.EXTRA_SOURCES_LABEL, it)
+                }
+                call.argument<String>("openInBrowserLabel")?.let {
+                    putExtra(VideoPlayerActivity.EXTRA_OPEN_IN_BROWSER_LABEL, it)
+                }
+                call.argument<String>("copyLinkLabel")?.let {
+                    putExtra(VideoPlayerActivity.EXTRA_COPY_LINK_LABEL, it)
+                }
+            }
+
+            pendingVideoResult = result
+            pendingVideoSessionToken = sessionToken
+            try {
+                activity.startActivityForResult(playerIntent, TRACKED_VIDEO_REQUEST_CODE)
+            } catch (launchError: Exception) {
+                VideoPlaylistSessionStore.remove(sessionToken)
+                pendingVideoResult = null
+                pendingVideoSessionToken = null
+                result.error("VIDEO_PLAYER_ERROR", launchError.message, null)
+            }
+        } catch (e: Exception) {
+            result.error("VIDEO_PLAYER_ERROR", e.message, null)
+        }
+    }
+
     private fun handleOpenPdf(call: MethodCall, result: Result) {
         val filePath = call.argument<String>("filePath")
         val title = call.argument<String>("title") ?: ""
@@ -1738,6 +1842,8 @@ class KuronNativePlugin :
 
     override fun onDetachedFromEngine(binding: FlutterPlugin.FlutterPluginBinding) {
         channel.setMethodCallHandler(null)
+        videoProgressEventChannel.setStreamHandler(null)
+        VideoProgressDispatcher.setSink(null)
         downloadHandler.dispose()
         dnsResolver.clearCache()
         cancelledThumbnailRequests.clear()
@@ -1768,6 +1874,10 @@ class KuronNativePlugin :
     override fun onDetachedFromActivity() {
         activityBinding?.removeActivityResultListener(this)
         activityBinding = null
+        pendingVideoResult?.success(null)
+        pendingVideoResult = null
+        pendingVideoSessionToken?.let { VideoPlaylistSessionStore.remove(it) }
+        pendingVideoSessionToken = null
     }
 
     private fun handleShowLoginWebView(call: MethodCall, result: Result) {
@@ -1878,6 +1988,44 @@ class KuronNativePlugin :
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?): Boolean {
         // Handle ZIP import first
         if (zipImportHandler?.onActivityResult(requestCode, resultCode, data) == true) {
+            return true
+        }
+
+        if (requestCode == TRACKED_VIDEO_REQUEST_CODE) {
+            val res = pendingVideoResult
+            val token = pendingVideoSessionToken
+            pendingVideoResult = null
+            pendingVideoSessionToken = null
+            VideoPlaylistSessionStore.remove(token)
+
+            if (res != null) {
+                if (resultCode == Activity.RESULT_OK &&
+                    data != null &&
+                    data.hasExtra(VideoPlayerActivity.RESULT_SESSION_ID)
+                ) {
+                    val sessionId = data.getStringExtra(VideoPlayerActivity.RESULT_SESSION_ID)
+                    val seq = data.getLongExtra(VideoPlayerActivity.RESULT_SEQUENCE, 0L)
+                    val pos = data.getLongExtra(VideoPlayerActivity.RESULT_POSITION_MS, 0L)
+                    val dur = if (data.hasExtra(VideoPlayerActivity.RESULT_DURATION_MS)) {
+                        data.getLongExtra(VideoPlayerActivity.RESULT_DURATION_MS, -1L)
+                            .takeIf { it > 0L }
+                    } else {
+                        null
+                    }
+                    val completed = data.getBooleanExtra(VideoPlayerActivity.RESULT_COMPLETED, false)
+                    res.success(
+                        mapOf<String, Any?>(
+                            "sessionId" to sessionId,
+                            "sequence" to seq,
+                            "positionMs" to pos,
+                            "durationMs" to dur,
+                            "completed" to completed,
+                        )
+                    )
+                } else {
+                    res.success(null)
+                }
+            }
             return true
         }
 

@@ -5,6 +5,7 @@ import 'package:nhasixapp/core/constants/text_style_const.dart';
 import 'package:nhasixapp/l10n/app_localizations.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:nhasixapp/presentation/cubits/source/source_cubit.dart';
+import 'package:nhasixapp/presentation/cubits/source/source_state.dart';
 import 'package:nhasixapp/presentation/cubits/network/network_cubit.dart';
 import 'package:kuron_core/kuron_core.dart';
 import 'package:kuron_special/kuron_special.dart';
@@ -18,6 +19,7 @@ import '../../domain/usecases/reader_identity/reader_identity_usecases.dart';
 import 'common/source_selector.dart';
 
 import 'package:nhasixapp/core/config/remote_config_service.dart';
+import 'package:nhasixapp/core/config/source_video_profile_resolver.dart';
 import 'package:nhasixapp/core/constants/design_tokens.dart';
 
 import 'reader_avatar.dart';
@@ -31,9 +33,14 @@ class _SourceAuthIdentity {
 }
 
 class AppDrawerContent extends StatefulWidget {
-  const AppDrawerContent({super.key, this.isDrawer = true});
+  const AppDrawerContent({
+    super.key,
+    this.isDrawer = true,
+    this.videoProfileResolver,
+  });
 
   final bool isDrawer;
+  final SourceVideoProfileResolver? videoProfileResolver;
 
   @override
   State<AppDrawerContent> createState() => _AppDrawerContentState();
@@ -408,10 +415,20 @@ class _AppDrawerContentState extends State<AppDrawerContent>
                       final isOffline = networkState is! NetworkConnected;
 
                       // Get active source ID once for all feature checks
-                      final sourceId =
-                          context.read<SourceCubit>().state.activeSource?.id ??
-                          'nhentai';
+                      final activeSource = context
+                          .watch<SourceCubit>()
+                          .state
+                          .activeSource;
+                      final sourceId = activeSource?.id ?? 'nhentai';
                       final config = getIt<RemoteConfigService>();
+                      final resolver =
+                          widget.videoProfileResolver ??
+                          SourceVideoProfileResolver(
+                            remoteConfigService: config,
+                          );
+                      final isVideoSource =
+                          activeSource != null &&
+                          resolver.layoutFor(activeSource.id).isVideo;
 
                       return Column(
                         crossAxisAlignment: CrossAxisAlignment.start,
@@ -450,7 +467,7 @@ class _AppDrawerContentState extends State<AppDrawerContent>
                             _buildSectionLabel('EXPLORE', theme),
                             SizedBox(height: DesignTokens.spaceSm),
 
-                            // Favorite Galleries
+                            // Favorite Galleries / Watchlist
                             if (config.isFeatureEnabled(
                               sourceId,
                               (f) => f.favorite,
@@ -458,8 +475,12 @@ class _AppDrawerContentState extends State<AppDrawerContent>
                               _buildNavItem(
                                 context,
                                 icon: Icons.favorite_rounded,
-                                label: l10n.favoriteGalleries,
-                                route: AppRoute.favorites,
+                                label: isVideoSource
+                                    ? l10n.watchlistTab
+                                    : l10n.favoriteGalleries,
+                                route: isVideoSource
+                                    ? '${AppRoute.favorites}?tab=watchlist'
+                                    : '${AppRoute.favorites}?tab=bookmarks',
                                 isSelected: isSelected(AppRoute.favorites),
                                 theme: theme,
                               ),
@@ -467,8 +488,12 @@ class _AppDrawerContentState extends State<AppDrawerContent>
                             _buildNavItem(
                               context,
                               icon: Icons.history_rounded,
-                              label: l10n.viewHistory,
-                              route: AppRoute.history,
+                              label: isVideoSource
+                                  ? l10n.watchHistory
+                                  : l10n.viewHistory,
+                              route: isVideoSource
+                                  ? '${AppRoute.history}?tab=watching'
+                                  : '${AppRoute.history}?tab=reading',
                               isSelected: isSelected(AppRoute.history),
                               theme: theme,
                             ),
@@ -620,24 +645,39 @@ class _AppDrawerContentState extends State<AppDrawerContent>
           ),
           const SizedBox(height: 6),
 
-          // Subtitle badge
-          Container(
-            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 5),
-            decoration: BoxDecoration(
-              color: theme.colorScheme.surfaceContainerHighest,
-              borderRadius: BorderRadius.circular(DesignTokens.radius2xl),
-              border: Border.all(
-                color: theme.colorScheme.outline.withValues(alpha: 0.2),
-              ),
-            ),
-            child: Text(
-              l10n.appSubtitleDescription,
-              style: TextStyleConst.bodySmall.copyWith(
-                color: theme.colorScheme.onSurfaceVariant,
-                fontSize: 11,
-                fontWeight: FontWeight.w500,
-              ),
-            ),
+          // Subtitle badge: active source name when selected, else generic subtitle
+          BlocBuilder<SourceCubit, SourceState>(
+            builder: (context, sourceState) {
+              final activeSource = sourceState.activeSource;
+              final subtitleText =
+                  (activeSource != null &&
+                      activeSource.displayName.trim().isNotEmpty)
+                  ? activeSource.displayName
+                  : l10n.appSubtitleDescription;
+              return Container(
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 14,
+                  vertical: 5,
+                ),
+                decoration: BoxDecoration(
+                  color: theme.colorScheme.surfaceContainerHighest,
+                  borderRadius: BorderRadius.circular(DesignTokens.radius2xl),
+                  border: Border.all(
+                    color: theme.colorScheme.outline.withValues(alpha: 0.2),
+                  ),
+                ),
+                child: Text(
+                  subtitleText,
+                  style: TextStyleConst.bodySmall.copyWith(
+                    color: theme.colorScheme.onSurfaceVariant,
+                    fontSize: 11,
+                    fontWeight: FontWeight.w500,
+                  ),
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                ),
+              );
+            },
           ),
           if (_badge != null) ...[
             const SizedBox(height: 12),

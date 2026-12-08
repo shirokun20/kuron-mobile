@@ -6478,4 +6478,56 @@ class AppLocalizationsZh extends AppLocalizations {
   String kuronNotifDownloadGroupDoneTitle(String count) {
     return '已完成 $count 个下载';
   }
+
+  @override
+  String get readingTab => '阅读';
+
+  @override
+  String get watchingTab => '观看';
+
+  @override
+  String get bookmarksTab => '收藏';
+
+  @override
+  String get watchlistTab => '待看清单';
+
+  @override
+  String get watchHistory => '观看记录';
+
+  @override
+  String get watchNow => '立即观看';
+
+  @override
+  String get continueWatching => '继续观看';
+
+  @override
+  String resumeEpisodeAt(String episode, String time) {
+    return '在 $time 继续观看$episode';
+  }
+
+  @override
+  String watchProgressTime(String position, String duration) {
+    return '$position / $duration';
+  }
+
+  @override
+  String get watchEpisodeUnavailable => '剧集不可用';
+
+  @override
+  String get watchProgressUnavailable => '观看进度不可用';
+
+  @override
+  String get watchHistoryEmpty => '暂无观看记录。你观看的剧集会显示在这里。';
+
+  @override
+  String get watchlistEmpty => '待看清单为空。收藏视频以便稍后观看。';
+
+  @override
+  String get clearWatchingHistory => '清除观看记录？';
+
+  @override
+  String get removeWatchHistoryItem => '从观看记录中移除此标题？';
+
+  @override
+  String get videoBrowseSubtitle => '电影、剧集与分集';
 }

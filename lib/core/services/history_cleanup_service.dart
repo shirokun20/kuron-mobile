@@ -2,6 +2,7 @@ import 'dart:async';
 import 'package:logger/logger.dart';
 
 import '../../domain/entities/entities.dart';
+import '../../domain/repositories/user_data_repository.dart';
 import '../../domain/usecases/usecases.dart';
 import 'preferences_service.dart';
 
@@ -11,12 +12,14 @@ class HistoryCleanupService {
     required this.preferencesService,
     required this.clearHistoryUseCase,
     required this.getHistoryCountUseCase,
+    this.userDataRepository,
     Logger? logger,
   }) : _logger = logger ?? Logger();
 
   final PreferencesService preferencesService;
   final ClearHistoryUseCase clearHistoryUseCase;
   final GetHistoryCountUseCase getHistoryCountUseCase;
+  final UserDataRepository? userDataRepository;
   final Logger _logger;
 
   // Localization callback
@@ -151,13 +154,10 @@ class HistoryCleanupService {
   // Check if we should cleanup old history based on max days
   Future<bool> _shouldCleanupOldHistory(int maxDays) async {
     try {
-      final count = await getHistoryCountUseCase(const NoParams());
+      final readingCount = await getHistoryCountUseCase(const NoParams());
+      final watchCount = await userDataRepository?.getWatchHistoryCount() ?? 0;
+      final count = readingCount + watchCount;
       if (count == 0) return false;
-
-      // For now, we'll use a simple heuristic
-      // In a real implementation, you'd check actual history dates
-      // final threshold = Duration(days: maxDays);
-      // final now = DateTime.now();
 
       // This is simplified - in practice you'd query history by date
       return count > 100; // Simple threshold for demo
@@ -174,16 +174,19 @@ class HistoryCleanupService {
           args: {'reason': reason},
           fallback: 'Performing history cleanup: $reason'));
 
-      final countBefore = await getHistoryCountUseCase(const NoParams());
+      final readingBefore = await getHistoryCountUseCase(const NoParams());
+      final watchBefore = await userDataRepository?.getWatchHistoryCount() ?? 0;
+      final countBefore = readingBefore + watchBefore;
 
-      // Clear all history for now
-      // In a more sophisticated implementation, you could:
-      // - Only clear entries older than maxHistoryDays
-      // - Keep recent entries
-      // - Clear based on other criteria
-      await clearHistoryUseCase(const NoParams());
+      if (userDataRepository != null) {
+        await userDataRepository!.clearAllHistoryAtomically();
+      } else {
+        await clearHistoryUseCase(const NoParams());
+      }
 
-      final countAfter = await getHistoryCountUseCase(const NoParams());
+      final readingAfter = await getHistoryCountUseCase(const NoParams());
+      final watchAfter = await userDataRepository?.getWatchHistoryCount() ?? 0;
+      final countAfter = readingAfter + watchAfter;
       final clearedCount = countBefore - countAfter;
 
       _logger.i(_getLocalized('historyCleanupCompleted',
@@ -264,7 +267,9 @@ class HistoryCleanupService {
   Future<HistoryCleanupStatus> getCleanupStatus() async {
     try {
       final prefs = await preferencesService.getUserPreferences();
-      final historyCount = await getHistoryCountUseCase(const NoParams());
+      final readingCount = await getHistoryCountUseCase(const NoParams());
+      final watchCount = await userDataRepository?.getWatchHistoryCount() ?? 0;
+      final historyCount = readingCount + watchCount;
 
       return HistoryCleanupStatus(
         isEnabled: prefs.autoCleanupHistory,
