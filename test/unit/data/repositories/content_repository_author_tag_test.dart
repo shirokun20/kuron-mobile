@@ -91,30 +91,33 @@ void main() {
   });
 
   core.SearchFilter captured() {
-    final c = verify(() => source.search(captureAny())).captured.single
-        as core.SearchFilter;
+    final c =
+        verify(() => source.search(captureAny())).captured.single
+            as core.SearchFilter;
     return c;
   }
 
-  test('author tag keeps type `author` and the href slug (no prefix leak)',
-      () async {
-    await repository.getContentByTag(
-      tag: const Tag(
-        id: 0,
-        name: 'Total Genius',
-        type: 'author',
-        count: 0,
-        slug: 'total-genius',
-      ),
-    );
+  test(
+    'author tag keeps type `author` and the href slug (no prefix leak)',
+    () async {
+      await repository.getContentByTag(
+        tag: const Tag(
+          id: 0,
+          name: 'Total Genius',
+          type: 'author',
+          count: 0,
+          slug: 'total-genius',
+        ),
+      );
 
-    final filter = captured();
-    expect(filter.query, isEmpty);
-    expect(filter.includeTags, hasLength(1));
-    final item = filter.includeTags.single;
-    expect(item.type, 'author');
-    expect(item.name, 'author:total-genius');
-  });
+      final filter = captured();
+      expect(filter.query, isEmpty);
+      expect(filter.includeTags, hasLength(1));
+      final item = filter.includeTags.single;
+      expect(item.type, 'author');
+      expect(item.name, 'author:total-genius');
+    },
+  );
 
   test('artist tag routes with type `artist` and the href slug', () async {
     await repository.getContentByTag(
@@ -143,8 +146,10 @@ void main() {
       ),
     );
 
-    expect(captured().includeTags.single.name,
-        'artist:pig-on-a-journey-%e6%85%a2%e9%80%94%e7%9a%84%e7%8c%aa');
+    expect(
+      captured().includeTags.single.name,
+      'artist:pig-on-a-journey-%e6%85%a2%e9%80%94%e7%9a%84%e7%8c%aa',
+    );
   });
 
   test('falls back to the display name when no slug is present', () async {
@@ -166,4 +171,25 @@ void main() {
     expect(item.type, 'tag');
     expect(item.name, 'Action');
   });
+
+  test(
+    'searchContent preserves explicit genre and tag types for scraper routing',
+    () async {
+      await repository.searchContent(
+        SearchFilter(
+          tags: [
+            FilterItem.include('office', tagType: 'genre'),
+            FilterItem.include('boss', tagType: 'tag'),
+          ],
+        ),
+      );
+
+      final includeTags = captured().includeTags;
+      expect(includeTags, hasLength(2));
+      expect(includeTags[0].type, 'genre');
+      expect(includeTags[0].name, 'office');
+      expect(includeTags[1].type, 'tag');
+      expect(includeTags[1].name, 'boss');
+    },
+  );
 }

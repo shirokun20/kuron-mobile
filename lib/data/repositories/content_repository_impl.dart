@@ -1112,9 +1112,12 @@ class ContentRepositoryImpl implements ContentRepository {
 
     void process(List<FilterItem> items, String type) {
       for (final item in items) {
-        // `author` shares the artist bucket with `artist`; keep the real tag
-        // type so the scraper can route to authorSearch vs artistSearch.
-        final resolvedType = item.tagType == 'author' ? 'author' : type;
+        // Preserve explicit item.tagType (e.g. `author` vs `artist`, `genre` vs
+        // `tag`) so the scraper routes to authorSearch/genreSearch/tagSearch.
+        final explicitType = item.tagType?.trim();
+        final resolvedType = (explicitType != null && explicitType.isNotEmpty)
+            ? explicitType
+            : type;
         final coreItem = core.FilterItem(
           id: 0, // App doesn't store ID for filter items
           name: item.value,
