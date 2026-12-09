@@ -11,7 +11,9 @@ import 'package:cupertino_ui/cupertino_ui.dart';
 import 'package:flutter_localizations/flutter_localizations.dart'
     hide GlobalCupertinoLocalizations, GlobalMaterialLocalizations;
 import 'package:flutter_test/flutter_test.dart';
+import 'package:flutter/services.dart';
 import 'package:kuron_core/kuron_core.dart';
+import 'package:nhasixapp/core/utils/storage_settings.dart';
 import 'package:nhasixapp/l10n/app_localizations.dart';
 import 'package:nhasixapp/presentation/reader/reader_video_chapter.dart';
 
@@ -27,6 +29,66 @@ Widget _app(Widget child) => MaterialApp(
 );
 
 void main() {
+  testWidgets('saves and cancels a direct HLS playlist in the strip', (tester) async {
+    const chapter = ChapterData(
+      images: [],
+      videoSources: [
+        VideoStreamSource(
+          id: 'hls',
+          label: 'Server',
+          url: 'https://example.com/extensionless',
+          kind: VideoStreamKind.hls,
+          referer: 'https://example.com/watch',
+          headers: {'User-Agent': 'test'},
+        ),
+      ],
+    );
+    const channel = MethodChannel('kuron_native');
+    final messenger = tester.binding.defaultBinaryMessenger;
+    final starts = <Map<dynamic, dynamic>>[];
+    String? cancelled;
+    StorageSettings.setCustomRootForTesting(null);
+    addTearDown(StorageSettings.resetCacheForTesting);
+    messenger.setMockMethodCallHandler(channel, (call) async {
+      switch (call.method) {
+        case 'getHlsDownloadEnvironment':
+          return {'tempBytes': 1000, 'outputBytes': 1000};
+        case 'fetchHlsPlaylist':
+          return {
+            'url': 'https://cdn.example.com/video.m3u8',
+            'playlist': '#EXTM3U\n#EXTINF:10,\nclip.ts\n#EXT-X-ENDLIST',
+          };
+        case 'startHlsDownload':
+          starts.add(call.arguments as Map<dynamic, dynamic>);
+          return 'hls_1';
+        case 'getDownloadStatus':
+          return {'status': cancelled == null ? 'running' : 'cancelled'};
+        case 'cancelHlsDownload':
+          cancelled = call.arguments['downloadId'] as String;
+          return true;
+      }
+      throw StateError('Unexpected method');
+    });
+    addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
+
+    await tester.pumpWidget(_app(const ReaderVideoStrip(chapterData: chapter)));
+    await tester.tap(find.byTooltip('Save video'));
+    await tester.pump();
+    await tester.pump(const Duration(seconds: 7));
+    expect(starts, hasLength(1));
+    expect(
+      starts.single,
+      containsPair('url', 'https://cdn.example.com/video.m3u8'),
+    );
+    expect(starts.single, containsPair('fileName', 'video.mp4'));
+    expect(starts.single, containsPair('headers', {'User-Agent': 'test'}));
+    expect(find.text('Download quality'), findsNothing);
+    await tester.tap(find.byTooltip('Cancel Download'));
+    await tester.pump(const Duration(milliseconds: 500));
+    await tester.pumpAndSettle();
+    expect(cancelled, 'hls_1');
+  });
+
   group('isVideoChapter()', () {
     test('is false for a normal image chapter', () {
       expect(
@@ -217,9 +279,6 @@ void main() {
     });
   });
   group('isDirectFileStream()', () {
-    // Only a file can be handed to the downloader as-is. An HLS playlist is a
-    // list of segments, and an embed page computes its stream in JavaScript —
-    // offering Save for those would be a button that cannot deliver.
     test('accepts a direct video file', () {
       expect(isDirectFileStream('https://cdn.example.com/clip.mp4'), isTrue);
       expect(isDirectFileStream('https://cdn.example.com/clip.WEBM'), isTrue);

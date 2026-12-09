@@ -1,5 +1,6 @@
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:kuron_native/kuron_native.dart';
 import 'package:kuron_native/kuron_native_method_channel.dart';
 
 void main() {
@@ -22,6 +23,40 @@ void main() {
 
   test('getPlatformVersion', () async {
     expect(await platform.getPlatformVersion(), '42');
+  });
+
+  test('starts and cancels HLS through the native facade', () async {
+    final calls = <MethodCall>[];
+    TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+        .setMockMethodCallHandler(channel, (call) async {
+          calls.add(call);
+          return call.method == 'startHlsDownload' ? 'hls_42' : true;
+        });
+    final native = KuronNative();
+    final id = await native.startHlsDownload(
+      url: 'https://cdn.example.com/720.m3u8',
+      fileName: 'episode.mp4',
+      audioUrl: 'https://cdn.example.com/audio.m3u8',
+      headers: {'User-Agent': 'test'},
+      referer: 'https://example.com',
+      estimatedBytes: 1000,
+      outputDir: '/storage/custom',
+      unmeteredOnly: true,
+      notifyOnTerminal: false,
+    );
+    expect(id, 'hls_42');
+    expect(await native.cancelHlsDownload(id!), isTrue);
+    expect(calls.first.method, 'startHlsDownload');
+    expect(calls.first.arguments, containsPair('estimatedBytes', 1000));
+    expect(calls.first.arguments, containsPair('outputDir', '/storage/custom'));
+    expect(calls.first.arguments, containsPair('unmeteredOnly', true));
+    expect(calls.first.arguments, containsPair('notifyOnTerminal', false));
+    expect(
+      calls.first.arguments,
+      containsPair('headers', {'User-Agent': 'test'}),
+    );
+    expect(calls.last.method, 'cancelHlsDownload');
+    expect(calls.last.arguments, {'downloadId': id});
   });
 
   group('PDF Conversion Progress Callback Lifecycle', () {

@@ -237,6 +237,61 @@ class MethodChannelKuronNative extends KuronNativePlatform {
   }
 
   @override
+  Future<String?> startHlsDownload({
+    required String url,
+    required String fileName,
+    String? audioUrl,
+    String? sourceUrl,
+    String? outputDir,
+    String? referer,
+    Map<String, String> headers = const {},
+    int? estimatedBytes,
+    bool unmeteredOnly = false,
+    bool notifyOnTerminal = true,
+  }) => methodChannel.invokeMethod<String>('startHlsDownload', {
+    'url': url,
+    'fileName': fileName,
+    'audioUrl': audioUrl,
+    'sourceUrl': sourceUrl,
+    'outputDir': outputDir,
+    'referer': referer,
+    'headers': headers,
+    'estimatedBytes': estimatedBytes,
+    'unmeteredOnly': unmeteredOnly,
+    'notifyOnTerminal': notifyOnTerminal,
+  });
+
+  @override
+  Future<bool> cancelHlsDownload(String downloadId) async =>
+      await methodChannel.invokeMethod<bool>('cancelHlsDownload', {
+        'downloadId': downloadId,
+      }) ??
+      false;
+
+  @override
+  Future<Map<String, dynamic>?> getHlsDownloadEnvironment({
+    String? outputDir,
+  }) => methodChannel.invokeMapMethod<String, dynamic>(
+    'getHlsDownloadEnvironment',
+    {'outputDir': outputDir},
+  );
+
+  @override
+  Future<Map<String, dynamic>?> fetchHlsPlaylist({
+    required String url,
+    required String sourceUrl,
+    String? referer,
+    Map<String, String> headers = const {},
+    bool unmeteredOnly = false,
+  }) => methodChannel.invokeMapMethod<String, dynamic>('fetchHlsPlaylist', {
+    'url': url,
+    'sourceUrl': sourceUrl,
+    'referer': referer,
+    'headers': headers,
+    'unmeteredOnly': unmeteredOnly,
+  });
+
+  @override
   Future<Map<String, dynamic>?> getDownloadStatus(String downloadId) async {
     return await methodChannel.invokeMapMethod<String, dynamic>(
       'getDownloadStatus',

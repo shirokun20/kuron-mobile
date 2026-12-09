@@ -14,6 +14,7 @@ import '../../../domain/repositories/repositories.dart';
 import '../../../core/models/image_metadata.dart';
 import '../../../core/utils/offline_content_manager.dart';
 import '../../../core/services/image_metadata_service.dart';
+import '../../../core/services/hls_download_service.dart';
 import '../../../core/services/notification_service.dart';
 import '../../cubits/base/base_cubit.dart';
 
@@ -85,6 +86,7 @@ class DetailCubit extends BaseCubit<DetailState> {
     this._getWatchEpisodesUseCase,
     this._getChapterImagesUseCase,
     this._notificationService,
+    this.hlsDownloads = const HlsDownloadService(),
     required super.logger,
   }) : super(initialState: const DetailInitial());
 
@@ -105,10 +107,21 @@ class DetailCubit extends BaseCubit<DetailState> {
   final GetWatchEpisodesUseCase? _getWatchEpisodesUseCase;
   final GetChapterImagesUseCase? _getChapterImagesUseCase;
   final NotificationService? _notificationService;
+  final HlsDownloadService hlsDownloads;
 
   String? _lastSourceId;
   int _loadGeneration = 0;
+  int _chapterLaneGeneration = 0;
   int _episodeResolveGeneration = 0;
+  // Chapter languages requested by the search filter that led here
+  // (MangaDex `availableTranslatedLanguage[]`). Applied to the initial
+  // chapter load; English fallback is preserved by the lane presenter
+  // when a requested language has no chapters.
+  List<String>? _requestedChapterLanguages;
+
+  /// Requested chapter languages from the latest `loadContentDetail` call.
+  List<String>? get requestedChapterLanguagesForTesting =>
+      _requestedChapterLanguages;
 
   RemoteConfigService? get remoteConfigService => _remoteConfigService;
   NotificationService? get notificationService => _notificationService;
@@ -296,6 +309,17 @@ class DetailCubit extends BaseCubit<DetailState> {
   // cubit rebuilds and language switches without cross-pollution.
   final Map<String, List<Chapter>> _allChaptersByLang = {};
 
+  List<String>? _normalizeRequestedLanguages(List<String>? requested) {
+    if (requested == null) return null;
+    final seen = <String>[];
+    for (final raw in requested) {
+      final normalized = raw.trim().toLowerCase();
+      if (normalized.isEmpty || normalized == 'all') continue;
+      if (!seen.contains(normalized)) seen.add(normalized);
+    }
+    return seen.isEmpty ? null : List.unmodifiable(seen);
+  }
+
   String _chapterCacheKey(String? language, {String? scanGroup}) {
     final lang = language ?? 'default';
     return scanGroup != null && scanGroup.isNotEmpty
@@ -342,12 +366,21 @@ class DetailCubit extends BaseCubit<DetailState> {
   }
 
   // Load content detail by ID
-  Future<void> loadContentDetail(String contentId, {String? sourceId}) async {
+  Future<void> loadContentDetail(
+    String contentId, {
+    String? sourceId,
+    List<String>? requestedLanguages,
+  }) async {
     final generation = ++_loadGeneration;
+    // A new detail load supersedes any in-flight chapter-lane fetch.
+    _chapterLaneGeneration++;
     final normalizedSourceId = (sourceId != null && sourceId.trim().isNotEmpty)
         ? sourceId.trim()
         : null;
     _lastSourceId = normalizedSourceId;
+    _requestedChapterLanguages = _normalizeRequestedLanguages(
+      requestedLanguages,
+    );
     _allChaptersByLang.clear();
     try {
       logInfo('Loading content detail for ID: $contentId');
@@ -505,23 +538,30 @@ class DetailCubit extends BaseCubit<DetailState> {
       if (shouldLoadChaptersAsync) {
         // Load initial chapters filtered by the source's default language
         // (e.g. English for MangaDex and MangaFire) so users see the right language first.
-        final initialLanguage = content.sourceId == 'mangafire'
-            ? (content.tags.any(
-                    (t) =>
-                        t.type == '__mangafire_chapter_language' &&
-                        t.name.toLowerCase() == 'en',
-                  )
-                  ? 'en'
-                  : (content.language.isNotEmpty &&
-                            content.language != 'unknown'
+        // A search-filter language preference (MangaDex
+        // `availableTranslatedLanguage[]`) narrows/widens this lane and seeds
+        // the highlighted chip; English fallback stays in the presenter.
+        final requested = _requestedChapterLanguages;
+        final initialLanguage = requested != null && requested.isNotEmpty
+            ? requested.first
+            : (content.sourceId == 'mangafire'
+                  ? (content.tags.any(
+                          (t) =>
+                              t.type == '__mangafire_chapter_language' &&
+                              t.name.toLowerCase() == 'en',
+                        )
+                        ? 'en'
+                        : (content.language.isNotEmpty &&
+                              content.language != 'unknown')
                         ? content.language
-                        : 'en'))
-            : null;
+                        : 'en')
+                  : null);
         unawaited(
           _loadInitialChapters(
             content.id,
             sourceId: content.sourceId,
             language: initialLanguage,
+            languages: requested,
             generation: generation,
           ),
         );
@@ -651,6 +691,9 @@ class DetailCubit extends BaseCubit<DetailState> {
     int? page,
     int? limit,
   }) async {
+    // Generation guard: rapid taps / refresh races resolve in order —
+    // only the latest lane fetch may write to state.
+    final laneGeneration = ++_chapterLaneGeneration;
     final currentState = state;
     if (currentState is! DetailLoaded) {
       return;
@@ -675,7 +718,7 @@ class DetailCubit extends BaseCubit<DetailState> {
           page: page,
         ),
       );
-      if (isClosed) {
+      if (isClosed || laneGeneration != _chapterLaneGeneration) {
         return;
       }
 
@@ -699,7 +742,7 @@ class DetailCubit extends BaseCubit<DetailState> {
         ),
       );
     } catch (e, stackTrace) {
-      if (isClosed) return;
+      if (isClosed || laneGeneration != _chapterLaneGeneration) return;
       handleError(e, stackTrace, 'load chapter lane');
       final latestState = state;
       if (latestState is! DetailLoaded) {
@@ -722,6 +765,7 @@ class DetailCubit extends BaseCubit<DetailState> {
     String contentId, {
     required String sourceId,
     String? language,
+    List<String>? languages,
     int? generation,
   }) async {
     final currentState = state;
@@ -735,6 +779,7 @@ class DetailCubit extends BaseCubit<DetailState> {
           contentId: ContentId(contentId),
           sourceId: sourceId,
           language: language,
+          languages: languages,
         ),
       );
 
@@ -817,9 +862,14 @@ class DetailCubit extends BaseCubit<DetailState> {
         lastUpdated: DateTime.now(),
       ),
     );
+    final requested = _requestedChapterLanguages;
     await _loadInitialChapters(
       currentState.content.id,
       sourceId: currentState.content.sourceId,
+      language: requested != null && requested.isNotEmpty
+          ? requested.first
+          : null,
+      languages: requested,
     );
   }
 

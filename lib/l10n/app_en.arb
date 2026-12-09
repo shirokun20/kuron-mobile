@@ -4988,6 +4988,41 @@
   "sourceSafetyMixed": "Mixed 18+",
   "sourceSafetyAdult": "18+ NSFW",
   "videoFilterTitle": "Video Filters",
-  "videoSeeAll": "See All"
-
+  "videoSeeAll": "See All",
+  "hlsQualityTitle": "Download quality",
+  "hlsH264Tab": "Compatible H.264",
+  "hlsAv1Tab": "Data saver AV1",
+  "hlsH264Badge": "H.264",
+  "hlsAv1Badge": "AV1",
+  "hlsOriginalQuality": "Original quality",
+  "hlsGigabytes": "{size} GB",
+  "hlsMegabytes": "{size} MB",
+  "hlsLargeCellular": "Large file on cellular data ({size}).",
+  "hlsEncrypted": "Encrypted or DRM-protected HLS cannot be saved.",
+  "hlsUnsupported": "This HLS playlist cannot be saved. Only supported on-demand streams are available.",
+  "hlsInsufficientSpace": "Not enough space for the video and temporary files.",
+  "hlsUnmeteredRequired": "Connect to an unmetered network to save this video.",
+  "hlsOutputUnavailable": "The selected download folder is unavailable or cannot be written to.",
+  "hlsDownloadFailed": "Could not save the HLS video.",
+  "@hlsGigabytes": {
+    "placeholders": {
+      "size": {
+        "type": "String"
+      }
+    }
+  },
+  "@hlsMegabytes": {
+    "placeholders": {
+      "size": {
+        "type": "String"
+      }
+    }
+  },
+  "@hlsLargeCellular": {
+    "placeholders": {
+      "size": {
+        "type": "String"
+      }
+    }
+  }
 }

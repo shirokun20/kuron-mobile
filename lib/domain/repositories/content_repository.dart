@@ -83,6 +83,7 @@ abstract class ContentRepository {
     ContentId contentId, {
     String? sourceId,
     String? language,
+    List<String>? languages,
     String? scanGroup,
     int? page,
     int? offset,

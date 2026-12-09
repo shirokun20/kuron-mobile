@@ -11576,6 +11576,96 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'See All'**
   String get videoSeeAll;
+
+  /// No description provided for @hlsQualityTitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Download quality'**
+  String get hlsQualityTitle;
+
+  /// No description provided for @hlsH264Tab.
+  ///
+  /// In en, this message translates to:
+  /// **'Compatible H.264'**
+  String get hlsH264Tab;
+
+  /// No description provided for @hlsAv1Tab.
+  ///
+  /// In en, this message translates to:
+  /// **'Data saver AV1'**
+  String get hlsAv1Tab;
+
+  /// No description provided for @hlsH264Badge.
+  ///
+  /// In en, this message translates to:
+  /// **'H.264'**
+  String get hlsH264Badge;
+
+  /// No description provided for @hlsAv1Badge.
+  ///
+  /// In en, this message translates to:
+  /// **'AV1'**
+  String get hlsAv1Badge;
+
+  /// No description provided for @hlsOriginalQuality.
+  ///
+  /// In en, this message translates to:
+  /// **'Original quality'**
+  String get hlsOriginalQuality;
+
+  /// No description provided for @hlsGigabytes.
+  ///
+  /// In en, this message translates to:
+  /// **'{size} GB'**
+  String hlsGigabytes(String size);
+
+  /// No description provided for @hlsMegabytes.
+  ///
+  /// In en, this message translates to:
+  /// **'{size} MB'**
+  String hlsMegabytes(String size);
+
+  /// No description provided for @hlsLargeCellular.
+  ///
+  /// In en, this message translates to:
+  /// **'Large file on cellular data ({size}).'**
+  String hlsLargeCellular(String size);
+
+  /// No description provided for @hlsEncrypted.
+  ///
+  /// In en, this message translates to:
+  /// **'Encrypted or DRM-protected HLS cannot be saved.'**
+  String get hlsEncrypted;
+
+  /// No description provided for @hlsUnsupported.
+  ///
+  /// In en, this message translates to:
+  /// **'This HLS playlist cannot be saved. Only supported on-demand streams are available.'**
+  String get hlsUnsupported;
+
+  /// No description provided for @hlsInsufficientSpace.
+  ///
+  /// In en, this message translates to:
+  /// **'Not enough space for the video and temporary files.'**
+  String get hlsInsufficientSpace;
+
+  /// No description provided for @hlsUnmeteredRequired.
+  ///
+  /// In en, this message translates to:
+  /// **'Connect to an unmetered network to save this video.'**
+  String get hlsUnmeteredRequired;
+
+  /// No description provided for @hlsOutputUnavailable.
+  ///
+  /// In en, this message translates to:
+  /// **'The selected download folder is unavailable or cannot be written to.'**
+  String get hlsOutputUnavailable;
+
+  /// No description provided for @hlsDownloadFailed.
+  ///
+  /// In en, this message translates to:
+  /// **'Could not save the HLS video.'**
+  String get hlsDownloadFailed;
 }
 
 class _AppLocalizationsDelegate

@@ -6596,4 +6596,55 @@ class AppLocalizationsZh extends AppLocalizations {
 
   @override
   String get videoSeeAll => '查看全部';
+
+  @override
+  String get hlsQualityTitle => '下载画质';
+
+  @override
+  String get hlsH264Tab => '兼容 H.264';
+
+  @override
+  String get hlsAv1Tab => '省流量 AV1';
+
+  @override
+  String get hlsH264Badge => 'H.264';
+
+  @override
+  String get hlsAv1Badge => 'AV1';
+
+  @override
+  String get hlsOriginalQuality => '原始画质';
+
+  @override
+  String hlsGigabytes(String size) {
+    return '$size GB';
+  }
+
+  @override
+  String hlsMegabytes(String size) {
+    return '$size MB';
+  }
+
+  @override
+  String hlsLargeCellular(String size) {
+    return '使用移动数据下载大文件（$size）。';
+  }
+
+  @override
+  String get hlsEncrypted => '无法保存已加密或受 DRM 保护的 HLS 视频。';
+
+  @override
+  String get hlsUnsupported => '无法保存此 HLS 播放列表。仅支持兼容的点播视频。';
+
+  @override
+  String get hlsInsufficientSpace => '存储空间不足，无法保存视频及临时文件。';
+
+  @override
+  String get hlsUnmeteredRequired => '请连接到非按流量计费的网络后再保存视频。';
+
+  @override
+  String get hlsOutputUnavailable => '所选下载文件夹不可用或无法写入。';
+
+  @override
+  String get hlsDownloadFailed => '无法保存 HLS 视频。';
 }

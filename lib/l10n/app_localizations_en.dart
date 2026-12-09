@@ -6783,4 +6783,59 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get videoSeeAll => 'See All';
+
+  @override
+  String get hlsQualityTitle => 'Download quality';
+
+  @override
+  String get hlsH264Tab => 'Compatible H.264';
+
+  @override
+  String get hlsAv1Tab => 'Data saver AV1';
+
+  @override
+  String get hlsH264Badge => 'H.264';
+
+  @override
+  String get hlsAv1Badge => 'AV1';
+
+  @override
+  String get hlsOriginalQuality => 'Original quality';
+
+  @override
+  String hlsGigabytes(String size) {
+    return '$size GB';
+  }
+
+  @override
+  String hlsMegabytes(String size) {
+    return '$size MB';
+  }
+
+  @override
+  String hlsLargeCellular(String size) {
+    return 'Large file on cellular data ($size).';
+  }
+
+  @override
+  String get hlsEncrypted => 'Encrypted or DRM-protected HLS cannot be saved.';
+
+  @override
+  String get hlsUnsupported =>
+      'This HLS playlist cannot be saved. Only supported on-demand streams are available.';
+
+  @override
+  String get hlsInsufficientSpace =>
+      'Not enough space for the video and temporary files.';
+
+  @override
+  String get hlsUnmeteredRequired =>
+      'Connect to an unmetered network to save this video.';
+
+  @override
+  String get hlsOutputUnavailable =>
+      'The selected download folder is unavailable or cannot be written to.';
+
+  @override
+  String get hlsDownloadFailed => 'Could not save the HLS video.';
 }

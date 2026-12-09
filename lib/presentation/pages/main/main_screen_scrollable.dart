@@ -48,6 +48,8 @@ import 'package:nhasixapp/presentation/pages/main/widgets/main_featured_card.dar
 import 'package:nhasixapp/presentation/cubits/source/source_cubit.dart';
 import 'package:nhasixapp/presentation/cubits/source/source_state.dart';
 import 'package:kuron_core/kuron_core.dart' hide SearchFilter, SortOption;
+import 'package:nhasixapp/presentation/search/dynamic_form_search_ui.dart'
+    show DynamicFormSearchUI;
 import 'package:kuron_generic/kuron_generic.dart' show SearchFormFieldType;
 import 'package:nhasixapp/presentation/widgets/welcome_onboarding_sheet.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -1488,11 +1490,22 @@ class _MainScreenScrollableState extends State<MainScreenScrollable>
 
   // Handle content tap to navigate to detail screen
   void _onContentTap(Content content) async {
+    // Carry the search filter's translated-language preference (MangaDex
+    // `availableTranslatedLanguage[]`) into detail so the initial chapter
+    // load highlights the matching language chip. `originalLanguage[]`
+    // stays out: it describes the series, not the chapter filter.
+    final requestedLanguages = _isShowingSearchResults
+        ? DynamicFormSearchUI.extractSearchLanguages(_currentSearchFilter)
+              .translatedLanguages
+        : const <String>[];
     final searchFilter = await AppRouter.goToContentDetail(
       context,
       content.id,
       sourceId: content.sourceId,
       content: content,
+      requestedTranslatedLanguages: requestedLanguages.isEmpty
+          ? null
+          : requestedLanguages,
     );
 
     // If user searched by tag from detail screen, trigger search

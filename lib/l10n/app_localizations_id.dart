@@ -6811,4 +6811,60 @@ class AppLocalizationsId extends AppLocalizations {
 
   @override
   String get videoSeeAll => 'Lihat Semua';
+
+  @override
+  String get hlsQualityTitle => 'Kualitas unduhan';
+
+  @override
+  String get hlsH264Tab => 'Kompatibel H.264';
+
+  @override
+  String get hlsAv1Tab => 'Hemat Kuota AV1';
+
+  @override
+  String get hlsH264Badge => 'H.264';
+
+  @override
+  String get hlsAv1Badge => 'AV1';
+
+  @override
+  String get hlsOriginalQuality => 'Kualitas asli';
+
+  @override
+  String hlsGigabytes(String size) {
+    return '$size GB';
+  }
+
+  @override
+  String hlsMegabytes(String size) {
+    return '$size MB';
+  }
+
+  @override
+  String hlsLargeCellular(String size) {
+    return 'File besar di jaringan seluler ($size).';
+  }
+
+  @override
+  String get hlsEncrypted =>
+      'HLS terenkripsi atau dilindungi DRM tidak dapat disimpan.';
+
+  @override
+  String get hlsUnsupported =>
+      'Playlist HLS ini tidak dapat disimpan. Hanya tayangan sesuai permintaan yang didukung.';
+
+  @override
+  String get hlsInsufficientSpace =>
+      'Ruang penyimpanan tidak cukup untuk video dan file sementara.';
+
+  @override
+  String get hlsUnmeteredRequired =>
+      'Sambungkan ke jaringan tanpa batas kuota untuk menyimpan video ini.';
+
+  @override
+  String get hlsOutputUnavailable =>
+      'Folder unduhan yang dipilih tidak tersedia atau tidak dapat ditulisi.';
+
+  @override
+  String get hlsDownloadFailed => 'Video HLS gagal disimpan.';
 }

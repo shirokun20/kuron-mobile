@@ -40,6 +40,7 @@ class VideoDetailView extends StatelessWidget {
     this.onRetryChapters,
     this.onOpenInBrowser,
     this.onSaveDirectVideo,
+    this.onCancelVideoSave,
     this.isSavingVideo = false,
     this.savingProgress,
     this.tagsSection,
@@ -69,6 +70,7 @@ class VideoDetailView extends StatelessWidget {
   final VoidCallback? onRetryChapters;
   final VoidCallback? onOpenInBrowser;
   final ValueChanged<VideoStreamSource>? onSaveDirectVideo;
+  final VoidCallback? onCancelVideoSave;
   final bool isSavingVideo;
   final double? savingProgress;
   final Widget? tagsSection;
@@ -101,7 +103,7 @@ class VideoDetailView extends StatelessWidget {
     final canSaveDirect =
         canDownload &&
         selectedStream != null &&
-        isDirectFileStream(selectedStream.url) &&
+        canSaveVideoSource(selectedStream) &&
         onSaveDirectVideo != null;
 
     return Column(
@@ -169,6 +171,7 @@ class VideoDetailView extends StatelessWidget {
                           onRetryChapters: onRetryChapters,
                           onOpenInBrowser: onOpenInBrowser,
                           onSaveDirectVideo: onSaveDirectVideo,
+                          onCancelVideoSave: onCancelVideoSave,
                         ),
                         if (videoState.isResolvingEpisode) ...[
                           const SizedBox(height: DesignTokens.spaceMd),
@@ -588,6 +591,7 @@ class _VideoPrimaryActionBar extends StatelessWidget {
     this.onRetryChapters,
     this.onOpenInBrowser,
     this.onSaveDirectVideo,
+    this.onCancelVideoSave,
   });
 
   final VideoPrimaryCta? cta;
@@ -601,6 +605,7 @@ class _VideoPrimaryActionBar extends StatelessWidget {
   final VoidCallback? onRetryChapters;
   final VoidCallback? onOpenInBrowser;
   final ValueChanged<VideoStreamSource>? onSaveDirectVideo;
+  final VoidCallback? onCancelVideoSave;
 
   String _ctaLabel(VideoPrimaryCta target) {
     switch (target.mode) {
@@ -707,7 +712,7 @@ class _VideoPrimaryActionBar extends StatelessWidget {
               const SizedBox(width: DesignTokens.spaceSm),
               OutlinedButton.icon(
                 onPressed: isSavingVideo
-                    ? null
+                    ? onCancelVideoSave
                     : () => onSaveDirectVideo?.call(selectedStream!),
                 style: OutlinedButton.styleFrom(
                   minimumSize: const Size(0, 48),
@@ -725,7 +730,9 @@ class _VideoPrimaryActionBar extends StatelessWidget {
                         ),
                       )
                     : const Icon(Icons.download_rounded, size: 20),
-                label: Text(l10n.download),
+                label: Text(
+                  onCancelVideoSave == null ? l10n.download : l10n.cancel,
+                ),
               ),
             ],
           ],

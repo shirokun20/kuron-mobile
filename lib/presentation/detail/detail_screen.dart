@@ -94,6 +94,11 @@ class DetailScreen extends StatefulWidget {
   // cover + title render instantly during the Hero flight while the rest of
   // the detail (chapters, metadata, related) loads in the background.
   final Content? preloadedContent;
+
+  /// Chapter languages requested by the search filter that led here
+  /// (e.g. MangaDex `availableTranslatedLanguage[]`). Applied to the
+  /// initial chapter load and used to highlight the active language chip.
+  final List<String>? requestedTranslatedLanguages;
   final DetailCubit? detailCubit;
   final FavoriteCubit Function()? favoriteCubitFactory;
   final TagBlacklistService? tagBlacklistService;
@@ -104,6 +109,7 @@ class DetailScreen extends StatefulWidget {
     this.sourceId,
     this.chapterId,
     this.preloadedContent,
+    this.requestedTranslatedLanguages,
     this.detailCubit,
     this.favoriteCubitFactory,
     this.tagBlacklistService,
@@ -203,6 +209,23 @@ class DetailScreen extends StatefulWidget {
   static String synopsisForTesting(Content content) {
     return (content.subTitle ?? '').trim();
   }
+  /// First requested chapter language normalized for chip matching
+  /// (e.g. `Indonesian` → `id`). Skips blanks, `unknown`, and the `all`
+  /// sentinel. Null means "no preference": the chapter section keeps its
+  /// English-first default.
+  static String? normalizeRequestedLanguage(List<String>? requested) {
+    if (requested == null) return null;
+    for (final raw in requested) {
+      final normalized = ChapterLanguagePresenter.normalize(raw.trim());
+      if (normalized.isEmpty ||
+          normalized == unknownChapterLanguageKey ||
+          normalized == 'all') {
+        continue;
+      }
+      return normalized;
+    }
+    return null;
+  }
 
   static String? _deriveHentainexusDetailThumbUrlForTesting(String imageUrl) {
     final uri = Uri.tryParse(imageUrl);
@@ -250,8 +273,14 @@ class _DetailScreenState extends State<DetailScreen> {
       false; // Add navigation lock to prevent multiple simultaneous navigation
   bool _isSavingDirectVideo = false;
   double? _directVideoSaveProgress;
+  VoidCallback? _cancelVideoSave;
   int _historyRefreshToken = 0;
   late final DetailMangaFireCoordinator _mangaFireCoordinator;
+  // Active chapter language chip for non-MangaFire sources. Seeded from the
+  // search filter (`requestedTranslatedLanguages`); taps update it so the
+  // highlight follows the loaded lane. Null falls back to the presenter's
+  // English-first default inside DetailChapterSection.
+  String? _genericSelectedLanguageKey;
 
   String _resolveDetailHeaderImageUrl(Content content) {
     return DetailScreen.resolveDetailHeaderImageUrlForTesting(content);
@@ -705,6 +734,9 @@ class _DetailScreenState extends State<DetailScreen> {
   @override
   void initState() {
     super.initState();
+    _genericSelectedLanguageKey = DetailScreen.normalizeRequestedLanguage(
+      widget.requestedTranslatedLanguages,
+    );
     _detailCubit = widget.detailCubit ?? context.read<DetailCubit>();
     _mangaFireCoordinator = DetailMangaFireCoordinator(
       detailCubit: _detailCubit,
@@ -803,6 +835,7 @@ class _DetailScreenState extends State<DetailScreen> {
     await _detailCubit.loadContentDetail(
       widget.contentId,
       sourceId: _resolveInitialSourceId(),
+      requestedLanguages: widget.requestedTranslatedLanguages,
     );
 
     // Second call: Load related content independently
@@ -1075,6 +1108,7 @@ class _DetailScreenState extends State<DetailScreen> {
         onOpenInBrowser: () => _handleMenuAction('open_browser', content),
         onSaveDirectVideo: (stream) => _saveDirectVideo(content, stream),
         isSavingVideo: _isSavingDirectVideo,
+        onCancelVideoSave: _cancelVideoSave,
         savingProgress: _directVideoSaveProgress,
         tagsSection: _buildTagsSection(content),
         relatedSection: _buildRelatedContentSection(
@@ -1650,7 +1684,9 @@ class _DetailScreenState extends State<DetailScreen> {
                           .toList();
                       return keys.isNotEmpty ? keys : null;
                     })(),
-              selectedLanguageKey: mangafireLanguageKey,
+              selectedLanguageKey: content.sourceId == 'mangafire'
+                  ? mangafireLanguageKey
+                  : _genericSelectedLanguageKey,
               isLoadingSelectedLanguage: content.sourceId == 'mangafire'
                   ? _mangaFireCoordinator.isLoadingLane
                   : detailState.isChaptersLoading,
@@ -1663,6 +1699,10 @@ class _DetailScreenState extends State<DetailScreen> {
                     ),
                   );
                 } else {
+                  setState(() {
+                    _genericSelectedLanguageKey =
+                        ChapterLanguagePresenter.normalize(languageKey);
+                  });
                   unawaited(
                     _detailCubit.loadChapterLane(
                       language: ChapterLanguagePresenter.normalize(languageKey),
@@ -1966,22 +2006,25 @@ class _DetailScreenState extends State<DetailScreen> {
       _directVideoSaveProgress = null;
     });
     try {
-      await saveChapterVideo(
+      await saveVideoSource(
         context,
-        stream.url,
+        stream,
         title: content.title,
-        referer: stream.referer,
+        hlsDownloads: _detailCubit.hlsDownloads,
+        onCancelAvailable: (cancel) {
+          if (mounted) setState(() => _cancelVideoSave = cancel);
+        },
         notificationService: _detailCubit.notificationService,
         onProgress: (value) {
           if (!mounted) return;
           setState(() => _directVideoSaveProgress = value);
         },
-        isMounted: () => mounted,
       );
     } finally {
       if (mounted) {
         setState(() {
           _isSavingDirectVideo = false;
+          _cancelVideoSave = null;
           _directVideoSaveProgress = null;
         });
       }

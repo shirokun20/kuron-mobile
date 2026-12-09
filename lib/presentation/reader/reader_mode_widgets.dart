@@ -569,6 +569,7 @@ class _ReaderContentWidgetState extends State<_ReaderContentWidget> {
                   chapterData: chapterData,
                   title: state.content?.title,
                   notificationService: widget.cubit.notificationService,
+                  hlsDownloads: widget.cubit.hlsDownloads,
                 ),
               );
             }
@@ -699,6 +700,7 @@ class _ReaderContentWidgetState extends State<_ReaderContentWidget> {
           chapterData: chapterData,
           title: widget.state.content?.title,
           notificationService: widget.cubit.notificationService,
+          hlsDownloads: widget.cubit.hlsDownloads,
         ),
       ),
     );

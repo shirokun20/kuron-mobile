@@ -3882,5 +3882,20 @@
   "sourceSafetyMixed": "Campuran 18+",
   "sourceSafetyAdult": "18+ NSFW",
   "videoFilterTitle": "Filter Video",
-  "videoSeeAll": "Lihat Semua"
+  "videoSeeAll": "Lihat Semua",
+  "hlsQualityTitle": "Kualitas unduhan",
+  "hlsH264Tab": "Kompatibel H.264",
+  "hlsAv1Tab": "Hemat Kuota AV1",
+  "hlsH264Badge": "H.264",
+  "hlsAv1Badge": "AV1",
+  "hlsOriginalQuality": "Kualitas asli",
+  "hlsGigabytes": "{size} GB",
+  "hlsMegabytes": "{size} MB",
+  "hlsLargeCellular": "File besar di jaringan seluler ({size}).",
+  "hlsEncrypted": "HLS terenkripsi atau dilindungi DRM tidak dapat disimpan.",
+  "hlsUnsupported": "Playlist HLS ini tidak dapat disimpan. Hanya tayangan sesuai permintaan yang didukung.",
+  "hlsInsufficientSpace": "Ruang penyimpanan tidak cukup untuk video dan file sementara.",
+  "hlsUnmeteredRequired": "Sambungkan ke jaringan tanpa batas kuota untuk menyimpan video ini.",
+  "hlsOutputUnavailable": "Folder unduhan yang dipilih tidak tersedia atau tidak dapat ditulisi.",
+  "hlsDownloadFailed": "Video HLS gagal disimpan."
 }

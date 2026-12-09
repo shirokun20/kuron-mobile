@@ -2,16 +2,18 @@ import 'dart:async';
 
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
-import 'package:kuron_core/kuron_core.dart'
-    show ChapterData, VideoStreamSource;
+import 'package:kuron_core/kuron_core.dart' show ChapterData, VideoStreamSource;
 import 'package:kuron_native/kuron_native.dart';
 import 'package:logger/logger.dart';
 import 'package:url_launcher/url_launcher.dart';
 
 import '../../core/constants/design_tokens.dart';
 import '../../core/constants/text_style_const.dart';
+import '../../core/services/hls_download_service.dart';
 import '../../core/services/notification_service.dart';
 import '../../core/utils/snackbar_utils.dart';
+import '../../domain/services/hls_master_playlist_parser.dart';
+import 'hls_video_save.dart';
 import 'state/reader_cubit.dart';
 import '../../l10n/app_localizations.dart';
 
@@ -191,11 +193,7 @@ Future<void> copyMagnetLink(BuildContext context, String url) async {
   }
 }
 
-/// Whether [url] is a playable file rather than a playlist or an embed page.
-///
-/// Only a direct file can be saved as-is: an HLS `.m3u8` is a list of segments
-/// and an embed page computes its stream in JavaScript, so both would need
-/// machinery that does not exist. Save is offered for these alone.
+/// Whether [url] points to a single progressive video file.
 bool isDirectFileStream(String url) {
   var path = Uri.tryParse(url)?.path.toLowerCase() ?? '';
   while (path.endsWith('/') && path.length > 1) {
@@ -208,6 +206,42 @@ bool isDirectFileStream(String url) {
     '.m4v',
     '.mkv',
   ].any((extension) => path.endsWith(extension));
+}
+
+bool canSaveVideoSource(VideoStreamSource source) =>
+    isHlsVideoSource(source) || isDirectFileStream(source.url);
+
+Future<void> saveVideoSource(
+  BuildContext context,
+  VideoStreamSource source, {
+  required HlsDownloadService hlsDownloads,
+  required ValueChanged<VoidCallback> onCancelAvailable,
+  String? title,
+  String? fallbackReferer,
+  NotificationService? notificationService,
+  ValueChanged<double?>? onProgress,
+  ValueChanged<String?>? onProgressText,
+}) {
+  final referer = source.referer ?? fallbackReferer;
+  if (isHlsVideoSource(source)) {
+    return showHlsVideoSave(
+      context,
+      service: hlsDownloads,
+      source: source.copyWith(referer: referer),
+      fileName: videoFileName(title: title, url: 'video.mp4'),
+      onProgress: onProgress,
+      onCancelAvailable: onCancelAvailable,
+    );
+  }
+  return saveChapterVideo(
+    context,
+    source.url,
+    title: title,
+    referer: referer,
+    notificationService: notificationService,
+    onProgress: onProgress,
+    onProgressText: onProgressText,
+  );
 }
 
 /// Save a chapter's video to `Download/Kuron/<fileName>` with request headers,
@@ -421,6 +455,7 @@ class ReaderVideoChapter extends StatefulWidget {
 class _ReaderVideoChapterState extends State<ReaderVideoChapter> {
   int _selected = 0;
   bool _saving = false;
+  VoidCallback? _cancelSave;
   double? _saveProgress;
   String? _saveProgressText;
 
@@ -432,7 +467,7 @@ class _ReaderVideoChapterState extends State<ReaderVideoChapter> {
     }
   }
 
-  Future<void> _handleSave(String stream) async {
+  Future<void> _handleSave(VideoStreamSource stream) async {
     if (_saving) return;
     setState(() {
       _saving = true;
@@ -440,13 +475,16 @@ class _ReaderVideoChapterState extends State<ReaderVideoChapter> {
       _saveProgressText = null;
     });
     try {
-      await saveChapterVideo(
+      await saveVideoSource(
         context,
         stream,
+        hlsDownloads: widget.cubit.hlsDownloads,
+        onCancelAvailable: (cancel) {
+          if (mounted) setState(() => _cancelSave = cancel);
+        },
         title: widget.cubit.state.content?.title,
-        referer: widget.chapterData.videoReferer,
+        fallbackReferer: widget.chapterData.videoReferer,
         notificationService: widget.cubit.notificationService,
-        isMounted: () => mounted,
         onProgress: (p) {
           if (mounted) {
             setState(() => _saveProgress = p);
@@ -462,6 +500,7 @@ class _ReaderVideoChapterState extends State<ReaderVideoChapter> {
       if (mounted) {
         setState(() {
           _saving = false;
+          _cancelSave = null;
           _saveProgress = null;
           _saveProgressText = null;
         });
@@ -508,10 +547,11 @@ class _ReaderVideoChapterState extends State<ReaderVideoChapter> {
                   title: widget.cubit.state.content?.title,
                 );
               },
-              onSave: !magnet && isDirectFileStream(stream)
-                  ? () => _handleSave(stream)
+              onSave: !magnet && canSaveVideoSource(current)
+                  ? () => _handleSave(current)
                   : null,
               isSaving: _saving,
+              onCancelSave: _cancelSave,
               saveProgress: _saveProgress,
               saveProgressText: _saveProgressText,
               onCopyMagnet: magnet
@@ -550,6 +590,7 @@ class ReaderVideoStrip extends StatefulWidget {
     required this.chapterData,
     this.title,
     this.notificationService,
+    this.hlsDownloads = const HlsDownloadService(),
   });
 
   final ChapterData chapterData;
@@ -557,6 +598,7 @@ class ReaderVideoStrip extends StatefulWidget {
   /// Chapter title, shown in the player header and used as the saved filename.
   final String? title;
   final NotificationService? notificationService;
+  final HlsDownloadService hlsDownloads;
 
   @override
   State<ReaderVideoStrip> createState() => _ReaderVideoStripState();
@@ -565,6 +607,7 @@ class ReaderVideoStrip extends StatefulWidget {
 class _ReaderVideoStripState extends State<ReaderVideoStrip> {
   int _selected = 0;
   bool _saving = false;
+  VoidCallback? _cancelSave;
   double? _saveProgress;
 
   @override
@@ -575,20 +618,23 @@ class _ReaderVideoStripState extends State<ReaderVideoStrip> {
     }
   }
 
-  Future<void> _handleSave(String stream) async {
+  Future<void> _handleSave(VideoStreamSource stream) async {
     if (_saving) return;
     setState(() {
       _saving = true;
       _saveProgress = null;
     });
     try {
-      await saveChapterVideo(
+      await saveVideoSource(
         context,
         stream,
+        hlsDownloads: widget.hlsDownloads,
+        onCancelAvailable: (cancel) {
+          if (mounted) setState(() => _cancelSave = cancel);
+        },
         title: widget.title,
-        referer: widget.chapterData.videoReferer,
+        fallbackReferer: widget.chapterData.videoReferer,
         notificationService: widget.notificationService,
-        isMounted: () => mounted,
         onProgress: (p) {
           if (mounted) {
             setState(() => _saveProgress = p);
@@ -599,6 +645,7 @@ class _ReaderVideoStripState extends State<ReaderVideoStrip> {
       if (mounted) {
         setState(() {
           _saving = false;
+          _cancelSave = null;
           _saveProgress = null;
         });
       }
@@ -685,9 +732,11 @@ class _ReaderVideoStripState extends State<ReaderVideoStrip> {
                       color: cs.onSurfaceVariant,
                       tooltip: 'Copy magnet',
                     )
-                  else if (isDirectFileStream(stream))
+                  else if (canSaveVideoSource(current))
                     IconButton(
-                      onPressed: _saving ? null : () => _handleSave(stream),
+                      onPressed: _saving
+                          ? _cancelSave
+                          : () => _handleSave(current),
                       icon: _saving
                           ? SizedBox(
                               width: 18,
@@ -699,7 +748,9 @@ class _ReaderVideoStripState extends State<ReaderVideoStrip> {
                             )
                           : const Icon(Icons.download_rounded, size: 20),
                       color: cs.onSurfaceVariant,
-                      tooltip: _saving && _saveProgress != null
+                      tooltip: _cancelSave != null
+                          ? l10n?.cancelDownload
+                          : _saving && _saveProgress != null
                           ? 'Saving ${(_saveProgress! * 100).round()}%'
                           : (l10n?.readerVideoSave ?? 'Save video'),
                     ),
@@ -777,6 +828,7 @@ class VideoPosterCard extends StatelessWidget {
     required this.onPlay,
     this.title,
     this.onSave,
+    this.onCancelSave,
     this.streamUrls = const [],
     this.streamLabels = const [],
     this.selectedIndex = 0,
@@ -795,10 +847,9 @@ class VideoPosterCard extends StatelessWidget {
   /// still identifies itself.
   final String? title;
 
-  /// Save action, shown only for a directly downloadable file. An HLS playlist
-  /// or an embed page has nothing to hand the downloader, so the caller passes
-  /// null rather than the card pretending.
+  /// Save action for progressive files and HLS VOD streams.
   final Future<void> Function()? onSave;
+  final VoidCallback? onCancelSave;
 
   final List<String> streamUrls;
   final List<String> streamLabels;
@@ -877,7 +928,7 @@ class VideoPosterCard extends StatelessWidget {
               ] else if (onSave != null) ...[
                 const SizedBox(height: DesignTokens.spaceSm),
                 TextButton.icon(
-                  onPressed: isSaving ? null : onSave,
+                  onPressed: isSaving ? onCancelSave : onSave,
                   icon: isSaving
                       ? SizedBox(
                           width: 16,
@@ -889,7 +940,9 @@ class VideoPosterCard extends StatelessWidget {
                         )
                       : const Icon(Icons.download_rounded, size: 20),
                   label: Text(
-                    isSaving
+                    onCancelSave != null
+                        ? (l10n?.cancelDownload ?? 'Cancel download')
+                        : isSaving
                         ? (saveProgressText ??
                               (saveProgress != null
                                   ? 'Saving ${(saveProgress! * 100).round()}%'

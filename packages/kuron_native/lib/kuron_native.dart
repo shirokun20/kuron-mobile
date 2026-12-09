@@ -110,6 +110,56 @@ class KuronNative {
     );
   }
 
+  /// Queues a selected, unencrypted VOD media playlist and optional audio.
+  /// The returned ID can be polled with [getDownloadStatus].
+  Future<String?> startHlsDownload({
+    required String url,
+    required String fileName,
+    String? audioUrl,
+    String? sourceUrl,
+    String? outputDir,
+    String? referer,
+    Map<String, String> headers = const {},
+    int? estimatedBytes,
+    bool unmeteredOnly = false,
+    bool notifyOnTerminal = true,
+  }) => KuronNativePlatform.instance.startHlsDownload(
+    url: url,
+    fileName: fileName,
+    audioUrl: audioUrl,
+    sourceUrl: sourceUrl,
+    outputDir: outputDir,
+    referer: referer,
+    headers: headers,
+    estimatedBytes: estimatedBytes,
+    unmeteredOnly: unmeteredOnly,
+    notifyOnTerminal: notifyOnTerminal,
+  );
+
+  /// Requests cancellation before the MP4 is published.
+  Future<bool> cancelHlsDownload(String downloadId) =>
+      KuronNativePlatform.instance.cancelHlsDownload(downloadId);
+
+  Future<Map<String, dynamic>?> getHlsDownloadEnvironment({
+    String? outputDir,
+  }) => KuronNativePlatform.instance.getHlsDownloadEnvironment(
+    outputDir: outputDir,
+  );
+
+  Future<Map<String, dynamic>?> fetchHlsPlaylist({
+    required String url,
+    required String sourceUrl,
+    String? referer,
+    Map<String, String> headers = const {},
+    bool unmeteredOnly = false,
+  }) => KuronNativePlatform.instance.fetchHlsPlaylist(
+    url: url,
+    sourceUrl: sourceUrl,
+    referer: referer,
+    headers: headers,
+    unmeteredOnly: unmeteredOnly,
+  );
+
   Future<Map<String, dynamic>?> getDownloadStatus(String downloadId) {
     return KuronNativePlatform.instance.getDownloadStatus(downloadId);
   }

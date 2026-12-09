@@ -1,0 +1,5 @@
+<resources>
+    <string name="hls_video_downloads">视频下载</string>
+    <string name="hls_video_saved">视频下载完成</string>
+    <string name="hls_video_failed">视频下载失败</string>
+</resources>

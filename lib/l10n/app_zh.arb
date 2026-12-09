@@ -4478,5 +4478,20 @@
   "sourceSafetyMixed": "混合 18+",
   "sourceSafetyAdult": "18+ NSFW",
   "videoFilterTitle": "视频筛选",
-  "videoSeeAll": "查看全部"
+  "videoSeeAll": "查看全部",
+  "hlsQualityTitle": "下载画质",
+  "hlsH264Tab": "兼容 H.264",
+  "hlsAv1Tab": "省流量 AV1",
+  "hlsH264Badge": "H.264",
+  "hlsAv1Badge": "AV1",
+  "hlsOriginalQuality": "原始画质",
+  "hlsGigabytes": "{size} GB",
+  "hlsMegabytes": "{size} MB",
+  "hlsLargeCellular": "使用移动数据下载大文件（{size}）。",
+  "hlsEncrypted": "无法保存已加密或受 DRM 保护的 HLS 视频。",
+  "hlsUnsupported": "无法保存此 HLS 播放列表。仅支持兼容的点播视频。",
+  "hlsInsufficientSpace": "存储空间不足，无法保存视频及临时文件。",
+  "hlsUnmeteredRequired": "请连接到非按流量计费的网络后再保存视频。",
+  "hlsOutputUnavailable": "所选下载文件夹不可用或无法写入。",
+  "hlsDownloadFailed": "无法保存 HLS 视频。"
 }

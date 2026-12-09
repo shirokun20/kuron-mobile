@@ -210,4 +210,73 @@ void main() {
     expect(find.text('Portuguese  1'), findsNWidgets(2));
     expect(find.text('Spanish  1'), findsNWidgets(2));
   });
+
+  testWidgets('highlights the search-requested language chip', (tester) async {
+    await tester.pumpWidget(
+      wrap(
+        DetailChapterSection(
+          content: content([
+            chapter('en-1', 'English 1', 'en'),
+            chapter('id-1', 'Indonesian 1', 'id'),
+          ]),
+          chapterHistory: const {},
+          onChapterTap: (_) {},
+          onViewAll: (_) {},
+          formatDate: (_) => 'today',
+          formatLanguageLabel: label,
+          canDownload: false,
+          availableLanguageKeys: const ['en', 'id'],
+          selectedLanguageKey: 'id',
+        ),
+      ),
+    );
+
+    final chips = tester
+        .widgetList<ChoiceChip>(find.byType(ChoiceChip))
+        .toList();
+    ChoiceChip chipFor(String text) => chips.firstWhere(
+      (chip) => (chip.label as Text).data == text,
+    );
+    expect(chipFor('Indonesian  1').selected, isTrue);
+    expect(chipFor('English  1').selected, isFalse);
+
+    // Preview follows the requested lane.
+    expect(find.text('Indonesian 1'), findsOneWidget);
+    expect(find.text('English 1'), findsNothing);
+  });
+
+  testWidgets('falls back to English when the requested language is missing', (
+    tester,
+  ) async {
+    await tester.pumpWidget(
+      wrap(
+        DetailChapterSection(
+          content: content([
+            chapter('en-1', 'English 1', 'en'),
+            chapter('id-1', 'Indonesian 1', 'id'),
+          ]),
+          chapterHistory: const {},
+          onChapterTap: (_) {},
+          onViewAll: (_) {},
+          formatDate: (_) => 'today',
+          formatLanguageLabel: label,
+          canDownload: false,
+          availableLanguageKeys: const ['en', 'id'],
+          selectedLanguageKey: 'fr',
+        ),
+      ),
+    );
+
+    final chips = tester
+        .widgetList<ChoiceChip>(find.byType(ChoiceChip))
+        .toList();
+    ChoiceChip chipFor(String text) => chips.firstWhere(
+      (chip) => (chip.label as Text).data == text,
+    );
+    expect(chipFor('English  1').selected, isTrue);
+    expect(chipFor('Indonesian  1').selected, isFalse);
+
+    expect(find.text('English 1'), findsOneWidget);
+    expect(find.text('Indonesian 1'), findsNothing);
+  });
 }

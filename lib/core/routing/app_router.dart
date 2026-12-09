@@ -209,6 +209,9 @@ class AppRouter {
           final encodedId = state.pathParameters['id']!;
           final contentId = UriComponentUtils.safeDecode(encodedId);
           final sourceId = state.uri.queryParameters['sourceId'];
+          final requestedLanguages = _parseRequestedLanguages(
+            state.uri.queryParameters['langs'],
+          );
           final preloaded = state.extra is Content
               ? state.extra as Content
               : null;
@@ -229,6 +232,7 @@ class AppRouter {
               contentId: contentId,
               sourceId: sourceId,
               preloadedContent: preloaded,
+              requestedTranslatedLanguages: requestedLanguages,
               detailCubit: getIt<DetailCubit>(),
               favoriteCubitFactory: () => getIt<FavoriteCubit>(),
               tagBlacklistService: getIt<TagBlacklistService>(),
@@ -732,16 +736,42 @@ class AppRouter {
     String contentId, {
     String? sourceId,
     Content? content,
+    List<String>? requestedTranslatedLanguages,
   }) async {
     // Central gate: locked sources never navigate (callers may show the
     // lock notice; the route builder renders one as a backstop).
     if (!isSourceAccessible(sourceId ?? content?.sourceId)) return null;
     final encodedContentId = Uri.encodeComponent(contentId);
-    final query = sourceId != null ? '?sourceId=$sourceId' : '';
-    return await context.push<SearchFilter>(
-      '/content/$encodedContentId$query',
-      extra: content,
-    );
+    final langsParam = (requestedTranslatedLanguages ?? const <String>[])
+        .map((l) => l.trim().toLowerCase())
+        .where((l) => l.isNotEmpty)
+        .join(',');
+    final params = <String, String>{};
+    if (sourceId != null) params['sourceId'] = sourceId;
+    if (langsParam.isNotEmpty) params['langs'] = langsParam;
+    final location = params.isEmpty
+        ? '/content/$encodedContentId'
+        : Uri(
+            path: '/content/$encodedContentId',
+            queryParameters: params,
+          ).toString();
+    return await context.push<SearchFilter>(location, extra: content);
+  }
+
+  /// Parses the `langs` query parameter (`en,id`) back into normalized
+  /// language codes. Visible for testing.
+  @visibleForTesting
+  static List<String>? parseRequestedLanguagesForTesting(String? raw) =>
+      _parseRequestedLanguages(raw);
+
+  static List<String>? _parseRequestedLanguages(String? raw) {
+    if (raw == null || raw.trim().isEmpty) return null;
+    final langs = raw
+        .split(',')
+        .map((l) => l.trim().toLowerCase())
+        .where((l) => l.isNotEmpty)
+        .toList();
+    return langs.isEmpty ? null : langs;
   }
 
   static Future<void> goToReader(

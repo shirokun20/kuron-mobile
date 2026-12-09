@@ -13,7 +13,12 @@
 // the other 103 pay no extra fetch.
 import 'package:cookie_jar/cookie_jar.dart';
 import 'package:dio/dio.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:material_ui/material_ui.dart';
+import 'package:nhasixapp/core/utils/storage_settings.dart';
+import 'package:nhasixapp/l10n/app_localizations.dart';
+import 'package:nhasixapp/presentation/reader/reader_video_chapter.dart';
 import 'package:kuron_core/kuron_core.dart';
 import 'package:logger/logger.dart';
 import 'package:mocktail/mocktail.dart';
@@ -183,6 +188,74 @@ void main() {
         logger: Logger(level: Level.off),
       );
 
+  testWidgets('saves a direct HLS playlist in the chapter', (tester) async {
+    const chapter = ChapterData(
+      images: [],
+      videoSources: [
+        VideoStreamSource(
+          id: 'hls',
+          label: 'Server',
+          url: 'https://example.com/extensionless',
+          kind: VideoStreamKind.hls,
+          referer: 'https://example.com/watch',
+          headers: {'User-Agent': 'test'},
+        ),
+      ],
+    );
+    const channel = MethodChannel('kuron_native');
+    final messenger = tester.binding.defaultBinaryMessenger;
+    final starts = <Map<dynamic, dynamic>>[];
+    StorageSettings.setCustomRootForTesting(null);
+    addTearDown(StorageSettings.resetCacheForTesting);
+    messenger.setMockMethodCallHandler(channel, (call) async {
+      switch (call.method) {
+        case 'getHlsDownloadEnvironment':
+          return {'tempBytes': 1000, 'outputBytes': 1000};
+        case 'fetchHlsPlaylist':
+          return {
+            'url': 'https://cdn.example.com/video.m3u8',
+            'playlist': '#EXTM3U\n#EXTINF:10,\nclip.ts\n#EXT-X-ENDLIST',
+          };
+        case 'startHlsDownload':
+          starts.add(call.arguments as Map<dynamic, dynamic>);
+          return 'hls_1';
+        case 'getDownloadStatus':
+          return {'status': 'successful'};
+      }
+      throw StateError('Unexpected method');
+    });
+    addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
+
+    final cubit = buildCubit(
+      getChapterImagesUseCase: _MockGetChapterImagesUseCase(),
+      networkCubit: _MockNetworkCubit(),
+      remoteConfigService: _MockRemoteConfigService(),
+      readerSettingsEntityRepository: _MockReaderSettingsEntityRepository(),
+      readerRepository: _MockReaderRepository(),
+      offlineContentManager: _MockOfflineContentManager(),
+      addToHistoryUseCase: _MockAddToHistoryUseCase(),
+    );
+    await tester.pumpWidget(
+      MaterialApp(
+        localizationsDelegates: AppLocalizations.localizationsDelegates,
+        supportedLocales: AppLocalizations.supportedLocales,
+        home: Scaffold(
+          body: ReaderVideoChapter(chapterData: chapter, cubit: cubit),
+        ),
+      ),
+    );
+    await tester.tap(find.text('Save video'));
+    await tester.pumpAndSettle();
+    expect(starts, hasLength(1));
+    expect(
+      starts.single,
+      containsPair('url', 'https://cdn.example.com/video.m3u8'),
+    );
+    expect(starts.single, containsPair('fileName', 'video.mp4'));
+    expect(starts.single, containsPair('headers', {'User-Agent': 'test'}));
+    expect(find.text('Download quality'), findsNothing);
+  });
+
   void stubShared(
     _MockNetworkCubit networkCubit,
     _MockOfflineContentManager offlineContentManager,
@@ -208,8 +281,7 @@ void main() {
     final getChapterImagesUseCase = _MockGetChapterImagesUseCase();
     final networkCubit = _MockNetworkCubit();
     final remoteConfigService = _MockRemoteConfigService();
-    final readerSettingsEntityRepository =
-        _MockReaderSettingsEntityRepository();
+    final readerSettingsEntityRepository = _MockReaderSettingsEntityRepository();
     final readerRepository = _MockReaderRepository();
     final offlineContentManager = _MockOfflineContentManager();
     final addToHistoryUseCase = _MockAddToHistoryUseCase();
@@ -279,7 +351,8 @@ void main() {
     final getChapterImagesUseCase = _MockGetChapterImagesUseCase();
     final networkCubit = _MockNetworkCubit();
     final remoteConfigService = _MockRemoteConfigService();
-    final readerSettingsEntityRepository = _MockReaderSettingsEntityRepository();
+    final readerSettingsEntityRepository =
+        _MockReaderSettingsEntityRepository();
     final readerRepository = _MockReaderRepository();
     final offlineContentManager = _MockOfflineContentManager();
     final addToHistoryUseCase = _MockAddToHistoryUseCase();

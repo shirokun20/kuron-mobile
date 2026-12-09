@@ -459,6 +459,7 @@ class GenericHttpSource implements ContentSource {
   Future<List<Chapter>> getChapters(
     String contentId, {
     String? language,
+    List<String>? languages,
     String? scanGroup,
     int? page,
     int? offset,
@@ -468,6 +469,7 @@ class GenericHttpSource implements ContentSource {
       contentId,
       _rawConfig,
       language: language,
+      languages: languages,
       scanGroup: scanGroup,
       page: page,
       offset: offset,

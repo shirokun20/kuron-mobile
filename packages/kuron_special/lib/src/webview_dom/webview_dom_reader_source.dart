@@ -284,6 +284,7 @@ class WebViewDomReaderSource implements ContentSource {
   Future<List<Chapter>> getChapters(
     String contentId, {
     String? language,
+    List<String>? languages,
     String? scanGroup,
     int? page,
     int? offset,
@@ -291,6 +292,7 @@ class WebViewDomReaderSource implements ContentSource {
   }) => _inner.getChapters(
     contentId,
     language: language,
+    languages: languages,
     scanGroup: scanGroup,
     page: page,
     offset: offset,

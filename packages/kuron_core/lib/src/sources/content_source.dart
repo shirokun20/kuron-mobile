@@ -47,10 +47,7 @@ abstract class ContentSource {
   });
 
   // Get content detail by ID
-  Future<Content> getDetail(
-    String contentId, {
-    OnCancelRegister? onCancel,
-  });
+  Future<Content> getDetail(String contentId, {OnCancelRegister? onCancel});
 
   // Get paginated list of content
   Future<ContentListResult> getList({
@@ -89,9 +86,14 @@ abstract class ContentSource {
   ///
   // Default implementation returns an empty list so sources can opt in only
   // when they support lazy lane fetching.
+  //
+  // [languages] optionally requests several chapter languages in one call
+  // (e.g. MangaDex `translatedLanguage[]`). Adapters that only support a
+  // single `{language}` placeholder use [language] instead.
   Future<List<Chapter>> getChapters(
     String contentId, {
     String? language,
+    List<String>? languages,
     String? scanGroup,
     int? page,
     int? offset,

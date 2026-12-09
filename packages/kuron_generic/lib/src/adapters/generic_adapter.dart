@@ -81,6 +81,7 @@ abstract class GenericAdapter {
     String contentId,
     Map<String, dynamic> rawConfig, {
     String? language,
+    List<String>? languages,
     String? scanGroup,
     int? page,
     int? offset,

@@ -64,6 +64,7 @@ class GenericRestAdapter implements GenericAdapter {
     String contentId,
     Map<String, dynamic> rawConfig, {
     String? language,
+    List<String>? languages,
     String? scanGroup,
     int? page,
     int? offset,
@@ -108,12 +109,21 @@ class GenericRestAdapter implements GenericAdapter {
 
     // Inject language filter for APIs that use translatedLanguage[] instead
     // of a {language} placeholder (e.g. MangaDex).
-    // Only inject when language is explicitly passed (not default fallback).
-    if (language != null && !endpoint.contains('{language}')) {
+    // Only inject when language(s) explicitly passed (not default fallback).
+    // Runs before queryRules so config `enforceMultiValueParams` keeps
+    // precedence; pagination upserts above are untouched.
+    final requestedLangs = <String>[
+      if (languages != null)
+        for (final lang in languages)
+          if (lang.trim().isNotEmpty) lang.trim(),
+      if ((languages == null || languages.isEmpty) && language != null)
+        language,
+    ];
+    if (requestedLangs.isNotEmpty && !endpoint.contains('{language}')) {
       chapterUrl = _replaceMultiValueParam(
         chapterUrl,
         paramName: 'translatedLanguage[]',
-        values: [language],
+        values: requestedLangs,
       );
     }
 

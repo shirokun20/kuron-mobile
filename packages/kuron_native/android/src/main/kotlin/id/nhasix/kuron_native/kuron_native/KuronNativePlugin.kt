@@ -14,10 +14,7 @@ import android.os.Build
 import android.net.ConnectivityManager
 import android.net.Uri
 import android.os.Environment
-import android.provider.MediaStore
 import android.provider.Settings
-import android.content.ContentValues
-import android.media.MediaScannerConnection
 import android.os.Handler
 import android.os.Looper
 import java.io.File
@@ -48,6 +45,8 @@ import android.widget.LinearLayout
 import android.widget.TextView
 import java.util.concurrent.atomic.AtomicBoolean
 import okhttp3.MediaType.Companion.toMediaType
+import id.nhasix.kuron_native.kuron_native.download.HlsDownloadHandler
+import id.nhasix.kuron_native.kuron_native.download.VideoDownloadPublisher
 import okhttp3.OkHttpClient
 import okhttp3.ConnectionPool
 import okhttp3.RequestBody.Companion.toRequestBody
@@ -261,6 +260,8 @@ class KuronNativePlugin :
     // AvifConverter's epoch/flag scheme.
     private val activePdfOutputs = ConcurrentHashMap.newKeySet<String>()
     private val pdfCancelRequested = ConcurrentHashMap.newKeySet<String>()
+    private lateinit var videoDownloadPublisher: VideoDownloadPublisher
+    private lateinit var hlsDownloads: HlsDownloadHandler
     private val videoDownloadStates = ConcurrentHashMap<String, MutableMap<String, Any?>>()
     private val videoDownloadCounter = java.util.concurrent.atomic.AtomicLong(1L)
     @Volatile
@@ -275,6 +276,8 @@ class KuronNativePlugin :
         channel = MethodChannel(flutterPluginBinding.binaryMessenger, "kuron_native")
         channel.setMethodCallHandler(this)
         context = flutterPluginBinding.applicationContext
+        videoDownloadPublisher = VideoDownloadPublisher(context)
+        hlsDownloads = HlsDownloadHandler(context, videoDownloadPublisher, networkExecutor)
 
         // Initialize download event channel and handler
         downloadEventChannel = io.flutter.plugin.common.EventChannel(flutterPluginBinding.binaryMessenger, "kuron_native/download_progress")
@@ -330,6 +333,10 @@ class KuronNativePlugin :
             "startDownload" -> {
                 handleStartDownload(call, result)
             }
+            "startHlsDownload" -> hlsDownloads.start(call, result)
+            "cancelHlsDownload" -> hlsDownloads.cancel(call, result)
+            "getHlsDownloadEnvironment" -> hlsDownloads.environment(call, result)
+            "fetchHlsPlaylist" -> hlsDownloads.fetchPlaylist(call, result)
             "getDownloadStatus" -> {
                 handleGetDownloadStatus(call, result)
             }
@@ -918,8 +925,6 @@ class KuronNativePlugin :
             reqBuilder.header("Cookie", cookie)
         }
 
-        var mediaUri: Uri? = null
-        var legacyFile: File? = null
         try {
             client.newCall(reqBuilder.build()).execute().use { response ->
                 if (!response.isSuccessful) {
@@ -936,43 +941,9 @@ class KuronNativePlugin :
                 state["status"] = "running"
                 state["totalBytes"] = totalBytes
 
-                val outputStream = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-                    val relativeDir = if (!destinationDir.isNullOrBlank()) {
-                        "${Environment.DIRECTORY_DOWNLOADS}/$destinationDir"
-                    } else {
-                        Environment.DIRECTORY_DOWNLOADS
-                    }
-                    val values = ContentValues().apply {
-                        put(MediaStore.Downloads.DISPLAY_NAME, fileName)
-                        put(MediaStore.Downloads.MIME_TYPE, mimeType)
-                        put(MediaStore.Downloads.RELATIVE_PATH, relativeDir)
-                        put(MediaStore.Downloads.IS_PENDING, 1)
-                    }
-                    val inserted = context.contentResolver.insert(
-                        MediaStore.Downloads.EXTERNAL_CONTENT_URI,
-                        values,
-                    ) ?: throw IllegalStateException("MediaStore insert returned null")
-                    mediaUri = inserted
-                    context.contentResolver.openOutputStream(inserted)
-                        ?: throw IllegalStateException("Cannot open MediaStore output stream")
-                } else {
-                    val baseDir = Environment.getExternalStoragePublicDirectory(
-                        Environment.DIRECTORY_DOWNLOADS,
-                    )
-                    val targetDir = if (!destinationDir.isNullOrBlank()) {
-                        File(baseDir, destinationDir)
-                    } else {
-                        baseDir
-                    }
-                    if (!targetDir.exists()) targetDir.mkdirs()
-                    val file = File(targetDir, fileName)
-                    legacyFile = file
-                    FileOutputStream(file)
-                }
-
                 var downloaded = 0L
                 val buffer = ByteArray(64 * 1024)
-                outputStream.use { out ->
+                state["localUri"] = videoDownloadPublisher.publish(fileName, mimeType, destinationDir) { out ->
                     body.byteStream().use { input ->
                         while (true) {
                             val read = input.read(buffer)
@@ -981,24 +952,7 @@ class KuronNativePlugin :
                             downloaded += read
                             state["bytesDownloaded"] = downloaded
                         }
-                        out.flush()
                     }
-                }
-
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q && mediaUri != null) {
-                    val doneValues = ContentValues().apply {
-                        put(MediaStore.Downloads.IS_PENDING, 0)
-                    }
-                    context.contentResolver.update(mediaUri!!, doneValues, null, null)
-                    state["localUri"] = mediaUri.toString()
-                } else if (legacyFile != null) {
-                    MediaScannerConnection.scanFile(
-                        context,
-                        arrayOf(legacyFile!!.absolutePath),
-                        arrayOf(mimeType),
-                        null,
-                    )
-                    state["localUri"] = Uri.fromFile(legacyFile).toString()
                 }
                 state["bytesDownloaded"] = downloaded
                 if (totalBytes <= 0L) {
@@ -1008,13 +962,6 @@ class KuronNativePlugin :
             }
         } catch (e: Exception) {
             android.util.Log.w("KuronNative", "downloadVideoWithOkHttp failed: ${e.message}")
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q && mediaUri != null) {
-                try {
-                    context.contentResolver.delete(mediaUri!!, null, null)
-                } catch (_: Exception) {}
-            } else if (legacyFile != null && legacyFile!!.exists()) {
-                legacyFile!!.delete()
-            }
             state["status"] = "failed"
             state["reason"] = 1
         }
@@ -1026,7 +973,7 @@ class KuronNativePlugin :
             result.error("INVALID_ARGS", "downloadId is required", null)
             return
         }
-        val activeState = videoDownloadStates[rawId]
+        val activeState = hlsDownloads.status(rawId) ?: videoDownloadStates[rawId]
         if (activeState != null) {
             result.success(HashMap(activeState))
             return
@@ -1851,6 +1798,7 @@ class KuronNativePlugin :
         pdfConvertEpoch++
         pdfCancelRequested.clear()
         pdfExecutor.shutdownNow()
+        hlsDownloads.dispose()
         networkExecutor.shutdownNow()
         imageOpsHandler.dispose()
     }

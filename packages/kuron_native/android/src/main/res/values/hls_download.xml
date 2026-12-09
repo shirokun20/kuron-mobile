@@ -1,0 +1,5 @@
+<resources>
+    <string name="hls_video_downloads">Video downloads</string>
+    <string name="hls_video_saved">Video download complete</string>
+    <string name="hls_video_failed">Video download failed</string>
+</resources>

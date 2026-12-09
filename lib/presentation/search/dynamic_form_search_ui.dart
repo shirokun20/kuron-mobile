@@ -58,6 +58,43 @@ class DynamicFormSearchUI extends StatefulWidget {
   static bool emitsQueryParam(String? queryParam) =>
       queryParam != null && queryParam.trim().isNotEmpty;
 
+  /// Languages requested by the active MangaDex search filter.
+  ///
+  /// Parses the `raw:` payload for `translatedLanguage[]` /
+  /// `availableTranslatedLanguage[]` (chapter filter preference) and
+  /// `originalLanguage[]` (series metadata, kept separate and never used as
+  /// a chapter filter). Values are lowercased, deduplicated, and the `all`
+  /// sentinel is dropped (it means "no preference").
+  static ({List<String> originalLanguages, List<String> translatedLanguages})
+  extractSearchLanguages(SearchFilter? filter) {
+    const empty = (
+      originalLanguages: <String>[],
+      translatedLanguages: <String>[],
+    );
+    final query = filter?.query;
+    if (query == null || !query.startsWith('raw:')) return empty;
+    final parsed = parseRaw(query.substring(4));
+    List<String> collect(List<String> keys) {
+      final seen = <String>[];
+      for (final key in keys) {
+        for (final value in parsed[key] ?? const <String>[]) {
+          final normalized = value.trim().toLowerCase();
+          if (normalized.isEmpty || normalized == 'all') continue;
+          if (!seen.contains(normalized)) seen.add(normalized);
+        }
+      }
+      return seen;
+    }
+
+    return (
+      originalLanguages: collect(const ['originalLanguage[]']),
+      translatedLanguages: collect(const [
+        'translatedLanguage[]',
+        'availableTranslatedLanguage[]',
+      ]),
+    );
+  }
+
   @override
   State<DynamicFormSearchUI> createState() => _DynamicFormSearchUIState();
 }

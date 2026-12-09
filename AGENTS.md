@@ -50,47 +50,25 @@ Located in `scripts/` folder. **ALWAYS run after project changes:**
 | Script | Command | When to Run |
 |---|---|---|
 | **KURON CLI** | `./kuron <cmd>` (was: `scripts/kuron.dart`) | Preferred entry: `build`, `pub-get`, `feature`, `status`, `assets`, `clear-cache`, `search` |
-| **Project Status** | `dart scripts/project_status.dart` | After creating issue, moving project phase, or updating progress |
+| **Project Status** | `dart scripts/project_status.dart` | Legacy OpenSpec archive status (`openspec/` retired 2026-12-09) |
 | **Create Feature** | `dart scripts/create_feature.dart [name]` | Scaffold new feature structure |
 | **Smart Search** | `./scripts/smart_search.sh <mode> <pattern>` | Code search, audit, violations |
 | **Pub Get All** | `./scripts/pub_get_all.sh` | Run `fvm flutter pub get` on all packages at once |
 
-**Note**: `project_status.dart` counts `tasks.md` checkboxes per change and writes the dashboard to `openspec/STATUS.md` (no README is touched — README has no dashboard section).
-
 ## 🧠 Development Workflow (CRITICAL)
 
-Read `MEMORY.md` first. Choose the workflow by the scope of the work. Plan before changing code.
+Read `MEMORY.md` first. Plan before changing code.
 
-- **OpenSpec** untuk fitur atau kapabilitas yang belum pernah ada di Kuron dan masih perlu dirancang dari awal. Lanjutkan active change jika tugas memang bagian dari implementasi fitur baru tersebut.
-- **Superpowers** untuk bugfix, regresi, dan perbaikan fitur yang sudah ada. Gunakan workflow ini juga saat perbaikan menyentuh beberapa file atau layer. Catat rencana dan hasil verifikasi di workflow Superpowers. Bugfix dan perbaikan fitur existing berjalan tanpa proposal atau checklist OpenSpec.
+- **Superpowers-only workflow**: Semua fitur baru, bugfix, regresi, dan refactor multi-file menggunakan **Superpowers** (`docs/superpowers/plans/`).
+- **OpenSpec retired (2026-12-09)**: Jangan buat proposal atau change OpenSpec baru (`openspec/changes/`). Folder `openspec/changes/archive/` hanya disimpan sebagai referensi historis.
 
 ### Superpowers
 
-1. Untuk bugfix dan regresi, gunakan `systematic-debugging` untuk mereproduksi masalah dan menemukan penyebabnya. Untuk perbaikan perilaku fitur existing, gunakan `brainstorming` untuk menetapkan hasil yang diinginkan.
-2. Gunakan `writing-plans` untuk perubahan multi-langkah dan `test-driven-development` untuk implementasi sesuai standar proyek.
+1. Untuk fitur baru atau perubahan perilaku, gunakan `brainstorming` untuk menetapkan hasil yang diinginkan; untuk bugfix dan regresi, gunakan `systematic-debugging` untuk mereproduksi masalah dan menemukan penyebabnya.
+2. Gunakan `writing-plans` (tulis plan ke `docs/superpowers/plans/YYYY-MM-DD-<slug>.md`, pindahkan ke `docs/superpowers/plans/archive/` saat selesai) dan `test-driven-development` untuk implementasi sesuai standar proyek.
 3. Gunakan `verification-before-completion` dan verifikasi lewat jalur aplikasi yang terdampak sebelum menyatakan selesai.
 
-### OpenSpec
-
-Untuk tugas OpenSpec, cek change aktif di `openspec/changes/`. Baca `proposal.md` dan `tasks.md` dari change yang relevan. Jadikan `tasks.md` rencana utama untuk change tersebut.
-
-1. **Exploration / Analysis**
-   - Use `/opsx-explore` or create change via `openspec new change "<name>"`
-   - Folder: `openspec/changes/<name>/`
-   - Main artifact: `proposal.md`
-   - **READ-ONLY**: Document findings only. No code changes.
-   - Minta persetujuan eksplisit sebelum implementasi.
-
-2. **Execution** (active `openspec/changes/<name>/`)
-   - Requires `tasks.md` (generated via `/opsx-apply`)
-   - Kerjakan `tasks.md` secara berurutan dan tandai `[x]` untuk tugas yang selesai.
-   - **Use MCP**: `Sequential Thinking`, `Context7`, `Docfork` for complex tasks.
-   - **Approval**: Only start after explicit user approval.
-
-3. **Completion** (archived to `openspec/changes/archive/<date>-<name>/`)
-   - Run `openspec archive -y` or move folder manually.
-
-User handles source control for both workflows. Leave staging and commits to the user.
+User handles source control. Leave staging and commits to the user.
 
 ## 🛠 Code Standards
 
@@ -167,7 +145,7 @@ All `.dart` files are automatically formatted using `fvm dart format` after writ
 4. **Agent**: `.agent/skills/*/SKILL.md`
 5. **Shared project skills**: `.agents/skills/*/SKILL.md` — loader-priority tertinggi; rumah `cavecrew`, `caveman-*`, `ponytail-*`, `source-command-opsx-*`, superpowers `obra` (15 skill: `brainstorming`, `systematic-debugging`, `test-driven-development`, …), mattpocock (30 skill: `tdd`, `code-review`, `implement`, `teach`, …). Semua direktori skill di atas gitignored (local-only).
 
-> Workflow OpenSpec hanya lewat `opsx` (`.claude/commands/opsx/*.md`); mirror skill `openspec-*` per-tool sudah dihapus total (2026-10-31) karena duplikat tak terpakai. Warning `skill-shadowed` untuk duplikat `$HOME/.agents` vs `$HOME/.claude` adalah expected & harmless: satu ID dimuat sekali, versi prioritas tertinggi menang. Jangan hapus mirror per-tool untuk membungkam warning — isinya beda per tool dan tool lain butuh jalurnya sendiri.
+> OpenSpec (`opsx`) workflow sudah dipensiunkan (2026-12-09); fokus pada skill Superpowers (`obra`), `mattpocock`, `ponytail-*`, `karpathy-coding`, `taste`, dan `kuron-*`. Warning `skill-shadowed` untuk duplikat `$HOME/.agents` vs `$HOME/.claude` adalah expected & harmless: satu ID dimuat sekali, versi prioritas tertinggi menang. Jangan hapus mirror per-tool untuk membungkam warning — isinya beda per tool dan tool lain butuh jalurnya sendiri.
 
 If a task matches a listed skill, read the relevant file before editing code.
 

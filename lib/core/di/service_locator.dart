@@ -154,6 +154,7 @@ import 'package:nhasixapp/core/services/download_service.dart';
 import 'package:nhasixapp/core/services/github_release_stats_service.dart';
 import 'package:nhasixapp/core/services/update_service.dart';
 import 'package:nhasixapp/core/services/language_service.dart';
+import 'package:nhasixapp/core/services/hls_download_service.dart';
 import 'package:nhasixapp/core/services/notification_service.dart';
 import 'package:nhasixapp/core/services/pdf_conversion_service.dart';
 import 'package:nhasixapp/core/services/pdf_conversion_queue_manager.dart';
@@ -1859,6 +1860,10 @@ void _setupCubits() {
     ),
   );
 
+  getIt.registerLazySingleton<HlsDownloadService>(
+    () => HlsDownloadService(preferences: getIt<UserDataRepository>()),
+  );
+
   // DetailCubit - Content detail management
   getIt.registerFactory<DetailCubit>(
     () => DetailCubit(
@@ -1879,6 +1884,7 @@ void _setupCubits() {
       getWatchEpisodesUseCase: getIt<GetWatchEpisodesUseCase>(),
       getChapterImagesUseCase: getIt<GetChapterImagesUseCase>(),
       notificationService: getIt<NotificationService>(),
+      hlsDownloads: getIt<HlsDownloadService>(),
       logger: getIt<Logger>(),
     ),
   );
@@ -1940,6 +1946,7 @@ void _setupCubits() {
       ehentaiCookieJar: getIt<PersistCookieJar>(),
       remoteConfigService: getIt<RemoteConfigService>(),
       notificationService: getIt<NotificationService>(),
+      hlsDownloads: getIt<HlsDownloadService>(),
       logger: getIt<Logger>(),
     ),
   );

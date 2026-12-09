@@ -325,6 +325,108 @@ void main() {
         expect(state.content.title, 'Newer B Title');
       },
     );
+    test('initial chapter load applies requested search languages', () async {
+      final detailContent = content(
+        sourceId: 'mangadex',
+      ).copyWith(id: '123', chapters: const []);
+      when(
+        () => getContentDetailUseCase(any()),
+      ).thenAnswer((_) async => detailContent);
+      final captured = <GetContentChaptersParams>[];
+      when(() => getContentChaptersUseCase(any())).thenAnswer((
+        invocation,
+      ) async {
+        captured.add(
+          invocation.positionalArguments.first as GetContentChaptersParams,
+        );
+        return const [
+          Chapter(id: 'id-1', title: 'ID 1', url: '/id-1', language: 'id'),
+        ];
+      });
+
+      await cubit.loadContentDetail(
+        '123',
+        sourceId: 'mangadex',
+        requestedLanguages: const [' ID ', 'all', 'id', 'en'],
+      );
+      await Future<void>.delayed(const Duration(milliseconds: 20));
+
+      expect(cubit.state, isA<DetailLoaded>());
+      expect(captured, hasLength(1));
+      expect(captured.single.language, 'id');
+      expect(captured.single.languages, const ['id', 'en']);
+      // Normalizes case/whitespace, drops `all` and duplicates.
+      expect(cubit.requestedChapterLanguagesForTesting, const ['id', 'en']);
+      expect(
+        (cubit.state as DetailLoaded).content.chapters!.map((c) => c.id),
+        const ['id-1'],
+      );
+    });
+
+    test('rapid chapter lane taps keep only the latest result', () async {
+      final detailContent = content(sourceId: 'mangadex').copyWith(
+        id: '123',
+        chapters: const [
+          Chapter(id: 'en-0', title: 'EN 0', url: '/en-0', language: 'en'),
+        ],
+      );
+      when(
+        () => getContentDetailUseCase(any()),
+      ).thenAnswer((_) async => detailContent);
+      final enGate = Completer<List<Chapter>>();
+      when(() => getContentChaptersUseCase(any())).thenAnswer((invocation) {
+        final params =
+            invocation.positionalArguments.first as GetContentChaptersParams;
+        if (params.language == 'en') return enGate.future;
+        return Future.value(const [
+          Chapter(id: 'id-1', title: 'ID 1', url: '/id-1', language: 'id'),
+        ]);
+      });
+
+      await cubit.loadContentDetail('123', sourceId: 'mangadex');
+      expect(cubit.state, isA<DetailLoaded>());
+
+      final stale = cubit.loadChapterLane(language: 'en', scanGroup: 'Chapter');
+      final latest = cubit.loadChapterLane(
+        language: 'id',
+        scanGroup: 'Chapter',
+      );
+      await latest;
+      enGate.complete(const [
+        Chapter(id: 'en-1', title: 'EN 1', url: '/en-1', language: 'en'),
+      ]);
+      await stale;
+
+      final chapters = (cubit.state as DetailLoaded).content.chapters!;
+      expect(chapters.map((c) => c.id), const ['en-0', 'id-1']);
+    });
+
+    test('unavailable requested language keeps state without crashing', () async {
+      final detailContent = content(
+        sourceId: 'mangadex',
+      ).copyWith(id: '123', chapters: const []);
+      when(
+        () => getContentDetailUseCase(any()),
+      ).thenAnswer((_) async => detailContent);
+      when(
+        () => getContentChaptersUseCase(any()),
+      ).thenAnswer((_) async => const <Chapter>[]);
+
+      await cubit.loadContentDetail(
+        '123',
+        sourceId: 'mangadex',
+        requestedLanguages: const ['fr'],
+      );
+      await Future<void>.delayed(const Duration(milliseconds: 20));
+
+      expect(cubit.state, isA<DetailLoaded>());
+      expect(cubit.requestedChapterLanguagesForTesting, const ['fr']);
+      expect(
+        (cubit.state as DetailLoaded).content.chapters,
+        isEmpty,
+        reason: 'no chapters is a valid empty lane, not an error',
+      );
+    });
   });
 
   group('DetailCubit video detail state and CTA resolution', () {

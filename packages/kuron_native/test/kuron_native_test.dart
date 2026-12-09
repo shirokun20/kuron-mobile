@@ -3,11 +3,8 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:kuron_native/kuron_native.dart';
 import 'package:kuron_native/kuron_native_platform_interface.dart';
 import 'package:kuron_native/kuron_native_method_channel.dart';
-import 'package:plugin_platform_interface/plugin_platform_interface.dart';
 
-class MockKuronNativePlatform
-    with MockPlatformInterfaceMixin
-    implements KuronNativePlatform {
+class MockKuronNativePlatform extends KuronNativePlatform {
   @override
   Future<String> runProxyWebView({
     required String pageUrl,

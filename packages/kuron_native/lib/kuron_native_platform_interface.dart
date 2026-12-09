@@ -98,7 +98,35 @@ abstract class KuronNativePlatform extends PlatformInterface {
     throw UnimplementedError('startDownload() has not been implemented.');
   }
 
-  // Query status/progress of a system download started by [startDownload]
+  Future<String?> startHlsDownload({
+    required String url,
+    required String fileName,
+    String? audioUrl,
+    String? sourceUrl,
+    String? outputDir,
+    String? referer,
+    Map<String, String> headers = const {},
+    int? estimatedBytes,
+    bool unmeteredOnly = false,
+    bool notifyOnTerminal = true,
+  }) => throw UnimplementedError('startHlsDownload');
+
+  Future<bool> cancelHlsDownload(String downloadId) =>
+      throw UnimplementedError('cancelHlsDownload');
+
+  Future<Map<String, dynamic>?> getHlsDownloadEnvironment({
+    String? outputDir,
+  }) => throw UnimplementedError('getHlsDownloadEnvironment');
+
+  Future<Map<String, dynamic>?> fetchHlsPlaylist({
+    required String url,
+    required String sourceUrl,
+    String? referer,
+    Map<String, String> headers = const {},
+    bool unmeteredOnly = false,
+  }) => throw UnimplementedError('fetchHlsPlaylist');
+
+  /// Queries progress for a progressive or HLS download.
   Future<Map<String, dynamic>?> getDownloadStatus(String downloadId) {
     throw UnimplementedError('getDownloadStatus() has not been implemented.');
   }

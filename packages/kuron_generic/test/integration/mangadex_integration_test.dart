@@ -849,5 +849,44 @@ void main() {
       expect(result.content.chapters, hasLength(1));
       expect(result.content.chapters!.first.language, 'en');
     });
+    test('fetchChapters requests several languages in one call', () async {
+      final noRulesConfig = _cloneConfig();
+      ((noRulesConfig['api'] as Map)).remove('queryRules');
+
+      dioAdapter.onGet(
+        '$_baseUrl/chapter?manga=$_mangaId&limit=100&order[chapter]=desc&contentRating[]=safe&contentRating[]=suggestive&contentRating[]=erotica&contentRating[]=pornographic&offset=100&translatedLanguage[]=id&translatedLanguage[]=en',
+        (server) => server.reply(200, _chaptersPage2Response),
+      );
+
+      final chapters = await adapter.fetchChapters(
+        _mangaId,
+        noRulesConfig,
+        languages: const ['id', 'en'],
+        offset: 100,
+      );
+
+      expect(chapters, hasLength(1));
+      expect(chapters.single.language, 'id');
+      expect(chapters.single.title, 'Vol.2 Ch.20');
+    });
+
+    test('fetchChapters keeps queryRules precedence over requested languages',
+        () async {
+      // The MangaDex chapters queryRules enforce the full language set, so a
+      // narrower lane request is widened back to the configured list.
+      dioAdapter.onGet(
+        '$_baseUrl/chapter?manga=$_mangaId&limit=100&order[chapter]=desc&contentRating[]=safe&contentRating[]=suggestive&contentRating[]=erotica&contentRating[]=pornographic&translatedLanguage[]=id&translatedLanguage[]=en&translatedLanguage[]=ja&translatedLanguage[]=zh',
+        (server) => server.reply(200, _chaptersResponse),
+      );
+
+      final chapters = await adapter.fetchChapters(
+        _mangaId,
+        _config,
+        languages: const ['id'],
+      );
+
+      expect(chapters, hasLength(1));
+      expect(chapters.single.language, 'en');
+    });
   });
 }

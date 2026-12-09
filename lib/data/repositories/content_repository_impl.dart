@@ -792,6 +792,7 @@ class ContentRepositoryImpl implements ContentRepository {
     ContentId contentId, {
     String? sourceId,
     String? language,
+    List<String>? languages,
     String? scanGroup,
     int? page,
     int? offset,
@@ -807,6 +808,7 @@ class ContentRepositoryImpl implements ContentRepository {
     return source.getChapters(
       contentId.value,
       language: language,
+      languages: languages,
       scanGroup: scanGroup,
       page: page,
       offset: offset,

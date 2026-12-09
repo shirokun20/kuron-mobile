@@ -1,6 +1,7 @@
 import 'dart:convert';
 
 import 'package:flutter_test/flutter_test.dart';
+import 'package:nhasixapp/domain/entities/search_filter.dart';
 import 'package:nhasixapp/presentation/search/dynamic_form_search_ui.dart';
 
 // Inverse of the doujin.desu.xxx `_enc_resp_` envelope so the picker decrypt
@@ -86,6 +87,62 @@ void main() {
     test('1.1 normal queryParam still emits', () {
       expect(DynamicFormSearchUI.emitsQueryParam('sort'), isTrue);
       expect(DynamicFormSearchUI.emitsQueryParam('q'), isTrue);
+    });
+  });
+
+  group('DynamicFormSearchUI.extractSearchLanguages', () {
+    test('separates translated from original languages', () {
+      final result = DynamicFormSearchUI.extractSearchLanguages(
+        const SearchFilter(
+          query:
+              'raw:availableTranslatedLanguage[]=id&availableTranslatedLanguage[]=en&originalLanguage[]=ja',
+        ),
+      );
+
+      expect(result.translatedLanguages, const ['id', 'en']);
+      expect(result.originalLanguages, const ['ja']);
+    });
+
+    test('merges translatedLanguage and availableTranslatedLanguage', () {
+      final result = DynamicFormSearchUI.extractSearchLanguages(
+        const SearchFilter(
+          query:
+              'raw:translatedLanguage[]=EN&availableTranslatedLanguage[]=en&availableTranslatedLanguage[]=id',
+        ),
+      );
+
+      expect(result.translatedLanguages, const ['en', 'id']);
+    });
+
+    test('drops all sentinel, blanks, and duplicates', () {
+      final result = DynamicFormSearchUI.extractSearchLanguages(
+        const SearchFilter(
+          query:
+              'raw:availableTranslatedLanguage[]=all&availableTranslatedLanguage[]=%20&availableTranslatedLanguage[]=id&originalLanguage[]=all',
+        ),
+      );
+
+      expect(result.translatedLanguages, const ['id']);
+      expect(result.originalLanguages, isEmpty);
+    });
+
+    test('empty for null, non-raw, or language-free filters', () {
+      expect(
+        DynamicFormSearchUI.extractSearchLanguages(null).translatedLanguages,
+        isEmpty,
+      );
+      expect(
+        DynamicFormSearchUI.extractSearchLanguages(
+          const SearchFilter(query: 'solo leveling'),
+        ).translatedLanguages,
+        isEmpty,
+      );
+      expect(
+        DynamicFormSearchUI.extractSearchLanguages(
+          const SearchFilter(query: 'raw:title=solo'),
+        ).translatedLanguages,
+        isEmpty,
+      );
     });
   });
 }
