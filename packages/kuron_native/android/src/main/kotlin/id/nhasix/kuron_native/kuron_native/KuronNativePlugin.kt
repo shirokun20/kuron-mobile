@@ -1521,6 +1521,7 @@ class KuronNativePlugin :
                         ArrayList(it),
                     )
                 }
+                applyWebPlayerExtras(call, this)
                 addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)
             }
             context.startActivity(playerIntent)
@@ -1570,6 +1571,7 @@ class KuronNativePlugin :
                 call.argument<String>("copyLinkLabel")?.let {
                     putExtra(VideoPlayerActivity.EXTRA_COPY_LINK_LABEL, it)
                 }
+                applyWebPlayerExtras(call, this)
                 addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)
             }
             context.startActivity(playerIntent)
@@ -1640,6 +1642,7 @@ class KuronNativePlugin :
                 call.argument<String>("copyLinkLabel")?.let {
                     putExtra(VideoPlayerActivity.EXTRA_COPY_LINK_LABEL, it)
                 }
+                applyWebPlayerExtras(call, this)
             }
 
             pendingVideoResult = result
@@ -1655,6 +1658,32 @@ class KuronNativePlugin :
         } catch (e: Exception) {
             result.error("VIDEO_PLAYER_ERROR", e.message, null)
         }
+    }
+
+    private fun applyWebPlayerExtras(call: MethodCall, intent: android.content.Intent) {
+        call.argument<String>("webSourceStripSelector")?.trim()?.takeIf { it.isNotEmpty() }?.let {
+            intent.putExtra(VideoPlayerActivity.EXTRA_WEB_SOURCE_STRIP_SELECTOR, it)
+        }
+        call.argument<List<String>>("webSourceHostKeywords")
+            ?.map { it.trim() }
+            ?.filter { it.isNotEmpty() }
+            ?.takeIf { it.isNotEmpty() }
+            ?.let {
+                intent.putStringArrayListExtra(
+                    VideoPlayerActivity.EXTRA_WEB_SOURCE_HOST_KEYWORDS,
+                    ArrayList(it),
+                )
+            }
+        call.argument<List<String>>("extraAdHosts")
+            ?.map { it.trim().lowercase() }
+            ?.filter { it.isNotEmpty() }
+            ?.takeIf { it.isNotEmpty() }
+            ?.let {
+                intent.putStringArrayListExtra(
+                    VideoPlayerActivity.EXTRA_EXTRA_AD_HOSTS,
+                    ArrayList(it),
+                )
+            }
     }
 
     private fun handleOpenPdf(call: MethodCall, result: Result) {

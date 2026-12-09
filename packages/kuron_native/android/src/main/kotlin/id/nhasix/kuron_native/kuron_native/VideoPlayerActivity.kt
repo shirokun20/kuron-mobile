@@ -1,6 +1,7 @@
 package id.nhasix.kuron_native.kuron_native
 
 import android.annotation.SuppressLint
+import android.app.Dialog
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
@@ -8,27 +9,36 @@ import android.content.Intent
 import android.content.pm.ActivityInfo
 import android.content.res.Configuration
 import android.graphics.Color
+import android.graphics.drawable.ColorDrawable
+import android.graphics.drawable.GradientDrawable
 import android.net.Uri
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
+import android.view.Gravity
 import android.view.Menu
 import android.view.MenuItem
+import android.view.MotionEvent
 import android.view.View
 import android.view.ViewGroup
+import android.view.Window
 import android.view.WindowManager
 import android.webkit.CookieManager
+import android.webkit.JavascriptInterface
 import android.webkit.WebChromeClient
 import android.webkit.WebResourceRequest
 import android.webkit.WebResourceResponse
 import android.webkit.WebView
 import android.webkit.WebViewClient
 import android.widget.FrameLayout
+import android.widget.LinearLayout
+import android.widget.ScrollView
+import android.widget.TextView
 import android.widget.Toast
 import androidx.annotation.OptIn
-import androidx.appcompat.app.AlertDialog
 import androidx.appcompat.app.AppCompatActivity
 import androidx.appcompat.widget.Toolbar
+import org.json.JSONArray
 import androidx.browser.customtabs.CustomTabsIntent
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowCompat
@@ -64,6 +74,9 @@ class VideoPlayerActivity : AppCompatActivity() {
         const val EXTRA_SUBTITLES = "extra_subtitles"
         const val EXTRA_PLAYLIST_SESSION_TOKEN = "extra_playlist_session_token"
         const val EXTRA_SOURCES_LABEL = "extra_sources_label"
+        const val EXTRA_WEB_SOURCE_STRIP_SELECTOR = "extra_web_source_strip_selector"
+        const val EXTRA_WEB_SOURCE_HOST_KEYWORDS = "extra_web_source_host_keywords"
+        const val EXTRA_EXTRA_AD_HOSTS = "extra_extra_ad_hosts"
 
         const val RESULT_SESSION_ID = "result_session_id"
         const val RESULT_SEQUENCE = "result_sequence"
@@ -85,6 +98,78 @@ class VideoPlayerActivity : AppCompatActivity() {
         const val MENU_QUALITY = 4
         const val MENU_OPEN_IN_BROWSER = 2
         const val MENU_COPY_LINK = 3
+
+        internal const val WEB_TOOLBAR_AUTO_HIDE_MS = 3_500L
+        internal const val DEFAULT_WEB_SOURCE_STRIP_SELECTOR = "#kp-bar, ul.muvipro-player-tabs"
+
+        private val DEFAULT_WEB_SOURCE_HOST_TOKENS = listOf(
+            "VIKINGFILE",
+            "STREAMTAPE",
+            "HYDRAX",
+            "GDPLAYER",
+            "KOTAKAJAIB",
+            "DOOD",
+            "MP4UPLOAD",
+            "MIXDROP",
+            "FILELIONS",
+            "ABYSS",
+            "VOE",
+            "SERVER\\s*\\d+",
+        )
+
+        /**
+         * Build a JS `RegExp` source matching built-in host keywords plus any
+         * config-provided [extraKeywords], escaping literals safely.
+         */
+        internal fun buildWebSourceHostRegexPattern(extraKeywords: List<String>): String {
+            val escapedExtras = extraKeywords
+                .map { it.trim() }
+                .filter { it.isNotEmpty() }
+                .distinctBy { it.uppercase() }
+                .map { Regex.escape(it) }
+            val allTokens = DEFAULT_WEB_SOURCE_HOST_TOKENS + escapedExtras
+            return "\\b(${allTokens.joinToString("|")})\\b"
+        }
+
+        /**
+         * Issue #89 — the WebView fallback has no Media3 controller to fade the
+         * chrome out, so its toolbar must hide itself while a page plays. Never
+         * auto-hide a fullscreen video or the Media3-native player: those already
+         * own their own visibility lifecycle.
+         */
+        internal fun shouldAutoHideWebToolbar(
+            webPageActive: Boolean,
+            customViewActive: Boolean,
+            nativeFullscreen: Boolean,
+        ): Boolean = webPageActive && !customViewActive && !nativeFullscreen
+
+        internal data class WebSourceOption(
+            val index: Int,
+            val label: String,
+            val selected: Boolean,
+        )
+
+        internal fun parseWebSourceOptions(rawJson: String?): List<WebSourceOption> {
+            val trimmed = rawJson?.trim().orEmpty()
+            if (trimmed.isEmpty()) return emptyList()
+            return runCatching {
+                val array = JSONArray(trimmed)
+                buildList {
+                    for (i in 0 until array.length()) {
+                        val obj = array.optJSONObject(i) ?: continue
+                        val label = obj.optString("label").trim()
+                        if (label.isEmpty()) continue
+                        add(
+                            WebSourceOption(
+                                index = obj.optInt("index", i),
+                                label = label,
+                                selected = obj.optBoolean("selected", false),
+                            ),
+                        )
+                    }
+                }
+            }.getOrDefault(emptyList())
+        }
     }
 
     private lateinit var root: FrameLayout
@@ -100,6 +185,72 @@ class VideoPlayerActivity : AppCompatActivity() {
 
     private val barPadding = intArrayOf(0, 0, 0, 0)
 
+    private val toolbarHandler = Handler(Looper.getMainLooper())
+    private val hideWebToolbarRunnable = Runnable {
+        if (shouldAutoHideWebToolbar(
+                webPageActive = activeWebPageUrl != null,
+                customViewActive = customView != null,
+                nativeFullscreen = isNativeFullscreen,
+            )
+        ) {
+            toolbar.visibility = View.GONE
+            sourcesChip?.visibility = View.GONE
+        }
+    }
+
+    private fun cancelWebToolbarAutoHide() {
+        toolbarHandler.removeCallbacks(hideWebToolbarRunnable)
+    }
+
+    private fun ensureSourcesChip(): TextView {
+        sourcesChip?.let { return it }
+        val chip = TextView(this).apply {
+            text = intent.getStringExtra(EXTRA_SOURCES_LABEL) ?: "Sources"
+            setTextColor(Color.WHITE)
+            background = GradientDrawable().apply {
+                setColor(Color.argb(195, 24, 24, 32))
+                cornerRadius = 20f * resources.displayMetrics.density
+                setStroke((1 * resources.displayMetrics.density).toInt(), Color.argb(90, 255, 255, 255))
+            }
+            val hPad = (14 * resources.displayMetrics.density).toInt()
+            val vPad = (7 * resources.displayMetrics.density).toInt()
+            setPadding(hPad, vPad, hPad, vPad)
+            textSize = 13f
+            setOnClickListener { showSourcesDialog() }
+        }
+        val lp = FrameLayout.LayoutParams(
+            ViewGroup.LayoutParams.WRAP_CONTENT,
+            ViewGroup.LayoutParams.WRAP_CONTENT,
+            Gravity.TOP or Gravity.END,
+        ).apply {
+            topMargin = (72 * resources.displayMetrics.density).toInt()
+            marginEnd = (14 * resources.displayMetrics.density).toInt()
+        }
+        root.addView(chip, lp)
+        sourcesChip = chip
+        return chip
+    }
+
+    private fun hasSelectableSources(): Boolean =
+        sources.size > 1 || webSources.isNotEmpty() || !fallbackPageUrl.isNullOrBlank()
+
+    /** Reveal the toolbar (which carries [MENU_SOURCES]) and re-arm auto-hide in WebView mode. */
+    private fun revealWebToolbar() {
+        if (!shouldAutoHideWebToolbar(
+                webPageActive = activeWebPageUrl != null,
+                customViewActive = customView != null,
+                nativeFullscreen = isNativeFullscreen,
+            )
+        ) {
+            return
+        }
+        toolbar.visibility = View.VISIBLE
+        toolbar.bringToFront()
+        sourcesChip?.visibility = View.GONE
+        cancelWebToolbarAutoHide()
+        toolbarHandler.postDelayed(hideWebToolbarRunnable, WEB_TOOLBAR_AUTO_HIDE_MS)
+    }
+
     private val sessionToken: String? by lazy {
         intent.getStringExtra(EXTRA_PLAYLIST_SESSION_TOKEN)
     }
@@ -108,8 +259,25 @@ class VideoPlayerActivity : AppCompatActivity() {
     private val legacySubtitles: List<String> by lazy {
         intent.getStringArrayListExtra(EXTRA_SUBTITLES)?.filter { it.isNotBlank() }.orEmpty()
     }
+    private val webSourceStripSelector: String? by lazy {
+        intent.getStringExtra(EXTRA_WEB_SOURCE_STRIP_SELECTOR)?.trim()?.takeIf { it.isNotEmpty() }
+    }
+    private val webSourceHostKeywords: List<String> by lazy {
+        intent.getStringArrayListExtra(EXTRA_WEB_SOURCE_HOST_KEYWORDS)
+            ?.map { it.trim() }
+            ?.filter { it.isNotEmpty() }
+            .orEmpty()
+    }
+    private val extraAdHosts: Set<String> by lazy {
+        intent.getStringArrayListExtra(EXTRA_EXTRA_AD_HOSTS)
+            ?.map { it.trim().lowercase() }
+            ?.filter { it.isNotEmpty() }
+            ?.toSet()
+            .orEmpty()
+    }
 
     private var sources: List<VideoStreamEntry> = emptyList()
+    private var webSources: List<WebSourceOption> = emptyList()
     private var fallbackPageUrl: String? = null
     private var currentSource: VideoStreamEntry? = null
     private var confirmedSource: VideoStreamEntry? = null
@@ -345,9 +513,7 @@ class VideoPlayerActivity : AppCompatActivity() {
             setControllerVisibilityListener(
                 PlayerView.ControllerVisibilityListener { visibility ->
                     sourcesChip?.visibility =
-                        if (visibility == View.VISIBLE &&
-                            (sources.size > 1 || !fallbackPageUrl.isNullOrBlank())
-                        ) {
+                        if (visibility == View.VISIBLE && hasSelectableSources()) {
                             View.VISIBLE
                         } else {
                             View.GONE
@@ -357,25 +523,8 @@ class VideoPlayerActivity : AppCompatActivity() {
         }
         // Keep PlayerView underneath toolbar.
         root.addView(pv, 0)
-        if (sources.size > 1 || !fallbackPageUrl.isNullOrBlank()) {
-            val chip = android.widget.TextView(this).apply {
-                text = intent.getStringExtra(EXTRA_SOURCES_LABEL) ?: "Sources"
-                setTextColor(Color.WHITE)
-                setBackgroundColor(Color.argb(170, 20, 20, 20))
-                setPadding(28, 14, 28, 14)
-                textSize = 13f
-                setOnClickListener { showSourcesDialog() }
-            }
-            val lp = FrameLayout.LayoutParams(
-                ViewGroup.LayoutParams.WRAP_CONTENT,
-                ViewGroup.LayoutParams.WRAP_CONTENT,
-                android.view.Gravity.TOP or android.view.Gravity.END,
-            ).apply {
-                topMargin = 140
-                marginEnd = 24
-            }
-            root.addView(chip, lp)
-            sourcesChip = chip
+        if (hasSelectableSources()) {
+            ensureSourcesChip()
         }
         playerView = pv
         exoPlayer = player
@@ -392,6 +541,10 @@ class VideoPlayerActivity : AppCompatActivity() {
         playerView?.visibility = View.VISIBLE
         currentSource = entry
         activeWebPageUrl = null
+        // Leaving the WebView: its toolbar auto-hide must not survive into
+        // Media3, which owns its own controller visibility.
+        cancelWebToolbarAutoHide()
+        if (!isNativeFullscreen) toolbar.visibility = View.VISIBLE
         // A new URL starts from Auto: drop any stale manual height override.
         selectedQualityHeight = null
         clearVideoOverride(player)
@@ -486,7 +639,7 @@ class VideoPlayerActivity : AppCompatActivity() {
         }
     }
 
-    @SuppressLint("SetJavaScriptEnabled")
+    @SuppressLint("SetJavaScriptEnabled", "ClickableViewAccessibility")
     private fun openWebFallback(url: String, ref: String?) {
         stopProgressTicker()
         if (hasStartedNativePlayback && !pendingRollback) {
@@ -497,6 +650,7 @@ class VideoPlayerActivity : AppCompatActivity() {
         selectedQualityHeight = null
         playerView?.visibility = View.GONE
         sourcesChip?.visibility = View.GONE
+        webSources = emptyList()
         activeWebPageUrl = url
         refreshQualityMenu()
 
@@ -508,6 +662,26 @@ class VideoPlayerActivity : AppCompatActivity() {
             setBackgroundColor(Color.BLACK)
             CookieManager.getInstance().setAcceptCookie(true)
             CookieManager.getInstance().setAcceptThirdPartyCookies(this, true)
+            addJavascriptInterface(
+                object {
+                    @JavascriptInterface
+                    fun onSourcesScanned(json: String?) {
+                        val parsed = parseWebSourceOptions(json)
+                        runOnUiThread {
+                            if (activeWebPageUrl == null) return@runOnUiThread
+                            webSources = parsed
+                            invalidateOptionsMenu()
+                            if (toolbar.visibility == View.VISIBLE && hasSelectableSources()) {
+                                ensureSourcesChip().apply {
+                                    visibility = View.VISIBLE
+                                    bringToFront()
+                                }
+                            }
+                        }
+                    }
+                },
+                "KuronWebBridge",
+            )
             with(settings) {
                 javaScriptEnabled = true
                 domStorageEnabled = true
@@ -521,6 +695,27 @@ class VideoPlayerActivity : AppCompatActivity() {
             webView = it
         }
         wv.visibility = View.VISIBLE
+        // Tap the page to toggle the chrome, the way Media3's player surface
+        // toggles its controller. Returning false keeps the page's own player
+        // controls (play/pause, fullscreen) fully interactive.
+        wv.setOnTouchListener { _, event ->
+            if (event.actionMasked == MotionEvent.ACTION_UP &&
+                shouldAutoHideWebToolbar(
+                    webPageActive = activeWebPageUrl != null,
+                    customViewActive = customView != null,
+                    nativeFullscreen = isNativeFullscreen,
+                )
+            ) {
+                if (toolbar.visibility == View.VISIBLE) {
+                    cancelWebToolbarAutoHide()
+                    toolbar.visibility = View.GONE
+                    sourcesChip?.visibility = View.GONE
+                } else {
+                    revealWebToolbar()
+                }
+            }
+            false
+        }
         val spinner = webProgressBar ?: android.widget.ProgressBar(this).apply {
             isIndeterminate = true
             layoutParams = FrameLayout.LayoutParams(
@@ -533,7 +728,9 @@ class VideoPlayerActivity : AppCompatActivity() {
             webProgressBar = it
         }
         spinner.visibility = View.VISIBLE
-        toolbar.bringToFront()
+        // Media3's controller fades in native mode; the WebView page has no
+        // controller, so arm the same auto-hide on our toolbar (Source + Quality).
+        revealWebToolbar()
         spinner.bringToFront()
 
         val allowedHosts = buildSet {
@@ -549,6 +746,13 @@ class VideoPlayerActivity : AppCompatActivity() {
             override fun onPageFinished(view: WebView?, pageUrl: String?) {
                 super.onPageFinished(view, pageUrl)
                 webProgressBar?.visibility = View.GONE
+                injectWebSourcesScanner(view)
+                toolbarHandler.postDelayed({
+                    if (activeWebPageUrl != null) injectWebSourcesScanner(webView)
+                }, 800L)
+                toolbarHandler.postDelayed({
+                    if (activeWebPageUrl != null) injectWebSourcesScanner(webView)
+                }, 2000L)
             }
 
             override fun onReceivedError(
@@ -571,7 +775,7 @@ class VideoPlayerActivity : AppCompatActivity() {
                 view: WebView?,
                 request: WebResourceRequest?,
             ): WebResourceResponse? {
-                if (AdBlocker.isStreamAd(request?.url?.toString(), allowedHosts)) {
+                if (AdBlocker.isStreamAd(request?.url?.toString(), allowedHosts, extraAdHosts)) {
                     return AdBlocker.createEmptyResponse()
                 }
                 return super.shouldInterceptRequest(view, request)
@@ -584,7 +788,7 @@ class VideoPlayerActivity : AppCompatActivity() {
                 val target = request?.url ?: return true
                 val scheme = target.scheme?.lowercase()
                 if (scheme != "http" && scheme != "https") return true
-                if (AdBlocker.isStreamAd(target.toString(), allowedHosts)) return true
+                if (AdBlocker.isStreamAd(target.toString(), allowedHosts, extraAdHosts)) return true
                 return false
             }
         }
@@ -632,7 +836,7 @@ class VideoPlayerActivity : AppCompatActivity() {
                 customViewCallback = null
                 customView?.let { root.removeView(it) }
                 customView = null
-                toolbar.visibility = View.VISIBLE
+                revealWebToolbar()
                 root.setPadding(barPadding[0], barPadding[1], barPadding[2], barPadding[3])
                 wv.visibility = View.VISIBLE
                 requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_SENSOR
@@ -663,6 +867,7 @@ class VideoPlayerActivity : AppCompatActivity() {
                 )
         } else {
             toolbar.visibility = View.VISIBLE
+            if (activeWebPageUrl != null) revealWebToolbar()
             root.setPadding(barPadding[0], barPadding[1], barPadding[2], barPadding[3])
             requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_SENSOR
             @Suppress("DEPRECATION")
@@ -688,39 +893,142 @@ class VideoPlayerActivity : AppCompatActivity() {
                 )
         } else if (!isNativeFullscreen) {
             toolbar.visibility = View.VISIBLE
+            if (activeWebPageUrl != null) revealWebToolbar()
             root.setPadding(barPadding[0], barPadding[1], barPadding[2], barPadding[3])
             @Suppress("DEPRECATION")
             window.decorView.systemUiVisibility = View.SYSTEM_UI_FLAG_VISIBLE
         }
     }
 
+    private fun injectWebSourcesScanner(view: WebView?) {
+        val stripSelectorLiteral = org.json.JSONObject.quote(
+            webSourceStripSelector ?: DEFAULT_WEB_SOURCE_STRIP_SELECTOR,
+        )
+        val hostPatternLiteral = org.json.JSONObject.quote(
+            buildWebSourceHostRegexPattern(webSourceHostKeywords),
+        )
+        val js = """
+            (function() {
+              try {
+                if (typeof KuronWebBridge === 'undefined') return;
+                var hostRe = new RegExp($hostPatternLiteral, 'i');
+                var resRe = /\b(2160p|1080p|720p|480p|360p)\b/i;
+                var strip = null;
+                try {
+                  strip = document.querySelector($stripSelectorLiteral);
+                } catch (_) {}
+                if (strip && strip.getAttribute('data-kuron-scanned') === '1') strip = null;
+                var candidates = strip ? [] : Array.from(document.querySelectorAll('div, ul, nav, footer, section'));
+                for (var i = 0; i < candidates.length; i++) {
+                  var el = candidates[i];
+                  if (el.getAttribute('data-kuron-scanned') === '1') continue;
+                  if (el.querySelector('video, iframe')) continue;
+                  var txt = (el.innerText || '').trim();
+                  if (!txt || txt.length > 500) continue;
+                  var rect = el.getBoundingClientRect();
+                  if (rect.height <= 0 || rect.height > 180) continue;
+                  if ((hostRe.test(txt) && resRe.test(txt)) ||
+                      ((txt.match(new RegExp(hostRe.source, 'gi')) || []).length >= 2) ||
+                      ((txt.match(new RegExp(resRe.source, 'gi')) || []).length >= 2)) {
+                    strip = el;
+                    break;
+                  }
+                }
+                if (!strip) return;
+                var rawBtns = Array.from(strip.querySelectorAll('a, button, li, [role="button"], span, div')).filter(function(b) {
+                  if (b.children.length > 2) return false;
+                  if (b.querySelector('a, button, [role="button"]')) return false;
+                  var t = (b.innerText || '').trim();
+                  return t.length > 0 && t.length <= 28 && (hostRe.test(t) || resRe.test(t));
+                });
+                var btns = rawBtns.filter(function(b) {
+                  return !rawBtns.some(function(other) { return other !== b && b.contains(other); });
+                });
+                if (!btns.length) return;
+                var out = [];
+                var currentHost = '';
+                var hostUsed = false;
+                var lastHostEl = null;
+                function isSelected(node) {
+                  var cls = (node.className || '') + ' ' + (node.getAttribute('aria-selected') || '');
+                  var bg = window.getComputedStyle(node).backgroundColor || '';
+                  return /active|selected|current|true/i.test(cls) || /255,\s*(87|99|112|67)/.test(bg);
+                }
+                for (var j = 0; j < btns.length; j++) {
+                  var btn = btns[j];
+                  var label = (btn.innerText || '').trim();
+                  if (hostRe.test(label) && !resRe.test(label)) {
+                    if (currentHost && !hostUsed && lastHostEl) {
+                      lastHostEl.setAttribute('data-kuron-src', String(out.length));
+                      out.push({ index: out.length, label: currentHost, selected: isSelected(lastHostEl) });
+                    }
+                    currentHost = label;
+                    hostUsed = false;
+                    lastHostEl = btn;
+                    continue;
+                  }
+                  hostUsed = true;
+                  var display = (currentHost && resRe.test(label)) ? (currentHost + ' • ' + label) : label;
+                  btn.setAttribute('data-kuron-src', String(out.length));
+                  out.push({ index: out.length, label: display, selected: isSelected(btn) });
+                }
+                if (currentHost && !hostUsed && lastHostEl) {
+                  lastHostEl.setAttribute('data-kuron-src', String(out.length));
+                  out.push({ index: out.length, label: currentHost, selected: isSelected(lastHostEl) });
+                }
+                if (out.length > 0) {
+                  strip.setAttribute('data-kuron-scanned', '1');
+                  strip.style.setProperty('display', 'none', 'important');
+                  KuronWebBridge.onSourcesScanned(JSON.stringify(out));
+                }
+              } catch (_) {}
+            })();
+        """.trimIndent()
+        view?.evaluateJavascript(js, null)
+    }
+
     private fun showSourcesDialog() {
         val options = mutableListOf<Pair<String, () -> Unit>>()
+        var checkedIndex = -1
         for (entry in sources) {
             val label = VideoQualitySelector.formatSourceLabel(entry.label, entry.qualityHeight)
+            if (activeWebPageUrl == null && entry.id == currentSource?.id) {
+                checkedIndex = options.size
+            }
             options.add(label to { switchToSource(entry) })
         }
+        for (webOpt in webSources) {
+            if (activeWebPageUrl != null && webOpt.selected && checkedIndex < 0) {
+                checkedIndex = options.size
+            }
+            options.add(
+                webOpt.label to {
+                    val idx = webOpt.index
+                    webView?.evaluateJavascript(
+                        "(function(){var el=document.querySelector('[data-kuron-src=\"$idx\"]');if(el)el.click();})();",
+                        null,
+                    )
+                    webSources = webSources.map { it.copy(selected = it.index == idx) }
+                },
+            )
+        }
         val fb = fallbackPageUrl
-        if (!fb.isNullOrBlank() && sources.none { it.kind == "page" && it.url == fb }) {
+        if (!fb.isNullOrBlank() &&
+            webSources.isEmpty() &&
+            sources.none { it.kind == "page" && it.url == fb }
+        ) {
+            if (activeWebPageUrl != null && activeWebPageUrl == fb) {
+                checkedIndex = options.size
+            }
             options.add("Web Page" to { openWebFallback(fb, fb) })
         }
         if (options.isEmpty()) return
 
-        val labels = options.map { it.first }.toTypedArray()
-        val checkedIndex = if (activeWebPageUrl != null && activeWebPageUrl == fb) {
-            options.indexOfLast { it.first == "Web Page" }
-        } else {
-            sources.indexOfFirst { it.id == currentSource?.id }
-        }.coerceAtLeast(0)
-
-        AlertDialog.Builder(this)
-            .setTitle(intent.getStringExtra(EXTRA_SOURCES_LABEL) ?: "Sources")
-            .setSingleChoiceItems(labels, checkedIndex) { dialog, which ->
-                dialog.dismiss()
-                options[which].second.invoke()
-            }
-            .setNegativeButton(android.R.string.cancel, null)
-            .show()
+        showDarkPickerSheet(
+            title = intent.getStringExtra(EXTRA_SOURCES_LABEL) ?: "Sources",
+            options = options,
+            checkedIndex = checkedIndex.coerceAtLeast(0),
+        )
     }
 
     private fun showQualityDialog() {
@@ -730,10 +1038,33 @@ class VideoPlayerActivity : AppCompatActivity() {
         val levels = VideoQualitySelector.collectLevels(player.currentTracks)
         if (!VideoQualitySelector.hasMultipleHeights(levels)) return
 
-        val labels = ArrayList<String>(levels.size + 1)
-        labels.add(getString(R.string.video_quality_auto))
+        val options = ArrayList<Pair<String, () -> Unit>>(levels.size + 1)
+        options.add(
+            getString(R.string.video_quality_auto) to {
+                player.trackSelectionParameters = player.trackSelectionParameters.buildUpon()
+                    .clearOverridesOfType(C.TRACK_TYPE_VIDEO)
+                    .build()
+                selectedQualityHeight = null
+                invalidateOptionsMenu()
+            },
+        )
         for (level in levels) {
-            labels.add(getString(R.string.video_quality_height_format, level.height))
+            val label = getString(R.string.video_quality_height_format, level.height)
+            options.add(
+                label to {
+                    val live = VideoQualitySelector.collectLevels(player.currentTracks)
+                        .firstOrNull { it.height == level.height }
+                    if (live != null) {
+                        // Video-only override: audio/subtitle selection is untouched,
+                        // and no MediaItem change or seek happens here.
+                        player.trackSelectionParameters = player.trackSelectionParameters.buildUpon()
+                            .setOverrideForType(live.override)
+                            .build()
+                        selectedQualityHeight = level.height
+                        invalidateOptionsMenu()
+                    }
+                },
+            )
         }
         val manualHeight = selectedQualityHeight
         val checkedIndex = if (manualHeight != null) {
@@ -742,30 +1073,133 @@ class VideoPlayerActivity : AppCompatActivity() {
             0
         }
 
-        AlertDialog.Builder(this)
-            .setTitle(getString(R.string.video_quality))
-            .setSingleChoiceItems(labels.toTypedArray(), checkedIndex) { dialog, which ->
-                dialog.dismiss()
-                if (which == 0) {
-                    player.trackSelectionParameters = player.trackSelectionParameters.buildUpon()
-                        .clearOverridesOfType(C.TRACK_TYPE_VIDEO)
-                        .build()
-                    selectedQualityHeight = null
-                } else {
-                    val target = levels.getOrNull(which - 1) ?: return@setSingleChoiceItems
-                    val live = VideoQualitySelector.collectLevels(player.currentTracks)
-                        .firstOrNull { it.height == target.height } ?: return@setSingleChoiceItems
-                    // Video-only override: audio/subtitle selection is untouched,
-                    // and no MediaItem change or seek happens here.
-                    player.trackSelectionParameters = player.trackSelectionParameters.buildUpon()
-                        .setOverrideForType(live.override)
-                        .build()
-                    selectedQualityHeight = target.height
-                }
-                invalidateOptionsMenu()
+        showDarkPickerSheet(
+            title = getString(R.string.video_quality),
+            options = options,
+            checkedIndex = checkedIndex,
+        )
+    }
+
+    private fun showDarkPickerSheet(
+        title: String,
+        options: List<Pair<String, () -> Unit>>,
+        checkedIndex: Int,
+    ) {
+        val d = resources.displayMetrics.density
+        val dialog = Dialog(this).apply {
+            requestWindowFeature(Window.FEATURE_NO_TITLE)
+        }
+
+        val container = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            val padH = (16 * d).toInt()
+            val padTop = (14 * d).toInt()
+            val padBot = (18 * d).toInt()
+            setPadding(padH, padTop, padH, padBot)
+            background = GradientDrawable().apply {
+                setColor(Color.parseColor("#181820"))
+                val r = 20f * d
+                cornerRadii = floatArrayOf(r, r, r, r, 0f, 0f, 0f, 0f)
             }
-            .setNegativeButton(android.R.string.cancel, null)
-            .show()
+        }
+
+        val header = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding((4 * d).toInt(), 0, 0, (12 * d).toInt())
+        }
+        val titleView = TextView(this).apply {
+            text = title
+            setTextColor(Color.WHITE)
+            textSize = 16f
+            setTypeface(typeface, android.graphics.Typeface.BOLD)
+            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+        }
+        val closeBtn = TextView(this).apply {
+            text = "✕"
+            setTextColor(Color.parseColor("#B0B0C0"))
+            textSize = 16f
+            setPadding((10 * d).toInt(), (4 * d).toInt(), (6 * d).toInt(), (4 * d).toInt())
+            setOnClickListener { dialog.dismiss() }
+        }
+        header.addView(titleView)
+        header.addView(closeBtn)
+        container.addView(header)
+
+        val listLayout = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+        }
+        options.forEachIndexed { index, (label, action) ->
+            val selected = index == checkedIndex
+            val row = LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+                val hPad = (14 * d).toInt()
+                val vPad = (12 * d).toInt()
+                setPadding(hPad, vPad, hPad, vPad)
+                layoutParams = LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT,
+                    ViewGroup.LayoutParams.WRAP_CONTENT,
+                ).apply {
+                    bottomMargin = (8 * d).toInt()
+                }
+                background = GradientDrawable().apply {
+                    setColor(
+                        if (selected) Color.parseColor("#2A2226")
+                        else Color.parseColor("#23232E"),
+                    )
+                    cornerRadius = 12f * d
+                    if (selected) {
+                        setStroke((1.5f * d).toInt(), Color.parseColor("#FF7043"))
+                    }
+                }
+                setOnClickListener {
+                    dialog.dismiss()
+                    action.invoke()
+                }
+            }
+            val labelView = TextView(this).apply {
+                text = label
+                setTextColor(if (selected) Color.parseColor("#FFAB91") else Color.WHITE)
+                textSize = 14f
+                layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+            }
+            row.addView(labelView)
+            if (selected) {
+                val check = TextView(this).apply {
+                    text = "✓"
+                    setTextColor(Color.parseColor("#FF7043"))
+                    textSize = 15f
+                    setTypeface(typeface, android.graphics.Typeface.BOLD)
+                }
+                row.addView(check)
+            }
+            listLayout.addView(row)
+        }
+
+        val scroll = ScrollView(this).apply {
+            isVerticalScrollBarEnabled = false
+            addView(listLayout)
+        }
+        container.addView(
+            scroll,
+            LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+            ).apply {
+                val maxH = (resources.displayMetrics.heightPixels * 0.55f).toInt()
+                height = if (options.size > 6) maxH else ViewGroup.LayoutParams.WRAP_CONTENT
+            },
+        )
+
+        val maxWidth = (520 * d).toInt().coerceAtMost(resources.displayMetrics.widthPixels)
+        dialog.setContentView(container)
+        dialog.window?.apply {
+            setBackgroundDrawable(ColorDrawable(Color.TRANSPARENT))
+            setLayout(maxWidth, ViewGroup.LayoutParams.WRAP_CONTENT)
+            setGravity(Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL)
+        }
+        dialog.show()
     }
 
     private fun resolveMimeType(entry: VideoStreamEntry): String? {
@@ -816,7 +1250,7 @@ class VideoPlayerActivity : AppCompatActivity() {
     }
 
     override fun onCreateOptionsMenu(menu: Menu): Boolean {
-        if (sources.size > 1 || !fallbackPageUrl.isNullOrBlank()) {
+        if (hasSelectableSources()) {
             val label = intent.getStringExtra(EXTRA_SOURCES_LABEL) ?: "Sources"
             menu.add(0, MENU_SOURCES, 0, label)
                 .setShowAsAction(MenuItem.SHOW_AS_ACTION_IF_ROOM)
@@ -922,6 +1356,7 @@ class VideoPlayerActivity : AppCompatActivity() {
 
     override fun onDestroy() {
         stopProgressTicker()
+        cancelWebToolbarAutoHide()
         if (customView != null) {
             webView?.webChromeClient?.onHideCustomView()
         }

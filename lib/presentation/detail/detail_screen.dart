@@ -209,6 +209,7 @@ class DetailScreen extends StatefulWidget {
   static String synopsisForTesting(Content content) {
     return (content.subTitle ?? '').trim();
   }
+
   /// First requested chapter language normalized for chip matching
   /// (e.g. `Indonesian` → `id`). Skips blanks, `unknown`, and the `all`
   /// sentinel. Null means "no preference": the chapter section keeps its
@@ -1682,6 +1683,20 @@ class _DetailScreenState extends State<DetailScreen> {
                           .where((t) => t.type == 'available_language')
                           .map((t) => t.name)
                           .toList();
+                      final requested = widget.requestedTranslatedLanguages
+                          ?.map(ChapterLanguagePresenter.normalize)
+                          .where((k) => k.isNotEmpty)
+                          .toSet();
+                      if (requested != null && requested.isNotEmpty) {
+                        final filtered = keys
+                            .where(
+                              (k) => requested.contains(
+                                ChapterLanguagePresenter.normalize(k),
+                              ),
+                            )
+                            .toList();
+                        if (filtered.isNotEmpty) return filtered;
+                      }
                       return keys.isNotEmpty ? keys : null;
                     })(),
               selectedLanguageKey: content.sourceId == 'mangafire'

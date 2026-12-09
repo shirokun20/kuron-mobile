@@ -186,6 +186,9 @@ abstract class KuronNativePlatform extends PlatformInterface {
     String? openInBrowserLabel,
     String? copyLinkLabel,
     List<String> subtitles = const [],
+    String? webSourceStripSelector,
+    List<String> webSourceHostKeywords = const [],
+    List<String> extraAdHosts = const [],
   }) {
     throw UnimplementedError('openVideoPlayer() has not been implemented.');
   }
@@ -200,6 +203,9 @@ abstract class KuronNativePlatform extends PlatformInterface {
     String? sourcesLabel,
     String? openInBrowserLabel,
     String? copyLinkLabel,
+    String? webSourceStripSelector,
+    List<String> webSourceHostKeywords = const [],
+    List<String> extraAdHosts = const [],
   }) {
     throw UnimplementedError('openVideoPlaylist() has not been implemented.');
   }
@@ -217,6 +223,9 @@ abstract class KuronNativePlatform extends PlatformInterface {
     String? sourcesLabel,
     String? openInBrowserLabel,
     String? copyLinkLabel,
+    String? webSourceStripSelector,
+    List<String> webSourceHostKeywords = const [],
+    List<String> extraAdHosts = const [],
   }) {
     throw UnimplementedError(
       'openTrackedVideoPlaylist() has not been implemented.',

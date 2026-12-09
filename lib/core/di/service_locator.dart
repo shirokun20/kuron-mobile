@@ -2062,6 +2062,7 @@ void _setupCubits() {
       videoPlaybackRepository: getIt<VideoPlaybackRepository>(),
       userDataRepository: getIt<UserDataRepository>(),
       getChapterImagesUseCase: getIt<GetChapterImagesUseCase>(),
+      sourceVideoProfileResolver: getIt<SourceVideoProfileResolver>(),
       logger: getIt<Logger>(),
     ),
   );

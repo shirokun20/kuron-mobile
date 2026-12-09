@@ -47,6 +47,7 @@ class EmbedHostExtractor {
         _isOdcdnHost(host) ||
         host.contains('filedon.co') ||
         _isPackerHost(host) ||
+        _isHentaimoEmbed(host, path) ||
         PutarinExtractor.canHandle(url) ||
         JavPhase4Extractor.canHandle(url);
   }
@@ -93,6 +94,10 @@ class EmbedHostExtractor {
       host.contains('morencius.com') ||
       host.contains('streamhihi') ||
       host.contains('minochinos.com');
+
+  static bool _isHentaimoEmbed(String host, String path) =>
+      (host.contains('hentaimo.com') || host.contains('aidorama.org')) &&
+      path.contains('embed.php');
 
   static Future<List<VideoStreamSource>> extract({
     required Dio dio,
@@ -200,6 +205,17 @@ class EmbedHostExtractor {
     }
     if (_isPackerHost(host)) {
       return _extractPackedHost(
+        dio: dio,
+        uri: uri,
+        embedUrl: embedUrl,
+        referer: referer,
+        serverIdPrefix: serverIdPrefix,
+        serverLabelPrefix: serverLabelPrefix,
+        cancelToken: cancelToken,
+      );
+    }
+    if (_isHentaimoEmbed(host, path)) {
+      return _extractHentaimoEmbed(
         dio: dio,
         uri: uri,
         embedUrl: embedUrl,
@@ -752,6 +768,70 @@ class EmbedHostExtractor {
           ),
         );
       }
+    }
+    return out;
+  }
+
+  static Future<List<VideoStreamSource>> _extractHentaimoEmbed({
+    required Dio dio,
+    required Uri uri,
+    required String embedUrl,
+    required String referer,
+    String? serverIdPrefix,
+    String? serverLabelPrefix,
+    CancelToken? cancelToken,
+  }) async {
+    final html = await _fetchHtml(
+      dio: dio,
+      embedUrl: embedUrl,
+      referer: referer,
+      cancelToken: cancelToken,
+    );
+    if (html == null || html.isEmpty) return const [];
+
+    final match = RegExp(
+      r'"sources"\s*:\s*(\[[^\]]*\])',
+      dotAll: true,
+    ).firstMatch(html);
+    if (match == null) return const [];
+
+    List<dynamic> rawSources;
+    try {
+      rawSources = jsonDecode(match.group(1)!) as List<dynamic>;
+    } catch (_) {
+      return const [];
+    }
+
+    final seen = <String>{};
+    final out = <VideoStreamSource>[];
+    for (final item in rawSources) {
+      if (item is! Map) continue;
+      final rawSrc = item['src']?.toString() ?? '';
+      final resolved = _resolveUrl(rawSrc, uri);
+      if (resolved == null || !seen.add(resolved)) continue;
+      final rawType = item['type']?.toString().toLowerCase() ?? '';
+      final isHls =
+          rawType.contains('mpegurl') ||
+          resolved.toLowerCase().contains('.m3u8');
+      final kind = isHls
+          ? VideoStreamKind.hls
+          : (directMediaKind(Uri.parse(resolved)) ??
+                VideoStreamKind.progressive);
+      final itemLabel = item['label']?.toString().trim() ?? '';
+      final fallbackLabel =
+          itemLabel.isEmpty || itemLabel.toLowerCase() == 'auto'
+          ? 'Server ${out.length + 1}'
+          : itemLabel;
+      out.add(
+        VideoStreamSource(
+          id: '${serverIdPrefix ?? 'hentaimo'}-${out.length}',
+          label: _label(fallbackLabel, serverLabelPrefix),
+          url: resolved,
+          kind: kind,
+          mimeType: isHls ? 'application/x-mpegURL' : null,
+          referer: embedUrl,
+        ),
+      );
     }
     return out;
   }

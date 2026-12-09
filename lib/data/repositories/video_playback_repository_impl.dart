@@ -32,6 +32,9 @@ class VideoPlaybackRepositoryImpl implements VideoPlaybackRepository {
       sourcesLabel: request.sourcesLabel,
       openInBrowserLabel: request.openInBrowserLabel,
       copyLinkLabel: request.copyLinkLabel,
+      webSourceStripSelector: request.webSourceStripSelector,
+      webSourceHostKeywords: request.webSourceHostKeywords,
+      extraAdHosts: request.extraAdHosts,
     );
     if (result == null) return null;
     return decodeProgressEvent(result);
@@ -47,6 +50,9 @@ class VideoPlaybackRepositoryImpl implements VideoPlaybackRepository {
       sourcesLabel: request.sourcesLabel,
       openInBrowserLabel: request.openInBrowserLabel,
       copyLinkLabel: request.copyLinkLabel,
+      webSourceStripSelector: request.webSourceStripSelector,
+      webSourceHostKeywords: request.webSourceHostKeywords,
+      extraAdHosts: request.extraAdHosts,
     );
   }
 

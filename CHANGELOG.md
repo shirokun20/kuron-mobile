@@ -8,6 +8,13 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ## [Unreleased]
 
+ - 🆕 (kuron_generic): add 0-WebView `EmbedHostExtractor` support for `hentaimo.com` / `v.aidorama.org` embeds so Erodrama and Aidorama play HLS streams directly in Media3 without VAST ads and support HLS download.
+
+ - 🔧 (reader/video): compact `ReaderVideoStrip` server chips into a `Sources` picker sheet, replace native `AlertDialog` pickers in `VideoPlayerActivity` with a dark bottom-sheet, auto-hide the WebView fallback toolbar + `Sources` chip after 3.5s, and move WebView HTML server/resolution strips into Kuron's `Sources` sheet.
+ - 🆕 (detail/mangadex): forward `availableTranslatedLanguage[]` from MangaDex search filters into `DetailCubit` and `DetailChapterSection`, with multi-language chapter lane fetching and race-safe lane switching.
+ - 🆕 (kuron_generic): add `base64HtmlShell` HTML shell decoding (supporting comma/semicolon delimiters), creator-archive REST `attachments` video mapping + composite IDs + offset pagination, hybrid REST-list/Scraper-detail routing, REST `genreSearch`/`tagSearch` tag-filter routing, and `reader.video` script regex extraction with direct source promotion.
+ - 🐛 (hanime): block third-party ad stream servers and extract `videos_manifest` multi-resolution streams so quality options appear without ads.
+ - 🆕 (video-hub/sidebar): add Watch Hub Netflix-style rails, `watchRole`/`exposure` RBAC gates, installer category/safety badges, active movie genres/tags in the sidebar, and `nontonanimeid` inline `allEpisodes` extraction, while fixing Watch Hub genre/"See All" navigation, empty-query tag search, and stale rail cancellation.
  - 🆕 (reader/video): save supported HLS videos as MP4 with H.264 and AV1 quality options, a cellular data warning for large files, and support for a custom download folder.
  - 🆕 (reader/video): support `reader.video.mode: "page"` in `GenericScraperAdapter` so sources with custom in-page ASS/WASM players (such as Oppai.Stream) open their canonical watch page directly in `VideoPlayerActivity` with `AdBlocker` (including `jads.co`) active.
  - 🐛 (reader/video): keep `preloadedContent` for video chapters (`chapterData.videoUrls.isNotEmpty`) in `ReaderCubit.initializeReader` instead of re-fetching detail by chapter ID (fixes `Unknown` title in AppBar, poster card, and saved filenames), and report MB-based progress to `NotificationService` when `Content-Length` is absent.

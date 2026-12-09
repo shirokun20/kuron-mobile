@@ -15,7 +15,15 @@ import 'package:flutter/services.dart';
 import 'package:kuron_core/kuron_core.dart';
 import 'package:nhasixapp/core/utils/storage_settings.dart';
 import 'package:nhasixapp/l10n/app_localizations.dart';
-import 'package:nhasixapp/presentation/reader/reader_video_chapter.dart';
+import 'package:nhasixapp/presentation/reader/reader_video_chapter.dart'
+    show
+        ReaderVideoStrip,
+        VideoPosterCard,
+        isDirectFileStream,
+        isMagnetStream,
+        isVideoChapter,
+        sourcePickerButtonKey,
+        videoFileName;
 
 Widget _app(Widget child) => MaterialApp(
   localizationsDelegates: const [
@@ -29,7 +37,9 @@ Widget _app(Widget child) => MaterialApp(
 );
 
 void main() {
-  testWidgets('saves and cancels a direct HLS playlist in the strip', (tester) async {
+  testWidgets('saves and cancels a direct HLS playlist in the strip', (
+    tester,
+  ) async {
     const chapter = ChapterData(
       images: [],
       videoSources: [
@@ -344,8 +354,7 @@ void main() {
 
     test('preserves trailing episode suffix when truncating long title', () {
       final name = videoFileName(
-        title:
-            'Very Long Series Title That Exceeds Sixty Characters Easily - Episode 12',
+        title: 'Very Long Series Title That Exceeds Sixty Characters Easily - Episode 12',
         url: 'https://cdn.example.com/v/8891.mp4',
       );
       expect(name.length, lessThanOrEqualTo(64));
@@ -431,9 +440,55 @@ void main() {
       expect(tester.takeException(), isNull);
     });
 
-    testWidgets('strip renders structured videoSources labels without URL tooltip leak', (
-      tester,
-    ) async {
+    testWidgets(
+      'server labels live behind a Sources button, not an always-on chip row',
+      (tester) async {
+        await tester.pumpWidget(
+          _app(
+            const ReaderVideoStrip(
+              chapterData: ChapterData(
+                images: ['https://a/1.jpg'],
+                videoSources: [
+                  VideoStreamSource(
+                    id: 'p6-720',
+                    label: 'Server 6 - Audinifer',
+                    url: 'https://audinifer.com/master.m3u8?token=secret123',
+                    kind: VideoStreamKind.hls,
+                    referer: 'https://audinifer.com/',
+                  ),
+                  VideoStreamSource(
+                    id: 'p3-morencius',
+                    label: 'Server 3 - Morencius',
+                    url: 'https://morencius.com/master.m3u8?token=secret456',
+                    kind: VideoStreamKind.hls,
+                    referer: 'https://morencius.com/',
+                  ),
+                ],
+              ),
+            ),
+          ),
+        );
+
+        // Issue #89: no server wall below the strip until the user asks for it.
+        expect(find.byType(ChoiceChip), findsNothing);
+        expect(find.text('Server 6 - Audinifer'), findsNothing);
+        expect(find.byKey(sourcePickerButtonKey), findsOneWidget);
+
+        await tester.tap(find.byKey(sourcePickerButtonKey));
+        await tester.pumpAndSettle();
+
+        expect(find.text('Server 6 - Audinifer'), findsOneWidget);
+        expect(find.text('Server 3 - Morencius'), findsOneWidget);
+        expect(
+          find.textContaining('token=secret123'),
+          findsNothing,
+          reason: 'structured labels must not leak signed URLs',
+        );
+        expect(tester.takeException(), isNull);
+      },
+    );
+
+    testWidgets('Sources sheet switches the selected server', (tester) async {
       await tester.pumpWidget(
         _app(
           const ReaderVideoStrip(
@@ -441,18 +496,16 @@ void main() {
               images: ['https://a/1.jpg'],
               videoSources: [
                 VideoStreamSource(
-                  id: 'p6-720',
-                  label: 'Server 6 - Audinifer',
-                  url: 'https://audinifer.com/master.m3u8?token=secret123',
+                  id: 'a',
+                  label: 'Server A',
+                  url: 'https://a.example/master.m3u8',
                   kind: VideoStreamKind.hls,
-                  referer: 'https://audinifer.com/',
                 ),
                 VideoStreamSource(
-                  id: 'p3-morencius',
-                  label: 'Server 3 - Morencius',
-                  url: 'https://morencius.com/master.m3u8?token=secret456',
+                  id: 'b',
+                  label: 'Server B',
+                  url: 'https://b.example/master.m3u8',
                   kind: VideoStreamKind.hls,
-                  referer: 'https://morencius.com/',
                 ),
               ],
             ),
@@ -460,12 +513,39 @@ void main() {
         ),
       );
 
-      expect(find.text('Server 6 - Audinifer'), findsOneWidget);
-      expect(find.text('Server 3 - Morencius'), findsOneWidget);
-      expect(
-        find.byTooltip('https://audinifer.com/master.m3u8?token=secret123'),
-        findsNothing,
+      await tester.tap(find.byKey(sourcePickerButtonKey));
+      await tester.pumpAndSettle();
+      await tester.tap(find.widgetWithText(ListTile, 'Server B'));
+      await tester.pumpAndSettle();
+      expect(find.byType(ListTile), findsNothing);
+
+      // Reopen: the chosen server is now the checked one.
+      await tester.tap(find.byKey(sourcePickerButtonKey));
+      await tester.pumpAndSettle();
+      final first = tester.widget<ListTile>(
+        find.widgetWithText(ListTile, 'Server A'),
       );
+      final second = tester.widget<ListTile>(
+        find.widgetWithText(ListTile, 'Server B'),
+      );
+      expect(first.selected, isFalse);
+      expect(second.selected, isTrue);
+      expect(tester.takeException(), isNull);
+    });
+
+    testWidgets('single-stream strip has no Sources button', (tester) async {
+      await tester.pumpWidget(
+        _app(
+          const ReaderVideoStrip(
+            chapterData: ChapterData(
+              images: ['https://a/1.jpg'],
+              videoUrls: ['https://cdn.example.com/hls/master.m3u8'],
+            ),
+          ),
+        ),
+      );
+      expect(find.byKey(sourcePickerButtonKey), findsNothing);
+      expect(find.byType(ChoiceChip), findsNothing);
       expect(tester.takeException(), isNull);
     });
 
@@ -488,38 +568,39 @@ void main() {
       expect(find.byType(CircularProgressIndicator), findsOneWidget);
     });
 
-    testWidgets('VideoPosterCard invokes onPlay after selecting a stream server', (
-      tester,
-    ) async {
-      var selected = 0;
-      int? playedIndex;
-      await tester.pumpWidget(
-        _app(
-          StatefulBuilder(
-            builder: (context, setState) => VideoPosterCard(
-              title: 'Episode 1',
-              streamCount: 2,
-              streamUrls: const [
-                'https://cdn1.example/a.m3u8',
-                'https://cdn2.example/b.m3u8',
-              ],
-              streamLabels: const ['Server 1', 'Server 2'],
-              selectedIndex: selected,
-              onSelectStream: (idx) => setState(() => selected = idx),
-              onPlay: () async => playedIndex = selected,
+    testWidgets(
+      'VideoPosterCard invokes onPlay after selecting a stream server',
+      (tester) async {
+        var selected = 0;
+        int? playedIndex;
+        await tester.pumpWidget(
+          _app(
+            StatefulBuilder(
+              builder: (context, setState) => VideoPosterCard(
+                title: 'Episode 1',
+                streamCount: 2,
+                streamUrls: const [
+                  'https://cdn1.example/a.m3u8',
+                  'https://cdn2.example/b.m3u8',
+                ],
+                streamLabels: const ['Server 1', 'Server 2'],
+                selectedIndex: selected,
+                onSelectStream: (idx) => setState(() => selected = idx),
+                onPlay: () async => playedIndex = selected,
+              ),
             ),
           ),
-        ),
-      );
+        );
 
-      await tester.tap(find.text('Server 2'));
-      await tester.pump();
-      await tester.tap(find.text('Play video'));
-      await tester.pump();
+        await tester.tap(find.text('Server 2'));
+        await tester.pump();
+        await tester.tap(find.text('Play video'));
+        await tester.pump();
 
-      expect(playedIndex, 1);
-      expect(tester.takeException(), isNull);
-    });
+        expect(playedIndex, 1);
+        expect(tester.takeException(), isNull);
+      },
+    );
   });
 }
 

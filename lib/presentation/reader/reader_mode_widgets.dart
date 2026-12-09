@@ -570,6 +570,9 @@ class _ReaderContentWidgetState extends State<_ReaderContentWidget> {
                   title: state.content?.title,
                   notificationService: widget.cubit.notificationService,
                   hlsDownloads: widget.cubit.hlsDownloads,
+                  webPlayer: widget.cubit.webPlayerConfigFor(
+                    state.content?.sourceId,
+                  ),
                 ),
               );
             }
@@ -701,6 +704,9 @@ class _ReaderContentWidgetState extends State<_ReaderContentWidget> {
           title: widget.state.content?.title,
           notificationService: widget.cubit.notificationService,
           hlsDownloads: widget.cubit.hlsDownloads,
+          webPlayer: widget.cubit.webPlayerConfigFor(
+            widget.state.content?.sourceId,
+          ),
         ),
       ),
     );

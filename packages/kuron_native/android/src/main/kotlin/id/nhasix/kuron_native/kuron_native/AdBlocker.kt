@@ -119,7 +119,11 @@ object AdBlocker {
         "ouo.press",
     )
 
-    fun isStreamAd(url: String?, allowedHosts: Set<String> = emptySet()): Boolean {
+    fun isStreamAd(
+        url: String?,
+        allowedHosts: Set<String> = emptySet(),
+        extraAdHosts: Set<String> = emptySet(),
+    ): Boolean {
         if (url.isNullOrBlank()) return false
 
         val uri = runCatching { Uri.parse(url) }.getOrNull() ?: return false
@@ -133,6 +137,13 @@ object AdBlocker {
         if (isAllowed) return false
 
         if (STREAM_AD_HOSTS.any { d -> host == d || host.endsWith(".$d") }) {
+            return true
+        }
+        if (extraAdHosts.any { raw ->
+                val domain = raw.trim().lowercase().removePrefix(".")
+                domain.isNotEmpty() && (host == domain || host.endsWith(".$domain"))
+            }
+        ) {
             return true
         }
 

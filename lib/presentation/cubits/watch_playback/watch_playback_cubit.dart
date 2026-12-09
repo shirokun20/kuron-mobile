@@ -4,6 +4,7 @@ import 'dart:async';
 import 'package:kuron_core/kuron_core.dart' show ChapterData;
 import 'package:logger/logger.dart';
 
+import '../../../core/config/source_video_profile_resolver.dart';
 import '../../../domain/entities/watch_progress.dart';
 import '../../../domain/repositories/user_data_repository.dart';
 import '../../../domain/repositories/video_playback_repository.dart';
@@ -44,10 +45,12 @@ class WatchPlaybackCubit extends BaseCubit<WatchPlaybackState> {
     required VideoPlaybackRepository videoPlaybackRepository,
     required UserDataRepository userDataRepository,
     required GetChapterImagesUseCase getChapterImagesUseCase,
+    SourceVideoProfileResolver? sourceVideoProfileResolver,
     Logger? logger,
   })  : _videoPlaybackRepository = videoPlaybackRepository,
         _userDataRepository = userDataRepository,
         _getChapterImagesUseCase = getChapterImagesUseCase,
+        _sourceVideoProfileResolver = sourceVideoProfileResolver,
         super(
           initialState: const WatchPlaybackState(),
           logger: logger ?? Logger(),
@@ -56,6 +59,7 @@ class WatchPlaybackCubit extends BaseCubit<WatchPlaybackState> {
   final VideoPlaybackRepository _videoPlaybackRepository;
   final UserDataRepository _userDataRepository;
   final GetChapterImagesUseCase _getChapterImagesUseCase;
+  final SourceVideoProfileResolver? _sourceVideoProfileResolver;
 
   _ActiveTrackedSession? _activeSession;
   StreamSubscription<VideoProgressEvent>? _progressSubscription;
@@ -157,6 +161,7 @@ class WatchPlaybackCubit extends BaseCubit<WatchPlaybackState> {
 
       final hasReferer = selected?.referer != null ||
           sources.any((s) => s.referer != null);
+      final webPlayer = _sourceVideoProfileResolver?.webPlayerConfigFor(sourceId);
 
       final terminal = await _videoPlaybackRepository.openTrackedPlaylist(
         VideoPlaybackLaunchRequest(
@@ -169,6 +174,10 @@ class WatchPlaybackCubit extends BaseCubit<WatchPlaybackState> {
           sourcesLabel: 'Sources',
           openInBrowserLabel: !hasReferer ? 'Open in Browser' : null,
           copyLinkLabel: 'Copy Link',
+          webSourceStripSelector: webPlayer?.sourceStripSelector,
+          webSourceHostKeywords:
+              webPlayer?.sourceHostKeywords ?? const <String>[],
+          extraAdHosts: webPlayer?.extraAdHosts ?? const <String>[],
         ),
       );
 

@@ -7,6 +7,7 @@ import 'package:kuron_native/kuron_native.dart';
 import 'package:logger/logger.dart';
 import 'package:url_launcher/url_launcher.dart';
 
+import '../../core/config/source_video_profile_resolver.dart';
 import '../../core/constants/design_tokens.dart';
 import '../../core/constants/text_style_const.dart';
 import '../../core/services/hls_download_service.dart';
@@ -35,9 +36,7 @@ import '../../l10n/app_localizations.dart';
 /// A chapter with pages **and** a stream keeps its pager and gets
 /// [ReaderVideoStrip] below them.
 bool isVideoChapter(ChapterData? chapterData) =>
-    chapterData != null &&
-    chapterData.images.isEmpty &&
-    chapterData.hasVideo;
+    chapterData != null && chapterData.images.isEmpty && chapterData.hasVideo;
 
 /// Item index the play card occupies in a reader list, or `-1` when the
 /// chapter has no stream.
@@ -82,6 +81,7 @@ Future<void> openChapterPlaylist(
   int selectedIndex = 0,
   String? fallbackPageUrl,
   String? title,
+  WebPlayerConfig webPlayer = const WebPlayerConfig(),
 }) async {
   if (sources.isEmpty && (fallbackPageUrl?.trim().isEmpty ?? true)) return;
   final selected = sources.isNotEmpty
@@ -94,8 +94,8 @@ Future<void> openChapterPlaylist(
 
   final logger = Logger();
   final l10n = AppLocalizations.of(context);
-  final hasReferer = selected?.referer != null ||
-      sources.any((s) => s.referer != null);
+  final hasReferer =
+      selected?.referer != null || sources.any((s) => s.referer != null);
 
   try {
     await KuronNative.instance.openVideoPlaylist(
@@ -106,6 +106,9 @@ Future<void> openChapterPlaylist(
       sourcesLabel: l10n?.readerVideoSources ?? 'Sources',
       openInBrowserLabel: !hasReferer ? l10n?.openInBrowser : null,
       copyLinkLabel: l10n?.copyLink,
+      webSourceStripSelector: webPlayer.sourceStripSelector,
+      webSourceHostKeywords: webPlayer.sourceHostKeywords,
+      extraAdHosts: webPlayer.extraAdHosts,
     );
   } catch (e) {
     logger.w('video playlist native player failed, falling back: $e');
@@ -261,7 +264,8 @@ Future<void> saveChapterVideo(
   final fileName = videoFileName(title: title, url: url);
   final relativePath = 'Download/Kuron/$fileName';
   final rawTitle = title?.trim() ?? '';
-  final displayTitle = (rawTitle.isNotEmpty && rawTitle.toLowerCase() != 'unknown')
+  final displayTitle =
+      (rawTitle.isNotEmpty && rawTitle.toLowerCase() != 'unknown')
       ? rawTitle
       : fileName;
   final nativeClient = native ?? KuronNative.instance;
@@ -332,8 +336,8 @@ Future<void> saveChapterVideo(
         final errorMsg = (reason >= 400 && reason < 600)
             ? '$baseError (HTTP $reason)'
             : reason > 0
-                ? '$baseError ($reason)'
-                : baseError;
+            ? '$baseError ($reason)'
+            : baseError;
         await notificationService?.showDownloadError(
           contentId: notifId,
           title: displayTitle,
@@ -545,6 +549,9 @@ class _ReaderVideoChapterState extends State<ReaderVideoChapter> {
                   selectedIndex: selected,
                   fallbackPageUrl: widget.chapterData.fallbackPageUrl,
                   title: widget.cubit.state.content?.title,
+                  webPlayer: widget.cubit.webPlayerConfigFor(
+                    widget.cubit.state.content?.sourceId,
+                  ),
                 );
               },
               onSave: !magnet && canSaveVideoSource(current)
@@ -573,6 +580,108 @@ class _ReaderVideoChapterState extends State<ReaderVideoChapter> {
 /// (`master.m3u8` on every CDN) rarely tell servers apart.
 String videoServerLabel(int index) => 'Server ${index + 1}';
 
+/// Key for the compact server picker trigger on [ReaderVideoStrip].
+///
+/// Public so a widget test can open the sheet without relying on a localized
+/// label or on chip text that is intentionally no longer on screen.
+@visibleForTesting
+const sourcePickerButtonKey = ValueKey<String>('reader_video_source_picker');
+
+/// Open the server picker for a multi-stream chapter.
+///
+/// Issue #89: the strip no longer carries an always-expanded row of server
+/// chips. The list lives behind one compact button so the play row stays
+/// minimal, and selection is applied only on an explicit tap.
+@visibleForTesting
+Future<int?> showVideoSourceSheet({
+  required BuildContext context,
+  required List<VideoStreamSource> sources,
+  required int selectedIndex,
+}) => showModalBottomSheet<int>(
+  context: context,
+  builder: (context) =>
+      VideoSourceSheet(sources: sources, selectedIndex: selectedIndex),
+);
+
+/// Server list shown by [showVideoSourceSheet].
+@visibleForTesting
+class VideoSourceSheet extends StatelessWidget {
+  const VideoSourceSheet({
+    super.key,
+    required this.sources,
+    required this.selectedIndex,
+  });
+
+  final List<VideoStreamSource> sources;
+  final int selectedIndex;
+
+  @override
+  Widget build(BuildContext context) {
+    final l10n = AppLocalizations.of(context);
+    final cs = Theme.of(context).colorScheme;
+    final label = l10n?.readerVideoSources ?? 'Sources';
+
+    return SafeArea(
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Padding(
+            padding: const EdgeInsets.fromLTRB(
+              DesignTokens.spaceLg,
+              DesignTokens.spaceMd,
+              DesignTokens.spaceLg,
+              DesignTokens.spaceSm,
+            ),
+            child: Row(
+              children: [
+                Expanded(
+                  child: Text(
+                    label,
+                    style: TextStyleConst.contentTitle.copyWith(
+                      color: cs.onSurface,
+                    ),
+                  ),
+                ),
+                IconButton(
+                  onPressed: () => Navigator.of(context).pop(),
+                  icon: const Icon(Icons.close_rounded),
+                  tooltip: MaterialLocalizations.of(context).closeButtonTooltip,
+                ),
+              ],
+            ),
+          ),
+          ListView.builder(
+            shrinkWrap: true,
+            itemCount: sources.length,
+            itemBuilder: (context, index) {
+              final source = sources[index];
+              final selected = index == selectedIndex;
+              return ListTile(
+                title: Text(
+                  source.label,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                ),
+                subtitle: Text(videoServerLabel(index)),
+                selected: selected,
+                leading: Icon(
+                  selected
+                      ? Icons.radio_button_checked
+                      : Icons.radio_button_unchecked,
+                  color: selected ? cs.primary : cs.onSurfaceVariant,
+                ),
+                onTap: () => Navigator.of(context).pop<int>(index),
+              );
+            },
+          ),
+          const SizedBox(height: DesignTokens.spaceSm),
+        ],
+      ),
+    );
+  }
+}
+
 /// Play card for a chapter that has pages **and** a stream.
 ///
 /// Sits in the content flow right after the last image — the site's own
@@ -581,9 +690,9 @@ String videoServerLabel(int index) => 'Server ${index + 1}';
 /// One row, one focal accent, no gradient: the play tile already says what
 /// happens on tap, and the chevron says it opens something.
 ///
-/// With more than one stream the card grows a server selector: clean
-/// `Server 1…N` chips that pick which stream the play and save actions use,
-/// defaulting to the first stream.
+/// With more than one stream the card grows one compact Sources button; the
+/// `Server 1…N` list lives in a bottom sheet and picks which stream the play
+/// and save actions use, defaulting to the first stream (issue #89).
 class ReaderVideoStrip extends StatefulWidget {
   const ReaderVideoStrip({
     super.key,
@@ -591,6 +700,7 @@ class ReaderVideoStrip extends StatefulWidget {
     this.title,
     this.notificationService,
     this.hlsDownloads = const HlsDownloadService(),
+    this.webPlayer = const WebPlayerConfig(),
   });
 
   final ChapterData chapterData;
@@ -599,6 +709,7 @@ class ReaderVideoStrip extends StatefulWidget {
   final String? title;
   final NotificationService? notificationService;
   final HlsDownloadService hlsDownloads;
+  final WebPlayerConfig webPlayer;
 
   @override
   State<ReaderVideoStrip> createState() => _ReaderVideoStripState();
@@ -658,6 +769,17 @@ class _ReaderVideoStripState extends State<ReaderVideoStrip> {
     return _selected.clamp(0, count - 1);
   }
 
+  Future<void> _showSourceSheet() async {
+    final picked = await showVideoSourceSheet(
+      context: context,
+      sources: widget.chapterData.effectiveVideoSources,
+      selectedIndex: _selectedIndex,
+    );
+    if (picked != null && mounted) {
+      setState(() => _selected = picked);
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
@@ -671,120 +793,116 @@ class _ReaderVideoStripState extends State<ReaderVideoStrip> {
     final streamCount = sources.length;
     final multi = streamCount > 1;
     final magnet = isMagnetStream(stream);
+    final sourcesLabel = l10n?.readerVideoSources ?? 'Sources';
 
+    // Issue #89: one row only. Server selection moved behind a compact button
+    // so the strip below the reader never grows an always-on chip wall.
     return Card(
       clipBehavior: Clip.antiAlias,
-      child: Column(
-        mainAxisSize: MainAxisSize.min,
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          InkWell(
-            onTap: () => openChapterPlaylist(
-              context,
-              sources: sources,
-              selectedIndex: selected,
-              fallbackPageUrl: widget.chapterData.fallbackPageUrl,
-              title: widget.title,
-            ),
-            child: Padding(
-              padding: const EdgeInsets.symmetric(
-                horizontal: DesignTokens.spaceLg,
-                vertical: DesignTokens.spaceMd,
-              ),
-              child: Row(
-                children: [
-                  const _PlayTile(),
-                  const SizedBox(width: DesignTokens.spaceMd),
-                  Expanded(
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        Text(
-                          magnet
-                              ? 'Open in torrent app'
-                              : l10n?.readerVideoPlay ?? 'Play video',
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: TextStyleConst.contentTitle.copyWith(
-                            color: cs.onSurface,
-                          ),
-                        ),
-                        if (multi) ...[
-                          const SizedBox(height: DesignTokens.spaceXs),
-                          Text(
-                            l10n?.readerVideoStreamCount(streamCount) ??
-                                '$streamCount streams available',
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                            style: TextStyleConst.bodySmall.copyWith(
-                              color: cs.onSurfaceVariant,
-                            ),
-                          ),
-                        ],
-                      ],
-                    ),
+      child: Padding(
+        padding: const EdgeInsets.symmetric(
+          horizontal: DesignTokens.spaceLg,
+          vertical: DesignTokens.spaceXs,
+        ),
+        child: Row(
+          children: [
+            Expanded(
+              child: InkWell(
+                onTap: () => openChapterPlaylist(
+                  context,
+                  sources: sources,
+                  selectedIndex: selected,
+                  fallbackPageUrl: widget.chapterData.fallbackPageUrl,
+                  title: widget.title,
+                  webPlayer: widget.webPlayer,
+                ),
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(
+                    vertical: DesignTokens.spaceSm,
                   ),
-                  if (magnet)
-                    IconButton(
-                      onPressed: () => copyMagnetLink(context, stream),
-                      icon: const Icon(Icons.copy_rounded, size: 20),
-                      color: cs.onSurfaceVariant,
-                      tooltip: 'Copy magnet',
-                    )
-                  else if (canSaveVideoSource(current))
-                    IconButton(
-                      onPressed: _saving
-                          ? _cancelSave
-                          : () => _handleSave(current),
-                      icon: _saving
-                          ? SizedBox(
-                              width: 18,
-                              height: 18,
-                              child: CircularProgressIndicator(
-                                value: _saveProgress,
-                                strokeWidth: 2,
+                  child: Row(
+                    children: [
+                      const _PlayTile(),
+                      const SizedBox(width: DesignTokens.spaceMd),
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            Text(
+                              magnet
+                                  ? 'Open in torrent app'
+                                  : l10n?.readerVideoPlay ?? 'Play video',
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: TextStyleConst.contentTitle.copyWith(
+                                color: cs.onSurface,
                               ),
-                            )
-                          : const Icon(Icons.download_rounded, size: 20),
-                      color: cs.onSurfaceVariant,
-                      tooltip: _cancelSave != null
-                          ? l10n?.cancelDownload
-                          : _saving && _saveProgress != null
-                          ? 'Saving ${(_saveProgress! * 100).round()}%'
-                          : (l10n?.readerVideoSave ?? 'Save video'),
-                    ),
-                  Icon(
-                    Icons.chevron_right,
-                    size: 20,
-                    color: cs.onSurfaceVariant,
+                            ),
+                            if (multi) ...[
+                              const SizedBox(height: DesignTokens.spaceXs),
+                              Text(
+                                l10n?.readerVideoStreamCount(streamCount) ??
+                                    '$streamCount streams available',
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: TextStyleConst.bodySmall.copyWith(
+                                  color: cs.onSurfaceVariant,
+                                ),
+                              ),
+                            ],
+                          ],
+                        ),
+                      ),
+                    ],
                   ),
-                ],
+                ),
               ),
             ),
-          ),
-          if (multi)
-            Padding(
-              padding: const EdgeInsets.only(
-                left: DesignTokens.spaceLg,
-                right: DesignTokens.spaceLg,
-                bottom: DesignTokens.spaceMd,
+            if (magnet)
+              IconButton(
+                onPressed: () => copyMagnetLink(context, stream),
+                icon: const Icon(Icons.copy_rounded, size: 20),
+                color: cs.onSurfaceVariant,
+                tooltip: 'Copy magnet',
+              )
+            else if (canSaveVideoSource(current))
+              IconButton(
+                onPressed: _saving ? _cancelSave : () => _handleSave(current),
+                icon: _saving
+                    ? SizedBox(
+                        width: 18,
+                        height: 18,
+                        child: CircularProgressIndicator(
+                          value: _saveProgress,
+                          strokeWidth: 2,
+                        ),
+                      )
+                    : const Icon(Icons.download_rounded, size: 20),
+                color: cs.onSurfaceVariant,
+                tooltip: _cancelSave != null
+                    ? l10n?.cancelDownload
+                    : _saving && _saveProgress != null
+                    ? 'Saving ${(_saveProgress! * 100).round()}%'
+                    : (l10n?.readerVideoSave ?? 'Save video'),
               ),
-              child: Wrap(
-                spacing: DesignTokens.spaceSm,
-                runSpacing: DesignTokens.spaceXs,
-                children: [
-                  for (var i = 0; i < streamCount; i++)
-                    ChoiceChip(
-                      label: Text(sources[i].label),
-                      selected: i == selected,
-                      onSelected: (_) => setState(() => _selected = i),
-                      tooltip: sources[i].label,
-                    ),
-                ],
+            if (multi)
+              ActionChip(
+                key: sourcePickerButtonKey,
+                avatar: Icon(
+                  Icons.source_rounded,
+                  size: 18,
+                  color: cs.onSurfaceVariant,
+                ),
+                label: Text(sourcesLabel),
+                tooltip: sourcesLabel,
+                visualDensity: VisualDensity.compact,
+                onPressed: _showSourceSheet,
               ),
-            ),
-        ],
+            const SizedBox(width: DesignTokens.spaceXs),
+            Icon(Icons.chevron_right, size: 20, color: cs.onSurfaceVariant),
+          ],
+        ),
       ),
     );
   }

@@ -27,6 +27,9 @@ class VideoPlaybackLaunchRequest {
     this.sourcesLabel,
     this.openInBrowserLabel,
     this.copyLinkLabel,
+    this.webSourceStripSelector,
+    this.webSourceHostKeywords = const [],
+    this.extraAdHosts = const [],
   });
 
   final String sessionId;
@@ -38,6 +41,9 @@ class VideoPlaybackLaunchRequest {
   final String? sourcesLabel;
   final String? openInBrowserLabel;
   final String? copyLinkLabel;
+  final String? webSourceStripSelector;
+  final List<String> webSourceHostKeywords;
+  final List<String> extraAdHosts;
 }
 
 /// Abstraction over native/external video playback and progress telemetry.

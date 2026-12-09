@@ -32,6 +32,7 @@ import '../../../core/utils/chapter_id_classifier.dart';
 import '../../../core/utils/reader_image_repair_utils.dart';
 import '../../../core/models/image_metadata.dart';
 import '../../../core/config/remote_config_service.dart';
+import '../../../core/config/source_video_profile_resolver.dart';
 import '../../../core/services/image_metadata_service.dart';
 import '../../../core/services/local_image_preloader.dart';
 import '../../../core/services/hls_download_service.dart';
@@ -583,6 +584,13 @@ class ReaderCubit extends BaseCubit<ReaderState> {
     if (reader is! Map) return false;
     final video = reader['video'];
     return video is Map && video.isNotEmpty;
+  }
+
+  /// Resolves optional WebView player overrides from `scraper.selectors.reader.video`.
+  WebPlayerConfig webPlayerConfigFor(String? sourceId) {
+    final id = sourceId?.trim();
+    if (id == null || id.isEmpty) return const WebPlayerConfig();
+    return WebPlayerConfig.fromRawConfig(remoteConfigService.getRawConfig(id));
   }
 
   Future<void> _backgroundSeedBypassCaches() async {

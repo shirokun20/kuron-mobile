@@ -134,6 +134,9 @@ class MockKuronNativePlatform extends KuronNativePlatform {
     String? openInBrowserLabel,
     String? copyLinkLabel,
     List<String> subtitles = const [],
+    String? webSourceStripSelector,
+    List<String> webSourceHostKeywords = const [],
+    List<String> extraAdHosts = const [],
   }) async {}
 
   @override
@@ -145,6 +148,9 @@ class MockKuronNativePlatform extends KuronNativePlatform {
     String? sourcesLabel,
     String? openInBrowserLabel,
     String? copyLinkLabel,
+    String? webSourceStripSelector,
+    List<String> webSourceHostKeywords = const [],
+    List<String> extraAdHosts = const [],
   }) async {}
 
   @override
@@ -158,6 +164,9 @@ class MockKuronNativePlatform extends KuronNativePlatform {
     String? sourcesLabel,
     String? openInBrowserLabel,
     String? copyLinkLabel,
+    String? webSourceStripSelector,
+    List<String> webSourceHostKeywords = const [],
+    List<String> extraAdHosts = const [],
   }) async => null;
 
   @override

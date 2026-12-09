@@ -572,4 +572,35 @@ void main() {
       expect(rails.first.isAdapterRail, isTrue);
     });
   });
+
+  group('WebPlayerConfig from scraper.selectors.reader.video', () {
+    test('returns defaults when omitted or blank', () {
+      expect(resolver.webPlayerConfigFor('missing').sourceStripSelector, isNull);
+      expect(resolver.webPlayerConfigFor('missing').sourceHostKeywords, isEmpty);
+      expect(resolver.webPlayerConfigFor('missing').extraAdHosts, isEmpty);
+    });
+
+    test('parses strip selector, host keywords, and extraAdHosts cleanly', () {
+      remoteConfigService.registerSourceConfig('pusatfilm21', <String, dynamic>{
+        'source': 'pusatfilm21',
+        'version': '1.0.10',
+        'scraper': <String, dynamic>{
+          'enabled': true,
+          'selectors': <String, dynamic>{
+            'reader': <String, dynamic>{
+              'video': <String, dynamic>{
+                'webSourceStripSelector': ' #kp-bar ',
+                'webSourceHostKeywords': ['VIKINGFILE', '  ', 'GDPLAYER'],
+                'extraAdHosts': ['ads.example.com', ''],
+              },
+            },
+          },
+        },
+      });
+      final cfg = resolver.webPlayerConfigFor('pusatfilm21');
+      expect(cfg.sourceStripSelector, '#kp-bar');
+      expect(cfg.sourceHostKeywords, ['VIKINGFILE', 'GDPLAYER']);
+      expect(cfg.extraAdHosts, ['ads.example.com']);
+    });
+  });
 }

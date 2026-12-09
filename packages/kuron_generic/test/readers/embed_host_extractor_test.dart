@@ -437,5 +437,39 @@ void main() {
       );
       expect(streamhihiSources.single.kind, VideoStreamKind.hls);
     });
+
+    test(
+      'Hentaimo and Aidorama embeds extract HLS sources from var config',
+      () async {
+        const html = '''
+<script>
+var config = {"id":7577,"sources":[{"label":"Auto","src":"//s5.hentaimo.com/video_server/video.php?oid=abc&token=xyz","type":"application/x-mpegURL"}],"subtitles":[]};
+</script>
+''';
+        final eroSources = await EmbedHostExtractor.extract(
+          dio: mockHtml(html),
+          embedUrl: 'https://s2.hentaimo.com/embed.php?id=7577',
+          referer: 'https://erodrama.com/',
+        );
+        expect(eroSources, hasLength(1));
+        expect(
+          eroSources.single.url,
+          'https://s5.hentaimo.com/video_server/video.php?oid=abc&token=xyz',
+        );
+        expect(eroSources.single.kind, VideoStreamKind.hls);
+        expect(eroSources.single.mimeType, 'application/x-mpegURL');
+        expect(
+          eroSources.single.referer,
+          'https://s2.hentaimo.com/embed.php?id=7577',
+        );
+
+        expect(
+          EmbedHostExtractor.canHandle(
+            'https://v.aidorama.org/embed.php?id=8500',
+          ),
+          isTrue,
+        );
+      },
+    );
   });
 }

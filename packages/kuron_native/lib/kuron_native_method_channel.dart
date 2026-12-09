@@ -360,7 +360,11 @@ class MethodChannelKuronNative extends KuronNativePlatform {
     String? openInBrowserLabel,
     String? copyLinkLabel,
     List<String> subtitles = const [],
+    String? webSourceStripSelector,
+    List<String> webSourceHostKeywords = const [],
+    List<String> extraAdHosts = const [],
   }) async {
+    final strip = webSourceStripSelector?.trim();
     await methodChannel.invokeMethod('openVideoPlayer', {
       'url': url,
       'referer': referer,
@@ -368,6 +372,10 @@ class MethodChannelKuronNative extends KuronNativePlatform {
       'openInBrowserLabel': openInBrowserLabel,
       'copyLinkLabel': copyLinkLabel,
       if (subtitles.isNotEmpty) 'subtitles': subtitles,
+      if (strip != null && strip.isNotEmpty) 'webSourceStripSelector': strip,
+      if (webSourceHostKeywords.isNotEmpty)
+        'webSourceHostKeywords': webSourceHostKeywords,
+      if (extraAdHosts.isNotEmpty) 'extraAdHosts': extraAdHosts,
     });
   }
 
@@ -380,7 +388,11 @@ class MethodChannelKuronNative extends KuronNativePlatform {
     String? sourcesLabel,
     String? openInBrowserLabel,
     String? copyLinkLabel,
+    String? webSourceStripSelector,
+    List<String> webSourceHostKeywords = const [],
+    List<String> extraAdHosts = const [],
   }) async {
+    final strip = webSourceStripSelector?.trim();
     await methodChannel.invokeMethod('openVideoPlaylist', {
       'sources': sources,
       'selectedSourceId': selectedSourceId,
@@ -389,6 +401,10 @@ class MethodChannelKuronNative extends KuronNativePlatform {
       'sourcesLabel': sourcesLabel,
       'openInBrowserLabel': openInBrowserLabel,
       'copyLinkLabel': copyLinkLabel,
+      if (strip != null && strip.isNotEmpty) 'webSourceStripSelector': strip,
+      if (webSourceHostKeywords.isNotEmpty)
+        'webSourceHostKeywords': webSourceHostKeywords,
+      if (extraAdHosts.isNotEmpty) 'extraAdHosts': extraAdHosts,
     });
   }
 
@@ -403,7 +419,11 @@ class MethodChannelKuronNative extends KuronNativePlatform {
     String? sourcesLabel,
     String? openInBrowserLabel,
     String? copyLinkLabel,
+    String? webSourceStripSelector,
+    List<String> webSourceHostKeywords = const [],
+    List<String> extraAdHosts = const [],
   }) async {
+    final strip = webSourceStripSelector?.trim();
     final result = await methodChannel.invokeMapMethod<String, dynamic>(
       'openTrackedVideoPlaylist',
       {
@@ -416,6 +436,10 @@ class MethodChannelKuronNative extends KuronNativePlatform {
         'sourcesLabel': sourcesLabel,
         'openInBrowserLabel': openInBrowserLabel,
         'copyLinkLabel': copyLinkLabel,
+        if (strip != null && strip.isNotEmpty) 'webSourceStripSelector': strip,
+        if (webSourceHostKeywords.isNotEmpty)
+          'webSourceHostKeywords': webSourceHostKeywords,
+        if (extraAdHosts.isNotEmpty) 'extraAdHosts': extraAdHosts,
       },
     );
     return result;

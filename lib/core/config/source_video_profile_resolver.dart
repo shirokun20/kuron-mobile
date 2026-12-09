@@ -406,6 +406,16 @@ class SourceVideoProfileResolver {
     return normalized;
   }
 
+  /// Returns declarative WebView player overrides from `scraper.selectors.reader.video`.
+  WebPlayerConfig webPlayerConfigFor(String sourceId) {
+    final normalizedId = sourceId.trim().toLowerCase();
+    if (normalizedId.isEmpty) return const WebPlayerConfig();
+    final rawConfig =
+        _remoteConfigService.getRawConfig(sourceId) ??
+        _remoteConfigService.getRawConfig(normalizedId);
+    return WebPlayerConfig.fromRawConfig(rawConfig);
+  }
+
   SourceManifestEntry? _findManifestEntry(String normalizedId) {
     final sources = _remoteConfigService.manifest?.installableSources;
     if (sources == null) return null;
@@ -415,5 +425,53 @@ class SourceVideoProfileResolver {
       }
     }
     return null;
+  }
+}
+
+/// Optional declarative WebView fallback settings read from
+/// `scraper.selectors.reader.video`.
+class WebPlayerConfig {
+  const WebPlayerConfig({
+    this.sourceStripSelector,
+    this.sourceHostKeywords = const <String>[],
+    this.extraAdHosts = const <String>[],
+  });
+
+  final String? sourceStripSelector;
+  final List<String> sourceHostKeywords;
+  final List<String> extraAdHosts;
+
+  static WebPlayerConfig fromRawConfig(Map<String, dynamic>? rawConfig) {
+    final scraper = rawConfig?['scraper'];
+    if (scraper is! Map) return const WebPlayerConfig();
+    final selectors = scraper['selectors'];
+    if (selectors is! Map) return const WebPlayerConfig();
+    final reader = selectors['reader'];
+    if (reader is! Map) return const WebPlayerConfig();
+    final video = reader['video'];
+    if (video is! Map) return const WebPlayerConfig();
+
+    final rawSelector = video['webSourceStripSelector'];
+    final stripSelector = rawSelector is String && rawSelector.trim().isNotEmpty
+        ? rawSelector.trim()
+        : null;
+
+    return WebPlayerConfig(
+      sourceStripSelector: stripSelector,
+      sourceHostKeywords: _stringList(video['webSourceHostKeywords']),
+      extraAdHosts: _stringList(video['extraAdHosts']),
+    );
+  }
+
+  static List<String> _stringList(Object? raw) {
+    if (raw is! List) return const <String>[];
+    final out = <String>[];
+    for (final item in raw) {
+      if (item is String) {
+        final v = item.trim();
+        if (v.isNotEmpty) out.add(v);
+      }
+    }
+    return out;
   }
 }
