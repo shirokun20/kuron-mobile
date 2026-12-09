@@ -295,7 +295,7 @@ class ApiConfig {
   final bool? useMirrors;
 
   ApiConfig({
-    required this.enabled,
+    this.enabled = true,
     this.baseUrl,
     this.apiBase,
     this.timeout,
