@@ -695,9 +695,17 @@ class ReaderImageResolver {
         // Scope EVERY comma-separated arm, not just the first — otherwise
         // `video source, video` would leave the second arm page-wide.
         final scopedSelector = _scopedTo(scope, selector);
+        final rawAttr = video.containsKey('attribute')
+            ? video['attribute']?.toString()
+            : 'src';
+        final attr = (rawAttr == null || rawAttr.trim().isEmpty)
+            ? null
+            : rawAttr.trim();
+        final regex = video['regex']?.toString();
         final def = <String, dynamic>{
           'selector': scopedSelector,
-          'attribute': video['attribute'] ?? 'src',
+          'attribute': ?attr,
+          if (regex != null && regex.isNotEmpty) 'regex': regex,
         };
         final field = fieldDefToSelector(def);
         if (field != null) urls.addAll(_parser.extractList(doc, field));

@@ -924,7 +924,10 @@ extension _GenericScraperReader on GenericScraperAdapter {
         // absolute for the reader's WebView to load them. Dedupe runs AFTER
         // normalization so `//host/x.m3u8` and `https://host/x.m3u8` — the two
         // copies a wrapper + <source> pair can produce — collapse to one entry.
-        final videoUrl = _readerImages.sanitizeImageUrl(raw);
+        final sanitized = _readerImages.sanitizeImageUrl(raw);
+        final videoUrl = sanitized.contains(' ')
+            ? sanitized.replaceAll(' ', '%20')
+            : sanitized;
         if (videoUrl.isEmpty || !seenVideo.add(videoUrl)) continue;
         videoUrls.add(videoUrl);
       }
@@ -1389,6 +1392,22 @@ extension _GenericScraperReader on GenericScraperAdapter {
                 if (seenSubtitles.add(sub.url)) videoSubtitles.add(sub.url);
               }
               videoSources.add(src);
+            }
+          }
+        }
+
+        if (videoSources.isEmpty && videoUrls.isNotEmpty) {
+          for (var idx = 0; idx < videoUrls.length; idx++) {
+            final uri = Uri.tryParse(videoUrls[idx]);
+            if (uri == null) continue;
+            final kind = EmbedHostExtractor.directMediaKind(uri);
+            if (kind != null) {
+              addDirectMedia(
+                uri,
+                kind,
+                serverId: 'direct-$idx',
+                label: 'Server ${idx + 1}',
+              );
             }
           }
         }
