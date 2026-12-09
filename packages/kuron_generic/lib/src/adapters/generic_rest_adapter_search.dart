@@ -67,21 +67,16 @@ extension _GenericRestSearch on GenericRestAdapter {
 
     if (rawParams != null && rawParams.isNotEmpty) {
       final rawMap = _parseRawQueryParams(rawParams);
-      // NHentai v2 search endpoint rejects requests without a non-empty query
-      // param. When raw params have no text query (sort-only), route to
-      // allGalleries endpoint which doesn't require a query string.
-      final String rawBrowseTmpl;
-      if (_sourceId == 'nhentai') {
-        rawBrowseTmpl =
-            (!rawMap.keys.any(
-                  (k) => ['query', 'q', 'search', 'keyword'].contains(k),
-                ) &&
-                endpoints['allGalleries'] is String
-            ? endpoints['allGalleries'] as String
-            : template);
-      } else {
-        rawBrowseTmpl = template;
-      }
+      // Search endpoints often require a non-empty text query. When raw params
+      // have no text query (e.g. sort-only or category-only like video_type),
+      // route to allGalleries when available.
+      final String rawBrowseTmpl =
+          (!rawMap.keys.any(
+                (k) => ['query', 'q', 'search', 'keyword'].contains(k),
+              ) &&
+              endpoints['allGalleries'] is String
+          ? endpoints['allGalleries'] as String
+          : template);
       final tagSearchTemplate = endpoints['tagSearch'] ?? '';
 
       // Check if we have a tagSearch endpoint and any raw params
@@ -90,15 +85,24 @@ extension _GenericRestSearch on GenericRestAdapter {
 
         if (tagValue != null && tagValue.isNotEmpty) {
           final page = filter.page > 0 ? filter.page : 1;
-          final baseTaggedUrl = _urlBuilder.resolve(tagSearchTemplate, {
+          final placeholders = <String, String>{
             'tagId': tagValue,
             'page': page.toString(),
             'sort': sortValue,
             'query': '',
-          });
+            for (final entry in rawMap.entries)
+              if (entry.value.isNotEmpty && entry.value.first.trim().isNotEmpty)
+                entry.key: entry.value.first.trim(),
+          };
+          final consumed = _extractPlaceholders(tagSearchTemplate);
+          final baseTaggedUrl = _urlBuilder.resolve(
+            tagSearchTemplate,
+            placeholders,
+          );
 
           final mergedParams = _parseUrlQueryParams(baseTaggedUrl);
           for (final entry in rawMap.entries) {
+            if (consumed.contains(entry.key)) continue;
             mergedParams[entry.key] = entry.value;
           }
 
@@ -172,6 +176,14 @@ extension _GenericRestSearch on GenericRestAdapter {
       rawConfig,
       requestedLanguage: filter.language,
     );
+    final defaultParams =
+        (api['defaultParams'] as Map?)?.cast<String, dynamic>() ?? const {};
+    for (final entry in defaultParams.entries) {
+      url = url.replaceAll(
+        '{${entry.key}}',
+        Uri.encodeComponent(entry.value.toString()),
+      );
+    }
     final queryRules =
         (api['queryRules'] as Map<String, dynamic>?)?['search']
             as Map<String, dynamic>?;

@@ -914,6 +914,9 @@ class _DetailScreenState extends State<DetailScreen> {
         tagName: tagName,
         tagId: tagId,
         tagType: tagType,
+        contentId: (detailState is DetailLoaded)
+            ? detailState.content.id
+            : null,
         rawConfig: rawConfig,
         resolveTagIdFromLoadedContent: _resolveTagIdFromLoadedContent,
       );

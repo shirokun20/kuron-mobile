@@ -22,24 +22,35 @@ void main() {
       },
       'api': {
         'url': apiBase,
+        'defaultParams': {'video_type': 'long'},
         'endpoints': {
-          'allGalleries': '/pwa/videos/anime/list?order=time&page={page}&limit=25&lang=en&platform=web',
-          'search': '/pwa/videos/anime/keyword?keyword={query}&page={page}&limit=25&lang=en&platform=web',
-          'detail': '/pwa/video/info/{id}?lang=en&platform=web&limit=25&token=&video_type=anime',
-          'images': '/pwa/video/info/{id}?lang=en&platform=web&limit=25&token=&video_type=anime',
+          'allGalleries': '/pwa/videos/{video_type}/list?order=time&page={page}&limit=25&lang=en&platform=web',
+          'search': '/pwa/videos/{video_type}/keyword?keyword={query}&page={page}&limit=25&lang=en&platform=web',
+          'detail': '/pwa/video/info/{id1}?lang=en&platform=web&limit=25&token=&video_type={id0}',
+          'images': '/pwa/video/info/{id1}?lang=en&platform=web&limit=25&token=&video_type={id0}',
         },
         'list': {
           'items': r'$.response.videos[*]',
           'pagination': {'total': r'$.response.total_results', 'pageSize': 25},
           'fields': {
-            'id': {'selector': r'$.video_id'},
+            'video_type': {'selector': r'$.video_type'},
+            'video_id': {'selector': r'$.video_id'},
+            'id': {
+              'selector': r'$.video_id',
+              'composeTemplate': '{video_type}/{video_id}',
+            },
             'title': {'selector': r'$.video_title'},
             'coverUrl': {'selector': r'$.video_thumb', 'resolveBase': true},
           },
         },
         'detail': {
           'fields': {
-            'id': {'selector': r'$.response.video_id'},
+            'video_type': {'selector': r'$.response.video_type'},
+            'video_id': {'selector': r'$.response.video_id'},
+            'id': {
+              'selector': r'$.response.video_id',
+              'composeTemplate': '{video_type}/{video_id}',
+            },
             'title': {'selector': r'$.response.video_title'},
             'coverUrl': {'selector': r'$.response.cover', 'resolveBase': true},
             'tags': {
@@ -66,11 +77,11 @@ void main() {
       sourceId: 'porntasia',
     );
 
-    test('resolves list and detail coverUrl against assetHosts.thumbnail', () async {
+    test('resolves multi-type list/search/detail composite IDs and videoMap HLS', () async {
       final dio = Dio(BaseOptions(baseUrl: apiBase));
       final adapter = DioAdapter(dio: dio, matcher: const UrlRequestMatcher());
       adapter.onGet(
-        '$apiBase/pwa/videos/anime/list?order=time&page=1&limit=25&lang=en&platform=web',
+        '$apiBase/pwa/videos/long/list?order=time&page=1&limit=25&lang=en&platform=web',
         (server) => server.reply(200, {
           'status': {'code': 200, 'message': 'OK'},
           'response': {
@@ -78,29 +89,49 @@ void main() {
             'page': 1,
             'videos': [
               {
-                'video_id': 14306,
-                'video_title': 'Natsu to Hako Episode 1',
-                'video_thumb': '/data-optim/anime-videos/abc/thumb/abc.jpg',
+                'video_id': 221783,
+                'video_type': 'long',
+                'video_title': 'JAV Title',
+                'video_thumb': '/data-optim/adult-videos/abc/thumb/abc.jpg',
               },
             ],
           },
         }),
       );
       adapter.onGet(
-        '$apiBase/pwa/video/info/14306?lang=en&platform=web&limit=25&token=&video_type=anime',
+        '$apiBase/pwa/videos/short/list?order=time&page=1&limit=25&lang=en&platform=web',
         (server) => server.reply(200, {
           'status': {'code': 200, 'message': 'OK'},
           'response': {
-            'video_id': 14306,
-            'video_title': 'Natsu to Hako Episode 1',
-            'cover': '/data-optim/anime-videos/abc/cover/abc.jpg',
+            'total_results': 10,
+            'page': 1,
+            'videos': [
+              {
+                'video_id': 9901,
+                'video_type': 'short',
+                'video_title': 'Short Clip',
+                'video_thumb': '/data-optim/short/abc/thumb.jpg',
+              },
+            ],
+          },
+        }),
+      );
+      adapter.onGet(
+        '$apiBase/pwa/video/info/221783?lang=en&platform=web&limit=25&token=&video_type=long',
+        (server) => server.reply(200, {
+          'status': {'code': 200, 'message': 'OK'},
+          'response': {
+            'video_id': 221783,
+            'video_type': 'long',
+            'video_title': 'JAV Title',
+            'cover': '/data-optim/adult-videos/abc/cover/abc.jpg',
             'video_tags': [
               {'id': 15, 'name': 'creampie'},
             ],
             'video_urls': {
-              'intro': '/mediaWeb/anime/intro/14306.m3u8',
-              '240': '/mediaWeb/anime/240/14306.m3u8',
-              '480': '/mediaWeb/anime/480/14306.m3u8',
+              'intro': '/mediaWeb/long/intro/221783.m3u8',
+              '240': '/mediaWeb/long/240/221783.m3u8',
+              '480': '/mediaWeb/long/480/221783.m3u8',
             },
           },
         }),
@@ -112,24 +143,34 @@ void main() {
         rawConfig,
       );
       expect(list.items, hasLength(1));
-      expect(list.items.single.id, '14306');
+      expect(list.items.single.id, 'long/221783');
       expect(
         list.items.single.coverUrl,
-        '$imgBase/data-optim/anime-videos/abc/thumb/abc.jpg',
+        '$imgBase/data-optim/adult-videos/abc/thumb/abc.jpg',
       );
 
-      final detail = await rest.fetchDetail('14306', rawConfig);
+      final shortBrowse = await rest.search(
+        const SearchFilter(query: 'raw:video_type=short', page: 1),
+        rawConfig,
+      );
+      expect(shortBrowse.items.single.id, 'short/9901');
+
+      final detail = await rest.fetchDetail('long/221783', rawConfig);
+      expect(detail.content.id, 'long/221783');
       expect(
         detail.content.coverUrl,
-        '$imgBase/data-optim/anime-videos/abc/cover/abc.jpg',
+        '$imgBase/data-optim/adult-videos/abc/cover/abc.jpg',
       );
 
-      final chapterData = await rest.fetchChapterImages('14306', rawConfig);
+      final chapterData = await rest.fetchChapterImages(
+        'long/221783',
+        rawConfig,
+      );
       expect(chapterData, isNotNull);
       expect(chapterData!.videoSources.map((v) => v.label), ['480p', '240p']);
       expect(chapterData.videoSources.map((v) => v.url), [
-        '$apiBase/mediaWeb/anime/480/14306.m3u8',
-        '$apiBase/mediaWeb/anime/240/14306.m3u8',
+        '$apiBase/mediaWeb/long/480/221783.m3u8',
+        '$apiBase/mediaWeb/long/240/221783.m3u8',
       ]);
       expect(chapterData.videoSources.first.kind, VideoStreamKind.hls);
       expect(chapterData.videoSources.first.referer, 'https://porntasia.app/');

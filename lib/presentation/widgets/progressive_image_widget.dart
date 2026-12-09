@@ -695,9 +695,9 @@ class _ProgressiveImageWidgetState extends State<ProgressiveImageWidget> {
     // Improved GIF detection to handle query parameters
     final uri = Uri.parse(primaryUrl);
     final isGif = uri.path.toLowerCase().endsWith('.gif');
-    final needsDecryption = getIt<ImageCacheService>().requiresDecryption(
-      primaryUrl,
-    );
+    final needsDecryption =
+        getIt.isRegistered<ImageCacheService>() &&
+        getIt<ImageCacheService>().requiresDecryption(primaryUrl);
 
     if (isGif || needsDecryption) {
       // Use efficient cached/processed GIF or decrypted image handling

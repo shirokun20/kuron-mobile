@@ -13,6 +13,7 @@ class DetailTagQueryResolver {
     required String tagName,
     String? tagId,
     String? tagType,
+    String? contentId,
     Map<String, dynamic>? rawConfig,
     LoadedTagIdResolver? resolveTagIdFromLoadedContent,
   }) {
@@ -30,6 +31,7 @@ class DetailTagQueryResolver {
       tagName: normalizedTagName,
       tagId: tagId,
       tagType: tagType,
+      contentId: contentId,
       tagQueryMapping: tagQueryMapping,
       resolveTagIdFromLoadedContent: resolveTagIdFromLoadedContent,
       onExplicitMappingDetected: () {
@@ -95,6 +97,7 @@ class DetailTagQueryResolver {
     required String tagName,
     required String? tagId,
     required String? tagType,
+    String? contentId,
     required Map<String, dynamic> tagQueryMapping,
     required LoadedTagIdResolver? resolveTagIdFromLoadedContent,
     required void Function() onExplicitMappingDetected,
@@ -204,6 +207,17 @@ class DetailTagQueryResolver {
       return null;
     }
 
+    final prefixParam = (mapping['prefixParamFromContentId'] as String? ?? '')
+        .trim();
+    if (prefixParam.isNotEmpty &&
+        contentId != null &&
+        contentId.contains('/')) {
+      final prefix = contentId.split('/').first.trim();
+      if (prefix.isNotEmpty) {
+        return 'raw:$param=$value&$prefixParam=$prefix';
+      }
+    }
+
     return 'raw:$param=$value';
   }
 
@@ -260,7 +274,8 @@ class DetailTagQueryResolver {
     }
 
     String formatTagSlug(String rawName, {required bool preserveRaw}) {
-      final candidate = (tagId != null &&
+      final candidate =
+          (tagId != null &&
               tagId.trim().isNotEmpty &&
               int.tryParse(tagId.trim()) == null)
           ? tagId.trim()

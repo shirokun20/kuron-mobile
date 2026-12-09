@@ -7,6 +7,7 @@ extension _GenericRestDetailParsers on GenericRestAdapter {
   // Extract a scalar string from [data] using a field def `{path: "…"}`.
   String? _extractRestScalar(dynamic data, dynamic fieldDef) {
     if (fieldDef == null) return null;
+    if (fieldDef is num) return fieldDef.toString();
     if (fieldDef is Map && fieldDef.containsKey('value')) {
       return fieldDef['value']?.toString();
     }
@@ -629,8 +630,11 @@ extension _GenericRestDetailParsers on GenericRestAdapter {
 
     final chapters = <Chapter>[];
     for (final c in rawChapters) {
-      final cFieldsExtracted =
-          _extractRestFields(c, cFields, rawConfig: rawConfig);
+      final cFieldsExtracted = _extractRestFields(
+        c,
+        cFields,
+        rawConfig: rawConfig,
+      );
 
       // For multi-chapter works, prepend manga slug to chapter slug
       // Format: {mangaSlug}/{chapterSlug}

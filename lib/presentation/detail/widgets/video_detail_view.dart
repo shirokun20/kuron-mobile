@@ -82,8 +82,19 @@ class VideoDetailView extends StatelessWidget {
     final colorScheme = Theme.of(context).colorScheme;
     final l10n = AppLocalizations.of(context)!;
     final chapters = content.chapters ?? const <Chapter>[];
+    final effectiveCtaChapters = chapters.isNotEmpty
+        ? chapters
+        : (!isChaptersLoading && chaptersError == null
+              ? [
+                  Chapter(
+                    id: content.id,
+                    title: content.title,
+                    url: content.url ?? '',
+                  ),
+                ]
+              : const <Chapter>[]);
     final cta = resolveVideoPrimaryCta(
-      chapters: chapters,
+      chapters: effectiveCtaChapters,
       watchEpisodes: videoState.watchEpisodes,
     );
     final displayedEpisodes = sortVideoEpisodes(

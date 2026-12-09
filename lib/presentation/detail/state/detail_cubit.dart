@@ -489,7 +489,12 @@ class DetailCubit extends BaseCubit<DetailState> {
 
       if (isClosed || generation != _loadGeneration) return;
 
-      final shouldLoadChaptersAsync = content.chapters?.isEmpty ?? true;
+      final hasChaptersFeature = isFeatureEnabled(
+        content.sourceId,
+        (f) => f.chapters,
+      );
+      final shouldLoadChaptersAsync =
+          hasChaptersFeature && (content.chapters?.isEmpty ?? true);
       final videoLayout = resolveVideoLayout(content.sourceId);
       var watchEpisodes = const <WatchProgress>[];
       if (videoLayout.isVideo && _getWatchEpisodesUseCase != null) {
@@ -508,9 +513,19 @@ class DetailCubit extends BaseCubit<DetailState> {
       if (isClosed || generation != _loadGeneration) return;
 
       final chapters = content.chapters ?? const <Chapter>[];
+      final effectiveVideoChapters =
+          videoLayout.isVideo && chapters.isEmpty && !shouldLoadChaptersAsync
+          ? [
+              Chapter(
+                id: content.id,
+                title: content.title,
+                url: content.url ?? '',
+              ),
+            ]
+          : chapters;
       final initialCta = videoLayout.isVideo
           ? resolveVideoPrimaryCta(
-              chapters: chapters,
+              chapters: effectiveVideoChapters,
               watchEpisodes: watchEpisodes,
             )
           : null;
@@ -795,17 +810,27 @@ class DetailCubit extends BaseCubit<DetailState> {
       final resolvedChapters = incoming.isEmpty
           ? (latestState.content.chapters ?? const <Chapter>[])
           : incoming;
+      final effectiveVideoChapters =
+          latestState.videoState.videoLayout.isVideo && resolvedChapters.isEmpty
+          ? [
+              Chapter(
+                id: latestState.content.id,
+                title: latestState.content.title,
+                url: latestState.content.url ?? '',
+              ),
+            ]
+          : resolvedChapters;
       final updatedVideoState =
           latestState.videoState.videoLayout.isVideo &&
               latestState.videoState.selectedEpisodeId == null &&
-              resolvedChapters.isNotEmpty
+              effectiveVideoChapters.isNotEmpty
           ? latestState.videoState.copyWith(
               selectedEpisodeId:
                   resolveVideoPrimaryCta(
-                    chapters: resolvedChapters,
+                    chapters: effectiveVideoChapters,
                     watchEpisodes: latestState.videoState.watchEpisodes,
                   )?.chapter.id ??
-                  resolvedChapters.first.id,
+                  effectiveVideoChapters.first.id,
             )
           : latestState.videoState;
 
