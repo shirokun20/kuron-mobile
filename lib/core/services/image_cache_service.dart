@@ -13,6 +13,8 @@ import 'package:nhasixapp/core/utils/native_temp_file.dart';
 import 'package:flutter/foundation.dart';
 import 'package:image/image.dart' as img;
 import 'package:dio/dio.dart';
+import 'package:kuron_generic/kuron_generic.dart';
+import 'package:nhasixapp/core/config/remote_config_service.dart';
 
 // Internal class for memory cache data
 class _CachedImageData {
@@ -198,6 +200,22 @@ class ImageCacheService {
     }
   }
 
+  ImageBytesDecryptionSpec? _resolveDecryptionSpec(String url) {
+    if (!getIt.isRegistered<RemoteConfigService>()) return null;
+    final remoteConfig = getIt<RemoteConfigService>();
+    for (final cfg in remoteConfig.getAllSourceConfigsRaw()) {
+      final raw = remoteConfig.getRawConfig(cfg.source);
+      final spec = ImageBytesDecryptionSpec.tryParse(raw);
+      if (spec != null && spec.matchesUrl(url)) {
+        return spec;
+      }
+    }
+    return null;
+  }
+
+  /// Returns true when [url] matches a source config's `network.imageDecryption`.
+  bool requiresDecryption(String url) => _resolveDecryptionSpec(url) != null;
+
   Future<File?> _processStaticImage(
     String source, {
     Map<String, String>? headers,
@@ -211,11 +229,17 @@ class ImageCacheService {
       // 2. Read the original bytes from local disk or network.
       // (Previously via flutter_cache_manager; retired in favour of a
       // direct fetch — the static preview is cached in our own store below.)
-      final Uint8List bytes;
-      if (isLocalFile) {
-        bytes = await File(source).readAsBytes();
-      } else {
-        bytes = await _fetchNetworkBytes(source, headers);
+      final rawBytes = isLocalFile
+          ? await File(source).readAsBytes()
+          : await _fetchNetworkBytes(source, headers);
+
+      final decryptionSpec = _resolveDecryptionSpec(source);
+      final bytes = decryptionSpec != null
+          ? decryptionSpec.decrypt(rawBytes)
+          : rawBytes;
+      if (decryptionSpec != null && !isLocalFile) {
+        await cacheImage(source, bytes, isStaticGif: true);
+        return await getCachedImage(source, isStaticGif: true);
       }
 
       // 3. Android native fast-path: decode frame 0 straight to JPEG without

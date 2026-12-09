@@ -334,7 +334,55 @@ extension _GenericScraperDetail on GenericScraperAdapter {
         final chFieldsCfg =
             (chaptersCfg['fields'] as Map?)?.cast<String, dynamic>() ?? {};
         if (containerSel != null) {
-          final chEls = _parser.selectAll(docOf(), containerSel);
+          dom.Document chaptersDoc = docOf();
+          final chaptersPatternKey =
+              (chaptersCfg['urlPattern'] as String?)?.trim() ??
+              (urlPatternsCfg.containsKey('chapters') ? 'chapters' : '');
+          if (chaptersPatternKey.isNotEmpty) {
+            final chaptersTemplate = _searchRouting.patternUrl(
+              urlPatternsCfg,
+              chaptersPatternKey,
+            );
+            if (chaptersTemplate.isNotEmpty) {
+              final chaptersUrl = _urlBuilder.buildDetailUrl(
+                chaptersTemplate,
+                contentId,
+              );
+              try {
+                final chResponse = await _executeRequest<Response<String>>(
+                  () => _dio.get<String>(
+                    chaptersUrl,
+                    cancelToken: cancelToken,
+                    options: Options(
+                      responseType: ResponseType.plain,
+                      headers: _resolveRequestHeaders(
+                        rawConfig,
+                        fallbackReferer: url,
+                      ),
+                      validateStatus: (status) =>
+                          status != null && status < 500,
+                    ),
+                  ),
+                );
+                final chHtml = _applyScraperResponseTransform(
+                  chResponse.data ?? '',
+                  rawConfig,
+                );
+                if (chHtml.isNotEmpty) {
+                  chaptersDoc = _parser.parse(chHtml);
+                }
+              } catch (e) {
+                if (e is DioException && e.type == DioExceptionType.cancel) {
+                  rethrow;
+                }
+                _logger.w(
+                  '$_sourceId chaptersUrl "$chaptersUrl" failed, falling back to detail DOM',
+                  error: e,
+                );
+              }
+            }
+          }
+          final chEls = _parser.selectAll(chaptersDoc, containerSel);
           var chList = chEls
               .map((el) {
                 final chFields = _extractElementFields(el, chFieldsCfg);

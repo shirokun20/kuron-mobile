@@ -16,15 +16,13 @@ import 'package:test/test.dart';
 GenericHtmlParser _parser() =>
     GenericHtmlParser(logger: Logger(level: Level.off));
 
-Map<String, dynamic> _extract(
-  String html,
-  Map<String, dynamic> fieldsConfig,
-) => extractDocumentFields(
-  _parser(),
-  html_parser.parse(html),
-  fieldsConfig,
-  'https://site.test',
-);
+Map<String, dynamic> _extract(String html, Map<String, dynamic> fieldsConfig) =>
+    extractDocumentFields(
+      _parser(),
+      html_parser.parse(html),
+      fieldsConfig,
+      'https://site.test',
+    );
 
 /// Mangadistrict-shaped tags field: plain multi selector, no tag objects.
 Map<String, dynamic> _tagsField() => {
@@ -82,15 +80,11 @@ void main() {
 </section></main>
 </body></html>
 ''';
-        final result = _extract(html, _tagsField());
-        final rows = _tagObjectsOf(result);
-        expect(
-          rows.map((r) => r['name']),
-          containsAll(['Action', 'Fantasy']),
-        );
-        expect(rows.every((r) => r['type'] == 'genre'), isTrue);
-      },
-    );
+      final result = _extract(html, _tagsField());
+      final rows = _tagObjectsOf(result);
+      expect(rows.map((r) => r['name']), containsAll(['Action', 'Fantasy']));
+      expect(rows.every((r) => r['type'] == 'genre'), isTrue);
+    });
 
     test('no fallback when configured selector already yields tags', () {
       const html = '''
@@ -102,27 +96,24 @@ void main() {
 </div></main>
 </body></html>
 ''';
-        final result = _extract(html, {
-          'title': {'selector': 'h1.entry-title'},
-          'tags': {
-            'selector': '.genres-content a',
-            'multi': true,
-            'extractTagObjects': true,
-          },
-        });
-        final rows = _tagObjectsOf(result);
-        expect(rows, hasLength(1));
-        expect(rows.single['name'], 'Action');
-        expect(rows.single['type'], 'genre');
-        expect(rows.single['url'], '/genre/action/');
-      },
-    );
+      final result = _extract(html, {
+        'title': {'selector': 'h1.entry-title'},
+        'tags': {
+          'selector': '.genres-content a',
+          'multi': true,
+          'extractTagObjects': true,
+        },
+      });
+      final rows = _tagObjectsOf(result);
+      expect(rows, hasLength(1));
+      expect(rows.single['name'], 'Action');
+      expect(rows.single['type'], 'genre');
+      expect(rows.single['url'], '/genre/action/');
+    });
 
-    test(
-      'scoped href extraction inside .profile-manga / section '
-      'when JSON-LD is absent',
-      () {
-        const html = '''
+    test('scoped href extraction inside .profile-manga / section '
+        'when JSON-LD is absent', () {
+      const html = '''
 <html><body>
 <main><section class="profile-manga">
 <h1 class="entry-title">MTP Solo</h1>
@@ -135,23 +126,22 @@ void main() {
 </section></main>
 </body></html>
 ''';
-        final result = _extract(html, _tagsField());
-        final rows = _tagObjectsOf(result);
-        expect(rows, hasLength(3));
+      final result = _extract(html, _tagsField());
+      final rows = _tagObjectsOf(result);
+      expect(rows, hasLength(3));
 
-        final genres = rows.where((r) => r['type'] == 'genre').toList();
-        expect(genres.map((r) => r['name']), containsAll(['Action', 'Fantasy']));
-        final action = genres.singleWhere((r) => r['name'] == 'Action');
-        expect(action['slug'], 'action');
-        expect(action['url'], '/publication-genre/action/');
+      final genres = rows.where((r) => r['type'] == 'genre').toList();
+      expect(genres.map((r) => r['name']), containsAll(['Action', 'Fantasy']));
+      final action = genres.singleWhere((r) => r['name'] == 'Action');
+      expect(action['slug'], 'action');
+      expect(action['url'], '/publication-genre/action/');
 
-        final tags = rows.where((r) => r['type'] == 'tag').toList();
-        expect(tags, hasLength(1));
-        expect(tags.single['name'], 'Completed');
-        expect(tags.single['slug'], 'completed');
-        expect(tags.single['url'], '/publication-tag/completed/');
-      },
-    );
+      final tags = rows.where((r) => r['type'] == 'tag').toList();
+      expect(tags, hasLength(1));
+      expect(tags.single['name'], 'Completed');
+      expect(tags.single['slug'], 'completed');
+      expect(tags.single['url'], '/publication-tag/completed/');
+    });
 
     test(
       'prefers scoped href rows and merges JSON-LD without duplicate name',
@@ -192,10 +182,9 @@ void main() {
 <div class="related"><a href="/genre/related-genre/">Related</a></div>
 </body></html>
 ''';
-        final result = _extract(html, _tagsField());
-        expect(result.containsKey('tagObjects'), isFalse);
-      },
-    );
+      final result = _extract(html, _tagsField());
+      expect(result.containsKey('tagObjects'), isFalse);
+    });
 
     test('no fallback at all when config declares no taxonomy field', () {
       const html = '''
@@ -205,29 +194,23 @@ void main() {
 <main><h1 class="entry-title">MTP Solo</h1></main>
 </body></html>
 ''';
-        final result = _extract(html, {
-          'title': {'selector': 'h1.entry-title'},
-        });
-        expect(result.containsKey('tagObjects'), isFalse);
-      },
-    );
+      final result = _extract(html, {
+        'title': {'selector': 'h1.entry-title'},
+      });
+      expect(result.containsKey('tagObjects'), isFalse);
+    });
   });
 
   group('taxonomyPrefixFromPattern', () {
     test('cuts a Map url template at the first placeholder', () {
       expect(
-        taxonomyPrefixFromPattern({
-          'url': '/publication-genre/{tag}/',
-        }),
+        taxonomyPrefixFromPattern({'url': '/publication-genre/{tag}/'}),
         '/publication-genre/',
       );
     });
 
     test('cuts a String url template, keeping only the static prefix', () {
-      expect(
-        taxonomyPrefixFromPattern('/genre/{tag}/page/{page}/'),
-        '/genre/',
-      );
+      expect(taxonomyPrefixFromPattern('/genre/{tag}/page/{page}/'), '/genre/');
     });
 
     test('returns null for missing, empty, or root-only patterns', () {
@@ -270,16 +253,40 @@ void main() {
       ''');
 
       final rows = extractFallbackTagRows(doc);
-      expect(
-        rows.map((r) => '${r['type']}:${r['name']}:${r['slug']}'),
-        [
-          'genre:Isekai:isekai',
-          'genre:Comedy:comedy',
-          'genre:Huyen Huyen:huyen-huyen',
-          'tag:Full Color:full-color',
-          'genre:Action:action',
-        ],
-      );
+      expect(rows.map((r) => '${r['type']}:${r['name']}:${r['slug']}'), [
+        'genre:Isekai:isekai',
+        'genre:Comedy:comedy',
+        'genre:Huyen Huyen:huyen-huyen',
+        'tag:Full Color:full-color',
+        'genre:Action:action',
+      ]);
+    });
+
+    test('strips .html and .htm extensions from extracted tag slugs', () {
+      const html = '''
+<html><body>
+<div class="cate">
+  <a href="/vod/search/class/AI%E7%9F%AD%E5%89%A7.html">#AI短剧</a>
+  <a href="/tag/romance.htm">Romance</a>
+</div>
+</body></html>
+''';
+      final result = _extract(html, {
+        'tags': {
+          'selector': '.cate a',
+          'multi': true,
+          'extractTagObjects': true,
+          'tagType': 'genre',
+          'transform': 'cleanText',
+          'regex': r'^#?(.+)$',
+        },
+      });
+      final rows = _tagObjectsOf(result);
+      expect(rows, hasLength(2));
+      expect(rows[0]['name'], 'AI短剧');
+      expect(rows[0]['slug'], 'ai短剧');
+      expect(rows[1]['name'], 'Romance');
+      expect(rows[1]['slug'], 'romance');
     });
   });
 }

@@ -460,6 +460,7 @@ Map<String, dynamic> extractDocumentFields(
 
         String segmentType = '';
         String slug = '';
+        final preserveCase = defMap['preserveCase'] == true;
         final href = el.attributes['href'] ?? '';
         if (href.isNotEmpty) {
           final uri = Uri.tryParse(href);
@@ -469,9 +470,14 @@ Map<String, dynamic> extractDocumentFields(
                 .toList();
             if (segments.length >= 2) {
               segmentType = segments[segments.length - 2].toLowerCase();
-              slug = segments.last.toLowerCase();
+              slug = preserveCase ? segments.last : segments.last.toLowerCase();
             } else if (segments.isNotEmpty && uri.queryParameters.isEmpty) {
-              slug = segments.last.toLowerCase();
+              slug = preserveCase ? segments.last : segments.last.toLowerCase();
+            }
+            if (slug.endsWith('.html')) {
+              slug = slug.substring(0, slug.length - 5);
+            } else if (slug.endsWith('.htm')) {
+              slug = slug.substring(0, slug.length - 4);
             }
           }
         }

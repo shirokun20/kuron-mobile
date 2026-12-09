@@ -1120,6 +1120,63 @@ class GenericRestAdapter implements GenericAdapter {
         if (e is DioException && e.type == DioExceptionType.cancel) rethrow;
         _logger.w('$_sourceId fetchChapterImages (attachments) failed: $e');
       }
+    } else if (mode == 'videoMap') {
+      // Quality-keyed video map (Porntasia style):
+      // `api.images.videoMapPath` points to `{ "240": "/path/240.m3u8", "480": ... }`.
+      try {
+        final dynamic endpointRaw =
+            rawConfig['api']?['endpoints']?['images'] ??
+            rawConfig['api']?['endpoints']?['detail'];
+        final endpoint = _getEndpointPath(endpointRaw);
+        if (endpoint.isEmpty) {
+          _logger.w('$_sourceId videoMap: no images/detail endpoint');
+          return null;
+        }
+        final videoUrl = _resolveRestUrl(endpoint, chapterId.trim());
+        await _prepareRequest(rawConfig, referer: _getBaseUrl(rawConfig));
+        final response = await _executeRequest<dynamic>(
+          () => _dio.get<dynamic>(videoUrl, cancelToken: cancelToken),
+        );
+        final data = decodeRestJsonBody(response.data);
+        final mapPath =
+            imagesCfg['videoMapPath']?.toString().trim() ?? r'$.video_urls';
+        final rawMap = _parser.extractRaw(
+          data,
+          FieldSelector(selector: mapPath),
+        );
+        if (rawMap is! Map) {
+          return const ChapterData(images: [], videoSources: []);
+        }
+        final excludeKeys =
+            (imagesCfg['excludeKeys'] as List<dynamic>? ?? const <dynamic>[])
+                .map((e) => e.toString())
+                .toList(growable: false);
+        final mediaBase =
+            imagesCfg['mediaBase']?.toString().trim() ??
+            _getBaseUrl(rawConfig) ??
+            '';
+        final headers = _extractHeaders(rawConfig);
+        final referer =
+            imagesCfg['referer']?.toString().trim() ??
+            headers['Referer'] ??
+            _getBaseUrl(rawConfig) ??
+            '';
+        final videos = parseRestVideoMap(
+          rawMap.map((k, v) => MapEntry(k.toString(), v)),
+          mediaBase: mediaBase,
+          excludeKeys: excludeKeys,
+          referer: referer,
+          headers: headers.isEmpty ? null : headers,
+        );
+        return ChapterData(
+          images: const [],
+          videoSources: videos,
+          videoReferer: referer,
+        );
+      } catch (e) {
+        if (e is DioException && e.type == DioExceptionType.cancel) rethrow;
+        _logger.w('$_sourceId fetchChapterImages (videoMap) failed: $e');
+      }
     }
 
     return null;

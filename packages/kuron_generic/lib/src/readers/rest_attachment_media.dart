@@ -96,3 +96,49 @@ RestAttachmentMedia splitRestAttachmentMedia(
     videos: List.unmodifiable(videos),
   );
 }
+
+/// Parses a quality-keyed video URL map (e.g. `{"intro": "...", "240": "...", "480": "..."}`)
+/// into sorted [VideoStreamSource]s (highest numeric resolution first).
+List<VideoStreamSource> parseRestVideoMap(
+  Map<String, dynamic> videoMap, {
+  String mediaBase = '',
+  List<String> excludeKeys = const <String>[],
+  String? referer,
+  Map<String, String>? headers,
+}) {
+  final excluded = excludeKeys
+      .map((k) => k.trim().toLowerCase())
+      .where((k) => k.isNotEmpty)
+      .toSet();
+  final baseUri = Uri.tryParse(mediaBase.trim());
+
+  final entries = <({int sortRes, VideoStreamSource source})>[];
+  for (final entry in videoMap.entries) {
+    final key = entry.key.trim();
+    if (key.isEmpty || excluded.contains(key.toLowerCase())) continue;
+    final rawUrl = entry.value?.toString().trim() ?? '';
+    if (rawUrl.isEmpty) continue;
+
+    final resolvedUrl = (baseUri != null && !rawUrl.contains('://'))
+        ? baseUri.resolve(rawUrl).toString()
+        : rawUrl;
+    if (!isRestAttachmentVideo(resolvedUrl)) continue;
+
+    final numericRes = int.tryParse(key.replaceAll(RegExp(r'[^0-9]'), '')) ?? 0;
+    final label = RegExp(r'^\d+$').hasMatch(key) ? '${key}p' : key;
+    entries.add((
+      sortRes: numericRes,
+      source: VideoStreamSource(
+        id: resolvedUrl,
+        label: label,
+        url: resolvedUrl,
+        kind: VideoStreamSource.inferKindFromUrl(resolvedUrl),
+        referer: referer,
+        headers: headers ?? const {},
+      ),
+    ));
+  }
+
+  entries.sort((a, b) => b.sortRes.compareTo(a.sortRes));
+  return List.unmodifiable(entries.map((e) => e.source));
+}

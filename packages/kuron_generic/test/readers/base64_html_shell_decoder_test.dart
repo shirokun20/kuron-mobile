@@ -155,5 +155,79 @@ void main() {
       );
       expect(result.items, isEmpty);
     });
+
+    test(
+      'fetches chapters from urlPatterns.chapters when configured',
+      () async {
+        final dio = Dio(BaseOptions(baseUrl: baseUrl));
+        final dioAdapter = DioAdapter(
+          dio: dio,
+          matcher: const UrlRequestMatcher(),
+        );
+        dioAdapter.onGet(
+          '$baseUrl/detail/42.html',
+          (server) => server.reply(
+            200,
+            _shell('<html><body><h1>Show</h1></body></html>'),
+            headers: {
+              Headers.contentTypeHeader: ['text/html; charset=utf-8'],
+            },
+          ),
+        );
+        dioAdapter.onGet(
+          '$baseUrl/play/42/1/1.html',
+          (server) => server.reply(
+            200,
+            _shell('''
+<html><body>
+  <div class="chpterlist">
+    <div class="list"><a href="/play/42/1/1.html" class="link">Ep 1</a></div>
+    <div class="list"><a href="/play/42/1/2.html" class="link">Ep 2</a></div>
+  </div>
+</body></html>
+'''),
+            headers: {
+              Headers.contentTypeHeader: ['text/html; charset=utf-8'],
+            },
+          ),
+        );
+
+        final detailResult = await build(dio).fetchDetail('42', {
+          'baseUrl': baseUrl,
+          'scraper': {
+            'responseTransform': 'base64HtmlShell',
+            'urlPatterns': {
+              'detail': '/detail/{id}.html',
+              'chapters': '/play/{id}/1/1.html',
+            },
+            'selectors': {
+              'detail': {
+                'fields': {
+                  'title': {'selector': 'h1', 'transform': 'cleanText'},
+                },
+                'chapters': {
+                  'container': 'div.chpterlist div.list a.link',
+                  'fields': {
+                    'id': {
+                      'selector': 'self',
+                      'attribute': 'href',
+                      'regex': r'/play/([^"?#]+)\.html',
+                    },
+                    'title': {'selector': 'self', 'transform': 'cleanText'},
+                  },
+                },
+              },
+            },
+          },
+        });
+
+        expect(detailResult.content.title, 'Show');
+        expect(detailResult.content.chapters, hasLength(2));
+        expect(detailResult.content.chapters!.map((c) => c.id), [
+          '42/1/1',
+          '42/1/2',
+        ]);
+      },
+    );
   });
 }

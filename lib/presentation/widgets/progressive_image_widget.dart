@@ -695,11 +695,16 @@ class _ProgressiveImageWidgetState extends State<ProgressiveImageWidget> {
     // Improved GIF detection to handle query parameters
     final uri = Uri.parse(primaryUrl);
     final isGif = uri.path.toLowerCase().endsWith('.gif');
+    final needsDecryption = getIt<ImageCacheService>().requiresDecryption(
+      primaryUrl,
+    );
 
-    if (isGif) {
-      // Use efficient cached/processed GIF handling
+    if (isGif || needsDecryption) {
+      // Use efficient cached/processed GIF or decrypted image handling
       return FutureBuilder<File?>(
-        future: _memoizedGifProcess(primaryUrl),
+        future: isGif
+            ? _memoizedGifProcess(primaryUrl)
+            : _memoizedStaticProcess(primaryUrl),
         builder: (context, snapshot) {
           if (snapshot.connectionState == ConnectionState.waiting) {
             return widget.placeholder ?? _buildPlaceholder();
