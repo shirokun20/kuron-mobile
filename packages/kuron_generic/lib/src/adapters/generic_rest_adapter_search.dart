@@ -34,9 +34,28 @@ extension _GenericRestSearch on GenericRestAdapter {
       for (final e in rawEndpoints.entries) e.key: _getEndpointPath(e.value),
     };
     final isEmptyQuery = filter.query.trim().isEmpty && !filter.hasFilters;
-    final template = isEmptyQuery
-        ? (endpoints['allGalleries'] ?? endpoints['search'] ?? '')
-        : (endpoints['search'] ?? '');
+    String template;
+    final tagExtraParams = <String, String>{};
+    if (isEmptyQuery) {
+      template = endpoints['allGalleries'] ?? endpoints['search'] ?? '';
+    } else if (filter.query.trim().isEmpty && filter.includeTags.isNotEmpty) {
+      final firstTag = filter.includeTags.first;
+      final isGenre = firstTag.type.toLowerCase().trim() == 'genre';
+      final tagEndpoint = isGenre
+          ? (endpoints['genreSearch'] ?? endpoints['tagSearch'] ?? '')
+          : (endpoints['tagSearch'] ?? endpoints['genreSearch'] ?? '');
+      if (tagEndpoint.isNotEmpty) {
+        template = tagEndpoint;
+        final tagVal = Uri.encodeQueryComponent(firstTag.name.trim());
+        tagExtraParams['tag'] = tagVal;
+        tagExtraParams['genre'] = tagVal;
+        tagExtraParams['tagId'] = tagVal;
+      } else {
+        template = endpoints['search'] ?? '';
+      }
+    } else {
+      template = endpoints['search'] ?? '';
+    }
     if (template.isEmpty) {
       _logger.w('$_sourceId (new schema): no search endpoint configured');
       return const AdapterSearchResult(items: [], hasNextPage: false);
@@ -97,7 +116,12 @@ extension _GenericRestSearch on GenericRestAdapter {
         url = _buildRawSearchUrl(rawBrowseTmpl, rawParams, filter);
       }
     } else {
-      url = _urlBuilder.buildSearchUrl(template, filter, sortValue: sortValue);
+      url = _urlBuilder.buildSearchUrl(
+        template,
+        filter,
+        sortValue: sortValue,
+        extraParams: tagExtraParams,
+      );
     }
 
     // 🔧 SORT FIX: Always override the `sort` query param with the resolved value.

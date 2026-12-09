@@ -12,10 +12,9 @@ library;
 
 import 'dart:convert';
 
-// Matches `<script>var a="<base64>";...</script>` (attributes on the script
-// tag are tolerated; anything may follow the assignment up to `</script>`).
+// Matches `<script>var a="<base64>";...</script>` or `var a="<base64>",...`
 final RegExp _shellPattern = RegExp(
-  r'<script[^>]*>\s*var\s+a\s*=\s*"([A-Za-z0-9+/=]+)"\s*;.*?</script>',
+  r'<script[^>]*>\s*var\s+a\s*=\s*"([A-Za-z0-9+/=]+)"\s*[;,].*?</script>',
   caseSensitive: false,
   dotAll: true,
 );

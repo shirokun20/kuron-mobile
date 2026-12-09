@@ -71,6 +71,15 @@ void main() {
       );
     });
 
+    test('decodes comma-delimited var a="...",b=atob(a) shell', () {
+      final encoded = base64Encode(utf8.encode(_decodedHtml));
+      final raw = '<script>var a="$encoded",b=atob(a);</script>';
+      expect(
+        decodeBase64HtmlShell(raw, maxDecodedBytes: 1024 * 1024),
+        equals(_decodedHtml),
+      );
+    });
+
     test('passes empty input through', () {
       expect(decodeBase64HtmlShell('', maxDecodedBytes: 1024), isEmpty);
     });
@@ -119,9 +128,13 @@ void main() {
       );
       dioAdapter.onGet(
         '$baseUrl/',
-        (server) => server.reply(200, _shell(listHtml), headers: {
-          Headers.contentTypeHeader: ['text/html; charset=utf-8'],
-        }),
+        (server) => server.reply(
+          200,
+          _shell(listHtml),
+          headers: {
+            Headers.contentTypeHeader: ['text/html; charset=utf-8'],
+          },
+        ),
       );
       return build(dio).search(
         const SearchFilter(query: '', page: 1),

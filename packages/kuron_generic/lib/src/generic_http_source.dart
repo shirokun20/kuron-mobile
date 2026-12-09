@@ -38,6 +38,7 @@ class GenericHttpSource implements ContentSource {
   final Logger _logger;
   final BypassCookieProvider? _bypassCookieProvider;
   final BypassUaProvider? _bypassUaProvider;
+  late final GenericAdapter _detailAdapter;
 
   // Cached values from config
   final String _id;
@@ -89,7 +90,19 @@ class GenericHttpSource implements ContentSource {
              delayApplier,
              rateLimiter,
              videoStreamSniffer,
-           );
+           ) {
+    _detailAdapter =
+        adapterOverride ??
+        _buildDetailAdapter(
+          rawConfig,
+          dio,
+          logger,
+          _adapter,
+          delayApplier,
+          rateLimiter,
+          videoStreamSniffer,
+        );
+  }
 
   // ── ContentSource identity ─────────────────────────────────────────────────
 
@@ -168,7 +181,7 @@ class GenericHttpSource implements ContentSource {
     String contentId, {
     OnCancelRegister? onCancel,
   }) async {
-    final result = await _adapter.fetchDetail(
+    final result = await _detailAdapter.fetchDetail(
       contentId,
       _rawConfig,
       cancelToken: bridgeOnCancel(onCancel),
@@ -412,7 +425,7 @@ class GenericHttpSource implements ContentSource {
     String chapterId, {
     OnCancelRegister? onCancel,
   }) async {
-    final data = await _adapter.fetchChapterImages(
+    final data = await _detailAdapter.fetchChapterImages(
       chapterId,
       _rawConfig,
       cancelToken: bridgeOnCancel(onCancel),
@@ -839,7 +852,15 @@ class GenericHttpSource implements ContentSource {
 
     final urlBuilder = GenericUrlBuilder(baseUrl: baseUrl);
 
-    if (rawConfig.containsKey('scraper')) {
+    final scraper = rawConfig['scraper'] as Map<String, dynamic>?;
+    final scraperPatterns =
+        (scraper?['urlPatterns'] as Map<String, dynamic>?) ?? const {};
+    final useRestPrimary =
+        api != null &&
+        api['enabled'] == true &&
+        !scraperPatterns.containsKey('home');
+
+    if (!useRestPrimary && rawConfig.containsKey('scraper')) {
       // HTML scraping path — uses CSS selectors from config's `scraper` block.
       logger.d(
         '[$sourceId] Using GenericScraperAdapter (scraper block detected)',
@@ -870,6 +891,40 @@ class GenericHttpSource implements ContentSource {
         rateLimiter: rateLimiter,
       );
     }
+  }
+
+  static GenericAdapter _buildDetailAdapter(
+    Map<String, dynamic> rawConfig,
+    Dio dio,
+    Logger logger,
+    GenericAdapter primaryAdapter,
+    DelayApplier? delayApplier,
+    RateLimiter? rateLimiter,
+    VideoStreamSniffer? videoStreamSniffer,
+  ) {
+    if (primaryAdapter is! GenericRestAdapter) return primaryAdapter;
+    final api = rawConfig['api'] as Map<String, dynamic>?;
+    final endpoints = (api?['endpoints'] as Map<String, dynamic>?) ?? const {};
+    final apiDetail = (endpoints['detail'] ?? '').toString().trim();
+    final scraper = rawConfig['scraper'] as Map<String, dynamic>?;
+    final scraperPatterns =
+        (scraper?['urlPatterns'] as Map<String, dynamic>?) ?? const {};
+    final scraperDetail = (scraperPatterns['detail'] ?? '').toString().trim();
+    if (apiDetail.isEmpty && scraperDetail.isNotEmpty) {
+      final sourceId = rawConfig['source'] as String? ?? 'unknown';
+      final baseUrl = (rawConfig['baseUrl'] as String? ?? '');
+      return GenericScraperAdapter(
+        dio: dio,
+        urlBuilder: GenericUrlBuilder(baseUrl: baseUrl),
+        parser: GenericHtmlParser(logger: logger),
+        logger: logger,
+        sourceId: sourceId,
+        delayApplier: delayApplier,
+        rateLimiter: rateLimiter,
+        videoStreamSniffer: videoStreamSniffer,
+      );
+    }
+    return primaryAdapter;
   }
 
   Future<T> _executeRequest<T>(Future<T> Function() request) {

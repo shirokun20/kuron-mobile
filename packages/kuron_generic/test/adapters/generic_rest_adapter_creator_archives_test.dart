@@ -329,5 +329,61 @@ void main() {
       expect(chapter!.videoSources, isEmpty);
       expect(chapter.images, ['$_mediaBase/a/b.png', 'https://cdn.x/y.jpg']);
     });
+
+    test(
+      'routes empty-query includeTags to genreSearch/tagSearch endpoint',
+      () async {
+        final dio = Dio(BaseOptions(baseUrl: _baseUrl));
+        final mock = DioAdapter(dio: dio);
+        final config = {
+          'source': 'genre-rest-test',
+          'baseUrl': _baseUrl,
+          'api': {
+            'enabled': true,
+            'endpoints': {
+              'allGalleries': '/api/browse?page={page}',
+              'search': '/api/search?q={query}',
+              'genreSearch': '/api/browse?page={page}&genre={tag}',
+            },
+            'list': {
+              'items': r'$.videos[*]',
+              'fields': {
+                'id': {'selector': r'$.slug'},
+                'title': {'selector': r'$.title'},
+                'coverUrl': {'selector': r'$.cover', 'resolveBase': true},
+              },
+            },
+          },
+        };
+        mock.onGet(
+          '$_baseUrl/api/browse?page=1&genre=Big+Breasts',
+          (server) => server.reply(200, {
+            'videos': [
+              {'slug': 'ep-1', 'title': 'Episode 1', 'cover': '/c1.jpg'},
+            ],
+          }),
+        );
+        final logger = Logger(level: Level.off);
+        final adapter = GenericRestAdapter(
+          dio: dio,
+          urlBuilder: GenericUrlBuilder(baseUrl: _baseUrl),
+          parser: GenericJsonParser(logger: logger),
+          logger: logger,
+          sourceId: 'genre-rest-test',
+        );
+        final result = await adapter.search(
+          const SearchFilter(
+            query: '',
+            includeTags: [
+              FilterItem(id: 1, name: 'Big Breasts', type: 'genre'),
+            ],
+            page: 1,
+          ),
+          config,
+        );
+        expect(result.items.length, 1);
+        expect(result.items.first.id, 'ep-1');
+      },
+    );
   });
 }
