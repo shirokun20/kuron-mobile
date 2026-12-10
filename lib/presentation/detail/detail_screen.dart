@@ -20,6 +20,7 @@ import 'package:nhasixapp/presentation/cubits/watch_playback/watch_playback_cubi
 import 'package:nhasixapp/presentation/detail/state/detail_cubit.dart';
 import 'package:nhasixapp/presentation/cubits/favorite/favorite_cubit.dart';
 import 'package:nhasixapp/presentation/downloads/state/download_bloc.dart';
+import 'package:nhasixapp/core/services/video_download_coordinator.dart';
 import 'package:nhasixapp/core/utils/app_state_manager.dart';
 import 'package:nhasixapp/core/utils/content_id_display.dart';
 import 'package:nhasixapp/presentation/cubits/source/source_cubit.dart';
@@ -2028,6 +2029,12 @@ class _DetailScreenState extends State<DetailScreen> {
         context,
         stream,
         title: content.title,
+        metadata: VideoDownloadMetadata(
+          sourceId: content.sourceId,
+          contentId: content.id,
+          title: content.title,
+          coverUrl: content.coverUrl,
+        ),
         hlsDownloads: _detailCubit.hlsDownloads,
         onCancelAvailable: (cancel) {
           if (mounted) setState(() => _cancelVideoSave = cancel);

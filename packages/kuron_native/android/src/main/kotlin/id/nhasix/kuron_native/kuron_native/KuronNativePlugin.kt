@@ -333,6 +333,9 @@ class KuronNativePlugin :
             "startDownload" -> {
                 handleStartDownload(call, result)
             }
+            "deleteContentUri" -> {
+                handleDeleteContentUri(call, result)
+            }
             "startHlsDownload" -> hlsDownloads.start(call, result)
             "cancelHlsDownload" -> hlsDownloads.cancel(call, result)
             "getHlsDownloadEnvironment" -> hlsDownloads.environment(call, result)
@@ -846,6 +849,7 @@ class KuronNativePlugin :
             val url = call.argument<String>("url")
             val fileName = call.argument<String>("fileName")
             val destinationDir = call.argument<String>("destinationDir")
+            val outputDirPath = call.argument<String>("outputDir")?.trim()?.takeIf { it.isNotEmpty() }
             val mimeType = call.argument<String>("mimeType")
             val cookie = call.argument<String>("cookie")
             val userAgent = call.argument<String>("userAgent")
@@ -854,6 +858,9 @@ class KuronNativePlugin :
             if (url.isNullOrBlank() || fileName.isNullOrBlank()) {
                 result.error("INVALID_ARGS", "Url and fileName are required", null)
                 return
+            }
+            val outputDir = outputDirPath?.let { path ->
+                java.io.File(path).takeIf { it.isAbsolute && it.isDirectory }
             }
 
             val downloadId = "vid_${videoDownloadCounter.getAndIncrement()}"
@@ -882,6 +889,7 @@ class KuronNativePlugin :
                     url = url,
                     fileName = fileName,
                     destinationDir = destinationDir,
+                    outputDir = outputDir,
                     mimeType = mimeType ?: "video/mp4",
                     cookie = effectiveCookie,
                     userAgent = userAgent,
@@ -898,6 +906,7 @@ class KuronNativePlugin :
         url: String,
         fileName: String,
         destinationDir: String?,
+        outputDir: java.io.File?,
         mimeType: String,
         cookie: String?,
         userAgent: String?,
@@ -943,7 +952,12 @@ class KuronNativePlugin :
 
                 var downloaded = 0L
                 val buffer = ByteArray(64 * 1024)
-                state["localUri"] = videoDownloadPublisher.publish(fileName, mimeType, destinationDir) { out ->
+                state["localUri"] = videoDownloadPublisher.publish(
+                    fileName = fileName,
+                    mimeType = mimeType,
+                    destinationDir = destinationDir,
+                    outputDir = outputDir,
+                ) { out ->
                     body.byteStream().use { input ->
                         while (true) {
                             val read = input.read(buffer)
@@ -964,6 +978,27 @@ class KuronNativePlugin :
             android.util.Log.w("KuronNative", "downloadVideoWithOkHttp failed: ${e.message}")
             state["status"] = "failed"
             state["reason"] = 1
+        }
+    }
+
+    private fun handleDeleteContentUri(call: MethodCall, result: Result) {
+        val rawUri = call.argument<String>("uri")?.trim()
+        if (rawUri.isNullOrEmpty()) {
+            result.success(false)
+            return
+        }
+        networkExecutor.execute {
+            val deleted = runCatching {
+                val uri = android.net.Uri.parse(rawUri)
+                when (uri.scheme?.lowercase()) {
+                    "content" -> context.contentResolver.delete(uri, null, null) > 0
+                    "file" -> uri.path?.let { path -> java.io.File(path).delete() } ?: false
+                    else -> false
+                }
+            }.getOrDefault(false)
+            android.os.Handler(android.os.Looper.getMainLooper()).post {
+                result.success(deleted)
+            }
         }
     }
 

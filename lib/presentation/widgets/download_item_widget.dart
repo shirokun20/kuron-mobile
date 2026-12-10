@@ -7,6 +7,7 @@ import '../../core/config/remote_config_service.dart';
 import '../../domain/entities/entities.dart';
 import '../../l10n/app_localizations.dart';
 import '../../core/services/pdf_conversion_service.dart';
+import '../../core/services/video_download_coordinator.dart';
 import '../../core/utils/download_storage_utils.dart';
 
 import 'package:nhasixapp/core/constants/design_tokens.dart';
@@ -22,6 +23,7 @@ class DownloadItemWidget extends StatelessWidget {
     this.onAction,
     this.isSelectionMode = false,
     this.isSelected = false,
+    this.isVideoItem = false,
   });
 
   final DownloadStatus download;
@@ -29,6 +31,7 @@ class DownloadItemWidget extends StatelessWidget {
   final Function(String action)? onAction;
   final bool isSelectionMode;
   final bool isSelected;
+  final bool isVideoItem;
 
   @override
   Widget build(BuildContext context) {
@@ -491,6 +494,9 @@ class DownloadItemWidget extends StatelessWidget {
   }
 
   Widget _buildPdfActionTileIfEnabled(BuildContext context) {
+    if (isVideoItem || isVideoDownloadEntry(download)) {
+      return const SizedBox.shrink();
+    }
     try {
       final remoteConfig = GetIt.I<RemoteConfigService>();
       // Use sourceId from download, fallback to 'nhentai' if null

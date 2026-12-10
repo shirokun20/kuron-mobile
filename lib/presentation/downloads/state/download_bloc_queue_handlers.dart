@@ -608,6 +608,12 @@ extension DownloadQueueHandlers on DownloadBloc {
             );
           });
 
+      if (isVideoDownloadEntry(download) &&
+          download.downloadPath != null &&
+          download.downloadPath!.trim().isNotEmpty) {
+        await deleteVideoLocalUri(download.downloadPath!);
+      }
+
       await _userDataRepository.deleteDownloadStatus(event.contentId);
 
       await _notificationService
@@ -1104,6 +1110,13 @@ extension DownloadQueueHandlers on DownloadBloc {
         try {
           if (download?.isInProgress == true) {
             _cancelDownloadTask(contentId);
+          }
+
+          if (download != null &&
+              isVideoDownloadEntry(download) &&
+              download.downloadPath != null &&
+              download.downloadPath!.trim().isNotEmpty) {
+            await deleteVideoLocalUri(download.downloadPath!);
           }
 
           await _userDataRepository.deleteDownloadStatus(contentId);

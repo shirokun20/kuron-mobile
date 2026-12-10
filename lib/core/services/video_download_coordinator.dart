@@ -1,0 +1,516 @@
+import 'dart:async';
+import 'dart:io';
+
+import 'package:kuron_native/kuron_native.dart';
+import 'package:logger/logger.dart';
+
+import '../../domain/entities/download_status.dart';
+import '../../domain/repositories/user_data_repository.dart';
+import '../utils/storage_settings.dart';
+import 'notification_service.dart';
+
+class VideoDownloadMetadata {
+  const VideoDownloadMetadata({
+    this.sourceId,
+    this.contentId,
+    this.episodeId,
+    this.title,
+    this.coverUrl,
+  });
+
+  final String? sourceId;
+  final String? contentId;
+  final String? episodeId;
+  final String? title;
+  final String? coverUrl;
+}
+
+class VideoDownloadUpdate {
+  const VideoDownloadUpdate({
+    required this.status,
+    this.progress,
+    this.bytesDownloaded = 0,
+    this.totalBytes = -1,
+    this.localUri,
+    this.errorCode,
+    this.reason = 0,
+  });
+
+  final String status;
+  final double? progress;
+  final int bytesDownloaded;
+  final int totalBytes;
+  final String? localUri;
+  final String? errorCode;
+  final int reason;
+}
+
+/// Lifecycle-independent coordinator for progressive MP4 and HLS video saves.
+///
+/// Continues polling native download status even if the initiating widget
+/// unmounts, persists completed entries to SQLite `downloads`, triggers
+/// `DownloadRefreshEvent`, and owns progressive MP4 completion notifications.
+class VideoDownloadCoordinator {
+  VideoDownloadCoordinator({
+    KuronNative? native,
+    UserDataRepository? userDataRepository,
+    NotificationService? notificationService,
+    Future<String?> Function()? getCustomRootPath,
+    void Function()? onDownloadRecorded,
+    Duration pollInterval = const Duration(milliseconds: 500),
+    Logger? logger,
+  }) : _native = native,
+       _userDataRepository = userDataRepository,
+       _notificationService = notificationService,
+       _getCustomRootPath = getCustomRootPath ?? StorageSettings.getCustomRootPath,
+       _onDownloadRecorded = onDownloadRecorded,
+       _pollInterval = pollInterval,
+       _logger = logger ?? Logger();
+
+  static const String videoOpenPrefix = 'video_open|';
+  static const int _maxPollTicks = 7200;
+
+  final KuronNative? _native;
+  final UserDataRepository? _userDataRepository;
+  final NotificationService? _notificationService;
+  final Future<String?> Function() _getCustomRootPath;
+  final void Function()? _onDownloadRecorded;
+  final Duration _pollInterval;
+  final Logger _logger;
+
+  KuronNative get _platform => _native ?? KuronNative.instance;
+
+  final Map<String, StreamController<VideoDownloadUpdate>> _controllers = {};
+  final Set<String> _activeIds = {};
+
+  static String buildVideoOpenPayload(String localUri, String title) {
+    final safeTitle = title.replaceAll('|', ' ').trim();
+    return '$videoOpenPrefix$localUri|${safeTitle.isEmpty ? 'Video' : safeTitle}';
+  }
+
+  static ({String uri, String title})? parseVideoOpenPayload(String? payload) {
+    if (payload == null || !payload.startsWith(videoOpenPrefix)) return null;
+    final rest = payload.substring(videoOpenPrefix.length);
+    final sep = rest.indexOf('|');
+    if (sep < 0) {
+      final uri = rest.trim();
+      if (uri.isEmpty) return null;
+      return (uri: uri, title: 'Video');
+    }
+    final uri = rest.substring(0, sep).trim();
+    if (uri.isEmpty) return null;
+    final title = rest.substring(sep + 1).trim();
+    return (uri: uri, title: title.isEmpty ? 'Video' : title);
+  }
+
+  static String buildVideoRowId({
+    String? sourceId,
+    String? contentId,
+    String? episodeId,
+    required String fileName,
+    int? timestampMicros,
+  }) {
+    String clean(String? raw, String fallback) {
+      final normalized = (raw ?? '')
+          .trim()
+          .replaceAll(RegExp(r'[^a-zA-Z0-9_-]+'), '_')
+          .replaceAll(RegExp(r'^_+|_+$'), '');
+      if (normalized.isEmpty) return fallback;
+      return normalized.length > 48 ? normalized.substring(0, 48) : normalized;
+    }
+
+    final src = clean(sourceId, 'video');
+    final key = clean(episodeId ?? contentId ?? fileName, 'item');
+    final stamp = timestampMicros ?? DateTime.now().microsecondsSinceEpoch;
+    return 'video_${src}_${key}_$stamp';
+  }
+
+  Stream<VideoDownloadUpdate> watch(String downloadId) {
+    final controller = _controllers.putIfAbsent(
+      downloadId,
+      () => StreamController<VideoDownloadUpdate>.broadcast(),
+    );
+    return controller.stream;
+  }
+
+  Future<String?> startProgressive({
+    required String url,
+    required String fileName,
+    required String displayTitle,
+    required String mimeType,
+    String? referer,
+    VideoDownloadMetadata? metadata,
+    NotificationService? fallbackNotificationService,
+  }) async {
+    final customRoot = await _getCustomRootPath();
+    final outputDir = (customRoot == null || customRoot.trim().isEmpty)
+        ? null
+        : customRoot.trim();
+    final downloadId = await _platform.startDownload(
+      url: url,
+      fileName: fileName,
+      destinationDir: 'Kuron',
+      outputDir: outputDir,
+      title: displayTitle,
+      mimeType: mimeType,
+      referer: referer,
+    );
+    if (downloadId == null || downloadId.isEmpty) {
+      return null;
+    }
+    trackProgressive(
+      downloadId: downloadId,
+      fileName: fileName,
+      displayTitle: displayTitle,
+      metadata: metadata,
+      fallbackNotificationService: fallbackNotificationService,
+    );
+    return downloadId;
+  }
+
+  void trackProgressive({
+    required String downloadId,
+    required String fileName,
+    required String displayTitle,
+    VideoDownloadMetadata? metadata,
+    NotificationService? fallbackNotificationService,
+  }) {
+    if (!_activeIds.add(downloadId)) return;
+    final startTime = DateTime.now();
+    unawaited(
+      _pollProgressive(
+        downloadId: downloadId,
+        fileName: fileName,
+        displayTitle: displayTitle,
+        metadata: metadata,
+        startTime: startTime,
+        notifService: _notificationService ?? fallbackNotificationService,
+      ),
+    );
+  }
+
+  void trackHls({
+    required String downloadId,
+    required String fileName,
+    required String displayTitle,
+    VideoDownloadMetadata? metadata,
+  }) {
+    if (!_activeIds.add(downloadId)) return;
+    final startTime = DateTime.now();
+    unawaited(
+      _pollHls(
+        downloadId: downloadId,
+        fileName: fileName,
+        displayTitle: displayTitle,
+        metadata: metadata,
+        startTime: startTime,
+      ),
+    );
+  }
+
+  Future<void> _pollProgressive({
+    required String downloadId,
+    required String fileName,
+    required String displayTitle,
+    required DateTime startTime,
+    VideoDownloadMetadata? metadata,
+    NotificationService? notifService,
+  }) async {
+    final notifId = 'video_$downloadId';
+    try {
+      await notifService?.showDownloadStarted(
+        contentId: notifId,
+        title: displayTitle,
+      );
+
+      var lastNotifiedPct = -1;
+      var lastNotifiedMb = -1;
+
+      for (var tick = 0; tick < _maxPollTicks; tick++) {
+        await Future<void>.delayed(_pollInterval);
+        final info = await _platform.getDownloadStatus(downloadId);
+        if (info == null) {
+          _emitUpdate(
+            downloadId,
+            const VideoDownloadUpdate(status: 'failed', reason: 1),
+          );
+          return;
+        }
+
+        final update = _parseUpdate(info);
+        _emitUpdate(downloadId, update);
+
+        if (update.status == 'successful') {
+          final localUri = update.localUri;
+          if (localUri != null && localUri.isNotEmpty) {
+            await _recordCompletedDownload(
+              fileName: fileName,
+              displayTitle: displayTitle,
+              localUri: localUri,
+              fileSize: update.bytesDownloaded,
+              startTime: startTime,
+              metadata: metadata,
+            );
+            await notifService?.showDownloadCompleted(
+              contentId: buildVideoOpenPayload(localUri, displayTitle),
+              title: displayTitle,
+              downloadPath: localUri,
+            );
+          } else {
+            await notifService?.showDownloadCompleted(
+              contentId: notifId,
+              title: displayTitle,
+              downloadPath: 'Download/Kuron/$fileName',
+            );
+          }
+          return;
+        }
+
+        if (update.status == 'failed') {
+          final errorMsg = (update.reason >= 400 && update.reason < 600)
+              ? 'Download failed (HTTP ${update.reason})'
+              : update.reason > 0
+              ? 'Download failed (${update.reason})'
+              : 'Download failed';
+          await notifService?.showDownloadError(
+            contentId: notifId,
+            title: displayTitle,
+            error: errorMsg,
+          );
+          return;
+        }
+
+        if (update.status == 'running' ||
+            update.status == 'pending' ||
+            update.status == 'paused') {
+          if (update.progress != null) {
+            final pct = (update.progress! * 100).round();
+            if (lastNotifiedPct < 0 || pct - lastNotifiedPct >= 5) {
+              lastNotifiedPct = pct;
+              await notifService?.updateDownloadProgress(
+                contentId: notifId,
+                progress: pct,
+                title: displayTitle,
+              );
+            }
+          } else if (update.bytesDownloaded > 0) {
+            final mbInt = (update.bytesDownloaded / (1024 * 1024)).floor();
+            if (mbInt > lastNotifiedMb && (mbInt % 2 == 0 || lastNotifiedMb < 0)) {
+              lastNotifiedMb = mbInt;
+              await notifService?.updateDownloadProgress(
+                contentId: notifId,
+                progress: 0,
+                title: displayTitle,
+              );
+            }
+          }
+        }
+      }
+    } catch (e) {
+      _logger.w('VideoDownloadCoordinator progressive poll error: $e');
+      _emitUpdate(
+        downloadId,
+        const VideoDownloadUpdate(status: 'failed', reason: 1),
+      );
+    } finally {
+      _closeController(downloadId);
+    }
+  }
+
+  Future<void> _pollHls({
+    required String downloadId,
+    required String fileName,
+    required String displayTitle,
+    required DateTime startTime,
+    VideoDownloadMetadata? metadata,
+  }) async {
+    try {
+      for (var tick = 0; tick < _maxPollTicks; tick++) {
+        final info = await _platform.getDownloadStatus(downloadId);
+        if (info == null) {
+          _emitUpdate(
+            downloadId,
+            const VideoDownloadUpdate(
+              status: 'failed',
+              errorCode: 'HLS_FAILED',
+            ),
+          );
+          return;
+        }
+        final update = _parseUpdate(info);
+        _emitUpdate(downloadId, update);
+
+        if (update.status == 'successful') {
+          final localUri = update.localUri;
+          if (localUri != null && localUri.isNotEmpty) {
+            await _recordCompletedDownload(
+              fileName: fileName,
+              displayTitle: displayTitle,
+              localUri: localUri,
+              fileSize: update.bytesDownloaded,
+              startTime: startTime,
+              metadata: metadata,
+            );
+          }
+          return;
+        }
+        if (update.status != 'running' && update.status != 'pending') {
+          return;
+        }
+        await Future<void>.delayed(_pollInterval);
+      }
+    } catch (e) {
+      _logger.w('VideoDownloadCoordinator HLS poll error: $e');
+      _emitUpdate(
+        downloadId,
+        const VideoDownloadUpdate(status: 'failed', errorCode: 'HLS_FAILED'),
+      );
+    } finally {
+      _closeController(downloadId);
+    }
+  }
+
+  VideoDownloadUpdate _parseUpdate(Map<String, dynamic> info) {
+    final status = info['status'] as String? ?? 'unknown';
+    final bytes = (info['bytesDownloaded'] as num?)?.toInt() ?? 0;
+    final total = (info['totalBytes'] as num?)?.toInt() ?? -1;
+    final progress = total > 0 ? (bytes / total).clamp(0.0, 1.0) : null;
+    final localUri = (info['localUri'] as String?)?.trim();
+    final errorCode = info['errorCode'] as String?;
+    final reason = (info['reason'] as num?)?.toInt() ?? 0;
+    return VideoDownloadUpdate(
+      status: status,
+      progress: progress,
+      bytesDownloaded: bytes,
+      totalBytes: total,
+      localUri: localUri,
+      errorCode: errorCode,
+      reason: reason,
+    );
+  }
+
+  Future<void> _recordCompletedDownload({
+    required String fileName,
+    required String displayTitle,
+    required String localUri,
+    required int fileSize,
+    required DateTime startTime,
+    VideoDownloadMetadata? metadata,
+  }) async {
+    final repo = _userDataRepository;
+    if (repo == null) return;
+    final rowId = buildVideoRowId(
+      sourceId: metadata?.sourceId,
+      contentId: metadata?.contentId,
+      episodeId: metadata?.episodeId,
+      fileName: fileName,
+    );
+    final status = DownloadStatus(
+      contentId: rowId,
+      sourceId: (metadata?.sourceId?.trim().isNotEmpty ?? false)
+          ? metadata!.sourceId!.trim()
+          : 'video',
+      title: displayTitle,
+      coverUrl: metadata?.coverUrl,
+      state: DownloadState.completed,
+      downloadedPages: 0,
+      totalPages: 0,
+      downloadPath: localUri,
+      fileSize: fileSize,
+      startTime: startTime,
+      endTime: DateTime.now(),
+    );
+    await repo.saveDownloadStatus(status);
+    _onDownloadRecorded?.call();
+  }
+
+  void _emitUpdate(String downloadId, VideoDownloadUpdate update) {
+    final controller = _controllers[downloadId];
+    if (controller != null && !controller.isClosed) {
+      controller.add(update);
+    }
+  }
+
+  void _closeController(String downloadId) {
+    _activeIds.remove(downloadId);
+    final controller = _controllers.remove(downloadId);
+    if (controller != null && !controller.isClosed) {
+      unawaited(controller.close());
+    }
+  }
+}
+
+const Set<String> _videoFileExtensions = {
+  '.mp4',
+  '.webm',
+  '.mov',
+  '.m4v',
+  '.mkv',
+};
+
+/// Returns true if [download] represents a saved video entry rather than
+/// an image gallery.
+bool isVideoDownloadEntry(DownloadStatus download) {
+  if (download.contentId.startsWith('video_')) return true;
+  final rawPath = download.downloadPath?.trim() ?? '';
+  if (rawPath.isEmpty) return false;
+  final lower = rawPath.toLowerCase();
+  if (lower.startsWith('content://')) return true;
+  final cleanPath = lower.split('?').first.split('#').first;
+  return _videoFileExtensions.any(cleanPath.endsWith);
+}
+
+/// Checks if a local `file://` or filesystem path exists (always returns true
+/// for `content://` URIs since ContentResolver validates them natively).
+Future<bool> localVideoUriExists(String uri) async {
+  final trimmed = uri.trim();
+  if (trimmed.isEmpty) return false;
+  final lower = trimmed.toLowerCase();
+  if (lower.startsWith('content://')) return true;
+  final filePath = lower.startsWith('file://')
+      ? Uri.parse(trimmed).toFilePath()
+      : trimmed;
+  return File(filePath).exists();
+}
+
+/// Deletes a local video file or MediaStore `content://` URI.
+Future<bool> deleteVideoLocalUri(String uri, {KuronNative? native}) async {
+  final trimmed = uri.trim();
+  if (trimmed.isEmpty) return false;
+  final lower = trimmed.toLowerCase();
+  if (lower.startsWith('content://')) {
+    return (native ?? KuronNative.instance).deleteContentUri(trimmed);
+  }
+  final filePath = lower.startsWith('file://')
+      ? Uri.parse(trimmed).toFilePath()
+      : trimmed;
+  final file = File(filePath);
+  if (!await file.exists()) return false;
+  await file.delete();
+  return true;
+}
+
+/// Opens a local video URI (`file://` or `content://`) in [VideoPlayerActivity].
+Future<bool> openLocalVideoUri(
+  String uri, {
+  String? title,
+  KuronNative? native,
+}) async {
+  if (!await localVideoUriExists(uri)) return false;
+  final cleanTitle = (title != null && title.trim().isNotEmpty)
+      ? title.trim()
+      : 'Video';
+  await (native ?? KuronNative.instance).openVideoPlaylist(
+    sources: [
+      {
+        'id': 'local-video',
+        'label': cleanTitle,
+        'url': uri.trim(),
+        'kind': 'progressive',
+      },
+    ],
+    selectedSourceId: 'local-video',
+    title: cleanTitle,
+  );
+  return true;
+}

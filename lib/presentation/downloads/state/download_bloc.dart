@@ -33,6 +33,7 @@ import '../../../core/services/notification_service.dart';
 import '../../../core/services/download_manager.dart';
 import '../../../core/services/pdf_conversion_service.dart';
 import '../../../core/services/pdf_conversion_queue_manager.dart';
+import '../../../core/services/video_download_coordinator.dart';
 import '../../../core/utils/download_storage_utils.dart';
 import '../../../core/utils/storage_settings.dart';
 import '../../../core/routing/app_router.dart';

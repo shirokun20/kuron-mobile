@@ -623,6 +623,14 @@ extension _DownloadStorageHandlers on DownloadBloc {
 
   Future<void> _openDownloadedContent(String contentId) async {
     try {
+      final videoPayload = VideoDownloadCoordinator.parseVideoOpenPayload(
+        contentId,
+      );
+      if (videoPayload != null) {
+        await openLocalVideoUri(videoPayload.uri, title: videoPayload.title);
+        return;
+      }
+
       final downloads = await _loadAllDownloadsFromDb();
 
       final download = downloads
@@ -631,6 +639,13 @@ extension _DownloadStorageHandlers on DownloadBloc {
 
       if (download == null) {
         _logger.w('DownloadBloc: Download not found for content: $contentId');
+        return;
+      }
+
+      if (isVideoDownloadEntry(download) &&
+          download.downloadPath != null &&
+          download.downloadPath!.trim().isNotEmpty) {
+        await openLocalVideoUri(download.downloadPath!, title: download.title);
         return;
       }
 

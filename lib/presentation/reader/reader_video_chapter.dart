@@ -11,6 +11,7 @@ import '../../core/config/source_video_profile_resolver.dart';
 import '../../core/constants/design_tokens.dart';
 import '../../core/constants/text_style_const.dart';
 import '../../core/services/hls_download_service.dart';
+import '../../core/services/video_download_coordinator.dart';
 import '../../core/services/notification_service.dart';
 import '../../core/utils/snackbar_utils.dart';
 import '../../domain/services/hls_master_playlist_parser.dart';
@@ -221,6 +222,7 @@ Future<void> saveVideoSource(
   required ValueChanged<VoidCallback> onCancelAvailable,
   String? title,
   String? fallbackReferer,
+  VideoDownloadMetadata? metadata,
   NotificationService? notificationService,
   ValueChanged<double?>? onProgress,
   ValueChanged<String?>? onProgressText,
@@ -232,6 +234,7 @@ Future<void> saveVideoSource(
       service: hlsDownloads,
       source: source.copyWith(referer: referer),
       fileName: videoFileName(title: title, url: 'video.mp4'),
+      metadata: metadata,
       onProgress: onProgress,
       onCancelAvailable: onCancelAvailable,
     );
@@ -241,6 +244,8 @@ Future<void> saveVideoSource(
     source.url,
     title: title,
     referer: referer,
+    metadata: metadata,
+    coordinator: hlsDownloads.coordinator,
     notificationService: notificationService,
     onProgress: onProgress,
     onProgressText: onProgressText,
@@ -248,12 +253,14 @@ Future<void> saveVideoSource(
 }
 
 /// Save a chapter's video to `Download/Kuron/<fileName>` with request headers,
-/// inline progress polling, and app notification updates.
+/// lifecycle-independent progress polling, DB history, and app notifications.
 Future<void> saveChapterVideo(
   BuildContext context,
   String url, {
   String? title,
   String? referer,
+  VideoDownloadMetadata? metadata,
+  VideoDownloadCoordinator? coordinator,
   NotificationService? notificationService,
   KuronNative? native,
   ValueChanged<double?>? onProgress,
@@ -271,16 +278,23 @@ Future<void> saveChapterVideo(
   final nativeClient = native ?? KuronNative.instance;
   final mountedCheck = isMounted ?? () => context.mounted;
   final log = Logger();
+  final activeCoordinator =
+      coordinator ??
+      VideoDownloadCoordinator(
+        native: nativeClient,
+        notificationService: notificationService,
+      );
 
   try {
     log.i('saveChapterVideo start: file=$fileName referer=$referer');
-    final downloadId = await nativeClient.startDownload(
+    final downloadId = await activeCoordinator.startProgressive(
       url: url,
       fileName: fileName,
-      destinationDir: 'Kuron',
-      title: displayTitle,
+      displayTitle: displayTitle,
       mimeType: mimeTypeForFileName(fileName),
       referer: referer,
+      metadata: metadata ?? VideoDownloadMetadata(title: displayTitle),
+      fallbackNotificationService: notificationService,
     );
     log.i('saveChapterVideo enqueued: downloadId=$downloadId');
     if (context.mounted) {
@@ -290,95 +304,34 @@ Future<void> saveChapterVideo(
       return;
     }
 
-    final notifId = 'video_$downloadId';
-    await notificationService?.showDownloadStarted(
-      contentId: notifId,
-      title: displayTitle,
-    );
-
-    var lastNotifiedPct = -1;
-    var lastNotifiedMb = -1;
-    // Poll downloader every 500ms while this reader widget remains active.
-    for (var tick = 0; tick < 3600; tick++) {
-      await Future<void>.delayed(const Duration(milliseconds: 500));
+    await for (final update in activeCoordinator.watch(downloadId)) {
       if (!mountedCheck()) return;
-
-      final info = await nativeClient.getDownloadStatus(downloadId);
-      if (info == null || !mountedCheck()) return;
-
-      final status = info['status'] as String? ?? 'unknown';
-      final bytes = (info['bytesDownloaded'] as num?)?.toInt() ?? 0;
-      final total = (info['totalBytes'] as num?)?.toInt() ?? -1;
-      final progress = total > 0 ? (bytes / total).clamp(0.0, 1.0) : null;
-      onProgress?.call(progress);
-      if (progress != null) {
-        onProgressText?.call('Saving ${(progress * 100).round()}%');
-      } else if (bytes > 0) {
-        final mb = (bytes / (1024 * 1024)).toStringAsFixed(1);
+      onProgress?.call(update.progress);
+      if (update.progress != null) {
+        onProgressText?.call('Saving ${(update.progress! * 100).round()}%');
+      } else if (update.bytesDownloaded > 0) {
+        final mb = (update.bytesDownloaded / (1024 * 1024)).toStringAsFixed(1);
         onProgressText?.call('Saving $mb MB');
       }
 
-      if (status == 'successful') {
-        await notificationService?.showDownloadCompleted(
-          contentId: notifId,
-          title: displayTitle,
-          downloadPath: relativePath,
-        );
+      if (update.status == 'successful') {
         if (context.mounted) {
           CoreSnackbar.show(context, 'Saved to $relativePath');
         }
         return;
       }
 
-      if (status == 'failed') {
-        final reason = (info['reason'] as num?)?.toInt() ?? 0;
+      if (update.status == 'failed') {
+        final reason = update.reason;
         final baseError = l10n?.downloadFailed ?? 'Download failed';
         final errorMsg = (reason >= 400 && reason < 600)
             ? '$baseError (HTTP $reason)'
             : reason > 0
             ? '$baseError ($reason)'
             : baseError;
-        await notificationService?.showDownloadError(
-          contentId: notifId,
-          title: displayTitle,
-          error: errorMsg,
-        );
         if (context.mounted) {
           CoreSnackbar.showError(context, errorMsg);
         }
-        return;
-      }
-
-      if (status == 'running' || status == 'pending' || status == 'paused') {
-        final mb = bytes / (1024 * 1024);
-        if (progress != null) {
-          final pct = (progress * 100).round();
-          if (lastNotifiedPct < 0 || pct - lastNotifiedPct >= 5) {
-            lastNotifiedPct = pct;
-            await notificationService?.updateDownloadProgress(
-              contentId: notifId,
-              progress: pct,
-              title: displayTitle,
-              isPaused: status == 'paused',
-              mbDownloaded: mb,
-              totalMb: total / (1024 * 1024),
-            );
-          }
-        } else if (bytes > 0) {
-          final wholeMb = mb.floor();
-          if (lastNotifiedMb < 0 || wholeMb > lastNotifiedMb) {
-            lastNotifiedMb = wholeMb;
-            await notificationService?.updateDownloadProgress(
-              contentId: notifId,
-              progress: 0,
-              title: displayTitle,
-              isPaused: status == 'paused',
-              mbDownloaded: mb,
-              activityText: '${mb.toStringAsFixed(1)} MB downloaded',
-            );
-          }
-        }
-      } else {
         return;
       }
     }
@@ -488,6 +441,13 @@ class _ReaderVideoChapterState extends State<ReaderVideoChapter> {
         },
         title: widget.cubit.state.content?.title,
         fallbackReferer: widget.chapterData.videoReferer,
+        metadata: VideoDownloadMetadata(
+          sourceId: widget.cubit.state.content?.sourceId,
+          contentId: widget.cubit.state.content?.id,
+          episodeId: widget.cubit.state.currentChapter?.id,
+          title: widget.cubit.state.content?.title,
+          coverUrl: widget.cubit.state.content?.coverUrl,
+        ),
         notificationService: widget.cubit.notificationService,
         onProgress: (p) {
           if (mounted) {
@@ -698,6 +658,7 @@ class ReaderVideoStrip extends StatefulWidget {
     super.key,
     required this.chapterData,
     this.title,
+    this.metadata,
     this.notificationService,
     this.hlsDownloads = const HlsDownloadService(),
     this.webPlayer = const WebPlayerConfig(),
@@ -707,6 +668,7 @@ class ReaderVideoStrip extends StatefulWidget {
 
   /// Chapter title, shown in the player header and used as the saved filename.
   final String? title;
+  final VideoDownloadMetadata? metadata;
   final NotificationService? notificationService;
   final HlsDownloadService hlsDownloads;
   final WebPlayerConfig webPlayer;
@@ -745,6 +707,7 @@ class _ReaderVideoStripState extends State<ReaderVideoStrip> {
         },
         title: widget.title,
         fallbackReferer: widget.chapterData.videoReferer,
+        metadata: widget.metadata,
         notificationService: widget.notificationService,
         onProgress: (p) {
           if (mounted) {

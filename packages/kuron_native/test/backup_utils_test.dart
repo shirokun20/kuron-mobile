@@ -96,6 +96,7 @@ class MockKuronNativePlatform extends KuronNativePlatform {
     required String fileName,
     String? destinationDir,
     String? savePath,
+    String? outputDir,
     String? title,
     String? description,
     String? mimeType,
@@ -103,6 +104,9 @@ class MockKuronNativePlatform extends KuronNativePlatform {
     String? userAgent,
     String? referer,
   }) => Future.value('download_id');
+
+  @override
+  Future<bool> deleteContentUri(String uri) => Future.value(true);
 
   @override
   Future<Map<String, dynamic>?> getDownloadStatus(String downloadId) =>

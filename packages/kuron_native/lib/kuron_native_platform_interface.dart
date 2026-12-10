@@ -88,6 +88,7 @@ abstract class KuronNativePlatform extends PlatformInterface {
     required String fileName,
     String? destinationDir, // Optional: Subdirectory in Downloads
     String? savePath, // Optional: Absolute path
+    String? outputDir, // Optional: Custom storage root directory
     String? title,
     String? description,
     String? mimeType,
@@ -96,6 +97,10 @@ abstract class KuronNativePlatform extends PlatformInterface {
     String? referer,
   }) {
     throw UnimplementedError('startDownload() has not been implemented.');
+  }
+
+  Future<bool> deleteContentUri(String uri) {
+    throw UnimplementedError('deleteContentUri() has not been implemented.');
   }
 
   Future<String?> startHlsDownload({

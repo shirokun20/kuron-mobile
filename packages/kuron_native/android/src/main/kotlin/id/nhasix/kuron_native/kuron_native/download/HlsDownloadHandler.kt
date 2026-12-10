@@ -3,7 +3,9 @@ package id.nhasix.kuron_native.kuron_native.download
 import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
+import android.app.PendingIntent
 import android.content.Context
+import android.content.Intent
 import android.net.ConnectivityManager
 import android.net.NetworkCapabilities
 import android.os.Build
@@ -11,6 +13,10 @@ import android.os.Environment
 import android.os.StatFs
 import android.webkit.CookieManager
 import id.nhasix.kuron_native.kuron_native.R
+import id.nhasix.kuron_native.kuron_native.VideoPlayerActivity
+import id.nhasix.kuron_native.kuron_native.VideoPlaylistSession
+import id.nhasix.kuron_native.kuron_native.VideoPlaylistSessionStore
+import id.nhasix.kuron_native.kuron_native.VideoStreamEntry
 import io.flutter.plugin.common.MethodCall
 import io.flutter.plugin.common.MethodChannel.Result
 import okhttp3.HttpUrl
@@ -144,7 +150,7 @@ internal class HlsDownloadHandler(
                 }
             }
             states[id] = status("successful", outputBytes, outputBytes, uri)
-            if (notify) notifyTerminal(id, successful = true)
+            if (notify) notifyTerminal(id, successful = true, publishedUri = uri, title = fileName)
         } catch (error: Exception) {
             fail(id, job, received, estimated, notify, (error as? HlsFailure)?.code ?: "HLS_FAILED")
         } catch (error: LinkageError) {
@@ -224,7 +230,12 @@ internal class HlsDownloadHandler(
     }
 
     @Suppress("DEPRECATION")
-    private fun notifyTerminal(id: String, successful: Boolean) {
+    private fun notifyTerminal(
+        id: String,
+        successful: Boolean,
+        publishedUri: String? = null,
+        title: String? = null,
+    ) {
         runCatching {
             val manager = context.getSystemService(NotificationManager::class.java)
             if (!manager.areNotificationsEnabled()) return
@@ -237,9 +248,43 @@ internal class HlsDownloadHandler(
             } else {
                 Notification.Builder(context)
             }
+            if (successful && !publishedUri.isNullOrBlank()) {
+                val entry = VideoStreamEntry(
+                    id = "hls-$id",
+                    label = title ?: "Video",
+                    url = publishedUri,
+                    kind = "progressive",
+                    mimeType = "video/mp4",
+                )
+                val token = VideoPlaylistSessionStore.put(
+                    VideoPlaylistSession(
+                        sources = listOf(entry),
+                        selectedSourceId = entry.id,
+                        fallbackPageUrl = null,
+                    )
+                )
+                val playerIntent = Intent(context, VideoPlayerActivity::class.java).apply {
+                    flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP
+                    putExtra(VideoPlayerActivity.EXTRA_PLAYLIST_SESSION_TOKEN, token)
+                    putExtra(VideoPlayerActivity.EXTRA_URL, publishedUri)
+                    putExtra(VideoPlayerActivity.EXTRA_TITLE, title ?: "Video")
+                }
+                val contentIntent = PendingIntent.getActivity(
+                    context,
+                    id.hashCode(),
+                    playerIntent,
+                    PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
+                )
+                builder.setContentIntent(contentIntent)
+            }
             manager.notify(id, 0, builder
                 .setSmallIcon(if (successful) android.R.drawable.stat_sys_download_done else android.R.drawable.stat_notify_error)
                 .setContentTitle(context.getString(if (successful) R.string.hls_video_saved else R.string.hls_video_failed))
+                .apply {
+                    if (successful && !title.isNullOrBlank()) {
+                        setContentText(title)
+                    }
+                }
                 .setAutoCancel(true)
                 .build())
         }.onFailure {

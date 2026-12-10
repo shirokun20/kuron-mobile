@@ -89,6 +89,7 @@ class KuronNative {
     required String fileName,
     String? destinationDir, // Optional: Subdirectory in Downloads
     String? savePath,
+    String? outputDir, // Optional: Custom storage root directory
     String? title,
     String? description,
     String? mimeType,
@@ -101,6 +102,7 @@ class KuronNative {
       fileName: fileName,
       destinationDir: destinationDir,
       savePath: savePath,
+      outputDir: outputDir,
       title: title,
       description: description,
       mimeType: mimeType,
@@ -108,6 +110,10 @@ class KuronNative {
       userAgent: userAgent,
       referer: referer,
     );
+  }
+
+  Future<bool> deleteContentUri(String uri) {
+    return KuronNativePlatform.instance.deleteContentUri(uri);
   }
 
   /// Queues a selected, unencrypted VOD media playlist and optional audio.

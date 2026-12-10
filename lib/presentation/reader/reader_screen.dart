@@ -23,6 +23,7 @@ import '../../core/constants/text_style_const.dart';
 import '../../core/config/remote_config_service.dart';
 import '../../core/di/service_locator.dart';
 import '../../core/services/download_service.dart';
+import '../../core/services/video_download_coordinator.dart';
 import '../../core/models/image_metadata.dart';
 import '../../core/routing/reader_route_extra.dart';
 import '../../core/utils/offline_content_manager.dart';

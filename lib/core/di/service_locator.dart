@@ -154,6 +154,7 @@ import 'package:nhasixapp/core/services/download_service.dart';
 import 'package:nhasixapp/core/services/github_release_stats_service.dart';
 import 'package:nhasixapp/core/services/update_service.dart';
 import 'package:nhasixapp/core/services/language_service.dart';
+import 'package:nhasixapp/core/services/video_download_coordinator.dart';
 import 'package:nhasixapp/core/services/hls_download_service.dart';
 import 'package:nhasixapp/core/services/notification_service.dart';
 import 'package:nhasixapp/core/services/pdf_conversion_service.dart';
@@ -1860,8 +1861,24 @@ void _setupCubits() {
     ),
   );
 
+  getIt.registerLazySingleton<VideoDownloadCoordinator>(
+    () => VideoDownloadCoordinator(
+      userDataRepository: getIt<UserDataRepository>(),
+      notificationService: getIt<NotificationService>(),
+      onDownloadRecorded: () {
+        if (getIt.isRegistered<DownloadBloc>()) {
+          getIt<DownloadBloc>().add(const DownloadRefreshEvent());
+        }
+      },
+      logger: getIt<Logger>(),
+    ),
+  );
+
   getIt.registerLazySingleton<HlsDownloadService>(
-    () => HlsDownloadService(preferences: getIt<UserDataRepository>()),
+    () => HlsDownloadService(
+      preferences: getIt<UserDataRepository>(),
+      coordinator: getIt<VideoDownloadCoordinator>(),
+    ),
   );
 
   // DetailCubit - Content detail management

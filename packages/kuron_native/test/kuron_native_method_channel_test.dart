@@ -286,6 +286,7 @@ void main() {
         'fileName': 'clip.mp4',
         'destinationDir': 'Kuron',
         'savePath': null,
+        'outputDir': null,
         'title': null,
         'description': null,
         'mimeType': null,

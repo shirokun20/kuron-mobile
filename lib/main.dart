@@ -27,6 +27,7 @@ import 'package:nhasixapp/data/datasources/local/database_helper.dart';
 import 'package:nhasixapp/core/services/app_update_service.dart';
 import 'package:nhasixapp/core/services/language_service.dart';
 import 'package:nhasixapp/core/services/notification_service.dart';
+import 'package:nhasixapp/core/services/video_download_coordinator.dart';
 import 'package:nhasixapp/core/services/workers/download_worker.dart';
 import 'package:nhasixapp/core/utils/notification_localizer.dart';
 import 'package:nhasixapp/core/utils/performance_monitor.dart';
@@ -221,7 +222,16 @@ class _LaunchPayloadNavigatorState extends State<_LaunchPayloadNavigator> {
       _initialized = true;
       _setupNotificationLocalization();
       if (widget.payload != null && widget.payload!.isNotEmpty) {
-        context.go(AppRoute.contentDetail.replaceFirst(':id', widget.payload!));
+        final videoTarget = VideoDownloadCoordinator.parseVideoOpenPayload(
+          widget.payload,
+        );
+        if (videoTarget != null) {
+          openLocalVideoUri(videoTarget.uri, title: videoTarget.title);
+        } else {
+          context.go(
+            AppRoute.contentDetail.replaceFirst(':id', widget.payload!),
+          );
+        }
       }
     });
   }

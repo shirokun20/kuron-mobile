@@ -568,6 +568,13 @@ class _ReaderContentWidgetState extends State<_ReaderContentWidget> {
                 child: ReaderVideoStrip(
                   chapterData: chapterData,
                   title: state.content?.title,
+                  metadata: VideoDownloadMetadata(
+                    sourceId: state.content?.sourceId,
+                    contentId: state.content?.id,
+                    episodeId: state.currentChapter?.id,
+                    title: state.content?.title,
+                    coverUrl: state.content?.coverUrl,
+                  ),
                   notificationService: widget.cubit.notificationService,
                   hlsDownloads: widget.cubit.hlsDownloads,
                   webPlayer: widget.cubit.webPlayerConfigFor(
@@ -702,6 +709,13 @@ class _ReaderContentWidgetState extends State<_ReaderContentWidget> {
         child: ReaderVideoStrip(
           chapterData: chapterData,
           title: widget.state.content?.title,
+          metadata: VideoDownloadMetadata(
+            sourceId: widget.state.content?.sourceId,
+            contentId: widget.state.content?.id,
+            episodeId: widget.state.currentChapter?.id,
+            title: widget.state.content?.title,
+            coverUrl: widget.state.content?.coverUrl,
+          ),
           notificationService: widget.cubit.notificationService,
           hlsDownloads: widget.cubit.hlsDownloads,
           webPlayer: widget.cubit.webPlayerConfigFor(

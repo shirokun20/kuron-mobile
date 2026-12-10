@@ -89,6 +89,7 @@ class MockKuronNativePlatform extends KuronNativePlatform {
     required String fileName,
     String? destinationDir,
     String? savePath,
+    String? outputDir,
     String? title,
     String? description,
     String? mimeType,
@@ -98,6 +99,9 @@ class MockKuronNativePlatform extends KuronNativePlatform {
   }) async {
     return 'mock_download_id';
   }
+
+  @override
+  Future<bool> deleteContentUri(String uri) async => true;
 
   @override
   Future<Map<String, dynamic>?> getDownloadStatus(String downloadId) async {

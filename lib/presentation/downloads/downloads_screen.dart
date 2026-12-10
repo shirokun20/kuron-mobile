@@ -3,7 +3,9 @@ import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:go_router/go_router.dart';
 import 'package:kuron_core/kuron_core.dart';
 import 'package:nhasixapp/core/config/remote_config_service.dart';
+import 'package:nhasixapp/core/services/video_download_coordinator.dart';
 import 'package:nhasixapp/core/utils/offline_content_manager.dart';
+import 'package:nhasixapp/core/utils/snackbar_utils.dart';
 
 import '../../core/constants/text_style_const.dart';
 import '../../core/routing/app_route.dart';
@@ -596,6 +598,7 @@ class _DownloadsScreenState extends State<DownloadsScreen>
                 onAction: (action) => _handleDownloadAction(action, download),
                 isSelectionMode: isSelectionMode,
                 isSelected: isSelected,
+                isVideoItem: isVideoDownloadEntry(download),
               );
             },
           ),
@@ -655,12 +658,43 @@ class _DownloadsScreenState extends State<DownloadsScreen>
     } else {
       // Normal mode behavior
       if (download.isCompleted) {
-        // Navigate to reader if download is completed
-        // Create Content object from offline data asynchronously
-        _navigateToReader(download);
+        if (isVideoDownloadEntry(download)) {
+          _openVideoDownload(download);
+        } else {
+          // Navigate to reader if download is completed
+          // Create Content object from offline data asynchronously
+          _navigateToReader(download);
+        }
       } else {
         // Show download details
         _showDownloadDetails(download);
+      }
+    }
+  }
+
+  Future<void> _openVideoDownload(DownloadStatus download) async {
+    final targetUri = download.downloadPath?.trim();
+    if (targetUri == null || targetUri.isEmpty) {
+      if (mounted) {
+        CoreSnackbar.showError(
+          context,
+          AppLocalizations.of(context)?.downloadFailed ?? 'Video file not found',
+        );
+      }
+      return;
+    }
+    try {
+      final opened = await openLocalVideoUri(targetUri, title: download.title);
+      if (!opened && mounted) {
+        CoreSnackbar.showError(context, 'Video file not found');
+      }
+    } catch (e) {
+      if (mounted) {
+        CoreSnackbar.showError(
+          context,
+          AppLocalizations.of(context)?.downloadFailed ??
+              'Could not play video',
+        );
       }
     }
   }

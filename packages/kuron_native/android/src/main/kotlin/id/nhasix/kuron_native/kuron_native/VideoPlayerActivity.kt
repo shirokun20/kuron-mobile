@@ -50,6 +50,8 @@ import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
 import androidx.media3.common.Tracks
 import androidx.media3.common.util.UnstableApi
+import androidx.media3.datasource.DataSource
+import androidx.media3.datasource.DefaultDataSource
 import androidx.media3.datasource.okhttp.OkHttpDataSource
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
@@ -566,11 +568,17 @@ class VideoPlayerActivity : AppCompatActivity() {
                     ?.let { put("Cookie", it) }
             }
         }
-        val dataSourceFactory = OkHttpDataSource.Factory(okHttpClient).apply {
-            if (headers.isNotEmpty()) {
-                setDefaultRequestProperties(headers)
+        val lowerUrl = entry.url.lowercase()
+        val dataSourceFactory: DataSource.Factory =
+            if (lowerUrl.startsWith("file://") || lowerUrl.startsWith("content://")) {
+                DefaultDataSource.Factory(this)
+            } else {
+                OkHttpDataSource.Factory(okHttpClient).apply {
+                    if (headers.isNotEmpty()) {
+                        setDefaultRequestProperties(headers)
+                    }
+                }
             }
-        }
 
         val mediaItemBuilder = MediaItem.Builder()
             .setUri(entry.url)
@@ -1241,7 +1249,16 @@ class VideoPlayerActivity : AppCompatActivity() {
     }
 
     private fun inferKind(url: String): String {
-        val path = url.substringBefore('?').substringBefore('#').trimEnd('/').lowercase()
+        val lower = url.lowercase()
+        if (lower.startsWith("content://") || lower.startsWith("file://")) {
+            val path = lower.substringBefore('?').substringBefore('#').trimEnd('/')
+            return when {
+                path.endsWith(".m3u8") -> "hls"
+                path.endsWith(".mpd") -> "dash"
+                else -> "progressive"
+            }
+        }
+        val path = lower.substringBefore('?').substringBefore('#').trimEnd('/')
         return when {
             path.endsWith(".m3u8") -> "hls"
             path.endsWith(".mpd") -> "dash"

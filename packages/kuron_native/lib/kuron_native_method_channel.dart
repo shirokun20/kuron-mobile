@@ -211,6 +211,7 @@ class MethodChannelKuronNative extends KuronNativePlatform {
     required String fileName,
     String? destinationDir,
     String? savePath,
+    String? outputDir,
     String? title,
     String? description,
     String? mimeType,
@@ -225,6 +226,7 @@ class MethodChannelKuronNative extends KuronNativePlatform {
         'fileName': fileName,
         'destinationDir': destinationDir,
         'savePath': savePath,
+        'outputDir': outputDir,
         'title': title,
         'description': description,
         'mimeType': mimeType,
@@ -234,6 +236,15 @@ class MethodChannelKuronNative extends KuronNativePlatform {
       },
     );
     return downloadId;
+  }
+
+  @override
+  Future<bool> deleteContentUri(String uri) async {
+    final deleted = await methodChannel.invokeMethod<bool>(
+      'deleteContentUri',
+      {'uri': uri},
+    );
+    return deleted ?? false;
   }
 
   @override

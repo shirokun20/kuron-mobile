@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:io';
 
 import 'package:logger/logger.dart';
@@ -5,6 +6,7 @@ import 'package:share_plus/share_plus.dart';
 
 import '../../di/service_locator.dart';
 import '../native_pdf_reader_service.dart';
+import '../video_download_coordinator.dart';
 import 'notification_constants.dart';
 
 // Extracted from NotificationService to improve code organization
@@ -167,6 +169,11 @@ class NotificationActionHandler {
 
   bool _handleOpenDownload(String? payload) {
     _logger.i('📂 Open downloaded content action for: $payload');
+    final videoTarget = VideoDownloadCoordinator.parseVideoOpenPayload(payload);
+    if (videoTarget != null) {
+      unawaited(openLocalVideoUri(videoTarget.uri, title: videoTarget.title));
+      return true;
+    }
     if (payload != null && onOpenDownload != null) {
       try {
         onOpenDownload!(payload);
@@ -199,6 +206,11 @@ class NotificationActionHandler {
 
   bool _handleDefaultTap(String? payload) {
     _logger.i('📱 Default notification body tapped for: $payload');
+    final videoTarget = VideoDownloadCoordinator.parseVideoOpenPayload(payload);
+    if (videoTarget != null) {
+      unawaited(openLocalVideoUri(videoTarget.uri, title: videoTarget.title));
+      return true;
+    }
     // Check if payload is a PDF file path and open it
     if (payload != null && payload.endsWith('.pdf')) {
       _logger.i('📂 Opening PDF from default tap: $payload');

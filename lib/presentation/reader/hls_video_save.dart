@@ -5,6 +5,7 @@ import 'package:kuron_core/kuron_core.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../core/services/hls_download_service.dart';
+import '../../core/services/video_download_coordinator.dart';
 import '../../core/utils/snackbar_utils.dart';
 import '../../domain/services/hls_master_playlist_parser.dart';
 import '../../l10n/app_localizations.dart';
@@ -15,6 +16,7 @@ Future<void> showHlsVideoSave(
   required HlsDownloadService service,
   required VideoStreamSource source,
   required String fileName,
+  VideoDownloadMetadata? metadata,
   ValueChanged<double?>? onProgress,
   required ValueChanged<VoidCallback> onCancelAvailable,
 }) async {
@@ -57,6 +59,34 @@ Future<void> showHlsVideoSave(
     if (!context.mounted) return;
     onCancelAvailable(() => unawaited(_cancel(service, id, context, l10n)));
     CoreSnackbar.show(context, l10n.downloading);
+
+    final coordinator = service.coordinator;
+    if (coordinator != null) {
+      final rawTitle = metadata?.title?.trim() ?? '';
+      final displayTitle =
+          (rawTitle.isNotEmpty && rawTitle.toLowerCase() != 'unknown')
+          ? rawTitle
+          : fileName;
+      coordinator.trackHls(
+        downloadId: id,
+        fileName: fileName,
+        displayTitle: displayTitle,
+        metadata: metadata,
+      );
+      await for (final update in coordinator.watch(id)) {
+        if (!context.mounted) return;
+        onProgress?.call(update.progress);
+        switch (update.status) {
+          case 'successful':
+            CoreSnackbar.show(context, l10n.downloadComplete);
+          case 'cancelled':
+            CoreSnackbar.show(context, l10n.downloadCancelled);
+          case 'failed':
+            CoreSnackbar.showError(context, _message(l10n, update.errorCode));
+        }
+      }
+      return;
+    }
 
     await for (final update in service.updates(id, () => context.mounted)) {
       if (!context.mounted) return;

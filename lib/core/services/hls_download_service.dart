@@ -5,6 +5,7 @@ import 'package:permission_handler/permission_handler.dart';
 import '../../domain/repositories/user_data_repository.dart';
 import '../../domain/services/hls_master_playlist_parser.dart';
 import '../utils/storage_settings.dart';
+import 'video_download_coordinator.dart';
 
 typedef HlsQuality = ({HlsVariant variant, int? estimatedBytes});
 typedef HlsDownloadOptions = ({List<HlsQuality> qualities, bool cellular});
@@ -24,10 +25,15 @@ class HlsDownloadRefused implements Exception {
 }
 
 class HlsDownloadService {
-  const HlsDownloadService({this._native, this._preferences});
+  const HlsDownloadService({
+    this._native,
+    this._preferences,
+    this.coordinator,
+  });
 
   final KuronNative? _native;
   final UserDataRepository? _preferences;
+  final VideoDownloadCoordinator? coordinator;
   KuronNative get _platform => _native ?? KuronNative.instance;
 
   Future<HlsDownloadOptions> prepare(VideoStreamSource source) async {
@@ -136,7 +142,16 @@ class HlsDownloadService {
 
   Future<bool> cancel(String id) => _platform.cancelHlsDownload(id);
 
-  Stream<({String status, double? progress, String? errorCode})> updates(
+  Stream<
+    ({
+      String status,
+      double? progress,
+      String? errorCode,
+      String? localUri,
+      int bytesDownloaded,
+    })
+  >
+  updates(
     String id,
     bool Function() observing,
   ) async* {
@@ -144,12 +159,15 @@ class HlsDownloadService {
       final info = await _platform.getDownloadStatus(id);
       if (info == null) throw const HlsDownloadRefused('HLS_FAILED');
       final status = info['status'] as String;
-      final bytes = (info['bytesDownloaded'] as num?) ?? 0;
+      final bytes = (info['bytesDownloaded'] as num?)?.toInt() ?? 0;
       final total = (info['totalBytes'] as num?) ?? 0;
+      final localUri = (info['localUri'] as String?)?.trim();
       yield (
         status: status,
         progress: total > 0 ? (bytes / total).clamp(0.0, 1.0) : null,
         errorCode: info['errorCode'] as String?,
+        localUri: localUri,
+        bytesDownloaded: bytes,
       );
       if (status != 'running' && status != 'pending') return;
       await Future<void>.delayed(const Duration(milliseconds: 500));

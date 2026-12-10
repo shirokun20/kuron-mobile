@@ -132,7 +132,11 @@ object VideoPlaylistSessionStore {
             val url = (raw["url"] as? String)?.trim().orEmpty()
             if (url.isEmpty()) continue
             val lower = url.lowercase()
-            if (!lower.startsWith("http://") && !lower.startsWith("https://")) continue
+            if (!lower.startsWith("http://") &&
+                !lower.startsWith("https://") &&
+                !lower.startsWith("file://") &&
+                !lower.startsWith("content://")
+            ) continue
 
             val id = (raw["id"] as? String)?.trim()?.takeIf { it.isNotEmpty() } ?: "src-$index"
             val label = (raw["label"] as? String)?.trim()?.takeIf { it.isNotEmpty() }
@@ -202,7 +206,16 @@ object VideoPlaylistSessionStore {
     }
 
     private fun inferKind(url: String): String {
-        val path = url.substringBefore('?').substringBefore('#').trimEnd('/').lowercase()
+        val lower = url.lowercase()
+        if (lower.startsWith("content://") || lower.startsWith("file://")) {
+            val path = lower.substringBefore('?').substringBefore('#').trimEnd('/')
+            return when {
+                path.endsWith(".m3u8") -> "hls"
+                path.endsWith(".mpd") -> "dash"
+                else -> "progressive"
+            }
+        }
+        val path = lower.substringBefore('?').substringBefore('#').trimEnd('/')
         return when {
             path.endsWith(".m3u8") -> "hls"
             path.endsWith(".mpd") -> "dash"
