@@ -207,4 +207,31 @@ void main() {
       expect(fields['genres'], 'Action, Adventure');
     });
   });
+
+  test('lastSelector text fraction extracts totalPages (xduanju 1 / 86)', () {
+    final parser = GenericHtmlParser(logger: Logger(level: Level.off));
+    final doc = html_parser.parse(
+      '<html><body>'
+      '<div class="cards"><a class="drama-card" href="/drama/abc"><h3>T</h3></a></div>'
+      '<div class="pager"><span>1 / 86</span><a href="/explore?sort=new&amp;page=2">Next</a></div>'
+      '</body></html>',
+    );
+    final result = extractListPage(
+      parser,
+      doc,
+      const ListPageJob(
+        container: '.cards > a.drama-card',
+        fields: {
+          'id': {'selector': 'self', 'attribute': 'href'},
+          'title': {'selector': 'h3'},
+        },
+        nextSelector: '.pager span + a[href]',
+        lastSelector: '.pager span',
+      ),
+      'https://xduanju.net/explore?sort=new',
+      'https://xduanju.net',
+    );
+    expect(result['totalPages'], 86);
+    expect(result['hasNextByLink'], isTrue);
+  });
 }

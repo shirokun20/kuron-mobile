@@ -1389,6 +1389,19 @@ Map<String, dynamic> extractListPage(
     );
     if (lastHref != null && lastHref.isNotEmpty) {
       notePagerNum(_pageNumFromUrl(lastHref));
+    } else {
+      final lastText = parser.extractString(
+        doc,
+        FieldSelector(selector: job.lastSelector!),
+      );
+      if (lastText != null && lastText.isNotEmpty) {
+        final slashMatch = RegExp(r'/\s*(\d[\d,]*)').firstMatch(lastText);
+        notePagerNum(
+          slashMatch != null
+              ? _parsePagerNumber(slashMatch.group(1) ?? '')
+              : _parsePagerNumber(lastText),
+        );
+      }
     }
   }
 
