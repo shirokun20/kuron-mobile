@@ -1177,6 +1177,146 @@ class GenericRestAdapter implements GenericAdapter {
         if (e is DioException && e.type == DioExceptionType.cancel) rethrow;
         _logger.w('$_sourceId fetchChapterImages (videoMap) failed: $e');
       }
+    } else if (mode == 'fileUrl') {
+      // Iwara-style two-hop video extraction: the detail (or images)
+      // endpoint JSON carries a signed `fileUrl`; fetching it yields a bare
+      // resolution array mapped to [VideoStreamSource]s.
+      // Config (`api.images`):
+      //   "mode": "fileUrl",
+      //   "fileUrlPath": "$.fileUrl", "embedUrlPath": "$.embedUrl",
+      //   "items": "$[*]", "labelPath": "$.name",
+      //   "viewPath": "$.src.view", "typePath": "$.type",
+      //   "skipLabels": ["preview"], "expiresQuery": "expires",
+      //   "videoReferer": "https://www.iwara.ai/"
+      _logger.d('$_sourceId REST fileUrl video mode');
+      try {
+        final dynamic endpointRaw =
+            rawConfig['api']?['endpoints']?['images'] ??
+            rawConfig['api']?['endpoints']?['detail'];
+        final endpoint = _getEndpointPath(endpointRaw);
+        if (endpoint.isEmpty) {
+          _logger.w('$_sourceId fileUrl: no images/detail endpoint');
+          return null;
+        }
+        final detailUrl = _resolveRestUrl(endpoint, chapterId.trim());
+        await _prepareRequest(rawConfig, referer: _getBaseUrl(rawConfig));
+        final detailResp = await _executeRequest<dynamic>(
+          () => _dio.get<dynamic>(detailUrl, cancelToken: cancelToken),
+        );
+        final detailData = decodeRestJsonBody(detailResp.data);
+
+        final fileUrlPath =
+            imagesCfg['fileUrlPath']?.toString() ?? r'$.fileUrl';
+        var fileUrl = _parser.extractString(
+          detailData,
+          FieldSelector(selector: fileUrlPath),
+        );
+        if (fileUrl == null || fileUrl.trim().isEmpty) {
+          final embedUrlPath =
+              imagesCfg['embedUrlPath']?.toString() ?? r'$.embedUrl';
+          fileUrl = _parser.extractString(
+            detailData,
+            FieldSelector(selector: embedUrlPath),
+          );
+        }
+        final trimmedFileUrl = fileUrl?.trim() ?? '';
+        if (trimmedFileUrl.isEmpty) {
+          _logger.w('$_sourceId fileUrl: empty fileUrl for $chapterId');
+          return null;
+        }
+
+        // `src.view`/`fileUrl` are protocol-relative (`//host/...`).
+        final hoppingUrl = trimmedFileUrl.startsWith('//')
+            ? 'https:$trimmedFileUrl'
+            : trimmedFileUrl;
+        final hopResp = await _executeRequest<dynamic>(
+          () => _dio.get<dynamic>(hoppingUrl, cancelToken: cancelToken),
+        );
+        final hopData = decodeRestJsonBody(hopResp.data);
+
+        final itemsPath = imagesCfg['items']?.toString() ?? r'$[*]';
+        final labelPath = imagesCfg['labelPath']?.toString() ?? r'$.name';
+        final viewPath = imagesCfg['viewPath']?.toString() ?? r'$.src.view';
+        final typePath = imagesCfg['typePath']?.toString() ?? r'$.type';
+        final skipLabels =
+            (imagesCfg['skipLabels'] as List<dynamic>? ?? const ['preview'])
+                .map((e) => e.toString().toLowerCase())
+                .toSet();
+        final expiresQuery =
+            imagesCfg['expiresQuery']?.toString().trim().isNotEmpty == true
+            ? imagesCfg['expiresQuery'].toString().trim()
+            : 'expires';
+
+        final headers = _extractHeaders(rawConfig);
+        final referer =
+            imagesCfg['videoReferer']?.toString().trim().isNotEmpty == true
+            ? imagesCfg['videoReferer'].toString().trim()
+            : (headers['Referer']?.trim().isNotEmpty == true
+                ? headers['Referer']!.trim()
+                : (_getBaseUrl(rawConfig) ?? ''));
+
+        final entries = _parser.extractItems(
+          hopData,
+          FieldSelector(selector: itemsPath),
+        );
+        final videos = <VideoStreamSource>[];
+        for (final entry in entries) {
+          final label = (_parser.extractString(
+                    entry,
+                    FieldSelector(selector: labelPath),
+                  ) ??
+                  entry['name']?.toString() ??
+                  '')
+              .trim();
+          if (label.isEmpty || skipLabels.contains(label.toLowerCase())) {
+            continue;
+          }
+          var view = (_parser.extractString(
+                    entry,
+                    FieldSelector(selector: viewPath),
+                  ) ??
+                  '')
+              .trim();
+          if (view.isEmpty) continue;
+          if (view.startsWith('//')) view = 'https:$view';
+          final mime =
+              _parser.extractString(
+                entry,
+                FieldSelector(selector: typePath),
+              )?.trim();
+          final qualityHeight = int.tryParse(
+            RegExp(r'^(\d+)').firstMatch(label)?.group(1) ?? '',
+          );
+          videos.add(
+            VideoStreamSource(
+              id: '${chapterId.trim()}_$label',
+              label: label,
+              url: view,
+              kind: _inferFileUrlKind(view, mime),
+              mimeType: (mime == null || mime.isEmpty) ? null : mime,
+              qualityHeight: qualityHeight,
+              referer: referer.isEmpty ? null : referer,
+              headers: headers,
+              expiresAt: _expiresAtFromUrl(view, expiresQuery),
+            ),
+          );
+        }
+        if (videos.isEmpty) {
+          _logger.d('$_sourceId fileUrl: no playable sources for $chapterId');
+          return const ChapterData(images: [], videoSources: []);
+        }
+        _logger.d(
+          '$_sourceId fileUrl: ${videos.length} sources for $chapterId',
+        );
+        return ChapterData(
+          images: const [],
+          videoSources: videos,
+          videoReferer: referer.isEmpty ? null : referer,
+        );
+      } catch (e) {
+        if (e is DioException && e.type == DioExceptionType.cancel) rethrow;
+        _logger.w('$_sourceId fetchChapterImages (fileUrl) failed: $e');
+      }
     }
 
     return null;
@@ -1335,6 +1475,40 @@ class GenericRestAdapter implements GenericAdapter {
     if (base.isEmpty) return trimmed;
     final path = trimmed.startsWith('/') ? trimmed.substring(1) : trimmed;
     return '$base/$path';
+  }
+
+  // Infers the stream kind for `fileUrl`-mode URLs. Signed iwara URLs
+  // (`//acheron.iwara.tv/view?...&filename=<id>_360.mp4`) carry no video
+  // extension in the path, so the `filename` query param and the entry
+  // MIME type are consulted before falling back to path inference.
+  VideoStreamKind _inferFileUrlKind(String url, String? mime) {
+    final lower = url.toLowerCase();
+    if (lower.contains('.m3u8')) return VideoStreamKind.hls;
+    if (lower.contains('.mpd')) return VideoStreamKind.dash;
+    const progressiveExts = ['.mp4', '.webm', '.mov', '.m4v', '.mkv'];
+    final path = Uri.tryParse(url)?.path.toLowerCase() ?? '';
+    for (final ext in progressiveExts) {
+      if (path.endsWith(ext)) return VideoStreamKind.progressive;
+    }
+    final query = Uri.tryParse(url)?.query.toLowerCase() ?? '';
+    for (final ext in progressiveExts) {
+      if (query.contains(ext)) return VideoStreamKind.progressive;
+    }
+    final mimeLower = (mime ?? '').toLowerCase();
+    if (mimeLower.contains('mpegurl')) return VideoStreamKind.hls;
+    if (mimeLower.contains('dash')) return VideoStreamKind.dash;
+    if (mimeLower.startsWith('video/')) return VideoStreamKind.progressive;
+    return VideoStreamSource.inferKindFromUrl(url);
+  }
+
+  // Reads an `expires` epoch from a signed URL query param. Values with
+  // more than 11 digits are milliseconds, otherwise seconds.
+  DateTime? _expiresAtFromUrl(String url, String paramName) {
+    final raw = Uri.tryParse(url)?.queryParameters[paramName];
+    final epoch = int.tryParse(raw ?? '');
+    if (epoch == null) return null;
+    final ms = (raw!.length > 11) ? epoch : epoch * 1000;
+    return DateTime.fromMillisecondsSinceEpoch(ms, isUtc: true);
   }
 
   // Collects creator-archive media entries (`file` object first, then

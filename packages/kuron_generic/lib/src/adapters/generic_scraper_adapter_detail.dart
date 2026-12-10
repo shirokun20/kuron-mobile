@@ -177,6 +177,22 @@ extension _GenericScraperDetail on GenericScraperAdapter {
         '[$_sourceId] getDetail: extracted fields=${fields.keys.toList()}',
       );
 
+      // Optional secondary fetch: episode pages without tags (anihentai)
+      // borrow taxonomy from the linked series page (`/hentai/{series}`).
+      final seriesTagFields = await _fetchTagsFromSeries(
+        detailCfg: detailCfg,
+        fieldsConfig: fieldsConfig,
+        pageUrl: url,
+        docOf: docOf,
+        rawConfig: rawConfig,
+        requestHeaders: requestHeaders,
+        urlPatternsCfg: urlPatternsCfg,
+        cancelToken: cancelToken,
+      );
+      if (seriesTagFields != null) {
+        _mergeMissingTagFields(fields, seriesTagFields);
+      }
+
       // ── Chapters ──────────────────────────────────────────────────────────
       List<Chapter>? chapters;
       final chaptersCfg = detailCfg['chapters'] as Map<String, dynamic>?;
@@ -468,13 +484,33 @@ extension _GenericScraperDetail on GenericScraperAdapter {
                   chPath == currentPath ||
                   ch.id == currentPath;
             });
-            if (!hasCurrent) {
+            // Series parent pages (`/tv/...` on dutamovie21, ngefilm,
+            // pusatfilm21) only carry a trailer or a combined-embed player:
+            // when real episode chapters (`/eps/...`) already exist, do NOT
+            // prepend a synthetic `"1"` chapter for the parent itself.
+            final isSeriesParent = RegExp(
+              r'/(tv|series|season)(/|$)',
+              caseSensitive: false,
+            ).hasMatch(currentPath);
+            final hasEpisodeChapters = chapters.any((ch) {
+              final haystack = '${ch.url} ${ch.id}'.toLowerCase();
+              return haystack.contains('/eps') ||
+                  haystack.contains('/episode') ||
+                  haystack.contains('eps-') ||
+                  haystack.contains('episode-');
+            });
+            if (!hasCurrent && !(isSeriesParent && hasEpisodeChapters)) {
               chapters.insert(
                 0,
                 Chapter(id: currentPath, title: '1', url: url),
               );
               _logger.d(
                 '$_sourceId: added current page as chapter 1 for $contentId',
+              );
+            } else if (!hasCurrent) {
+              _logger.d(
+                '$_sourceId: skipped synthetic chapter 1 for series parent '
+                '$contentId with ${chapters.length} episode chapters',
               );
             }
           }
@@ -906,6 +942,138 @@ extension _GenericScraperDetail on GenericScraperAdapter {
   //   `(codePointAt(i) - 19968) ^ key.charCodeAt(i % key.length)`
   // The key is fixed per site (nicomanga: "NicoMangaX2"), config-driven
   // via `scraper.selectors.detail.chaoticKey` / `reader.chaoticKey`.
+
+  // ── tagsFromSeries ──────────────────────────────────────────────────────
+  //
+  // Optional `detail.tagsFromSeries`: when an episode page carries no
+  // taxonomy (anihentai episode pages are tagless), fetch the linked series
+  // page (`/hentai/{series}`) and borrow its tags. Config:
+  //   "tagsFromSeries": {
+  //     "enabled": true,             // or simply `true`
+  //     "linkSelector": "a.series",  // optional; defaults tried otherwise
+  //     "fields": {...}              // optional; defaults to detail fields
+  //   }
+  // Returns the materialized series field map, or null when disabled,
+  // unresolvable, or failed. The caller merges only missing taxonomy keys.
+  Future<Map<String, dynamic>?> _fetchTagsFromSeries({
+    required Map<String, dynamic> detailCfg,
+    required Map<String, dynamic> fieldsConfig,
+    required String pageUrl,
+    required dom.Document Function() docOf,
+    required Map<String, dynamic> rawConfig,
+    required Map<String, dynamic> requestHeaders,
+    required Map<String, dynamic> urlPatternsCfg,
+    CancelToken? cancelToken,
+  }) async {
+    final tfs = detailCfg['tagsFromSeries'];
+    if (tfs == null || tfs == false) return null;
+    final tfsMap = tfs is Map<String, dynamic>
+        ? tfs
+        : const <String, dynamic>{};
+    if (tfsMap['enabled'] == false) return null;
+
+    String? seriesHref;
+    final doc = docOf();
+    final linkSelector = (tfsMap['linkSelector'] as String?)?.trim() ?? '';
+    if (linkSelector.isNotEmpty) {
+      seriesHref = doc.querySelector(linkSelector)?.attributes['href']?.trim();
+    } else {
+      const candidates = [
+        'a[href*="/series/"]',
+        'a[href*="/serie/"]',
+        'a[href*="/hentai/"]',
+        'a[href*="/anime/"]',
+      ];
+      for (final sel in candidates) {
+        for (final anchor in doc.querySelectorAll(sel)) {
+          final href = (anchor.attributes['href'] ?? '').trim();
+          if (href.isEmpty) continue;
+          final resolved = Uri.parse(pageUrl).resolve(href).toString();
+          if (resolved != pageUrl) {
+            seriesHref = href;
+            break;
+          }
+        }
+        if (seriesHref != null) break;
+      }
+    }
+    if (seriesHref == null || seriesHref.isEmpty) return null;
+    final seriesUrl = Uri.parse(pageUrl).resolve(seriesHref).toString();
+    if (seriesUrl == pageUrl) return null;
+
+    try {
+      final response = await _executeRequest<Response<String>>(
+        () => _dio.get<String>(
+          seriesUrl,
+          cancelToken: cancelToken,
+          options: Options(
+            responseType: ResponseType.plain,
+            headers: requestHeaders,
+            validateStatus: (status) => status != null && status < 500,
+          ),
+        ),
+      );
+      final seriesHtml = _applyScraperResponseTransform(
+        response.data ?? '',
+        rawConfig,
+      );
+      if (seriesHtml.trim().isEmpty) return null;
+      final seriesFieldsConfig =
+          (tfsMap['fields'] as Map?)?.cast<String, dynamic>() ?? fieldsConfig;
+      final extracted = await extractDocumentFieldsInIsolate(
+        seriesHtml,
+        fields: seriesFieldsConfig,
+        baseUrl: _urlBuilder.baseUrl,
+        genrePrefixes: GenericScraperAdapter._taxonomyPrefix(
+          urlPatternsCfg,
+          'genreSearch',
+        ),
+        tagPrefixes: GenericScraperAdapter._taxonomyPrefix(
+          urlPatternsCfg,
+          'tagSearch',
+        ),
+      );
+      if (extracted.isEmpty) return null;
+      _logger.d('$_sourceId tagsFromSeries: borrowed tags from $seriesUrl');
+      return _materializeTagRows(extracted);
+    } catch (e) {
+      if (e is DioException && e.type == DioExceptionType.cancel) rethrow;
+      _logger.w('$_sourceId tagsFromSeries fetch failed: $e');
+      return null;
+    }
+  }
+
+  static bool _isEmptyFieldValue(Object? value) {
+    if (value == null) return true;
+    if (value is String) return value.trim().isEmpty;
+    if (value is List) return value.isEmpty;
+    if (value is Map) return value.isEmpty;
+    return false;
+  }
+
+  /// Fills taxonomy keys missing (or empty) on the episode page from the
+  /// linked series page. Non-taxonomy keys (title, cover, …) are untouched.
+  void _mergeMissingTagFields(
+    Map<String, dynamic> fields,
+    Map<String, dynamic> series,
+  ) {
+    const tagKeys = [
+      'tagObjects',
+      'tags',
+      'tag',
+      'genres',
+      'genre',
+      'categories',
+      'category',
+    ];
+    for (final key in tagKeys) {
+      if (!_isEmptyFieldValue(fields[key]) ||
+          _isEmptyFieldValue(series[key])) {
+        continue;
+      }
+      fields[key] = series[key];
+    }
+  }
 
   /// Rebuilds `Tag` entities for keys listed in [shared.tagMapKeysMarker]
   /// and strips the marker so mappers never see it.

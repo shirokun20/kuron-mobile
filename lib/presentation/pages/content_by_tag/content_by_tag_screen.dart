@@ -96,6 +96,35 @@ class ContentByTagScreen extends StatefulWidget {
     return (tags: const [], artists: const []);
   }
 
+  /// Whether [rawConfig] offers a taxonomy route for tag taps.
+  ///
+  /// Scraper `urlPatterns` routes count, and so do REST `api.endpoints`
+  /// taxonomy routes — hybrid sources (animeidhentai, hentai.tv) expose
+  /// tag search through `api.endpoints` even when the scraper block has no
+  /// taxonomy route.
+  @visibleForTesting
+  static bool hasTagRouteForConfig(Map<String, dynamic>? rawConfig) {
+    final urlPatterns =
+        ((rawConfig?['scraper'] as Map<String, dynamic>?)?['urlPatterns']
+            as Map<String, dynamic>?) ??
+        const <String, dynamic>{};
+    final apiEndpoints =
+        ((rawConfig?['api'] as Map<String, dynamic>?)?['endpoints']
+            as Map<String, dynamic>?) ??
+        const <String, dynamic>{};
+    final features =
+        (rawConfig?['features'] as Map<String, dynamic>?) ??
+        const <String, dynamic>{};
+    return urlPatterns.containsKey('tagSearch') ||
+        urlPatterns.containsKey('genreSearch') ||
+        urlPatterns.containsKey('authorSearch') ||
+        urlPatterns.containsKey('artistSearch') ||
+        urlPatterns.containsKey('tag') ||
+        apiEndpoints.containsKey('tagSearch') ||
+        apiEndpoints.containsKey('genreSearch') ||
+        (features['contentByTag'] == true && rawConfig?['scraper'] == null);
+  }
+
   static bool _shouldPreserveRawTag(
     String tagQuery,
     Map<String, dynamic> urlPatterns,
@@ -192,13 +221,7 @@ class _ContentByTagScreenState extends State<ContentByTagScreen> {
       final features =
           (rawConfig?['features'] as Map<String, dynamic>?) ??
           const <String, dynamic>{};
-      final hasTagRoute =
-          urlPatterns.containsKey('tagSearch') ||
-          urlPatterns.containsKey('genreSearch') ||
-          urlPatterns.containsKey('authorSearch') ||
-          urlPatterns.containsKey('artistSearch') ||
-          urlPatterns.containsKey('tag') ||
-          (features['contentByTag'] == true && rawConfig?['scraper'] == null);
+      final hasTagRoute = ContentByTagScreen.hasTagRouteForConfig(rawConfig);
 
       final split = ContentByTagScreen.splitTagQuery(
         widget.tagQuery,

@@ -737,6 +737,10 @@ class VideoPlayerActivity : AppCompatActivity() {
             Uri.parse(url).host?.lowercase()?.let { add(it) }
             ref?.let { Uri.parse(it).host?.lowercase()?.let { host -> add(host) } }
         }
+        // Per-page guard: voe.sx-style embeds assign `window.location.href`
+        // back to themselves with a token, without checking whether the token
+        // is already present. Each WebView page gets a fresh guard.
+        val redirectGuard = WebViewRedirectLoopGuard()
         wv.webViewClient = object : WebViewClient() {
             override fun onPageStarted(view: WebView?, pageUrl: String?, favicon: android.graphics.Bitmap?) {
                 super.onPageStarted(view, pageUrl, favicon)
@@ -789,6 +793,16 @@ class VideoPlayerActivity : AppCompatActivity() {
                 val scheme = target.scheme?.lowercase()
                 if (scheme != "http" && scheme != "https") return true
                 if (AdBlocker.isStreamAd(target.toString(), allowedHosts, extraAdHosts)) return true
+                if (redirectGuard.shouldBreak(target.toString())) {
+                    view?.stopLoading()
+                    Toast.makeText(
+                        this@VideoPlayerActivity,
+                        "Redirect loop blocked — pick another source",
+                        Toast.LENGTH_SHORT,
+                    ).show()
+                    if (!isFinishing && !isDestroyed) showSourcesDialog()
+                    return true
+                }
                 return false
             }
         }
@@ -1435,5 +1449,71 @@ class VideoPlayerActivity : AppCompatActivity() {
             putExtra(RESULT_COMPLETED, snapshot.completed)
         }
         setResult(RESULT_OK, data)
+    }
+}
+
+/**
+ * Detects a WebView page that keeps navigating back to itself. Scripts such as
+ * voe.sx's `window.location.href = …?token=…` assign the same URL repeatedly
+ * without checking whether the token is already present, which spins the
+ * player forever. The fingerprint ignores query *values* (only the parameter
+ * names matter), so a rotating token still counts as the same navigation.
+ * Pure JVM logic — no Android framework calls — so it is unit-testable.
+ */
+internal class WebViewRedirectLoopGuard(
+    private val windowMs: Long = 2_000L,
+    private val maxConsecutive: Int = 3,
+    private val clockMs: () -> Long = { System.currentTimeMillis() },
+) {
+    private data class Visit(val fingerprint: String, val atMs: Long)
+    private val visits = ArrayDeque<Visit>()
+
+    /** Returns true when this navigation closes a repeated self-redirect loop. */
+    fun shouldBreak(url: String?): Boolean {
+        val fingerprint = fingerprint(url) ?: return false
+        val now = clockMs()
+        while (visits.isNotEmpty() && now - visits.first().atMs > windowMs) {
+            visits.removeFirst()
+        }
+        visits.addLast(Visit(fingerprint, now))
+
+        var streak = 0
+        for (i in visits.indices.reversed()) {
+            if (visits[i].fingerprint != fingerprint) break
+            streak++
+        }
+        if (streak >= maxConsecutive) {
+            visits.clear()
+            return true
+        }
+        while (visits.size > 24) visits.removeFirst()
+        return false
+    }
+
+    fun reset() {
+        visits.clear()
+    }
+
+    companion object {
+        /** `scheme://host/path?<sorted query keys>`; null for non-http URLs. */
+        internal fun fingerprint(url: String?): String? {
+            if (url.isNullOrBlank()) return null
+            return try {
+                val uri = java.net.URI(url.trim())
+                val scheme = uri.scheme?.lowercase() ?: return null
+                if (scheme != "http" && scheme != "https") return null
+                val host = uri.host?.lowercase() ?: return null
+                val keys = uri.query
+                    ?.split('&')
+                    ?.map { it.substringBefore('=') }
+                    ?.filter { it.isNotEmpty() }
+                    ?.sorted()
+                    ?.joinToString("&")
+                    .orEmpty()
+                "$scheme://$host${uri.path.orEmpty()}?$keys"
+            } catch (_: Exception) {
+                null
+            }
+        }
     }
 }

@@ -333,7 +333,7 @@ Map<String, dynamic> extractElementFields(
             .where((v) => v.isNotEmpty)
             .toList();
       }
-      result[entry.key] = values;
+      result[entry.key] = _applySplitDelimiter(values, defMap);
     } else if (sel.selector == 'self') {
       var value = sel.attribute != null
           ? (el.attributes[sel.attribute] ?? '')
@@ -359,10 +359,34 @@ Map<String, dynamic> extractElementFields(
       if (entry.key == 'coverUrl' && value.isNotEmpty) {
         value = sanitizeImageUrl(value, baseUrl);
       }
-      result[entry.key] = value;
+      final delimiter = defMap['splitDelimiter']?.toString() ?? '';
+      result[entry.key] = delimiter.isNotEmpty
+          ? _applySplitDelimiter([value], defMap)
+          : value;
     }
   }
   return result;
+}
+
+/// Splits combined tag/genre text (`"Action, Adventure, Fantasy, Shounen"`
+/// on nontonanimeid) on a configured `splitDelimiter` (e.g. `","`),
+/// trimming parts and dropping empties (order-preserving dedupe). A missing
+/// or empty delimiter returns [values] unchanged.
+List<String> _applySplitDelimiter(
+  List<String> values,
+  Map<String, dynamic> defMap,
+) {
+  final delimiter = defMap['splitDelimiter']?.toString() ?? '';
+  if (delimiter.isEmpty) return values;
+  final seen = <String>{};
+  final out = <String>[];
+  for (final value in values) {
+    for (final part in value.split(delimiter)) {
+      final trimmed = part.trim();
+      if (trimmed.isNotEmpty && seen.add(trimmed)) out.add(trimmed);
+    }
+  }
+  return out;
 }
 
 int _parseTagCount(String countText) {
@@ -566,6 +590,7 @@ Map<String, dynamic> extractDocumentFields(
 
       final seenValues = <String>{};
       values = values.where((v) => seenValues.add(v)).toList();
+      values = _applySplitDelimiter(values, defMap);
 
       // parseTagNamespace: split "namespace:name" strings into typed Tags.
       // Used by sources like E-Hentai where tag title attributes carry the
@@ -616,7 +641,10 @@ Map<String, dynamic> extractDocumentFields(
       if (entry.key == 'coverUrl' && value.isNotEmpty) {
         value = sanitizeImageUrl(value, baseUrl);
       }
-      result[entry.key] = value;
+      final delimiter = defMap['splitDelimiter']?.toString() ?? '';
+      result[entry.key] = delimiter.isNotEmpty
+          ? _applySplitDelimiter([value], defMap)
+          : value;
     }
   }
   // Detail taxonomy fallback (Madara/mangadistrict shape): when the
@@ -1168,6 +1196,81 @@ void _applyTanstackVideoCover(
   }
 }
 
+/// Parses a pager number, tolerating thousand separators (`"1,327"`).
+int? _parsePagerNumber(String raw) {
+  final cleaned = raw.replaceAll(',', '').trim();
+  if (cleaned.isEmpty) return null;
+  return int.tryParse(cleaned);
+}
+
+/// Extracts a page number from a pagination URL. Supports `/page/(\d+)`
+/// (absolute and relative `page/(\d+)/` on underhentai, MacCMS
+/// `/page/(\d+).html`), and query params `[?&]page=(\d+)` (hentaiworld,
+/// aidorama).
+int? _pageNumFromUrl(String href) {
+  var match = RegExp(r'page/(\d+)(?:/|\.html)?').firstMatch(href);
+  if (match != null) return int.tryParse(match.group(1) ?? '');
+  match = RegExp(r'[?&]page=(\d+)').firstMatch(href);
+  if (match != null) return int.tryParse(match.group(1) ?? '');
+  return null;
+}
+
+/// Current page from the list URL itself (rule34video/hentaitube trailing
+/// numeric path, `?page=` query). Factual lower bound, never a total.
+int? _pageNumFromListUrl(String pageUrl) {
+  final fromParam =
+      RegExp(r'[?&]page=(\d+)').firstMatch(pageUrl)?.group(1);
+  final parsedParam = int.tryParse(fromParam ?? '');
+  if (parsedParam != null) return parsedParam;
+  final path = Uri.tryParse(pageUrl)?.path ?? '';
+  final trailing = RegExp(r'/(\d+)/?$').firstMatch(path)?.group(1);
+  return int.tryParse(trailing ?? '');
+}
+
+/// Livewire pager target: `wire:click="gotoPage(72)"` (hstream stops at 72).
+/// Non-numeric targets (`gotoPage('next')`) yield null.
+int? _gotoPageNumber(String wireClick) {
+  if (wireClick.isEmpty) return null;
+  final match = RegExp(r'gotoPage\(\s*(\d+)').firstMatch(wireClick);
+  return int.tryParse(match?.group(1) ?? '');
+}
+
+/// Number of the currently active page rendered as a non-link
+/// (`<span class="current">`, `[aria-current="page"]`, …).
+int? _activePageNumber(dom.Document doc) {
+  const selectors = [
+    '[aria-current="page"]',
+    '.page-numbers.current',
+    '.pagination .current',
+    '.pages .current',
+    '.pager .current',
+    'span.current',
+  ];
+  for (final selector in selectors) {
+    for (final el in doc.querySelectorAll(selector)) {
+      final num = _parsePagerNumber(el.text);
+      if (num != null) return num;
+    }
+  }
+  return null;
+}
+
+/// True when the document shows last-page evidence: an explicitly configured
+/// `last` selector, `rel="last"`, or a Last («/»/») pager link. Without it
+/// the pager may hold only Next / neighbor links whose highest number is
+/// not the total (javtiful, animexin `/anime/`, hentaitube).
+bool _hasLastPageSignal(dom.Document doc, ListPageJob job) {
+  if (job.lastSelector != null && job.lastSelector!.trim().isNotEmpty) {
+    return true;
+  }
+  if (doc.querySelector('a[rel="last"]') != null) return true;
+  const lastLabels = {'last', 'terakhir', 'akhir', '»', '>>', 'last »'};
+  for (final link in doc.querySelectorAll('a')) {
+    if (lastLabels.contains(link.text.trim().toLowerCase())) return true;
+  }
+  return false;
+}
+
 /// Parses a list/search page: item field maps plus pagination signals.
 ///
 /// Returns an isolate-safe map:
@@ -1244,19 +1347,40 @@ Map<String, dynamic> extractListPage(
       (job.nextSelector != null && hasEnabledLink(doc, job.nextSelector!)) ||
       (job.altSelector != null && hasEnabledLink(doc, job.altSelector!));
 
-  int? totalPages;
-  if (job.linksSelector != null) {
-    final pageLinks = parser.selectAll(doc, job.linksSelector!);
-    for (final link in pageLinks) {
-      final pageText = link.text.trim();
-      final pageNum = int.tryParse(pageText);
-      if (pageNum != null && (totalPages == null || pageNum > totalPages)) {
-        totalPages = pageNum;
-      }
+  int? observedMax;
+  void notePageNum(int? pageNum) {
+    if (pageNum != null &&
+        (observedMax == null || pageNum > observedMax!)) {
+      observedMax = pageNum;
     }
   }
 
-  if (totalPages == null &&
+  // Pager-link numbers (the site's own pagination block when `links` is
+  // configured, else every page-pattern anchor). Thousand separators
+  // ("1,327" on dutamovie21) are stripped before parsing, and Livewire
+  // pagers (`a[wire:click^="gotoPage"]` on hstream) plus `data-page`
+  // anchors (rule34video) contribute their target numbers too.
+  final pagerNumbers = <int>[];
+  void notePagerNum(int? pageNum) {
+    if (pageNum == null) return;
+    pagerNumbers.add(pageNum);
+    notePageNum(pageNum);
+  }
+
+  if (job.linksSelector != null) {
+    final pageLinks = parser.selectAll(doc, job.linksSelector!);
+    for (final link in pageLinks) {
+      notePagerNum(_parsePagerNumber(link.text));
+      final href = (link.attributes['href'] ?? '').trim();
+      if (href.isNotEmpty) notePagerNum(_pageNumFromUrl(href));
+      notePagerNum(_gotoPageNumber(link.attributes['wire:click'] ?? ''));
+      notePagerNum(
+        _parsePagerNumber(link.attributes['data-page'] ?? ''),
+      );
+    }
+  }
+
+  if (observedMax == null &&
       job.lastSelector != null &&
       job.lastSelector!.isNotEmpty) {
     final lastHref = parser.extractString(
@@ -1264,22 +1388,59 @@ Map<String, dynamic> extractListPage(
       FieldSelector(selector: job.lastSelector!, attribute: 'href'),
     );
     if (lastHref != null && lastHref.isNotEmpty) {
-      final match = RegExp(r'/page/(\d+)/').firstMatch(lastHref);
-      totalPages = int.tryParse(match?.group(1) ?? '');
+      notePagerNum(_pageNumFromUrl(lastHref));
     }
   }
 
-  if (totalPages == null) {
+  if (observedMax == null) {
     final pageLinks = parser.selectAll(doc, 'a[href]');
     for (final link in pageLinks) {
       final href = (link.attributes['href'] ?? '').trim();
-      if (href.isEmpty) continue;
-      final match = RegExp(r'/page/(\d+)/').firstMatch(href);
-      final pageNum = int.tryParse(match?.group(1) ?? '');
-      if (pageNum != null && (totalPages == null || pageNum > totalPages)) {
-        totalPages = pageNum;
-      }
+      if (href.isNotEmpty) notePagerNum(_pageNumFromUrl(href));
+      notePagerNum(_gotoPageNumber(link.attributes['wire:click'] ?? ''));
+      notePagerNum(
+        _parsePagerNumber(link.attributes['data-page'] ?? ''),
+      );
     }
+  }
+
+  // The current page is factual evidence: on the last page the pager often
+  // renders it as a non-link (`<span class="current">`), so a links-only
+  // scan under-reports (ngefilm tag pages, dutamovie21).
+  final activeNum = _activePageNumber(doc);
+  final listUrlNum = _pageNumFromListUrl(pageUrl);
+  notePageNum(activeNum);
+  notePageNum(listUrlNum);
+
+  // Sources without a real last page (javtiful, animexin `/anime/`,
+  // hentaitube: Next / neighbor links only) must report `totalPages: null`
+  // (unknown) instead of mistaking the highest visible neighbor for the
+  // total. The observed max is accepted with last-page evidence, or when
+  // the pager numbers are gap-truncated (`1 2 .. 417` on mangago proves
+  // 417 is a last-page shortcut, not a neighbor). A dangling active page
+  // with no Next link anywhere is the last page itself (ngefilm tag
+  // pages), so it resolves the total on its own.
+  final union = <int>{...pagerNumbers};
+  if (activeNum != null) union.add(activeNum);
+  if (listUrlNum != null) union.add(listUrlNum);
+  final sortedUnion = union.toList()..sort();
+  var hasGap = false;
+  for (var i = 1; i < sortedUnion.length; i++) {
+    if (sortedUnion[i] - sortedUnion[i - 1] > 1) {
+      hasGap = true;
+      break;
+    }
+  }
+  final hasNextSignal =
+      forcedPaged ||
+      nextPageUrl != null ||
+      (job.nextSelector != null && hasEnabledLink(doc, job.nextSelector!)) ||
+      (job.altSelector != null && hasEnabledLink(doc, job.altSelector!));
+  int? totalPages;
+  if (observedMax != null && (_hasLastPageSignal(doc, job) || hasGap)) {
+    totalPages = observedMax;
+  } else if (!hasNextSignal && activeNum != null) {
+    totalPages = activeNum;
   }
 
   return {

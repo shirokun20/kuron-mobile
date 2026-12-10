@@ -89,4 +89,81 @@ void main() {
       expect(tag.tags.single.value, 'censored');
     });
   });
+
+  group('ContentByTagScreen.hasTagRouteForConfig', () {
+    test('scraper taxonomy routes count', () {
+      expect(
+        ContentByTagScreen.hasTagRouteForConfig({
+          'scraper': {
+            'urlPatterns': {
+              'tagSearch': '/tag/{tag}/',
+            },
+          },
+        }),
+        isTrue,
+      );
+    });
+
+    test('REST taxonomy endpoints count without a scraper block', () {
+      expect(
+        ContentByTagScreen.hasTagRouteForConfig({
+          'api': {
+            'endpoints': {'tagSearch': '/api/browse?genre={tag}'},
+          },
+        }),
+        isTrue,
+      );
+    });
+
+    test('hybrid REST+Scraper counts via api endpoints', () {
+      expect(
+        ContentByTagScreen.hasTagRouteForConfig({
+          'scraper': {
+            'urlPatterns': {
+              'search': '/search?q={query}',
+            },
+          },
+          'api': {
+            'endpoints': {'genreSearch': '/api/genre/{tag}'},
+          },
+        }),
+        isTrue,
+      );
+    });
+
+    test('no taxonomy anywhere means no tag route', () {
+      expect(
+        ContentByTagScreen.hasTagRouteForConfig({
+          'scraper': {
+            'urlPatterns': {
+              'search': '/search?q={query}',
+            },
+          },
+        }),
+        isFalse,
+      );
+      expect(ContentByTagScreen.hasTagRouteForConfig(null), isFalse);
+      expect(ContentByTagScreen.hasTagRouteForConfig({}), isFalse);
+    });
+
+    test('contentByTag flag counts only without a scraper block', () {
+      expect(
+        ContentByTagScreen.hasTagRouteForConfig({
+          'features': {'contentByTag': true},
+        }),
+        isTrue,
+      );
+      expect(
+        ContentByTagScreen.hasTagRouteForConfig({
+          'features': {'contentByTag': true},
+          'scraper': {
+            'urlPatterns': {
+              'search': '/search?q={query}',
+            },
+          },
+        }),
+        isFalse,
+      );
+    });
+  });
 }

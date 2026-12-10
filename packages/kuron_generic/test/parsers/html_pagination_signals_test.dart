@@ -1,0 +1,210 @@
+// Phase 1.1 / 1.4 / 1.5: list-page `totalPages` signals in `extractListPage`.
+//
+// Covers: comma thousand separators ("1,327"), active/current page numbers
+// on the last page, relative `page(N/)`, `[?&]page=N`, Livewire `gotoPage`,
+// `data-page` anchors, and the last-page-evidence rule (Next / neighbor
+// links alone keep `totalPages` null).
+library;
+
+import 'package:html/parser.dart' as html_parser;
+import 'package:kuron_generic/src/parsers/generic_html_parser.dart';
+import 'package:kuron_generic/src/parsers/html_field_extract.dart';
+import 'package:logger/logger.dart';
+import 'package:test/test.dart';
+
+Map<String, dynamic> _fields() => {
+  'id': {'selector': 'a.series', 'attribute': 'href', 'transform': 'slug'},
+  'title': {'selector': '.ttl'},
+};
+
+Map<String, dynamic> _run(
+  String html, {
+  String? linksSelector,
+  String? lastSelector,
+  String pageUrl = 'https://site.test/list/',
+}) {
+  final parser = GenericHtmlParser(logger: Logger(level: Level.off));
+  return extractListPage(
+    parser,
+    html_parser.parse(html),
+    ListPageJob(
+      container: '.card',
+      fields: _fields(),
+      linksSelector: linksSelector,
+      lastSelector: lastSelector,
+    ),
+    pageUrl,
+    'https://site.test',
+  );
+}
+
+const _card =
+    '<div class="card"><a class="series" href="https://site.test/m/one/"></a>'
+    '<h4 class="ttl">One</h4></div>';
+
+void main() {
+  group('extractListPage totalPages signals', () {
+    test('strips comma thousand separators ("1,327")', () {
+      final result = _run(
+        '<html><body>$_card'
+        '<div class="pager"><a href="/list/page/1/">1</a>'
+        '<a href="/list/page/1327/">1,327</a></div>'
+        '</body></html>',
+        linksSelector: '.pager a',
+        lastSelector: '.pager a:last-child',
+      );
+      expect(result['totalPages'], 1327);
+    });
+
+    test('includes active current page on the last page', () {
+      final result = _run(
+        '<html><body>$_card'
+        '<div class="pager"><a href="/tag/x/page/1/">1</a>'
+        '<a href="/tag/x/page/2/">2</a>'
+        '<span class="current">3</span></div>'
+        '</body></html>',
+        linksSelector: '.pager a',
+        lastSelector: '.pager a:last-child',
+        pageUrl: 'https://site.test/tag/x/page/3/',
+      );
+      expect(result['totalPages'], 3);
+    });
+
+    test('supports relative page(N/) hrefs (underhentai)', () {
+      final result = _run(
+        '<html><body>$_card'
+        '<div class="post-pagination"><a href="page/2/">2</a>'
+        '<a href="page/5/" rel="last">Last</a></div>'
+        '</body></html>',
+      );
+      expect(result['totalPages'], 5);
+    });
+
+    test('supports [?&]page=N hrefs (hentaiworld)', () {
+      final result = _run(
+        '<html><body>$_card'
+        '<div class="pager"><a href="/vids?page=3">3</a>'
+        '<a href="/vids?page=9" rel="last">Last</a></div>'
+        '</body></html>',
+      );
+      expect(result['totalPages'], 9);
+    });
+
+    test('supports trailing numeric list URL + data-page (rule34video)', () {
+      final result = _run(
+        '<html><body>$_card'
+        '<div class="fs-pages"><a data-page="15233">15233</a>'
+        '<a data-page="15234" rel="last">Last</a></div>'
+        '</body></html>',
+        pageUrl: 'https://site.test/c/15234/',
+      );
+      expect(result['totalPages'], 15234);
+    });
+
+    test('supports MacCMS /page/N.html last links', () {
+      final result = _run(
+        '<html><body>$_card'
+        '<div class="pager"><a href="/vod/page/1/">1</a>'
+        '<a href="/vod/page/137.html">137</a></div>'
+        '</body></html>',
+        linksSelector: '.pager a',
+        lastSelector: '.pager a:last-child',
+      );
+      expect(result['totalPages'], 137);
+    });
+
+    test('supports Livewire gotoPage targets (hstream)', () {
+      final result = _run(
+        '<html><body>$_card'
+        '<div class="pager">'
+        '<a wire:click="gotoPage(1)">1</a>'
+        '<a wire:click="gotoPage(72)">72</a>'
+        '<a wire:click="gotoPage(\'next\')">Next</a>'
+        '</div></body></html>',
+        linksSelector: '.pager a',
+        lastSelector: '.pager a:last-child',
+      );
+      expect(result['totalPages'], 72);
+    });
+
+    test('Next / neighbor links alone keep totalPages null', () {
+      final parser = GenericHtmlParser(logger: Logger(level: Level.off));
+      final result = extractListPage(
+        parser,
+        html_parser.parse(
+          '<html><body>$_card'
+          '<div class="pager"><a href="/anime/page/1/">1</a>'
+          '<a href="/anime/page/2/">2</a>'
+          '<a class="next" href="/anime/page/2/">Next</a></div>'
+          '</body></html>',
+        ),
+        ListPageJob(
+          container: '.card',
+          fields: _fields(),
+          nextSelector: '.pager a.next',
+          linksSelector: '.pager a',
+        ),
+        'https://site.test/anime/',
+        'https://site.test',
+      );
+      expect(result['totalPages'], isNull);
+      expect(result['hasNextByLink'], isTrue);
+    });
+
+    test('fallback scan without last evidence keeps totalPages null', () {
+      final result = _run(
+        '<html><body>$_card'
+        '<a href="/jav/page/4/">4</a>'
+        '<a href="/jav/page/5/">Next</a></body></html>',
+      );
+      expect(result['totalPages'], isNull);
+    });
+  });
+
+  group('splitDelimiter', () {
+    test('multi node list splits combined genre text', () {
+      final parser = GenericHtmlParser(logger: Logger(level: Level.off));
+      final doc = html_parser.parse(
+        '<html><body><div class="card">'
+        '<div class="genres">Action, Adventure, Fantasy, Shounen</div>'
+        '</div></body></html>',
+      );
+      final el = doc.querySelector('.card')!;
+      final fields = extractElementFields(parser, el, {
+        'genres': {
+          'selector': '.genres',
+          'multi': true,
+          'splitDelimiter': ',',
+        },
+      }, 'https://site.test');
+      expect(fields['genres'], ['Action', 'Adventure', 'Fantasy', 'Shounen']);
+    });
+
+    test('single document value splits into a trimmed list', () {
+      final parser = GenericHtmlParser(logger: Logger(level: Level.off));
+      final doc = html_parser.parse(
+        '<html><body><div class="genres">Action, Adventure,Fantasy </div>'
+        '</body></html>',
+      );
+      final fields = extractDocumentFields(parser, doc, {
+        'genres': {
+          'selector': '.genres',
+          'splitDelimiter': ',',
+        },
+      }, 'https://site.test');
+      expect(fields['genres'], ['Action', 'Adventure', 'Fantasy']);
+    });
+
+    test('no delimiter leaves values untouched', () {
+      final parser = GenericHtmlParser(logger: Logger(level: Level.off));
+      final doc = html_parser.parse(
+        '<html><body><div class="genres">Action, Adventure</div>'
+        '</body></html>',
+      );
+      final fields = extractDocumentFields(parser, doc, {
+        'genres': {'selector': '.genres'},
+      }, 'https://site.test');
+      expect(fields['genres'], 'Action, Adventure');
+    });
+  });
+}

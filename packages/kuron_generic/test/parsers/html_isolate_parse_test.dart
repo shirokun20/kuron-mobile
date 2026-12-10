@@ -86,7 +86,9 @@ void main() {
         expect(items[1]['coverUrl'], 'https://cdn.test/naruto.jpg');
         expect(viaIsolate['nextPageUrl'], 'https://site.test/page/2/');
         expect(viaIsolate['hasNextByLink'], isTrue);
-        expect(viaIsolate['totalPages'], 3);
+        // Phase 1.4 contract: bare neighbor links ("Next" + "3") with no
+        // last-page evidence are not a total — `totalPages` stays unknown.
+        expect(viaIsolate['totalPages'], isNull);
       },
     );
 

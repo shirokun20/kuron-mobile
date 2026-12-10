@@ -63,6 +63,13 @@ extension _GenericRestSearch on GenericRestAdapter {
 
     final rawParams = _extractRawSearchParams(filter.query);
     final sortValue = _resolveSearchSortValue(filter, rawConfig);
+    // 0-indexed APIs (iwara `/videos?page=0&limit=24`): `pagination.startPage`
+    // of 0 shifts every outgoing `{page}` down by one (page 1 → 0).
+    final zeroIndexed =
+        ((apiList['pagination'] as Map?)?['startPage'] as num?) == 0;
+    final pageParam = filter.page > 0
+        ? (zeroIndexed ? filter.page - 1 : filter.page)
+        : (zeroIndexed ? 0 : 1);
     String url;
 
     if (rawParams != null && rawParams.isNotEmpty) {
@@ -84,10 +91,9 @@ extension _GenericRestSearch on GenericRestAdapter {
         final tagValue = _extractTagValueFromRawParams(rawMap);
 
         if (tagValue != null && tagValue.isNotEmpty) {
-          final page = filter.page > 0 ? filter.page : 1;
           final placeholders = <String, String>{
             'tagId': tagValue,
-            'page': page.toString(),
+            'page': pageParam.toString(),
             'sort': sortValue,
             'query': '',
             for (final entry in rawMap.entries)
@@ -114,15 +120,29 @@ extension _GenericRestSearch on GenericRestAdapter {
 
           url = _rebuildUrlWithQueryParams(baseTaggedUrl, mergedParams);
         } else {
-          url = _buildRawSearchUrl(rawBrowseTmpl, rawParams, filter);
+          url = _buildRawSearchUrl(
+            rawBrowseTmpl,
+            rawParams,
+            filter,
+            pageOverride: pageParam,
+          );
         }
       } else {
-        url = _buildRawSearchUrl(rawBrowseTmpl, rawParams, filter);
+        url = _buildRawSearchUrl(
+          rawBrowseTmpl,
+          rawParams,
+          filter,
+          pageOverride: pageParam,
+        );
       }
     } else {
+      // `{page}` is 1-indexed in templates; shift for 0-indexed APIs.
+      final pageFilter = zeroIndexed
+          ? filter.copyWith(page: pageParam)
+          : filter;
       url = _urlBuilder.buildSearchUrl(
         template,
-        filter,
+        pageFilter,
         sortValue: sortValue,
         extraParams: tagExtraParams,
       );
@@ -297,20 +317,29 @@ extension _GenericRestSearch on GenericRestAdapter {
 
         totalItems = int.tryParse(totalItemsStr ?? '');
 
-        if (totalPagesStr != null && currentPageStr != null) {
-          totalPages = int.tryParse(totalPagesStr);
-          final current = int.tryParse(currentPageStr);
-          if (totalPages != null && current != null) {
-            hasNext = current < totalPages;
-          }
+        // `$.pages` is honored even when the envelope carries no current
+        // page (animeidhentai, hentai.tv): fall back to the requested page.
+        // 0-indexed echoes are normalized to 1-indexed before comparing.
+        int? envelopeCurrent = int.tryParse(currentPageStr ?? '');
+        if (envelopeCurrent != null && zeroIndexed) envelopeCurrent += 1;
+        final requestedPage = filter.page > 0 ? filter.page : 1;
+
+        totalPages = int.tryParse(totalPagesStr ?? '');
+        if (totalPages != null) {
+          hasNext = (envelopeCurrent ?? requestedPage) < totalPages;
         } else {
           totalPages = _deriveTotalPagesFromTotal(
             totalStr: totalItemsStr,
             limitStr: limitStr,
           );
-          final current = int.tryParse(currentPageStr ?? '');
-          if (totalPages != null && current != null) {
-            hasNext = current < totalPages;
+          if (totalPages != null && envelopeCurrent != null) {
+            hasNext = envelopeCurrent < totalPages;
+          } else if (totalPages == null) {
+            // Envelopes without a usable total (`/videos.count` on iwara is
+            // not a true total): a full page implies another page exists.
+            final pageSize =
+                int.tryParse(limitStr ?? '') ?? requestedPageSize;
+            hasNext = items.isNotEmpty && items.length >= pageSize;
           }
         }
       }
@@ -670,9 +699,10 @@ extension _GenericRestSearch on GenericRestAdapter {
   String _buildRawSearchUrl(
     String template,
     String rawParams,
-    SearchFilter filter,
-  ) {
-    final page = filter.page > 0 ? filter.page : 1;
+    SearchFilter filter, {
+    int? pageOverride,
+  }) {
+    final page = pageOverride ?? (filter.page > 0 ? filter.page : 1);
     final rawMap = _parseRawQueryParams(rawParams);
     final placeholderParams = <String, String>{
       'query': '',

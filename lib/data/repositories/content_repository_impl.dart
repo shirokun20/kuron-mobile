@@ -430,8 +430,6 @@ class ContentRepositoryImpl implements ContentRepository {
       // `author` has no dedicated bucket in the app filter; it rides the
       // artist channel but must keep its own type so the scraper picks
       // `authorSearch` instead of `artistSearch`.
-      final filterItem = FilterItem.include(rawValue);
-
       switch (tag.type) {
         case TagType.artist:
         case 'author':
@@ -451,7 +449,10 @@ class ContentRepositoryImpl implements ContentRepository {
           tags.add(mappedItem);
           break;
         default:
-          tags.add(filterItem);
+          // Keep the `type:value` prefix (e.g. `tag:sparkle`) so the
+          // generic scraper can route via `tagSearch`/`genreSearch`
+          // instead of degrading to an untyped text query.
+          tags.add(mappedItem);
       }
 
       final filter = SearchFilter(

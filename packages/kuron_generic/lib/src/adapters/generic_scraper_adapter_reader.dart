@@ -30,6 +30,51 @@ extension _GenericScraperReader on GenericScraperAdapter {
     final url = _urlBuilder.buildDetailUrl(chapterTemplate, normalizedId);
     final selectors = (scraper?['selectors'] as Map<String, dynamic>?) ?? {};
     final readerConfig = selectors['reader'] as Map<String, dynamic>?;
+
+    // `reader.video.mode: directChapterUrl`: the chapter id IS the final media
+    // URL (e.g. XDuanju's HLS playlist). Validate it against network.allowedHosts
+    // BEFORE any HTTP GET — no chapter HTML is fetched, no sniffing runs. A
+    // disallowed host yields an empty result, never a network request.
+    final directVideo = readerConfig == null
+        ? null
+        : (readerConfig['video'] as Map?)?.cast<String, dynamic>();
+    if (directVideo?['mode'] == 'directChapterUrl') {
+      final declaredReferer = (directVideo!['referer'] as String?)?.trim();
+      final referer = (declaredReferer != null && declaredReferer.isNotEmpty)
+          ? declaredReferer
+          : null;
+      final chapterUri = Uri.tryParse(chapterId.trim());
+      final allowedHosts = _readAllowedHosts(
+        (rawConfig['network'] as Map?)?['allowedHosts'],
+      );
+      final host = chapterUri?.host.trim().toLowerCase() ?? '';
+      final allowed =
+          chapterUri != null &&
+          (chapterUri.scheme == 'http' || chapterUri.scheme == 'https') &&
+          host.isNotEmpty &&
+          chapterUri.userInfo.isEmpty &&
+          allowedHosts.contains(host);
+      if (allowed) {
+        final label = (directVideo['label'] as String?)?.trim() ?? '';
+        final source = VideoStreamSource(
+          id: 'direct-chapter-url',
+          label: label.isNotEmpty ? label : 'Direct Stream',
+          url: chapterUri.toString(),
+          kind: VideoStreamKind.hls,
+          mimeType: 'application/x-mpegURL',
+          serverId: 'direct-chapter-url',
+          serverLabel: label.isNotEmpty ? label : 'Direct Stream',
+          referer: referer ?? chapterUri.origin,
+        );
+        return ChapterData(
+          images: const [],
+          videoSources: [source],
+          videoReferer: referer ?? chapterUri.origin,
+        );
+      }
+      return ChapterData(images: const [], videoReferer: referer);
+    }
+
     final chapterRequestHeaders = _resolveRequestHeaders(
       rawConfig,
       fallbackReferer: url,
@@ -1014,7 +1059,7 @@ extension _GenericScraperReader on GenericScraperAdapter {
       // Dart-first chapter-page extraction (Phase 4 hosts). Runs on the HTML
       // already fetched for this chapter, before `page` / `webviewSniff` fallbacks.
       if (videoMode == 'directExtract' ||
-          EmbedHostExtractor.canHandle(workingUrl)) {
+          (videoMode != 'page' && EmbedHostExtractor.canHandle(workingUrl))) {
         final directSources = await EmbedHostExtractor.extractFromPage(
           dio: _dio,
           pageUrl: workingUrl,
@@ -1307,14 +1352,19 @@ extension _GenericScraperReader on GenericScraperAdapter {
           }
           // Opt-in (`reader.video.includeUnresolvedServerPages`, C3): keep
           // valid-but-unresolved server tabs as WebView page entries so the
-          // user can still open them. Runs after Dart/sniff so native
-          // streams stay default and listed first; performs no network of
-          // its own, so a Dart success never triggers slow per-tab sniffing.
+          // user can still open them. This runs even after Dart produced a
+          // native stream: a single extractor's CDN can 403 in Media3, and
+          // the other mirrors must stay selectable instead of disappearing.
+          // Native streams stay first; no network runs here.
           if (videoMap['includeUnresolvedServerPages'] == true) {
             final resolvedTabIds = <String>{
               for (final src in videoSources)
                 if (src.serverId != null) src.serverId!,
             };
+            // Only confirmed `embedHosts` (plus the chapter's own host) may
+            // become a WebView entry — that whitelist is what keeps ad tabs
+            // out. Mirrors omitted from it are a config concern, not an
+            // engine one: broadening this set would re-admit ad hosts.
             final allowedEmbedHosts = <String>{
               ..._readAllowedHosts(videoMap['embedHosts']),
             };

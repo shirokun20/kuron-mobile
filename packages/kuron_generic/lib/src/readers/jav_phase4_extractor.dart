@@ -18,7 +18,9 @@ class JavPhase4Extractor {
     return host.contains('javtiful.com') ||
         host == 'jav.guru' ||
         host.endsWith('.jav.guru') ||
-        host.contains('nontonanime.id');
+        host.contains('nontonanime.id') ||
+        host == 'hstream.moe' ||
+        host.endsWith('.hstream.moe');
   }
 
   static Future<List<VideoStreamSource>> extract({
@@ -66,6 +68,16 @@ class JavPhase4Extractor {
         cancelToken: cancelToken,
       );
     }
+    if (host == 'hstream.moe' || host.endsWith('.hstream.moe')) {
+      return _extractHstream(
+        dio: dio,
+        uri: uri,
+        pageUrl: pageUrl,
+        serverIdPrefix: serverIdPrefix,
+        serverLabelPrefix: serverLabelPrefix,
+        cancelToken: cancelToken,
+      );
+    }
     return const [];
   }
 
@@ -90,19 +102,29 @@ class JavPhase4Extractor {
     }
     if (config is! Map) return const [];
     final playback = config['playback'];
-    final endpointRaw = playback is Map
-        ? (playback['endpoint'] ?? '').toString().trim()
-        : '';
-    if (endpointRaw.isEmpty) return const [];
+    if (playback is! Map) return const [];
+
+    // The watch page ships `{"videoId":…,"playback":{"ticket":"…"}}` with no
+    // endpoint: its script derives `/video/{videoId}/playback` and POSTs the
+    // ticket (form-encoded) to get the sources. Older configs carried an
+    // explicit `playback.endpoint`; keep honoring those for compatibility.
+    final ticket = (playback['ticket'] ?? '').toString().trim();
+    var endpointRaw = (playback['endpoint'] ?? '').toString().trim();
+    if (endpointRaw.isEmpty) {
+      final videoId = (config['videoId'] ?? '').toString().trim();
+      if (ticket.isEmpty || videoId.isEmpty) return const [];
+      endpointRaw = '/video/$videoId/playback';
+    }
     final endpoint = uri.resolve(_unescape(endpointRaw));
     if (endpoint.host.toLowerCase() != uri.host.toLowerCase()) {
       return const [];
     }
+    final body = ticket.isEmpty ? '' : 'ticket=${Uri.encodeComponent(ticket)}';
 
     try {
       final resp = await dio.post<dynamic>(
         endpoint.toString(),
-        data: const <String, String>{},
+        data: body,
         options: Options(
           contentType: Headers.formUrlEncodedContentType,
           responseType: ResponseType.plain,
@@ -145,8 +167,10 @@ class JavPhase4Extractor {
             : (qualityRaw.isNotEmpty
                   ? 'Javtiful $qualityRaw'
                   : 'Javtiful ${i + 1}');
-        final crossOrigin =
-            (item['crossOrigin'] ?? '').toString().trim().toLowerCase();
+        final crossOrigin = (item['crossOrigin'] ?? '')
+            .toString()
+            .trim()
+            .toLowerCase();
         final targetHost = Uri.tryParse(url)?.host.toLowerCase() ?? '';
         final needsOrigin =
             crossOrigin == 'anonymous' ||
@@ -172,6 +196,115 @@ class JavPhase4Extractor {
             headers: mediaHeaders,
           ),
         );
+      }
+      return out;
+    } on DioException catch (e) {
+      if (e.type == DioExceptionType.cancel) rethrow;
+      return const [];
+    } catch (_) {
+      return const [];
+    }
+  }
+
+  // ── hstream.moe ──────────────────────────────────────────────────────────
+
+  /// HStream renders a source-less player. The site's axios POSTs the hidden
+  /// `e_id` to `/player/api` with a guest session cookie and CSRF header, and
+  /// the reply carries a `stream_url` plus a list of CDN domains. Reproduce
+  /// that bootstrap statically: one GET for the guest cookie + token, one POST
+  /// for the stream. No WebView is involved.
+  static Future<List<VideoStreamSource>> _extractHstream({
+    required Dio dio,
+    required Uri uri,
+    required String pageUrl,
+    String? serverIdPrefix,
+    String? serverLabelPrefix,
+    CancelToken? cancelToken,
+  }) async {
+    try {
+      final bootstrap = await dio.get<String>(
+        pageUrl,
+        options: Options(
+          responseType: ResponseType.plain,
+          headers: {'Referer': pageUrl},
+        ),
+        cancelToken: cancelToken,
+      );
+      final doc = html_parser.parse(bootstrap.data ?? '');
+      final episodeId =
+          doc.getElementById('e_id')?.attributes['value']?.trim() ?? '';
+      if (episodeId.isEmpty) return const [];
+
+      // Laravel's guest session sets both cookies. axios sends the URL-decoded
+      // XSRF-TOKEN as `X-XSRF-TOKEN`; fall back to the page's `_token` input.
+      final cookies = <String>[];
+      for (final raw in bootstrap.headers['set-cookie'] ?? const <String>[]) {
+        final pair = raw.split(';').first.trim();
+        if (pair.contains('=') && !cookies.contains(pair)) cookies.add(pair);
+      }
+      final xsrfCookie = cookies.firstWhere(
+        (c) => c.startsWith('XSRF-TOKEN='),
+        orElse: () => '',
+      );
+      final xsrf = xsrfCookie.isEmpty
+          ? ''
+          : Uri.decodeComponent(xsrfCookie.substring('XSRF-TOKEN='.length));
+      final csrf =
+          doc
+              .querySelector('input[name="_token"]')
+              ?.attributes['value']
+              ?.trim() ??
+          '';
+
+      final resp = await dio.post<dynamic>(
+        uri.resolve('/player/api').toString(),
+        data: jsonEncode({'episode_id': episodeId}),
+        options: Options(
+          contentType: Headers.jsonContentType,
+          responseType: ResponseType.plain,
+          headers: <String, String>{
+            'X-Requested-With': 'XMLHttpRequest',
+            'Accept': 'application/json',
+            'Referer': pageUrl,
+            if (cookies.isNotEmpty) 'Cookie': cookies.join('; '),
+            if (xsrf.isNotEmpty) 'X-XSRF-TOKEN': xsrf,
+            if (xsrf.isEmpty && csrf.isNotEmpty) 'X-CSRF-TOKEN': csrf,
+          },
+        ),
+        cancelToken: cancelToken,
+      );
+      final decoded = resp.data is Map
+          ? resp.data
+          : jsonDecode(resp.data?.toString().trim() ?? '');
+      if (decoded is! Map) return const [];
+      final streamUrl = (decoded['stream_url'] ?? '').toString().trim();
+      final domains = decoded['stream_domains'];
+      if (streamUrl.isEmpty || domains is! List) return const [];
+
+      final labelPrefix = serverLabelPrefix?.trim() ?? '';
+      final out = <VideoStreamSource>[];
+      var index = 0;
+      for (final raw in domains) {
+        final domain = raw.toString().trim().replaceAll(RegExp(r'/+$'), '');
+        if (!_isHttp(domain)) continue;
+        final mediaUrl =
+            '$domain/${streamUrl.replaceAll(RegExp(r'^/+'), '')}/x264.720p.mp4';
+        if (!_isHttp(mediaUrl)) continue;
+        out.add(
+          VideoStreamSource(
+            id: '${serverIdPrefix ?? 'hstream'}-$index',
+            label: labelPrefix.isNotEmpty
+                ? labelPrefix
+                : 'HStream ${index + 1}',
+            url: mediaUrl,
+            kind: VideoStreamKind.progressive,
+            mimeType: 'video/mp4',
+            qualityHeight: 720,
+            referer: pageUrl,
+            headers: <String, String>{'Referer': uri.origin},
+          ),
+        );
+        index++;
       }
       return out;
     } on DioException catch (e) {
@@ -224,13 +357,11 @@ class JavPhase4Extractor {
       }
 
       final anchorLabel = shortcode.text.replaceAll(RegExp(r'\s+'), ' ').trim();
-      final mirrorLabel =
-          anchorLabel.isNotEmpty
-              ? anchorLabel
-              : ((serverLabelPrefix != null &&
-                      serverLabelPrefix.trim().isNotEmpty)
-                  ? serverLabelPrefix.trim()
-                  : 'JAV Guru ${mIdx + 1}');
+      final mirrorLabel = anchorLabel.isNotEmpty
+          ? anchorLabel
+          : ((serverLabelPrefix != null && serverLabelPrefix.trim().isNotEmpty)
+                ? serverLabelPrefix.trim()
+                : 'JAV Guru ${mIdx + 1}');
 
       try {
         final gatewayUrl = gatewayUri.toString();
@@ -272,15 +403,13 @@ class JavPhase4Extractor {
         );
         if (mirrorResp.statusCode != 200) continue;
         final realUri = mirrorResp.realUri;
-        final finalUri =
-            _isHttp(realUri.toString()) ? realUri : Uri.tryParse(mirrorUrl);
+        final finalUri = _isHttp(realUri.toString())
+            ? realUri
+            : Uri.tryParse(mirrorUrl);
         if (finalUri == null) continue;
 
         final body = mirrorResp.data ?? '';
-        final sections = <String>[
-          ...PackerUnpacker.unpackAll(body),
-          body,
-        ];
+        final sections = <String>[...PackerUnpacker.unpackAll(body), body];
         for (final section in sections) {
           for (final match in regex.allMatches(_unescape(section))) {
             var raw = match.group(0)!.replaceFirst(RegExp(r'[,;)\]}]+$'), '');
@@ -423,9 +552,8 @@ class JavPhase4Extractor {
     final body = objMatch.group(1) ?? '';
 
     String? strProp(String key) {
-      final m = RegExp(
-        '''(?:['"]?)$key(?:['"]?)\\s*:\\s*(['"])([^'"]*)\\1''',
-      ).firstMatch(body);
+      final m = RegExp('''(?:['"]?)$key(?:['"]?)\\s*:\\s*(['"])([^'"]*)\\1''')
+          .firstMatch(body);
       return m?.group(2)?.trim();
     }
 
@@ -435,9 +563,9 @@ class JavPhase4Extractor {
     ).firstMatch(body);
     final keys = <String>[];
     if (keysMatch != null) {
-      for (final km in RegExp(r'''(['"])([^'"]*)\1''').allMatches(
-        keysMatch.group(1) ?? '',
-      )) {
+      for (final km in RegExp(
+        r'''(['"])([^'"]*)\1''',
+      ).allMatches(keysMatch.group(1) ?? '')) {
         final v = km.group(2)?.trim() ?? '';
         if (v.isNotEmpty) keys.add(v);
       }

@@ -77,9 +77,13 @@ extension _GenericScraperBrowse on GenericScraperAdapter {
           ? prefixPatternKey.last
           : prefixPatternKey.first;
     } else if (filter.includeTags.isNotEmpty &&
-        urlPatternsCfg.containsKey('genreSearch')) {
+        (urlPatternsCfg.containsKey('genreSearch') ||
+            urlPatternsCfg.containsKey('tagSearch'))) {
       const wantsPlainTag = 'tag';
       final firstType = filter.includeTags.first.type.toLowerCase().trim();
+      // A plain `tag` type routes to `tagSearch` without requiring
+      // `genreSearch` (hstream, aihuangdou); when only one taxonomy
+      // pattern exists it serves every tag type.
       final useTagPattern =
           firstType == wantsPlainTag && urlPatternsCfg.containsKey('tagSearch');
       final useAuthorPattern =
@@ -92,7 +96,9 @@ extension _GenericScraperBrowse on GenericScraperAdapter {
           ? 'authorSearch'
           : useArtistPattern
           ? 'artistSearch'
-          : 'genreSearch';
+          : urlPatternsCfg.containsKey('genreSearch')
+          ? 'genreSearch'
+          : 'tagSearch';
       final pageKey = '${baseKey}Page';
       patternKey = filter.page > 1 && urlPatternsCfg.containsKey(pageKey)
           ? pageKey
@@ -549,18 +555,18 @@ extension _GenericScraperBrowse on GenericScraperAdapter {
       // (deduplicated) items of this page are still returned.
       final overlapKey = paginationCacheKey ?? url;
       final prevIds = _prevPageIds[overlapKey];
+      final currentIds = items.map((item) => item.id).toSet();
+      final overlapGuard =
+          (paginationConfig['overlapGuard'] as Map?)
+              ?.cast<String, dynamic>() ??
+          const <String, dynamic>{};
+      final guardEnabled = (overlapGuard['enabled'] as bool?) ?? true;
       if (currentPage > 1 &&
           items.length >= 5 &&
           prevIds != null &&
           prevIds.isNotEmpty) {
-        final currentIds = items.map((item) => item.id).toSet();
         final overlapCount = currentIds.intersection(prevIds).length;
         final overlapRatio = overlapCount / currentIds.length;
-        final overlapGuard =
-            (paginationConfig['overlapGuard'] as Map?)
-                ?.cast<String, dynamic>() ??
-            const <String, dynamic>{};
-        final guardEnabled = (overlapGuard['enabled'] as bool?) ?? true;
         final guardThreshold = ((overlapGuard['threshold'] as num?) ?? 0.8)
             .toDouble();
         if (guardEnabled && overlapRatio >= guardThreshold) {
@@ -572,6 +578,25 @@ extension _GenericScraperBrowse on GenericScraperAdapter {
           );
           hasNext = false;
         }
+      }
+
+      // Exact-duplicate loop guard for `mode: paged`: sources that repeat
+      // the identical page forever (sfmcompile serves the same IDs through
+      // `/page/999/`) stop here even below the overlap count threshold.
+      final pagedMode = (paginationConfig['mode'] as String?) == 'paged';
+      if (pagedMode &&
+          guardEnabled &&
+          currentPage > 1 &&
+          prevIds != null &&
+          prevIds.isNotEmpty &&
+          currentIds.length == prevIds.length &&
+          currentIds.containsAll(prevIds)) {
+        _logger.w(
+          '$_sourceId paged loop guard: page $currentPage repeats the '
+          'identical ${currentIds.length} IDs as the previous page; '
+          'stopping pagination for $overlapKey',
+        );
+        hasNext = false;
       }
 
       if (paginationCacheKey != null) {

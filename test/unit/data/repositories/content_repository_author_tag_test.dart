@@ -162,14 +162,30 @@ void main() {
     expect(item.name, 'artist:Han Se');
   });
 
-  test('plain tag is unaffected and carries no type prefix', () async {
+  test('plain tag keeps the type prefix for scraper routing', () async {
     await repository.getContentByTag(
       tag: const Tag(id: 0, name: 'Action', type: 'tag', count: 0),
     );
 
     final item = captured().includeTags.single;
     expect(item.type, 'tag');
-    expect(item.name, 'Action');
+    expect(item.name, 'tag:Action');
+  });
+
+  test('genre tag keeps the type prefix for scraper routing', () async {
+    await repository.getContentByTag(
+      tag: const Tag(
+        id: 0,
+        name: 'Action',
+        type: 'genre',
+        count: 0,
+        slug: 'action',
+      ),
+    );
+
+    final item = captured().includeTags.single;
+    expect(item.type, 'genre');
+    expect(item.name, 'genre:action');
   });
 
   test(
