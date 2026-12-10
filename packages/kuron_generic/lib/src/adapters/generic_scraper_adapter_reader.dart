@@ -12,29 +12,14 @@ extension _GenericScraperReader on GenericScraperAdapter {
     final scraper = rawConfig['scraper'] as Map<String, dynamic>?;
     final urlPatternsCfg =
         (scraper?['urlPatterns'] as Map?)?.cast<String, dynamic>() ?? {};
-    final chapterTemplate = _searchRouting.patternUrl(
-      urlPatternsCfg,
-      'chapter',
-    );
-    if (chapterTemplate.isEmpty) return null;
-
-    // Normalize: strip the chapter template's static prefix from chapterId.
-    // Some configs have a broad regex that produces IDs already containing the
-    // prefix (e.g. "/manhwa/queen-bee/side-story-3"), causing double prefix when
-    // buildDetailUrl prepends it again. Strip leading /baseUrl/path segments
-    // that match the template's static part.
-    final normalizedId = _normalizeChapterIdForTemplate(
-      chapterId,
-      chapterTemplate,
-    );
-    final url = _urlBuilder.buildDetailUrl(chapterTemplate, normalizedId);
     final selectors = (scraper?['selectors'] as Map<String, dynamic>?) ?? {};
     final readerConfig = selectors['reader'] as Map<String, dynamic>?;
 
     // `reader.video.mode: directChapterUrl`: the chapter id IS the final media
     // URL (e.g. XDuanju's HLS playlist). Validate it against network.allowedHosts
-    // BEFORE any HTTP GET — no chapter HTML is fetched, no sniffing runs. A
-    // disallowed host yields an empty result, never a network request.
+    // BEFORE checking urlPatterns.chapter or doing any HTTP GET — no chapter
+    // HTML is fetched, no sniffing runs. A disallowed host yields an empty
+    // result, never a network request.
     final directVideo = readerConfig == null
         ? null
         : (readerConfig['video'] as Map?)?.cast<String, dynamic>();
@@ -74,6 +59,23 @@ extension _GenericScraperReader on GenericScraperAdapter {
       }
       return ChapterData(images: const [], videoReferer: referer);
     }
+
+    final chapterTemplate = _searchRouting.patternUrl(
+      urlPatternsCfg,
+      'chapter',
+    );
+    if (chapterTemplate.isEmpty) return null;
+
+    // Normalize: strip the chapter template's static prefix from chapterId.
+    // Some configs have a broad regex that produces IDs already containing the
+    // prefix (e.g. "/manhwa/queen-bee/side-story-3"), causing double prefix when
+    // buildDetailUrl prepends it again. Strip leading /baseUrl/path segments
+    // that match the template's static part.
+    final normalizedId = _normalizeChapterIdForTemplate(
+      chapterId,
+      chapterTemplate,
+    );
+    final url = _urlBuilder.buildDetailUrl(chapterTemplate, normalizedId);
 
     final chapterRequestHeaders = _resolveRequestHeaders(
       rawConfig,
