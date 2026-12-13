@@ -1,7 +1,7 @@
 name: nhasixapp
 description: "Kuron — Manga reader with offline support, multi-source search, AI translation, and privacy tools."
 publish_to: "none"
-version: 0.10.0+40
+version: 0.11.0+41
 
 environment:
   sdk: ^3.14.0

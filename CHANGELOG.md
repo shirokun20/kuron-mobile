@@ -8,6 +8,15 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ## [Unreleased]
 
+## [0.11.0+41] - 2026-12-13
+
+ - 🆕 (kuron_generic): add `aihuangdou.com` `/api/videos/{id}/episodes/{ep}/playback` HLS extraction to `JavPhase4Extractor` so episodes play natively with CDN auth headers instead of falling back to the web player.
+ - 🔧 (kuron_native,kuron_generic): add shared Cloudflare DoH + `ConnectionPool` (`VideoHttpClient`) and `DefaultLoadControl` buffering in `VideoPlayerActivity` and `KuronNativePlugin` for faster video streaming/downloads, and sort `fileUrl` streams to prefer `540`/`720`/`360` before `Source`.
+ - 🆕 (kuron_generic): extend `GenericRestAdapter` `fileUrl` mode with dynamic `idPrefixFromType` (`video/{id}` vs `image/{id}`), `imageItemsPath`/`imageTemplate` gallery fallback, and `coverBuilder.fallbackSelectors` for Iwara Videos + Images support.
+ - 🔧 (kuron_generic,ui): parse text-fraction pagination totals (`1 / 86`) in `html_field_extract.dart` and polish the Watch Hub wide hero spotlight card in `VideoHomeSlivers`.
+ - 🆕 (video,downloads,notifications): record completed MP4/HLS video downloads via `VideoDownloadCoordinator` into `DownloadsScreen`, support local `file://`/`content://` playback in `VideoPlaylistSessionStore` and `VideoPlayerActivity`, enable URI-aware deletion, and launch local video playback directly from notification taps (foreground, background, and cold-start).
+ - 🐛 (kuron_generic,kuron_native): fix pagination total parsing (`1,327`, relative/query/trailing paths, REST `$.pages`, duplicate-page loop guard, Livewire `wire:click`), structured tag routing and `splitDelimiter`/`tagsFromSeries` extraction, synthetic `/tv/...` chapter guards, `javtiful`/`hstream` `JavPhase4Extractor` resolution, `xduanju` `directChapterUrl` mode, `iwara` `fileUrl` 2-hop seam, and `VideoPlayerActivity` WebView repeated-redirect loop guard.
+
  - 🆕 (kuron_generic): add 0-WebView `EmbedHostExtractor` support for `hentaimo.com` / `v.aidorama.org` embeds so Erodrama and Aidorama play HLS streams directly in Media3 without VAST ads and support HLS download.
 
  - 🔧 (reader/video): compact `ReaderVideoStrip` server chips into a `Sources` picker sheet, replace native `AlertDialog` pickers in `VideoPlayerActivity` with a dark bottom-sheet, auto-hide the WebView fallback toolbar + `Sources` chip after 3.5s, and move WebView HTML server/resolution strips into Kuron's `Sources` sheet.
