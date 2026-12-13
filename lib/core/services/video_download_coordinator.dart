@@ -52,19 +52,15 @@ class VideoDownloadUpdate {
 /// `DownloadRefreshEvent`, and owns progressive MP4 completion notifications.
 class VideoDownloadCoordinator {
   VideoDownloadCoordinator({
-    KuronNative? native,
-    UserDataRepository? userDataRepository,
-    NotificationService? notificationService,
+    this._native,
+    this._userDataRepository,
+    this._notificationService,
     Future<String?> Function()? getCustomRootPath,
-    void Function()? onDownloadRecorded,
-    Duration pollInterval = const Duration(milliseconds: 500),
+    this._onDownloadRecorded,
+    this._pollInterval = const Duration(milliseconds: 500),
     Logger? logger,
-  }) : _native = native,
-       _userDataRepository = userDataRepository,
-       _notificationService = notificationService,
-       _getCustomRootPath = getCustomRootPath ?? StorageSettings.getCustomRootPath,
-       _onDownloadRecorded = onDownloadRecorded,
-       _pollInterval = pollInterval,
+  }) : _getCustomRootPath =
+           getCustomRootPath ?? StorageSettings.getCustomRootPath,
        _logger = logger ?? Logger();
 
   static const String videoOpenPrefix = 'video_open|';
@@ -295,7 +291,8 @@ class VideoDownloadCoordinator {
             }
           } else if (update.bytesDownloaded > 0) {
             final mbInt = (update.bytesDownloaded / (1024 * 1024)).floor();
-            if (mbInt > lastNotifiedMb && (mbInt % 2 == 0 || lastNotifiedMb < 0)) {
+            if (mbInt > lastNotifiedMb &&
+                (mbInt % 2 == 0 || lastNotifiedMb < 0)) {
               lastNotifiedMb = mbInt;
               await notifService?.updateDownloadProgress(
                 contentId: notifId,
