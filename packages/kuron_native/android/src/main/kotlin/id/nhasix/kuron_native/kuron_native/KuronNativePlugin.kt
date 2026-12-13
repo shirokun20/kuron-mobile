@@ -913,12 +913,10 @@ class KuronNativePlugin :
         referer: String?,
     ) {
         val state = videoDownloadStates[downloadId] ?: return
-        val client = OkHttpClient.Builder()
-            .connectTimeout(30, TimeUnit.SECONDS)
-            .readTimeout(120, TimeUnit.SECONDS)
-            .followRedirects(true)
-            .followSslRedirects(true)
-            .build()
+        val client = id.nhasix.kuron_native.kuron_native.download.VideoHttpClient.create(
+            connectTimeoutSeconds = 30,
+            readTimeoutSeconds = 120,
+        )
 
         val reqBuilder = okhttp3.Request.Builder()
             .url(url)

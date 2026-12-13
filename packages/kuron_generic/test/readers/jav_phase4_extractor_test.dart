@@ -417,5 +417,72 @@ void main() {
       expect(sources.single.kind, VideoStreamKind.progressive);
       expect(sources.single.mimeType, 'video/mp4');
     });
+
+    test('aihuangdou.com posts episode playback endpoint and forwards CDN auth headers', () async {
+      const episodeUrl = 'https://aihuangdou.com/video/34190/2/';
+      const pageHtml = '''
+        <script id="ninePlayData" type="application/json">
+          {"playbackEndpoint":"/api/videos/34190/episodes/__EP__/playback","current":{"n":2}}
+        </script>
+      ''';
+      Map<String, dynamic>? capturedHeaders;
+      String? capturedMethod;
+      final dio = Dio();
+      dio.interceptors.add(
+        InterceptorsWrapper(
+          onRequest: (options, handler) {
+            if (options.uri.toString() ==
+                'https://aihuangdou.com/api/videos/34190/episodes/2/playback') {
+              capturedMethod = options.method;
+              capturedHeaders = Map<String, dynamic>.from(options.headers);
+              return handler.resolve(
+                Response(
+                  requestOptions: options,
+                  statusCode: 200,
+                  data: {
+                    'data': {
+                      'cdn': {
+                        'authKey': 'x-cdn-auth',
+                        'authValue': 'token123',
+                        'app': '162',
+                      },
+                      'streams': {
+                        'main': 'https://yd-ymwq-hls.tjyyjk.cn/videos5/abc/abc.m3u8?v=3',
+                        'hevc': '',
+                      },
+                      'src': 'https://yd-ymwq-hls.tjyyjk.cn/videos5/abc/abc.m3u8?v=3',
+                    },
+                  },
+                ),
+              );
+            }
+            return handler.resolve(
+              Response(requestOptions: options, statusCode: 404),
+            );
+          },
+        ),
+      );
+
+      final sources = await EmbedHostExtractor.extractFromPage(
+        dio: dio,
+        pageUrl: episodeUrl,
+        html: pageHtml,
+        referer: episodeUrl,
+      );
+
+      expect(capturedMethod, 'POST');
+      expect(capturedHeaders?['Referer'], episodeUrl);
+      expect(capturedHeaders?['Origin'], 'https://aihuangdou.com');
+      expect(sources, hasLength(1));
+      expect(
+        sources.single.url,
+        'https://yd-ymwq-hls.tjyyjk.cn/videos5/abc/abc.m3u8?v=3',
+      );
+      expect(sources.single.kind, VideoStreamKind.hls);
+      expect(sources.single.mimeType, 'application/x-mpegURL');
+      expect(sources.single.referer, 'https://aihuangdou.com/');
+      expect(sources.single.headers['x-cdn-auth'], 'token123');
+      expect(sources.single.headers['x-cdn-app'], '162');
+    });
   });
 }

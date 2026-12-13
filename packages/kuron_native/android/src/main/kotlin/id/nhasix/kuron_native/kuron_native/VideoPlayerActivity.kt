@@ -53,9 +53,11 @@ import androidx.media3.common.util.UnstableApi
 import androidx.media3.datasource.DataSource
 import androidx.media3.datasource.DefaultDataSource
 import androidx.media3.datasource.okhttp.OkHttpDataSource
+import androidx.media3.exoplayer.DefaultLoadControl
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.ui.PlayerView
+import id.nhasix.kuron_native.kuron_native.download.VideoHttpClient
 import okhttp3.OkHttpClient
 import java.util.concurrent.TimeUnit
 
@@ -312,12 +314,7 @@ class VideoPlayerActivity : AppCompatActivity() {
     }
 
     private val okHttpClient: OkHttpClient by lazy {
-        OkHttpClient.Builder()
-            .connectTimeout(15, TimeUnit.SECONDS)
-            .readTimeout(25, TimeUnit.SECONDS)
-            .followRedirects(true)
-            .followSslRedirects(true)
-            .build()
+        VideoHttpClient.create(connectTimeoutSeconds = 15, readTimeoutSeconds = 25)
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -414,7 +411,19 @@ class VideoPlayerActivity : AppCompatActivity() {
         val existing = exoPlayer
         if (existing != null) return existing
 
-        val player = ExoPlayer.Builder(this).build().apply {
+        val loadControl = DefaultLoadControl.Builder()
+            .setBufferDurationsMs(
+                15_000,
+                50_000,
+                1_000,
+                2_000,
+            )
+            .build()
+
+        val player = ExoPlayer.Builder(this)
+            .setLoadControl(loadControl)
+            .build()
+            .apply {
             addListener(object : Player.Listener {
                 override fun onTracksChanged(tracks: Tracks) {
                     refreshQualityMenu()

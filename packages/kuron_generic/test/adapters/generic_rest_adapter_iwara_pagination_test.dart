@@ -275,5 +275,155 @@ void main() {
         isNull,
       );
     });
+
+    test('fileUrl sorts 540 before 360 and Source for faster default playback', () async {
+      final dio = Dio(BaseOptions(baseUrl: _apiBase));
+      final m = DioAdapter(dio: dio, matcher: const UrlRequestMatcher());
+      final adapter = _buildAdapter(dio);
+      _stubJson(m, detailUrl, {'id': 'E4P8b9bNaJbAHm', 'fileUrl': fileUrl});
+      _stubJson(m, fileUrl, [
+        {
+          'name': 'Source',
+          'type': 'video/mp4',
+          'src': {'view': '//acheron.iwara.tv/view?filename=src.mp4'},
+        },
+        {
+          'name': '360',
+          'type': 'video/mp4',
+          'src': {'view': '//acheron.iwara.tv/view?filename=360.mp4'},
+        },
+        {
+          'name': '540',
+          'type': 'video/mp4',
+          'src': {'view': '//acheron.iwara.tv/view?filename=540.mp4'},
+        },
+      ]);
+
+      final result = await adapter.fetchChapterImages(
+        'E4P8b9bNaJbAHm',
+        _fileUrlConfig(),
+      );
+      expect(
+        result!.videoSources.map((s) => s.label).toList(),
+        ['540', '360', 'Source'],
+      );
+    });
+
+    test('fileUrl falls back to imageItemsPath when fileUrl is absent (iwara images)', () async {
+      final dio = Dio(BaseOptions(baseUrl: _apiBase));
+      final m = DioAdapter(dio: dio, matcher: const UrlRequestMatcher());
+      final adapter = _buildAdapter(dio);
+      final cfg = _fileUrlConfig();
+      (cfg['api'] as Map<String, dynamic>)['images'] = {
+        'mode': 'fileUrl',
+        'fileUrlPath': r'$.fileUrl',
+        'imageItemsPath': r'$.files[*]',
+        'imageTemplate': 'https://i.iwara.tv/image/large/{id}/{name}',
+      };
+      _stubJson(m, detailUrl, {
+        'id': 'gx5Qc8uYdAeULI',
+        'files': [
+          {'id': 'img-1', 'name': 'one.png'},
+          {'id': 'img-2', 'name': 'two.png'},
+        ],
+      });
+
+      final result = await adapter.fetchChapterImages('E4P8b9bNaJbAHm', cfg);
+      expect(result, isNotNull);
+      expect(result!.videoSources, isEmpty);
+      expect(result.images, [
+        'https://i.iwara.tv/image/large/img-1/one.png',
+        'https://i.iwara.tv/image/large/img-2/two.png',
+      ]);
+    });
+  });
+
+  test('idPrefixFromType and coverBuilder fallbackSelectors distinguish videos vs images', () async {
+    final dio = Dio(BaseOptions(baseUrl: _apiBase));
+    final m = DioAdapter(dio: dio, matcher: const UrlRequestMatcher());
+    final adapter = _buildAdapter(dio);
+    final cfg = _searchConfig(pagination: {'startPage': 0});
+    final apiList = (cfg['api'] as Map<String, dynamic>)['list'] as Map<String, dynamic>;
+    apiList['idPrefixFromType'] = true;
+    final fields = Map<String, dynamic>.from(apiList['fields'] as Map);
+    fields['coverUrl'] = {
+      'type': 'coverBuilder',
+      'mangaIdPath': r'$.file.id',
+      'filenamePath': r'$.file.id',
+      'template': 'https://i.iwara.tv/image/thumbnail/{mangaId}/thumbnail-00.jpg',
+      'fallbackSelectors': [
+        {
+          'type': 'coverBuilder',
+          'mangaIdPath': r'$.thumbnail.id',
+          'filenamePath': r'$.thumbnail.name',
+          'template': 'https://i.iwara.tv/image/thumbnail/{mangaId}/{fileName}',
+        },
+      ],
+    };
+    apiList['fields'] = fields;
+
+    _stubJson(m, '$_apiBase/videos?page=0&limit=24', {
+      'page': 0,
+      'limit': 24,
+      'results': [
+        {'id': 'v1', 'title': 'Vid', 'file': {'id': 'f1'}},
+        {'id': 'i1', 'title': 'Img', 'thumbnail': {'id': 't1', 'name': 't1.png'}},
+      ],
+    });
+
+    final res = await adapter.search(const SearchFilter(page: 1), cfg);
+    expect(res.items.map((e) => e.id).toList(), ['video/v1', 'image/i1']);
+    expect(res.items[0].coverUrl, 'https://i.iwara.tv/image/thumbnail/f1/thumbnail-00.jpg');
+    expect(res.items[1].coverUrl, 'https://i.iwara.tv/image/thumbnail/t1/t1.png');
+  });
+
+  test('fetchDetail preserves video/image prefix and fetchChapterImages resolves /{id0}/{id1}', () async {
+    final dio = Dio(BaseOptions(baseUrl: _apiBase));
+    final m = DioAdapter(dio: dio, matcher: const UrlRequestMatcher());
+    final adapter = _buildAdapter(dio);
+    final cfg = _fileUrlConfig();
+    final api = cfg['api'] as Map<String, dynamic>;
+    api['endpoints'] = {
+      'detail': '/{id0}/{id1}',
+      'images': '/{id0}/{id1}',
+    };
+    api['list'] = {
+      'idPrefixFromType': true,
+      'items': r'$.results[*]',
+      'fields': {'id': {'selector': r'$.id'}},
+    };
+    api['detail'] = {
+      'fields': {
+        'id': {'selector': r'$.id'},
+        'title': {'selector': r'$.title'},
+      },
+    };
+
+    const videoEndpoint = '$_apiBase/video/E4P8b9bNaJbAHm';
+    const fileUrl = 'https://filesq.iwara.tv/file/abc?expires=99&hash=xyz';
+    _stubJson(m, videoEndpoint, {
+      'id': 'E4P8b9bNaJbAHm',
+      'title': 'Test Video',
+      'fileUrl': fileUrl,
+    });
+    _stubJson(m, fileUrl, [
+      {
+        'name': '540',
+        'type': 'video/mp4',
+        'src': {'view': '//acheron.iwara.tv/view?filename=540.mp4'},
+      },
+    ]);
+
+    final detail = await adapter.fetchDetail('video/E4P8b9bNaJbAHm', cfg);
+    expect(detail.content.id, 'video/E4P8b9bNaJbAHm');
+
+    final ch = await adapter.fetchChapterImages(detail.content.id, cfg);
+    expect(ch, isNotNull);
+    expect(ch!.videoSources.single.label, '540');
+
+    // Legacy unprefixed bookmark fallback also resolves /video/{id}
+    final chLegacy = await adapter.fetchChapterImages('E4P8b9bNaJbAHm', cfg);
+    expect(chLegacy, isNotNull);
+    expect(chLegacy!.videoSources.single.label, '540');
   });
 }

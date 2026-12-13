@@ -20,7 +20,9 @@ class JavPhase4Extractor {
         host.endsWith('.jav.guru') ||
         host.contains('nontonanime.id') ||
         host == 'hstream.moe' ||
-        host.endsWith('.hstream.moe');
+        host.endsWith('.hstream.moe') ||
+        host == 'aihuangdou.com' ||
+        host.endsWith('.aihuangdou.com');
   }
 
   static Future<List<VideoStreamSource>> extract({
@@ -73,6 +75,17 @@ class JavPhase4Extractor {
         dio: dio,
         uri: uri,
         pageUrl: pageUrl,
+        serverIdPrefix: serverIdPrefix,
+        serverLabelPrefix: serverLabelPrefix,
+        cancelToken: cancelToken,
+      );
+    }
+    if (host == 'aihuangdou.com' || host.endsWith('.aihuangdou.com')) {
+      return _extractAihuangdou(
+        dio: dio,
+        uri: uri,
+        pageUrl: pageUrl,
+        html: html,
         serverIdPrefix: serverIdPrefix,
         serverLabelPrefix: serverLabelPrefix,
         cancelToken: cancelToken,
@@ -704,5 +717,142 @@ class JavPhase4Extractor {
   static int? _qualityHeight(String label) {
     final match = RegExp(r'(\d{3,4})p', caseSensitive: false).firstMatch(label);
     return match == null ? null : int.tryParse(match.group(1) ?? '');
+  }
+
+  // ── aihuangdou.com ────────────────────────────────────────────────────────
+
+  static Future<List<VideoStreamSource>> _extractAihuangdou({
+    required Dio dio,
+    required Uri uri,
+    required String pageUrl,
+    required String html,
+    String? serverIdPrefix,
+    String? serverLabelPrefix,
+    CancelToken? cancelToken,
+  }) async {
+    final origin = '${uri.scheme}://${uri.host}';
+    final referer = '$origin/';
+
+    var apiPath = '';
+    if (html.isNotEmpty) {
+      final playDataEl = html_parser.parse(html).querySelector('#ninePlayData');
+      final rawJson = playDataEl?.text.trim() ?? '';
+      if (rawJson.isNotEmpty) {
+        try {
+          final parsed = json.decode(rawJson);
+          if (parsed is Map) {
+            final endpoint =
+                parsed['playbackEndpoint']?.toString().trim() ?? '';
+            final current = parsed['current'];
+            final epNum = (current is Map ? current['n'] : null)
+                ?.toString()
+                .trim();
+            if (endpoint.isNotEmpty && epNum != null && epNum.isNotEmpty) {
+              apiPath = endpoint.replaceAll('__EP__', epNum);
+            }
+          }
+        } catch (_) {}
+      }
+    }
+
+    if (apiPath.isEmpty) {
+      final segs = uri.pathSegments.where((s) => s.isNotEmpty).toList();
+      final videoIdx = segs.indexOf('video');
+      if (videoIdx == -1 || videoIdx + 1 >= segs.length) {
+        return const [];
+      }
+      final dramaId = segs[videoIdx + 1];
+      final ep = videoIdx + 2 < segs.length ? segs[videoIdx + 2] : '1';
+      apiPath = '/api/videos/$dramaId/episodes/$ep/playback';
+    }
+
+    final apiUrl = apiPath.startsWith('http') ? apiPath : '$origin$apiPath';
+
+    try {
+      final res = await dio.post<dynamic>(
+        apiUrl,
+        data: '{}',
+        cancelToken: cancelToken,
+        options: Options(
+          responseType: ResponseType.json,
+          headers: <String, dynamic>{
+            'Referer': pageUrl,
+            'Origin': origin,
+            'Content-Type': 'application/json',
+          },
+        ),
+      );
+      final body = res.data is String
+          ? json.decode(res.data as String)
+          : res.data;
+      if (body is! Map) return const [];
+      final data = body['data'];
+      if (data is! Map) return const [];
+
+      final headers = <String, String>{'Referer': referer};
+      final cdn = data['cdn'];
+      if (cdn is Map) {
+        final authKey = cdn['authKey']?.toString().trim() ?? '';
+        final authValue = cdn['authValue']?.toString().trim() ?? '';
+        final app = cdn['app']?.toString().trim() ?? '';
+        if (authKey.isNotEmpty && authValue.isNotEmpty) {
+          headers[authKey] = authValue;
+        }
+        if (app.isNotEmpty) {
+          headers['x-cdn-app'] = app;
+        }
+      }
+
+      final prefix = (serverIdPrefix == null || serverIdPrefix.isEmpty)
+          ? 'aihuangdou'
+          : serverIdPrefix;
+      final baseLabel = (serverLabelPrefix == null || serverLabelPrefix.isEmpty)
+          ? 'Main'
+          : serverLabelPrefix;
+
+      final candidates = <MapEntry<String, String>>[];
+      final streams = data['streams'];
+      if (streams is Map) {
+        final mainUrl = streams['main']?.toString().trim() ?? '';
+        final hevcUrl = streams['hevc']?.toString().trim() ?? '';
+        if (mainUrl.isNotEmpty) {
+          candidates.add(MapEntry('Main', mainUrl));
+        }
+        if (hevcUrl.isNotEmpty && hevcUrl != mainUrl) {
+          candidates.add(MapEntry('HEVC', hevcUrl));
+        }
+      }
+      final fallbackSrc = data['src']?.toString().trim() ?? '';
+      if (fallbackSrc.isNotEmpty &&
+          candidates.every((e) => e.value != fallbackSrc)) {
+        candidates.add(MapEntry('Main', fallbackSrc));
+      }
+
+      final out = <VideoStreamSource>[];
+      final seen = <String>{};
+      for (var i = 0; i < candidates.length; i++) {
+        final label = candidates[i].key;
+        final rawUrl = _unescape(candidates[i].value).trim();
+        if (!_isHttp(rawUrl) || !seen.add(rawUrl)) continue;
+        final path = Uri.tryParse(rawUrl)?.path.toLowerCase() ?? '';
+        final isMp4 = path.endsWith('.mp4');
+        out.add(
+          VideoStreamSource(
+            id: '$prefix-$i',
+            label: label,
+            url: rawUrl,
+            kind: isMp4 ? VideoStreamKind.progressive : VideoStreamKind.hls,
+            mimeType: isMp4 ? 'video/mp4' : 'application/x-mpegURL',
+            serverId: prefix,
+            serverLabel: '$baseLabel ($label)',
+            referer: referer,
+            headers: headers,
+          ),
+        );
+      }
+      return out;
+    } catch (_) {
+      return const [];
+    }
   }
 }

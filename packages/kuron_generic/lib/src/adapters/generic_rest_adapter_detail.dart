@@ -197,6 +197,14 @@ extension _GenericRestDetail on GenericRestAdapter {
         fieldsConfig,
         rawConfig: rawConfig,
       );
+      final idPrefixFromType =
+          (api['list'] as Map?)?['idPrefixFromType'] == true;
+      if (idPrefixFromType && contentId.contains('/')) {
+        final extractedId = fields['id']?.toString().trim() ?? '';
+        if (extractedId.isEmpty || !extractedId.contains('/')) {
+          fields['id'] = contentId;
+        }
+      }
 
       // Enrich tags/artists from configurable relationship mapping so UI chips
       // can carry stable IDs (e.g., UUID for authorOrArtist navigation).
@@ -480,7 +488,24 @@ extension _GenericRestDetail on GenericRestAdapter {
           break;
 
         case 'coverBuilder':
-          result[fieldName] = _buildCoverUrl(data, def, null) ?? '';
+          var builtCover = _buildCoverUrl(data, def, null) ?? '';
+          if (builtCover.isEmpty) {
+            final fallbacks = def['fallbackSelectors'];
+            if (fallbacks is List) {
+              for (final fb in fallbacks) {
+                if (fb is Map<String, dynamic>) {
+                  builtCover = _buildCoverUrl(data, fb, null) ?? '';
+                  if (builtCover.isNotEmpty) break;
+                } else if (fb is Map) {
+                  builtCover =
+                      _buildCoverUrl(data, fb.cast<String, dynamic>(), null) ??
+                      '';
+                  if (builtCover.isNotEmpty) break;
+                }
+              }
+            }
+          }
+          result[fieldName] = builtCover;
           break;
 
         default:

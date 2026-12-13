@@ -245,6 +245,7 @@ extension _GenericRestSearch on GenericRestAdapter {
         FieldSelector(selector: itemsPath),
       );
       final fieldsConfig = (apiList['fields'] as Map<String, dynamic>?) ?? {};
+      final idPrefixFromType = apiList['idPrefixFromType'] == true;
       final items = rawItems
           .map((item) {
             final fields = _extractRestFields(
@@ -252,6 +253,14 @@ extension _GenericRestSearch on GenericRestAdapter {
               fieldsConfig,
               rawConfig: rawConfig,
             );
+            if (idPrefixFromType) {
+              final rawId = fields['id']?.toString().trim() ?? '';
+              if (rawId.isNotEmpty && !rawId.contains('/')) {
+                final isImage =
+                    item['thumbnail'] is Map && item['file'] == null;
+                fields['id'] = '${isImage ? 'image' : 'video'}/$rawId';
+              }
+            }
             _resolveLanguageTagMap(fields, rawConfig);
             final mapped = GenericContentMapper.toListItem(
               fields,

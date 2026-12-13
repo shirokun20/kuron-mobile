@@ -1198,7 +1198,13 @@ class GenericRestAdapter implements GenericAdapter {
           _logger.w('$_sourceId fileUrl: no images/detail endpoint');
           return null;
         }
-        final detailUrl = _resolveRestUrl(endpoint, chapterId.trim());
+        var resolvedChapterId = chapterId.trim();
+        if (!resolvedChapterId.contains('/') &&
+            endpoint.contains('{id0}') &&
+            endpoint.contains('{id1}')) {
+          resolvedChapterId = 'video/$resolvedChapterId';
+        }
+        final detailUrl = _resolveRestUrl(endpoint, resolvedChapterId);
         await _prepareRequest(rawConfig, referer: _getBaseUrl(rawConfig));
         final detailResp = await _executeRequest<dynamic>(
           () => _dio.get<dynamic>(detailUrl, cancelToken: cancelToken),
@@ -1221,6 +1227,34 @@ class GenericRestAdapter implements GenericAdapter {
         }
         final trimmedFileUrl = fileUrl?.trim() ?? '';
         if (trimmedFileUrl.isEmpty) {
+          final imageItemsPath = imagesCfg['imageItemsPath']?.toString().trim();
+          final imageTemplate = imagesCfg['imageTemplate']?.toString().trim();
+          if (imageItemsPath != null &&
+              imageItemsPath.isNotEmpty &&
+              imageTemplate != null &&
+              imageTemplate.isNotEmpty) {
+            final imageEntries = _parser.extractItems(
+              detailData,
+              FieldSelector(selector: imageItemsPath),
+            );
+            final imageUrls = <String>[];
+            for (final entry in imageEntries) {
+              final id = entry['id']?.toString().trim() ?? '';
+              final name = entry['name']?.toString().trim() ?? '';
+              if (id.isEmpty || name.isEmpty) continue;
+              imageUrls.add(
+                imageTemplate
+                    .replaceAll('{id}', id)
+                    .replaceAll('{name}', name),
+              );
+            }
+            if (imageUrls.isNotEmpty) {
+              _logger.d(
+                '$_sourceId fileUrl image fallback: ${imageUrls.length} images for $chapterId',
+              );
+              return ChapterData(images: imageUrls);
+            }
+          }
           _logger.w('$_sourceId fileUrl: empty fileUrl for $chapterId');
           return null;
         }
@@ -1305,6 +1339,7 @@ class GenericRestAdapter implements GenericAdapter {
           _logger.d('$_sourceId fileUrl: no playable sources for $chapterId');
           return const ChapterData(images: [], videoSources: []);
         }
+        videos.sort(_compareFileUrlQuality);
         _logger.d(
           '$_sourceId fileUrl: ${videos.length} sources for $chapterId',
         );
@@ -1481,6 +1516,22 @@ class GenericRestAdapter implements GenericAdapter {
   // (`//acheron.iwara.tv/view?...&filename=<id>_360.mp4`) carry no video
   // extension in the path, so the `filename` query param and the entry
   // MIME type are consulted before falling back to path inference.
+  static int _compareFileUrlQuality(VideoStreamSource a, VideoStreamSource b) {
+    int rank(VideoStreamSource s) {
+      final h = s.qualityHeight;
+      if (h == 540) return 0;
+      if (h == 720) return 1;
+      if (h == 360) return 2;
+      if (h != null && h > 0) return 3;
+      return 4; // 'Source' / original last so fast streams start first
+    }
+
+    final ra = rank(a);
+    final rb = rank(b);
+    if (ra != rb) return ra.compareTo(rb);
+    return (a.qualityHeight ?? 99999).compareTo(b.qualityHeight ?? 99999);
+  }
+
   VideoStreamKind _inferFileUrlKind(String url, String? mime) {
     final lower = url.toLowerCase();
     if (lower.contains('.m3u8')) return VideoStreamKind.hls;
