@@ -1418,7 +1418,7 @@ extension _GenericScraperReader on GenericScraperAdapter {
           ..add(preferredFallbackPage);
         videoSources.clear();
         sniffedReferer = workingUrl;
-      } else if (videoSources.isEmpty) {
+      } else if (videoSources.isEmpty || videoMode == 'webviewSniff') {
         // Also try pure-Dart EmbedHostExtractor for static iframe URLs (e.g.,
         // AniHentai nhplayer.com, AnimeXin dailymotion, Anoboy blogger.com)
         // before falling back to WebView sniffing.
@@ -1468,7 +1468,7 @@ extension _GenericScraperReader on GenericScraperAdapter {
         // Javtiful media streams are extensionless and the page embeds `*_preview.mp4`
         // thumbnails that a generic sniffer can mistake for the main video.
         final skipGenericSniff = _sourceId == 'javtiful' && !sniffMode;
-        if (videoSources.isEmpty &&
+        if ((videoSources.isEmpty || sniffMode) &&
             !skipGenericSniff &&
             (videoUrls.isEmpty || sniffMode) &&
             sniffer != null) {

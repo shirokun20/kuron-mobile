@@ -75,15 +75,25 @@ extension _GenericRestSearch on GenericRestAdapter {
     if (rawParams != null && rawParams.isNotEmpty) {
       final rawMap = _parseRawQueryParams(rawParams);
       // Search endpoints often require a non-empty text query. When raw params
-      // have no text query (e.g. sort-only or category-only like video_type),
-      // route to allGalleries when available.
-      final String rawBrowseTmpl =
-          (!rawMap.keys.any(
-                (k) => ['query', 'q', 'search', 'keyword'].contains(k),
-              ) &&
-              endpoints['allGalleries'] is String
-          ? endpoints['allGalleries'] as String
-          : template);
+      // have no text query and only carry browse/catalog params (e.g. sort or
+      // allGalleries placeholders like {type}/{video_type}), route to
+      // allGalleries; keep `search` for structured search filters (e.g.
+      // MangaDex includedTags[] / authorOrArtist).
+      final allGalleriesTmpl = endpoints['allGalleries'];
+      final hasTextQuery = rawMap.keys.any(
+        (k) => const {'query', 'q', 'search', 'keyword'}.contains(k),
+      );
+      final isBrowseOnlyRaw =
+          allGalleriesTmpl != null &&
+          !hasTextQuery &&
+          (_extractPlaceholders(allGalleriesTmpl).any(rawMap.containsKey) ||
+              rawMap.keys.every(
+                (k) =>
+                    const {'sort', 'order', 'type', 'video_type'}.contains(k),
+              ));
+      final String rawBrowseTmpl = isBrowseOnlyRaw
+          ? allGalleriesTmpl
+          : template;
       final tagSearchTemplate = endpoints['tagSearch'] ?? '';
 
       // Check if we have a tagSearch endpoint and any raw params
@@ -346,8 +356,7 @@ extension _GenericRestSearch on GenericRestAdapter {
           } else if (totalPages == null) {
             // Envelopes without a usable total (`/videos.count` on iwara is
             // not a true total): a full page implies another page exists.
-            final pageSize =
-                int.tryParse(limitStr ?? '') ?? requestedPageSize;
+            final pageSize = int.tryParse(limitStr ?? '') ?? requestedPageSize;
             hasNext = items.isNotEmpty && items.length >= pageSize;
           }
         }
