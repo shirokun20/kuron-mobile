@@ -317,6 +317,11 @@
         "iconPath": "assets/icons/nhentai.png",
         "themeColor": "#d43726",
         "cardStyle": "standard",
-        "openInBrowserUrl": "https://nhentai.net"
+        "openInBrowserUrl": "https://nhentai.net",
+        "exposure": "adult",
+        "contentMode": "read",
+        "languages": [
+            "all"
+        ]
     }
 }
