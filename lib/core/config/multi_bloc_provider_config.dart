@@ -13,33 +13,20 @@ import 'package:nhasixapp/presentation/cubits/theme/theme_cubit.dart';
 class MultiBlocProviderConfig {
   static List<BlocProvider> data = [
     // Complex State Management (BLoCs)
-    BlocProvider<SplashBloc>(
-      create: (context) => getIt<SplashBloc>(),
-    ),
-    BlocProvider<HomeBloc>(
-      create: (context) => getIt<HomeBloc>(),
-    ),
-    BlocProvider<SearchBloc>(
-      create: (context) => getIt<SearchBloc>(),
-    ),
-    BlocProvider<DownloadBloc>(
-      create: (context) => getIt<DownloadBloc>(),
-    ),
+    BlocProvider<SplashBloc>(create: (context) => getIt<SplashBloc>()),
+    BlocProvider<HomeBloc>(create: (context) => getIt<HomeBloc>()),
+    BlocProvider<SearchBloc>(create: (context) => getIt<SearchBloc>()),
+    BlocProvider<DownloadBloc>(create: (context) => getIt<DownloadBloc>()),
 
     // Simple State Management (Cubits)
-    BlocProvider<NetworkCubit>(
-      create: (context) => getIt<NetworkCubit>(),
-    ),
-    BlocProvider<SettingsCubit>(
-      create: (context) => getIt<SettingsCubit>(),
-    ),
+    BlocProvider<NetworkCubit>(create: (context) => getIt<NetworkCubit>()),
+    BlocProvider<SettingsCubit>(create: (context) => getIt<SettingsCubit>()),
 
-    BlocProvider<ThemeCubit>(
-      create: (context) => getIt<ThemeCubit>(),
-    ),
+    BlocProvider<ThemeCubit>(create: (context) => getIt<ThemeCubit>()),
 
-    BlocProvider<SourceCubit>(
-      create: (context) => getIt<SourceCubit>(),
+    BlocProvider<SourceCubit>(create: (context) => getIt<SourceCubit>()),
+    BlocProvider<SourceInstallerCubit>(
+      create: (context) => getIt<SourceInstallerCubit>(),
     ),
     BlocProvider<FilterDataCubit>(
       create: (context) => getIt<FilterDataCubit>(),
@@ -50,9 +37,7 @@ class MultiBlocProviderConfig {
     ),
 
     // AppLockCubit for app lock gate + settings
-    BlocProvider<AppLockCubit>(
-      create: (context) => getIt<AppLockCubit>(),
-    ),
+    BlocProvider<AppLockCubit>(create: (context) => getIt<AppLockCubit>()),
 
     // App-wide WatchPlaybackCubit for tracked native video playback
     BlocProvider<WatchPlaybackCubit>(

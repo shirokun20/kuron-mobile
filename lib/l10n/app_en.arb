@@ -4978,12 +4978,12 @@
   "watchHubNsfwDisabled": "Enable NSFW content in Settings first",
   "contentLockedMessage": "This source is locked. Unlock 18+ to continue.",
   "manifestFilterAll": "All",
-  "manifestFilterKomik": "Komik Only",
+  "manifestFilterKomik": "Read",
   "manifestFilterHybrid": "Hybrid",
-  "manifestFilterMovie": "Movie / Nonton",
-  "sourceCategoryKomik": "Komik Only",
+  "manifestFilterMovie": "Stream",
+  "sourceCategoryKomik": "Read",
   "sourceCategoryHybrid": "Hybrid",
-  "sourceCategoryMovie": "Movie / Nonton",
+  "sourceCategoryMovie": "Stream",
   "sourceSafetySfw": "SFW",
   "sourceSafetyMixed": "Mixed 18+",
   "sourceSafetyAdult": "18+ NSFW",
@@ -5004,6 +5004,50 @@
   "hlsUnmeteredRequired": "Connect to an unmetered network to save this video.",
   "hlsOutputUnavailable": "The selected download folder is unavailable or cannot be written to.",
   "hlsDownloadFailed": "Could not save the HLS video.",
+  "manifestRatingSafe": "Safe",
+  "manifestRatingMix": "Mix",
+  "manifestRatingAdult": "18+",
+  "manifestUpdatesOnly": "Updates Only",
+  "manifestActionInstall": "Install",
+  "manifestActionUpdate": "Update",
+  "manifestStatusInstalled": "Installed",
+  "sourceCheckUpdates": "Check Updates",
+  "sourceCheckingUpdates": "Checking...",
+  "sourceUpdatesAvailableBanner": "{count} updates available",
+  "sourceUpdateAll": "Update All",
+  "sourceNoSavedManifests": "No saved manifest URLs yet. Add a manifest via Link first.",
+  "sourceUpToDateAll": "All installed sources are up to date.",
+  "sourceRequiresAppVersion": "Requires v{version}",
+  "sourceOriginConflictTitle": "Different Manifest Origin",
+  "sourceOriginConflictBody": "Source \"{sourceId}\" is currently installed from:\n{existingOrigin}\n\nOverwrite with the version from:\n{incomingOrigin}?",
+  "sourceOriginConflictConfirm": "Overwrite",
+  "@sourceUpdatesAvailableBanner": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "@sourceRequiresAppVersion": {
+    "placeholders": {
+      "version": {
+        "type": "String"
+      }
+    }
+  },
+  "@sourceOriginConflictBody": {
+    "placeholders": {
+      "sourceId": {
+        "type": "String"
+      },
+      "existingOrigin": {
+        "type": "String"
+      },
+      "incomingOrigin": {
+        "type": "String"
+      }
+    }
+  },
   "@hlsGigabytes": {
     "placeholders": {
       "size": {

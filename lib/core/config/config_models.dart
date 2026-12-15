@@ -45,6 +45,21 @@ int parseManifestSchemaVersion(dynamic raw) {
 
 int _manifestSchemaVersionToJson(int value) => value;
 
+List<String> _stringListFromJson(Object? raw) {
+  if (raw is! List) return const <String>[];
+  return raw
+      .whereType<Object>()
+      .map((e) => e.toString().trim())
+      .where((e) => e.isNotEmpty)
+      .toList(growable: false);
+}
+
+String? _schemaVersionStringFromJson(Object? raw) {
+  if (raw == null) return null;
+  final text = raw.toString().trim();
+  return text.isEmpty ? null : text;
+}
+
 @JsonSerializable(explicitToJson: true)
 class RemoteConfig {
   final SourceConfig? nhentai;
@@ -830,6 +845,10 @@ class SourceManifest {
   // Minimum app version required to use these configs.
   final String? minimumAppVersion;
 
+  // Canonical manifest URL & raw file base URL (v2 manifests).
+  final String? manifestUrl;
+  final String? rawBaseUrl;
+
   // Opaque extensions-compatibility payload, when the manifest ships one.
   // Kept as [Object] so unknown future shapes pass through untouched.
   final Object? extensionsCompat;
@@ -846,6 +865,8 @@ class SourceManifest {
     required this.schemaVersion,
     required this.lastUpdated,
     this.minimumAppVersion,
+    this.manifestUrl,
+    this.rawBaseUrl,
     this.extensionsCompat,
     this.appConfig,
     required this.installableSources,
@@ -906,6 +927,12 @@ class SourceManifestEntry {
   // Optional SHA-256 checksum for integrity validation.
   final String? checksum;
 
+  // Optional per-entry minimum compatible app version.
+  final String? minAppVersion;
+
+  // Optional ISO-8601 updated timestamp for this entry.
+  final String? updatedAt;
+
   // Metadata used by the Source Manager UI before the full config is downloaded.
   final SourceManifestMeta? meta;
 
@@ -917,6 +944,8 @@ class SourceManifestEntry {
     required this.version,
     required this.url,
     this.checksum,
+    this.minAppVersion,
+    this.updatedAt,
     this.meta,
   });
 
@@ -1000,6 +1029,21 @@ class SourceManifestMeta {
   @JsonKey(fromJson: _watchExposureFromJson, toJson: _watchExposureToJson)
   final WatchExposure? exposure;
 
+  /// Explicit catalog mode (`read` | `stream` | `hybrid`).
+  final String? contentMode;
+
+  /// Normalized or raw list of languages declared by the source.
+  @JsonKey(fromJson: _stringListFromJson, defaultValue: <String>[])
+  final List<String> languages;
+
+  /// Required runtime primitives declared by the config/manifest.
+  @JsonKey(fromJson: _stringListFromJson, defaultValue: <String>[])
+  final List<String> requiredPrimitives;
+
+  /// Config schema version declared in manifest `meta` (e.g. `"2.0"`).
+  @JsonKey(fromJson: _schemaVersionStringFromJson)
+  final String? schemaVersion;
+
   SourceManifestMeta({
     required this.displayName,
     this.description,
@@ -1016,6 +1060,10 @@ class SourceManifestMeta {
     this.videoLayout,
     this.watchRole,
     this.exposure,
+    this.contentMode,
+    this.languages = const <String>[],
+    this.requiredPrimitives = const <String>[],
+    this.schemaVersion,
   });
 
   factory SourceManifestMeta.fromJson(Map<String, dynamic> json) =>

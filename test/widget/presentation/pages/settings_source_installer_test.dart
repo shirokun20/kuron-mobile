@@ -1,0 +1,446 @@
+import 'dart:convert';
+import 'dart:io';
+
+import 'package:dio/dio.dart';
+import 'package:flutter/services.dart';
+import 'package:flutter_bloc/flutter_bloc.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:kuron_core/kuron_core.dart';
+import 'package:kuron_generic/kuron_generic.dart';
+import 'package:logger/logger.dart';
+import 'package:material_ui/material_ui.dart';
+import 'package:nhasixapp/core/config/remote_config_service.dart';
+import 'package:nhasixapp/core/network/source_health_monitor.dart';
+import 'package:nhasixapp/core/services/source_installer_service.dart';
+import 'package:nhasixapp/l10n/app_localizations.dart';
+import 'package:nhasixapp/presentation/cubits/source/source_cubit.dart';
+import 'package:nhasixapp/presentation/cubits/source_installer/source_installer_cubit.dart';
+import 'package:nhasixapp/presentation/pages/settings/settings_screen.dart';
+import 'package:shared_preferences/shared_preferences.dart';
+
+class _FakeHttpAdapter implements HttpClientAdapter {
+  _FakeHttpAdapter(this.handler);
+
+  final Future<ResponseBody> Function(RequestOptions options) handler;
+
+  @override
+  Future<ResponseBody> fetch(
+    RequestOptions options,
+    Stream<Uint8List>? requestStream,
+    Future<void>? cancelFuture,
+  ) => handler(options);
+
+  @override
+  void close({bool force = false}) {}
+}
+
+void main() {
+  TestWidgetsFlutterBinding.ensureInitialized();
+  const pathProviderChannel = MethodChannel('plugins.flutter.io/path_provider');
+
+  late Directory tempDir;
+  late Logger logger;
+  late Dio dio;
+  late RemoteConfigService remoteConfig;
+  late ContentSourceRegistry registry;
+  late SourceInstallerService installerService;
+  late SourceCubit sourceCubit;
+  late SourceInstallerCubit installerCubit;
+  late SourceHealthMonitor healthMonitor;
+
+  String configJson(String id, String version) => jsonEncode({
+    'source': id,
+    'version': version,
+    'baseUrl': 'https://example.com/$id',
+    'scraper': {
+      'enabled': true,
+      'urlPatterns': {'home': '/'},
+      'selectors': <String, dynamic>{},
+    },
+    'ui': {'displayName': id, 'iconPath': 'images/$id.png'},
+  });
+
+  setUp(() async {
+    SharedPreferences.setMockInitialValues(<String, Object>{
+      'saved_manifest_urls': ['https://cdn.example.com/manifest.json'],
+    });
+    tempDir = await Directory.systemTemp.createTemp('settings-installer-ui');
+    logger = Logger(level: Level.off);
+
+    TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+        .setMockMethodCallHandler(pathProviderChannel, (call) async {
+          return switch (call.method) {
+            'getApplicationDocumentsDirectory' => tempDir.path,
+            'getTemporaryDirectory' => tempDir.path,
+            _ => tempDir.path,
+          };
+        });
+
+    dio = Dio();
+    dio.httpClientAdapter = _FakeHttpAdapter((options) async {
+      final url = options.uri.toString();
+      if (url == 'https://cdn.example.com/manifest.json') {
+        return ResponseBody.fromString(
+          jsonEncode({
+            'schemaVersion': 2,
+            'lastUpdated': '2026-12-15T00:00:00Z',
+            'manifestUrl': 'https://cdn.example.com/manifest.json',
+            'rawBaseUrl': 'https://cdn.example.com/raw',
+            'installableSources': [
+              {
+                'id': 'komikcast',
+                'version': '1.2.0',
+                'url': 'config/id/komikcast-config.json',
+                'meta': {
+                  'displayName': 'Komikcast',
+                  'contentMode': 'read',
+                  'exposure': 'sfw',
+                  'languages': ['id'],
+                },
+              },
+              {
+                'id': 'anichin',
+                'version': '1.5.0',
+                'url': 'config/id/anichin-config.json',
+                'meta': {
+                  'displayName': 'Anichin',
+                  'contentMode': 'stream',
+                  'exposure': 'sfw',
+                  'languages': ['id'],
+                },
+              },
+              {
+                'id': 'hentairead',
+                'version': '1.1.0',
+                'url': 'config/en/hentairead-config.json',
+                'meta': {
+                  'displayName': 'HentaiRead',
+                  'contentMode': 'read',
+                  'contentType': 'doujinshi',
+                  'exposure': 'adult',
+                  'languages': ['en'],
+                },
+              },
+            ],
+          }),
+          200,
+          headers: {
+            Headers.contentTypeHeader: ['application/json'],
+          },
+        );
+      }
+      final match = RegExp(r'/([a-z0-9_.-]+)-config\.json$').firstMatch(url);
+      if (match != null) {
+        final id = match.group(1)!;
+        final version = switch (id) {
+          'komikcast' => '1.2.0',
+          'anichin' => '1.5.0',
+          'hentairead' => '1.1.0',
+          _ => '1.0.0',
+        };
+        return ResponseBody.fromString(
+          configJson(id, version),
+          200,
+          headers: {
+            Headers.contentTypeHeader: ['application/json'],
+          },
+        );
+      }
+      return ResponseBody.fromString('', 404);
+    });
+
+    remoteConfig = RemoteConfigService(dio: dio, logger: logger);
+    registry = ContentSourceRegistry();
+    final genericFactory = GenericSourceFactory(dio: dio, logger: logger);
+    installerService = SourceInstallerService(
+      dio: dio,
+      remoteConfig: remoteConfig,
+      registry: registry,
+      resolver: SourceFactoryResolver(
+        factories: const [],
+        defaultFactory: genericFactory,
+      ),
+      genericFactory: genericFactory,
+      logger: logger,
+      appVersion: '0.11.0',
+    );
+
+    await installerService.installCandidates([
+      SourceInstallCandidate(
+        sourceId: 'komikcast',
+        version: '1.0.0',
+        displayName: 'Komikcast',
+        description: null,
+        rawJson: configJson('komikcast', '1.0.0'),
+        isVerified: true,
+        manifestUrl: 'https://cdn.example.com/manifest.json',
+      ),
+      SourceInstallCandidate(
+        sourceId: 'anichin',
+        version: '1.0.0',
+        displayName: 'Anichin',
+        description: null,
+        rawJson: configJson('anichin', '1.0.0'),
+        isVerified: true,
+        manifestUrl: 'https://cdn.example.com/manifest.json',
+      ),
+    ], sourceLabel: 'test');
+
+    final prefs = await SharedPreferences.getInstance();
+    sourceCubit = SourceCubit(registry: registry, prefs: prefs, logger: logger);
+    installerCubit = SourceInstallerCubit(
+      installerService: installerService,
+      logger: logger,
+    );
+    healthMonitor = SourceHealthMonitor(
+      registry: registry,
+      dio: dio,
+      logger: logger,
+    );
+  });
+
+  tearDown(() async {
+    await installerCubit.close();
+    await sourceCubit.close();
+    healthMonitor.dispose();
+    TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+        .setMockMethodCallHandler(pathProviderChannel, null);
+    if (await tempDir.exists()) {
+      await tempDir.delete(recursive: true);
+    }
+  });
+
+  Widget wrap(Widget child) => MultiRepositoryProvider(
+    providers: [
+      RepositoryProvider<SourceInstallerService>.value(value: installerService),
+      RepositoryProvider<SourceHealthMonitor>.value(value: healthMonitor),
+    ],
+    child: MultiBlocProvider(
+      providers: [
+        BlocProvider<SourceCubit>.value(value: sourceCubit),
+        BlocProvider<SourceInstallerCubit>.value(value: installerCubit),
+      ],
+      child: MaterialApp(
+        localizationsDelegates: AppLocalizations.localizationsDelegates,
+        supportedLocales: const [Locale('en')],
+        home: child,
+      ),
+    ),
+  );
+
+  testWidgets(
+    'SourceManagerScreen checks updates, renders Update All banner, and executes one-click update',
+    (tester) async {
+      tester.view.physicalSize = const Size(1080, 1920);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+
+      await tester.pumpWidget(
+        wrap(
+          SourceManagerScreen(
+            healthMonitor: healthMonitor,
+            installerService: installerService,
+            installerCubit: installerCubit,
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      expect(find.text('Check Updates'), findsOneWidget);
+
+      await tester.tap(find.text('Check Updates'));
+      await tester.runAsync(
+        () => Future<void>.delayed(const Duration(milliseconds: 50)),
+      );
+      await tester.pumpAndSettle();
+
+      // Update All banner appears when >= 2 updates are available.
+      expect(find.text('2 updates available'), findsOneWidget);
+      expect(find.text('Update All'), findsOneWidget);
+
+      // Interactive Update (vOld -> vNew) button appears per updatable row.
+      expect(find.text('Update (1.0.0 → 1.2.0)'), findsOneWidget);
+      expect(find.text('Update (1.0.0 → 1.5.0)'), findsOneWidget);
+
+      // One-click update for komikcast directly without re-entering link.
+      final komikUpdateBtn = find.text('Update (1.0.0 → 1.2.0)');
+      await tester.ensureVisible(komikUpdateBtn);
+      await tester.pumpAndSettle();
+      await tester.tap(komikUpdateBtn);
+      await tester.pump();
+      for (var i = 0; i < 20; i++) {
+        await tester.runAsync(
+          () => Future<void>.delayed(const Duration(milliseconds: 10)),
+        );
+        await tester.pump(const Duration(milliseconds: 10));
+        if (installerCubit.state.activeItemIds.isEmpty) break;
+      }
+      expect(
+        installerCubit.state.activeItemIds,
+        isEmpty,
+        reason: 'errors=${installerCubit.state.itemErrors}',
+      );
+      await tester.pumpAndSettle();
+
+      expect(remoteConfig.getInstalledVersion('komikcast'), '1.2.0');
+      expect(find.text('Update (1.0.0 → 1.2.0)'), findsNothing);
+      // Banner disappears when fewer than 2 updates remain.
+      expect(find.text('Update All'), findsNothing);
+    },
+  );
+
+  testWidgets(
+    'Manifest Browser Sheet renders Read/Stream/Hybrid, Safe/Mix/18+, dynamic languages & inline install',
+    (tester) async {
+      tester.view.physicalSize = const Size(1080, 1920);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+
+      await tester.pumpWidget(
+        wrap(
+          SourceManagerScreen(
+            healthMonitor: healthMonitor,
+            installerService: installerService,
+            installerCubit: installerCubit,
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      // Open "Add via Link" dialog.
+      await tester.tap(find.text('Add via Link'));
+      await tester.pumpAndSettle();
+
+      await tester.enterText(
+        find.byType(TextField).last,
+        'https://cdn.example.com/manifest.json',
+      );
+      await tester.tap(find.text('Install'));
+      await tester.runAsync(
+        () => Future<void>.delayed(const Duration(milliseconds: 50)),
+      );
+      await tester.pumpAndSettle();
+
+      // Verify Mode filter chips: Read, Stream, Hybrid (plus All).
+      expect(find.text('Read'), findsWidgets);
+      expect(find.text('Stream'), findsWidgets);
+      expect(find.text('Hybrid'), findsWidgets);
+
+      // Verify Rating filter chips: Safe, Mix, 18+.
+      expect(find.text('Safe'), findsOneWidget);
+      expect(find.text('Mix'), findsOneWidget);
+      expect(find.text('18+'), findsOneWidget);
+
+      // Verify Updates Only toggle & inline Install / Update buttons.
+      expect(find.text('Updates Only'), findsOneWidget);
+      expect(find.text('Update'), findsNWidgets(2));
+      expect(find.text('Install'), findsOneWidget);
+
+      // Tap inline Install for hentairead — updates in place without closing sheet.
+      final installBtn = find.text('Install');
+      await tester.ensureVisible(installBtn);
+      await tester.pumpAndSettle();
+      await tester.tap(installBtn);
+      await tester.pump();
+      for (var i = 0; i < 20; i++) {
+        await tester.runAsync(
+          () => Future<void>.delayed(const Duration(milliseconds: 10)),
+        );
+        await tester.pump(const Duration(milliseconds: 10));
+        if (installerCubit.state.activeItemIds.isEmpty &&
+            remoteConfig.getInstalledVersion('hentairead') == '1.1.0') {
+          break;
+        }
+      }
+      await tester.pumpAndSettle();
+
+      expect(remoteConfig.getInstalledVersion('hentairead'), '1.1.0');
+      expect(find.text('From Manifest'), findsOneWidget);
+      expect(find.text('Installed'), findsOneWidget);
+
+      // Verify checkboxes update Install Selected (N).
+      await tester.tap(find.byType(Checkbox).first);
+      await tester.pumpAndSettle();
+      expect(find.textContaining('(1)'), findsOneWidget);
+
+      // Close sheet cleanly.
+      await tester.tap(find.text('Cancel'));
+      await tester.pumpAndSettle();
+    },
+  );
+
+  testWidgets(
+    'SourceManagerScreen prompts confirmation when overwriting installed source from a different manifestUrl origin',
+    (tester) async {
+      tester.view.physicalSize = const Size(1080, 1920);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+
+      // Re-install komikcast with a different manifestUrl origin.
+      await tester.runAsync(
+        () => installerService.installCandidates([
+          SourceInstallCandidate(
+            sourceId: 'komikcast',
+            version: '1.0.0',
+            displayName: 'Komikcast',
+            description: null,
+            rawJson: configJson('komikcast', '1.0.0'),
+            isVerified: true,
+            manifestUrl: 'https://other-origin.example/manifest.json',
+          ),
+        ], sourceLabel: 'test'),
+      );
+
+      await tester.pumpWidget(
+        wrap(
+          SourceManagerScreen(
+            healthMonitor: healthMonitor,
+            installerService: installerService,
+            installerCubit: installerCubit,
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.text('Check Updates'));
+      await tester.runAsync(
+        () => Future<void>.delayed(const Duration(milliseconds: 50)),
+      );
+      await tester.pumpAndSettle();
+
+      final komikUpdateBtn = find.text('Update (1.0.0 → 1.2.0)');
+      await tester.ensureVisible(komikUpdateBtn);
+      await tester.pumpAndSettle();
+      await tester.tap(komikUpdateBtn);
+      await tester.pump();
+      await tester.runAsync(
+        () => Future<void>.delayed(const Duration(milliseconds: 25)),
+      );
+      await tester.pumpAndSettle();
+
+      // Origin conflict confirmation dialog appears.
+      expect(find.text('Different Manifest Origin'), findsOneWidget);
+      expect(find.text('Overwrite'), findsOneWidget);
+
+      // Confirm overwrite -> proceeds to install v1.2.0.
+      await tester.tap(find.text('Overwrite'));
+      await tester.pump();
+      for (var i = 0; i < 20; i++) {
+        await tester.runAsync(
+          () => Future<void>.delayed(const Duration(milliseconds: 10)),
+        );
+        await tester.pump(const Duration(milliseconds: 10));
+        if (installerCubit.state.activeItemIds.isEmpty &&
+            remoteConfig.getInstalledVersion('komikcast') == '1.2.0') {
+          break;
+        }
+      }
+      await tester.pumpAndSettle();
+
+      expect(remoteConfig.getInstalledVersion('komikcast'), '1.2.0');
+    },
+  );
+}

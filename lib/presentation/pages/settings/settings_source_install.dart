@@ -15,11 +15,36 @@ SourceInstallerService _resolveInstaller(
   }
 }
 
+SourceInstallerCubit? _resolveOptionalInstallerCubit(
+  BuildContext context, [
+  SourceInstallerCubit? cubit,
+]) {
+  if (cubit != null) return cubit;
+  try {
+    return context.read<SourceInstallerCubit>();
+  } catch (_) {
+    return null;
+  }
+}
+
+bool _resolveShowNsfwContent(BuildContext context) {
+  try {
+    final settingsState = context.read<SettingsCubit>().state;
+    if (settingsState is SettingsLoaded) {
+      return settingsState.preferences.showNsfwContent;
+    }
+  } catch (_) {
+    // Minimal test trees without SettingsCubit default to allowing all chips.
+  }
+  return true;
+}
+
 Widget _buildSourceInstallCard(
   ThemeData theme,
   AppLocalizations l10n,
   BuildContext context, {
   SourceInstallerService? service,
+  SourceInstallerCubit? installerCubit,
 }) {
   return Column(
     crossAxisAlignment: CrossAxisAlignment.start,
@@ -29,12 +54,12 @@ Widget _buildSourceInstallCard(
         l10n.availableSources,
         theme,
       ),
-      const SizedBox(height: 12),
+      const SizedBox(height: DesignTokens.spaceMd),
       buildSettingsCard([
         ListTile(
           contentPadding: const EdgeInsets.symmetric(
-            horizontal: 16,
-            vertical: 4,
+            horizontal: DesignTokens.spaceLg,
+            vertical: DesignTokens.spaceXs,
           ),
           title: Text(
             l10n.settingsCustomSourceTitle,
@@ -51,22 +76,33 @@ Widget _buildSourceInstallCard(
           ),
         ),
         Padding(
-          padding: const EdgeInsets.fromLTRB(16, 0, 16, 12),
+          padding: const EdgeInsets.fromLTRB(
+            DesignTokens.spaceLg,
+            0,
+            DesignTokens.spaceLg,
+            DesignTokens.spaceMd,
+          ),
           child: Row(
             children: [
               Expanded(
                 child: OutlinedButton.icon(
-                  onPressed: () =>
-                      _installSourceFromLink(context, service: service),
+                  onPressed: () => _installSourceFromLink(
+                    context,
+                    service: service,
+                    installerCubit: installerCubit,
+                  ),
                   icon: const Icon(Icons.link),
                   label: Text(l10n.settingsAddViaLink),
                 ),
               ),
-              const SizedBox(width: 12),
+              const SizedBox(width: DesignTokens.spaceMd),
               Expanded(
                 child: OutlinedButton.icon(
-                  onPressed: () =>
-                      _installSourceFromZip(context, service: service),
+                  onPressed: () => _installSourceFromZip(
+                    context,
+                    service: service,
+                    installerCubit: installerCubit,
+                  ),
                   icon: const Icon(Icons.folder_zip_outlined),
                   label: Text(l10n.settingsImportZip),
                 ),
@@ -87,228 +123,622 @@ Widget _buildInstalledSourcesList(
   VoidCallback runHealthCheck,
   String searchQuery, {
   SourceInstallerService? service,
+  SourceInstallerCubit? installerCubit,
 }) {
   final installer = _resolveInstaller(context, service);
+  final cubit = _resolveOptionalInstallerCubit(context, installerCubit);
 
-  return BlocBuilder<SourceCubit, SourceState>(
-    builder: (context, srcState) {
-      final filteredSources = srcState.availableSources
-          .where((s) {
-            if (searchQuery.isEmpty) return true;
-            final q = searchQuery.toLowerCase();
-            return s.displayName.toLowerCase().contains(q) ||
-                s.id.toLowerCase().contains(q);
-          })
-          .toList(growable: false);
-      final reachableCount = filteredSources
-          .where((s) => healthStatuses[s.id] == SourceHealthStatus.reachable)
-          .length;
-      return buildSettingsCard([
-        ListTile(
-          contentPadding: const EdgeInsets.symmetric(
-            horizontal: 16,
-            vertical: 4,
-          ),
-          title: Text(
-            l10n.sourceSelectorSelectSource,
-            style: TextStyleConst.bodyLarge.copyWith(
-              fontWeight: FontWeight.w600,
-              color: theme.colorScheme.onSurface,
+  Widget buildWithInstallerState(SourceInstallerState installerState) {
+    return BlocBuilder<SourceCubit, SourceState>(
+      builder: (context, srcState) {
+        final filteredSources = srcState.availableSources
+            .where((s) {
+              if (searchQuery.isEmpty) return true;
+              final q = searchQuery.toLowerCase();
+              return s.displayName.toLowerCase().contains(q) ||
+                  s.id.toLowerCase().contains(q);
+            })
+            .toList(growable: false);
+        final reachableCount = filteredSources
+            .where((s) => healthStatuses[s.id] == SourceHealthStatus.reachable)
+            .length;
+        final compatibleUpdates = installerState.compatibleUpdates;
+
+        return buildSettingsCard([
+          ListTile(
+            contentPadding: const EdgeInsets.symmetric(
+              horizontal: DesignTokens.spaceLg,
+              vertical: DesignTokens.spaceXs,
+            ),
+            title: Text(
+              l10n.sourceSelectorSelectSource,
+              style: TextStyleConst.bodyLarge.copyWith(
+                fontWeight: FontWeight.w600,
+                color: theme.colorScheme.onSurface,
+              ),
+            ),
+            subtitle: Text(
+              l10n.nSourcesInstalled(srcState.availableSources.length),
+              style: TextStyleConst.bodySmall.copyWith(
+                color: theme.colorScheme.onSurfaceVariant,
+              ),
             ),
           ),
-          subtitle: Text(
-            AppLocalizations.of(context)!
-                .nSourcesInstalled(srcState.availableSources.length),
-            style: TextStyleConst.bodySmall.copyWith(
-              color: theme.colorScheme.onSurfaceVariant,
-            ),
-          ),
-        ),
-        if (filteredSources.isNotEmpty)
-          Padding(
-            padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
-            child: Row(
-              children: [
-                Expanded(
-                  child: Text(
-                    '$reachableCount/${filteredSources.length} sources reachable',
-                    style: TextStyleConst.bodySmall.copyWith(
-                      color: reachableCount == filteredSources.length
-                          ? theme.colorScheme.primary
-                          : theme.colorScheme.error,
-                    ),
-                  ),
-                ),
-                TextButton.icon(
-                  onPressed: () => runHealthCheck(),
-                  icon: const Icon(Icons.refresh, size: 18),
-                  label: const Text('Check All'),
-                  style: TextButton.styleFrom(
-                    foregroundColor: theme.colorScheme.primary,
-                    padding: const EdgeInsets.symmetric(horizontal: 12),
-                    minimumSize: Size.zero,
-                    tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-                  ),
-                ),
-              ],
-            ),
-          ),
-        if (filteredSources.isEmpty)
-          Padding(
-            padding: const EdgeInsets.fromLTRB(16, 4, 16, 16),
-            child: Column(
-              children: [
-                KuroMascot(
-                  mood: searchQuery.isNotEmpty
-                      ? KuroMood.cry
-                      : KuroMood.waiting,
-                  size: 96,
-                ),
-                const SizedBox(height: 8),
-                Text(
-                  searchQuery.isNotEmpty
-                      ? l10n.sourceSelectorNoResults
-                      : l10n.sourceSelectorNoSourceSelected,
-                  textAlign: TextAlign.center,
-                  style: TextStyleConst.bodySmall.copyWith(
-                    color: theme.colorScheme.onSurfaceVariant,
-                  ),
-                ),
-              ],
-            ),
-          )
-        else
-          ...installer
-              .sortSourcesUpdateFirst(filteredSources, (source) => source.id)
-              .map((ranked) {
-                final source = ranked.source;
-                final isActive = srcState.activeSource?.id == source.id;
-                final canUninstall = source.id != 'nhentai';
-                final health =
-                    healthStatuses[source.id] ?? SourceHealthStatus.unknown;
-                final sourceInfo = installer.resolveDisplayInfo(source.id);
-                final hasUpdate =
-                    ranked.status == SourceVersionStatus.updateAvailable;
-                final description = sourceInfo.description;
-                final subtitle = (description != null && description.isNotEmpty)
-                    ? '$description\n${sourceInfo.idWithVersion}'
-                    : sourceInfo.idWithVersion;
-                final category = shelfCategoryFor(
-                  sourceId: source.id,
-                  watchRole: sourceInfo.watchRole,
-                  videoLayout: sourceInfo.videoLayout,
-                  contentType: sourceInfo.contentType,
-                );
-                final safety = shelfSafetyFor(
-                  sourceId: source.id,
-                  watchRole: sourceInfo.watchRole,
-                  exposure: sourceInfo.exposure,
-                  videoLayout: sourceInfo.videoLayout,
-                  contentType: sourceInfo.contentType,
-                );
-                return ListTile(
-                  contentPadding: const EdgeInsets.symmetric(
-                    horizontal: 16,
-                    vertical: 2,
-                  ),
-                  leading: buildHealthDot(source, health, theme),
-                  title: Text(
-                    source.displayName,
-                    style: TextStyleConst.bodyMedium.copyWith(
-                      fontWeight: FontWeight.w600,
-                      color: theme.colorScheme.onSurface,
-                    ),
-                  ),
-                  subtitle: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    mainAxisSize: MainAxisSize.min,
+          if (filteredSources.isNotEmpty)
+            Padding(
+              padding: const EdgeInsets.fromLTRB(
+                DesignTokens.spaceLg,
+                0,
+                DesignTokens.spaceLg,
+                DesignTokens.spaceSm,
+              ),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  Row(
                     children: [
-                      Text(
-                        subtitle,
-                        maxLines: 2,
-                        overflow: TextOverflow.ellipsis,
-                        style: TextStyleConst.bodySmall.copyWith(
-                          color: theme.colorScheme.onSurfaceVariant,
+                      Expanded(
+                        child: Text(
+                          '$reachableCount/${filteredSources.length} sources reachable',
+                          style: TextStyleConst.bodySmall.copyWith(
+                            color: reachableCount == filteredSources.length
+                                ? theme.colorScheme.primary
+                                : theme.colorScheme.error,
+                          ),
                         ),
                       ),
-                      const SizedBox(height: 4),
-                      _shelfBadgeRow(
-                        context,
-                        category: category,
-                        safety: safety,
+                      TextButton.icon(
+                        onPressed: runHealthCheck,
+                        icon: const Icon(Icons.refresh, size: 18),
+                        label: const Text('Check All'),
+                        style: TextButton.styleFrom(
+                          foregroundColor: theme.colorScheme.primary,
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: DesignTokens.spaceSm,
+                          ),
+                          minimumSize: Size.zero,
+                          tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                        ),
                       ),
-                    ],
-                  ),
-                  trailing: Row(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      if (hasUpdate)
-                        Container(
-                          padding: const EdgeInsets.symmetric(
-                            horizontal: 8,
-                            vertical: 4,
+                      if (cubit != null) ...[
+                        const SizedBox(width: DesignTokens.spaceXs),
+                        TextButton.icon(
+                          onPressed: installerState.isCheckingUpdates
+                              ? null
+                              : () => _handleCheckUpdates(context, cubit),
+                          icon: installerState.isCheckingUpdates
+                              ? const SizedBox(
+                                  width: 14,
+                                  height: 14,
+                                  child: CircularProgressIndicator(
+                                    strokeWidth: 2,
+                                  ),
+                                )
+                              : const Icon(Icons.system_update_alt, size: 18),
+                          label: Text(
+                            installerState.isCheckingUpdates
+                                ? l10n.sourceCheckingUpdates
+                                : l10n.sourceCheckUpdates,
                           ),
-                          decoration: BoxDecoration(
-                            color: AppColors.warning.withValues(alpha: 0.18),
-                            borderRadius: BorderRadius.circular(
-                              DesignTokens.radiusMd,
+                          style: TextButton.styleFrom(
+                            foregroundColor: theme.colorScheme.primary,
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: DesignTokens.spaceSm,
                             ),
-                          ),
-                          child: Text(
-                            l10n.sourceImportStatusUpdate,
-                            style: TextStyleConst.bodySmall.copyWith(
-                              color: AppColors.warning,
-                              fontWeight: FontWeight.w700,
-                            ),
-                          ),
-                        ),
-                      if (hasUpdate && (isActive || canUninstall))
-                        const SizedBox(width: 4),
-                      if (isActive)
-                        Container(
-                          padding: const EdgeInsets.symmetric(
-                            horizontal: 8,
-                            vertical: 4,
-                          ),
-                          decoration: BoxDecoration(
-                            color: theme.colorScheme.primary.withValues(
-                              alpha: 0.12,
-                            ),
-                            borderRadius: BorderRadius.circular(
-                              DesignTokens.radiusMd,
-                            ),
-                          ),
-                          child: Text(
-                            l10n.sourceSelectorActiveSource,
-                            style: TextStyleConst.bodySmall.copyWith(
-                              color: theme.colorScheme.primary,
-                              fontWeight: FontWeight.w700,
-                            ),
-                          ),
-                        ),
-                      if (canUninstall) ...[
-                        if (isActive) const SizedBox(width: 4),
-                        IconButton(
-                          tooltip: AppLocalizations.of(context)!
-                              .uninstallSource,
-                          onPressed: () => _confirmAndUninstallSource(
-                            context,
-                            source.id,
-                            service: installer,
-                          ),
-                          icon: Icon(
-                            Icons.delete_outline,
-                            color: theme.colorScheme.error,
+                            minimumSize: Size.zero,
+                            tapTargetSize: MaterialTapTargetSize.shrinkWrap,
                           ),
                         ),
                       ],
                     ],
                   ),
-                );
-              }),
-      ], theme);
-    },
+                  if (cubit != null && compatibleUpdates.length >= 2) ...[
+                    const SizedBox(height: DesignTokens.spaceSm),
+                    _buildUpdateAllBanner(
+                      context: context,
+                      theme: theme,
+                      l10n: l10n,
+                      cubit: cubit,
+                      installer: installer,
+                      updates: compatibleUpdates,
+                      isBusy: installerState.isBatchOperating,
+                    ),
+                  ],
+                ],
+              ),
+            ),
+          if (filteredSources.isEmpty)
+            Padding(
+              padding: const EdgeInsets.fromLTRB(
+                DesignTokens.spaceLg,
+                DesignTokens.spaceXs,
+                DesignTokens.spaceLg,
+                DesignTokens.spaceLg,
+              ),
+              child: Column(
+                children: [
+                  KuroMascot(
+                    mood: searchQuery.isNotEmpty
+                        ? KuroMood.cry
+                        : KuroMood.waiting,
+                    size: 96,
+                  ),
+                  const SizedBox(height: DesignTokens.spaceSm),
+                  Text(
+                    searchQuery.isNotEmpty
+                        ? l10n.sourceSelectorNoResults
+                        : l10n.sourceSelectorNoSourceSelected,
+                    textAlign: TextAlign.center,
+                    style: TextStyleConst.bodySmall.copyWith(
+                      color: theme.colorScheme.onSurfaceVariant,
+                    ),
+                  ),
+                ],
+              ),
+            )
+          else
+            ...installer
+                .sortSourcesUpdateFirst(filteredSources, (source) => source.id)
+                .map((ranked) {
+                  final source = ranked.source;
+                  final isActive = srcState.activeSource?.id == source.id;
+                  final canUninstall = source.id != 'nhentai';
+                  final health =
+                      healthStatuses[source.id] ?? SourceHealthStatus.unknown;
+                  final sourceInfo = installer.resolveDisplayInfo(source.id);
+                  final updateCandidate =
+                      installerState.availableUpdates[source.id];
+                  final installedVersion =
+                      installerState.installedVersions[source.id] ??
+                      sourceInfo.version;
+                  final candidateVersion =
+                      updateCandidate?.entry.version ??
+                      installer.getCandidateVersion(source.id);
+                  final status = candidateVersion == null
+                      ? ranked.status
+                      : resolveSourceVersionStatus(
+                          installedVersion: installedVersion,
+                          candidateVersion: candidateVersion,
+                        );
+                  final hasUpdate =
+                      status == SourceVersionStatus.updateAvailable;
+                  final isCompatible =
+                      updateCandidate?.isCompatible ??
+                      installer.isCompatibleWithApp(
+                        updateCandidate?.entry.minAppVersion,
+                      );
+                  final isItemBusy = installerState.activeItemIds.contains(
+                    source.id,
+                  );
+                  final description = sourceInfo.description;
+                  final subtitle =
+                      (description != null && description.isNotEmpty)
+                      ? '$description\n${sourceInfo.idWithVersion}'
+                      : sourceInfo.idWithVersion;
+                  final category = shelfCategoryFor(
+                    sourceId: source.id,
+                    contentMode: sourceInfo.contentMode,
+                    watchRole: sourceInfo.watchRole,
+                    videoLayout: sourceInfo.videoLayout,
+                    contentType: sourceInfo.contentType,
+                  );
+                  final safety = shelfSafetyFor(
+                    sourceId: source.id,
+                    watchRole: sourceInfo.watchRole,
+                    exposure: sourceInfo.exposure,
+                    videoLayout: sourceInfo.videoLayout,
+                    contentType: sourceInfo.contentType,
+                  );
+
+                  return ListTile(
+                    contentPadding: const EdgeInsets.symmetric(
+                      horizontal: DesignTokens.spaceLg,
+                      vertical: 2,
+                    ),
+                    leading: buildHealthDot(source, health, theme),
+                    title: Text(
+                      source.displayName,
+                      style: TextStyleConst.bodyMedium.copyWith(
+                        fontWeight: FontWeight.w600,
+                        color: theme.colorScheme.onSurface,
+                      ),
+                    ),
+                    subtitle: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Text(
+                          subtitle,
+                          maxLines: 2,
+                          overflow: TextOverflow.ellipsis,
+                          style: TextStyleConst.bodySmall.copyWith(
+                            color: theme.colorScheme.onSurfaceVariant,
+                          ),
+                        ),
+                        const SizedBox(height: DesignTokens.spaceXs),
+                        _shelfBadgeRow(
+                          context,
+                          category: category,
+                          safety: safety,
+                        ),
+                        if (hasUpdate &&
+                            updateCandidate != null &&
+                            cubit != null)
+                          Padding(
+                            padding: const EdgeInsets.only(
+                              top: DesignTokens.spaceSm,
+                            ),
+                            child: _buildInstalledUpdateAction(
+                              context: context,
+                              theme: theme,
+                              l10n: l10n,
+                              cubit: cubit,
+                              installer: installer,
+                              sourceId: source.id,
+                              installedVersion:
+                                  installedVersion ??
+                                  updateCandidate.installedVersion,
+                              candidate: updateCandidate,
+                              isCompatible: isCompatible,
+                              isBusy: isItemBusy,
+                            ),
+                          ),
+                      ],
+                    ),
+                    trailing: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        if (isActive)
+                          Container(
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: DesignTokens.spaceSm,
+                              vertical: DesignTokens.spaceXs,
+                            ),
+                            decoration: BoxDecoration(
+                              color: theme.colorScheme.primary.withValues(
+                                alpha: 0.12,
+                              ),
+                              borderRadius: BorderRadius.circular(
+                                DesignTokens.radiusMd,
+                              ),
+                            ),
+                            child: Text(
+                              l10n.sourceSelectorActiveSource,
+                              style: TextStyleConst.bodySmall.copyWith(
+                                color: theme.colorScheme.primary,
+                                fontWeight: FontWeight.w700,
+                              ),
+                            ),
+                          ),
+                        if (canUninstall) ...[
+                          if (isActive)
+                            const SizedBox(width: DesignTokens.spaceXs),
+                          IconButton(
+                            tooltip: l10n.uninstallSource,
+                            onPressed: () => _confirmAndUninstallSource(
+                              context,
+                              source.id,
+                              service: installer,
+                              installerCubit: cubit,
+                            ),
+                            icon: Icon(
+                              Icons.delete_outline,
+                              color: theme.colorScheme.error,
+                            ),
+                          ),
+                        ],
+                      ],
+                    ),
+                  );
+                }),
+        ], theme);
+      },
+    );
+  }
+
+  if (cubit != null) {
+    return BlocBuilder<SourceInstallerCubit, SourceInstallerState>(
+      bloc: cubit,
+      builder: (context, installerState) =>
+          buildWithInstallerState(installerState),
+    );
+  }
+  return buildWithInstallerState(const SourceInstallerState());
+}
+
+Widget _buildUpdateAllBanner({
+  required BuildContext context,
+  required ThemeData theme,
+  required AppLocalizations l10n,
+  required SourceInstallerCubit cubit,
+  required SourceInstallerService installer,
+  required List<SourceUpdateCandidate> updates,
+  required bool isBusy,
+}) {
+  return Container(
+    padding: const EdgeInsets.symmetric(
+      horizontal: DesignTokens.spaceMd,
+      vertical: DesignTokens.spaceSm,
+    ),
+    decoration: BoxDecoration(
+      color: theme.colorScheme.primaryContainer.withValues(alpha: 0.35),
+      borderRadius: BorderRadius.circular(DesignTokens.radiusLg),
+      border: Border.all(
+        color: theme.colorScheme.primary.withValues(alpha: 0.35),
+      ),
+    ),
+    child: Row(
+      children: [
+        Icon(
+          Icons.system_update_rounded,
+          color: theme.colorScheme.primary,
+          size: 20,
+        ),
+        const SizedBox(width: DesignTokens.spaceSm),
+        Expanded(
+          child: Text(
+            l10n.sourceUpdatesAvailableBanner(updates.length),
+            style: TextStyleConst.bodySmall.copyWith(
+              color: theme.colorScheme.onSurface,
+              fontWeight: FontWeight.w600,
+            ),
+          ),
+        ),
+        const SizedBox(width: DesignTokens.spaceSm),
+        FilledButton(
+          onPressed: isBusy
+              ? null
+              : () => _handleUpdateAll(
+                  context,
+                  cubit: cubit,
+                  installer: installer,
+                  updates: updates,
+                ),
+          child: isBusy
+              ? const SizedBox(
+                  width: 16,
+                  height: 16,
+                  child: CircularProgressIndicator(strokeWidth: 2),
+                )
+              : Text(l10n.sourceUpdateAll),
+        ),
+      ],
+    ),
   );
+}
+
+Widget _buildInstalledUpdateAction({
+  required BuildContext context,
+  required ThemeData theme,
+  required AppLocalizations l10n,
+  required SourceInstallerCubit cubit,
+  required SourceInstallerService installer,
+  required String sourceId,
+  required String installedVersion,
+  required SourceUpdateCandidate candidate,
+  required bool isCompatible,
+  required bool isBusy,
+}) {
+  if (isBusy) {
+    return Row(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        const SizedBox(
+          width: 14,
+          height: 14,
+          child: CircularProgressIndicator(strokeWidth: 2),
+        ),
+        const SizedBox(width: DesignTokens.spaceSm),
+        Text(
+          l10n.sourceCheckingUpdates,
+          style: TextStyleConst.bodySmall.copyWith(
+            color: theme.colorScheme.onSurfaceVariant,
+          ),
+        ),
+      ],
+    );
+  }
+  if (!isCompatible) {
+    return OutlinedButton.icon(
+      onPressed: null,
+      icon: const Icon(Icons.block_rounded, size: 16),
+      label: Text(
+        l10n.sourceRequiresAppVersion(candidate.entry.minAppVersion ?? ''),
+      ),
+    );
+  }
+  final diffLabel = l10n.sourceImportVersionDiff(
+    installedVersion,
+    candidate.entry.version,
+  );
+  return FilledButton.tonalIcon(
+    onPressed: () => _handleOneClickUpdate(
+      context,
+      cubit: cubit,
+      installer: installer,
+      candidate: candidate,
+    ),
+    icon: const Icon(Icons.system_update_alt_rounded, size: 16),
+    label: Text('${l10n.manifestActionUpdate} ($diffLabel)'),
+  );
+}
+
+Future<void> _handleCheckUpdates(
+  BuildContext context,
+  SourceInstallerCubit cubit,
+) async {
+  final messenger = ScaffoldMessenger.of(context);
+  final l10n = AppLocalizations.of(context)!;
+  await cubit.checkForUpdates();
+  if (!context.mounted) return;
+  final st = cubit.state;
+  if (st.checkedManifestCount == 0) {
+    messenger.hideCurrentSnackBar();
+    messenger.showSnackBar(
+      SnackBar(content: Text(l10n.sourceNoSavedManifests)),
+    );
+    return;
+  }
+  if (st.lastUpdateCheckError != null && st.availableUpdates.isEmpty) {
+    messenger.hideCurrentSnackBar();
+    messenger.showSnackBar(
+      SnackBar(
+        content: Text(
+          l10n.sourceImportFailedFromLink(st.lastUpdateCheckError!),
+        ),
+        backgroundColor: AppColors.error,
+      ),
+    );
+    return;
+  }
+  if (st.availableUpdates.isEmpty) {
+    messenger.hideCurrentSnackBar();
+    messenger.showSnackBar(
+      SnackBar(
+        content: Text(l10n.sourceUpToDateAll),
+        backgroundColor: AppColors.success,
+      ),
+    );
+  }
+}
+
+Future<void> _handleOneClickUpdate(
+  BuildContext context, {
+  required SourceInstallerCubit cubit,
+  required SourceInstallerService installer,
+  required SourceUpdateCandidate candidate,
+}) async {
+  final l10n = AppLocalizations.of(context)!;
+  final messenger = ScaffoldMessenger.of(context);
+  final sourceCubit = context.read<SourceCubit>();
+  final confirmed = await _confirmOriginConflictsIfNeeded(
+    context,
+    installer: installer,
+    targets: [
+      (
+        sourceId: candidate.entry.id,
+        manifestUrl: candidate.manifestUrl ?? candidate.baseLink,
+      ),
+    ],
+  );
+  if (!confirmed || !context.mounted) return;
+
+  final result = await cubit.updateInstalledSource(candidate.entry.id);
+  if (!context.mounted) return;
+  if (result.installed.isNotEmpty) {
+    sourceCubit.refreshSources();
+    messenger.hideCurrentSnackBar();
+    messenger.showSnackBar(
+      SnackBar(
+        content: Text(
+          l10n.sourceImportInstalledFromLink(result.installed.first),
+        ),
+        backgroundColor: AppColors.success,
+      ),
+    );
+  } else if (result.failed.isNotEmpty) {
+    final err = result.failedReasons[result.failed.first] ?? 'unknown error';
+    messenger.hideCurrentSnackBar();
+    messenger.showSnackBar(
+      SnackBar(
+        content: Text(l10n.sourceImportFailedFromLink(err)),
+        backgroundColor: AppColors.error,
+      ),
+    );
+  }
+}
+
+Future<void> _handleUpdateAll(
+  BuildContext context, {
+  required SourceInstallerCubit cubit,
+  required SourceInstallerService installer,
+  required List<SourceUpdateCandidate> updates,
+}) async {
+  final l10n = AppLocalizations.of(context)!;
+  final messenger = ScaffoldMessenger.of(context);
+  final sourceCubit = context.read<SourceCubit>();
+  final confirmed = await _confirmOriginConflictsIfNeeded(
+    context,
+    installer: installer,
+    targets: updates.map(
+      (u) => (sourceId: u.entry.id, manifestUrl: u.manifestUrl ?? u.baseLink),
+    ),
+  );
+  if (!confirmed || !context.mounted) return;
+
+  final result = await cubit.updateAllAvailable();
+  if (!context.mounted) return;
+  if (result.installed.isNotEmpty) {
+    sourceCubit.refreshSources();
+  }
+  messenger.hideCurrentSnackBar();
+  if (result.isAllSuccess) {
+    messenger.showSnackBar(
+      SnackBar(
+        content: Text(l10n.installedSourcesFromZip(result.installed.length)),
+        backgroundColor: AppColors.success,
+      ),
+    );
+  } else {
+    final reasonHint = result.failed.isNotEmpty
+        ? ' • ${result.failed.first}: ${result.failedReasons[result.failed.first] ?? 'unknown error'}'
+        : '';
+    messenger.showSnackBar(
+      SnackBar(
+        content: Text(
+          'Updated ${result.installed.length}, failed ${result.failed.length}: ${result.failed.join(', ')}$reasonHint',
+        ),
+        backgroundColor: AppColors.warning,
+      ),
+    );
+  }
+}
+
+Future<bool> _confirmOriginConflictsIfNeeded(
+  BuildContext context, {
+  required SourceInstallerService installer,
+  required Iterable<({String sourceId, String? manifestUrl})> targets,
+}) async {
+  final conflicts = await installer.detectOriginConflicts(targets);
+  if (conflicts.isEmpty || !context.mounted) return true;
+
+  final first = conflicts.first;
+  final l10n = AppLocalizations.of(context)!;
+  final theme = Theme.of(context);
+  final extraNote = conflicts.length > 1
+      ? '\n\n(+${conflicts.length - 1} more with different manifest origins)'
+      : '';
+  final confirmed =
+      await showDialog<bool>(
+        context: context,
+        builder: (ctx) => AlertDialog(
+          backgroundColor: theme.colorScheme.surface,
+          title: Text(
+            l10n.sourceOriginConflictTitle,
+            style: TextStyleConst.headingSmall.copyWith(
+              color: theme.colorScheme.onSurface,
+            ),
+          ),
+          content: Text(
+            '${l10n.sourceOriginConflictBody(first.sourceId, first.existingManifestUrl, first.incomingManifestUrl)}$extraNote',
+            style: TextStyleConst.bodyMedium.copyWith(
+              color: theme.colorScheme.onSurface,
+            ),
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.of(ctx).pop(false),
+              child: Text(l10n.cancel),
+            ),
+            FilledButton(
+              onPressed: () => Navigator.of(ctx).pop(true),
+              child: Text(l10n.sourceOriginConflictConfirm),
+            ),
+          ],
+        ),
+      ) ??
+      false;
+  return confirmed;
 }
 
 Widget _buildSourcesShortcut(
@@ -324,13 +754,13 @@ Widget _buildSourcesShortcut(
         l10n.availableSources,
         theme,
       ),
-      const SizedBox(height: 12),
+      const SizedBox(height: DesignTokens.spaceMd),
       BlocBuilder<SourceCubit, SourceState>(
         builder: (context, srcState) => buildSettingsCard([
           ListTile(
             contentPadding: const EdgeInsets.symmetric(
-              horizontal: 16,
-              vertical: 4,
+              horizontal: DesignTokens.spaceLg,
+              vertical: DesignTokens.spaceXs,
             ),
             leading: const Icon(Icons.dns_outlined),
             title: Text(
@@ -364,6 +794,7 @@ Future<void> _confirmAndUninstallSource(
   BuildContext context,
   String sourceId, {
   SourceInstallerService? service,
+  SourceInstallerCubit? installerCubit,
 }) async {
   if (sourceId == 'nhentai') {
     return;
@@ -372,6 +803,7 @@ Future<void> _confirmAndUninstallSource(
   final l10n = AppLocalizations.of(context)!;
   final messenger = ScaffoldMessenger.of(context);
   final sourceCubit = context.read<SourceCubit>();
+  final cubit = _resolveOptionalInstallerCubit(context, installerCubit);
   final theme = Theme.of(context);
   // Resolve before any await: fail fast instead of confirming an action
   // that cannot run, and satisfy use_build_context_synchronously.
@@ -382,21 +814,25 @@ Future<void> _confirmAndUninstallSource(
         builder: (ctx) => AlertDialog(
           backgroundColor: theme.colorScheme.surface,
           title: Text(
-            AppLocalizations.of(context)!.uninstallSourceTitle,
-            style: TextStyle(color: theme.colorScheme.onSurface),
+            l10n.uninstallSourceTitle,
+            style: TextStyleConst.headingSmall.copyWith(
+              color: theme.colorScheme.onSurface,
+            ),
           ),
           content: Text(
-            AppLocalizations.of(context)!.removeSourceConfirmation(sourceId),
-            style: TextStyle(color: theme.colorScheme.onSurface),
+            l10n.removeSourceConfirmation(sourceId),
+            style: TextStyleConst.bodyMedium.copyWith(
+              color: theme.colorScheme.onSurface,
+            ),
           ),
           actions: [
             TextButton(
-              onPressed: () => ctx.pop(false),
+              onPressed: () => Navigator.of(ctx).pop(false),
               child: Text(l10n.cancel),
             ),
             FilledButton(
-              onPressed: () => ctx.pop(true),
-              child: Text(AppLocalizations.of(context)!.uninstall),
+              onPressed: () => Navigator.of(ctx).pop(true),
+              child: Text(l10n.uninstall),
             ),
           ],
         ),
@@ -409,6 +845,9 @@ Future<void> _confirmAndUninstallSource(
     final result = await installer.uninstallSource(sourceId);
 
     sourceCubit.refreshSources();
+    if (cubit != null) {
+      await cubit.loadInstalledMetadata();
+    }
 
     if (result.wasActive && result.nextActiveSourceId != null) {
       sourceCubit.switchSource(result.nextActiveSourceId!);
@@ -420,9 +859,7 @@ Future<void> _confirmAndUninstallSource(
     messenger.hideCurrentSnackBar();
     messenger.showSnackBar(
       SnackBar(
-        content: Text(
-          AppLocalizations.of(context)!.sourceUninstalled(sourceId),
-        ),
+        content: Text(l10n.sourceUninstalled(sourceId)),
         backgroundColor: AppColors.success,
       ),
     );
@@ -433,10 +870,7 @@ Future<void> _confirmAndUninstallSource(
     messenger.hideCurrentSnackBar();
     messenger.showSnackBar(
       SnackBar(
-        content: Text(
-          AppLocalizations.of(context)!
-              .failedToUninstall(sourceId, e.toString()),
-        ),
+        content: Text(l10n.failedToUninstall(sourceId, e.toString())),
         backgroundColor: AppColors.error,
       ),
     );
@@ -446,36 +880,13 @@ Future<void> _confirmAndUninstallSource(
 Future<void> _installSourceFromLink(
   BuildContext context, {
   SourceInstallerService? service,
+  SourceInstallerCubit? installerCubit,
 }) async {
   final messenger = ScaffoldMessenger.of(context);
   final l10n = AppLocalizations.of(context)!;
-  final controller = TextEditingController();
-
-  final theme = Theme.of(context);
   final link = await showDialog<String>(
     context: context,
-    builder: (ctx) => AlertDialog(
-      backgroundColor: theme.colorScheme.surface,
-      title: Text(
-        l10n.sourceImportLinkDialogTitle,
-        style: TextStyle(color: theme.colorScheme.onSurface),
-      ),
-      content: TextField(
-        controller: controller,
-        autofocus: true,
-        decoration: InputDecoration(
-          hintText: l10n.sourceImportConfigUrlHint,
-          labelText: l10n.sourceImportConfigUrlLabel,
-        ),
-      ),
-      actions: [
-        TextButton(onPressed: () => ctx.pop(), child: Text(l10n.cancel)),
-        FilledButton(
-          onPressed: () => ctx.pop(controller.text.trim()),
-          child: Text(l10n.sourceImportConfirmInstall),
-        ),
-      ],
-    ),
+    builder: (_) => const _SourceLinkInputDialog(),
   );
 
   if (link == null || link.isEmpty) return;
@@ -492,6 +903,8 @@ Future<void> _installSourceFromLink(
 
   try {
     final installer = _resolveInstaller(context, service);
+    final sourceCubit = context.read<SourceCubit>();
+    final cubit = _resolveOptionalInstallerCubit(context, installerCubit);
     final plan = await installer.inspectLink(link);
     List<SourceInstallCandidate> candidates;
 
@@ -499,10 +912,24 @@ Future<void> _installSourceFromLink(
       if (!context.mounted) return;
       final selectedEntries = await _selectGlobalManifestEntries(
         context: context,
-        entries: plan.entries,
+        plan: plan,
         service: installer,
+        installerCubit: cubit,
       );
       if (selectedEntries.isEmpty) {
+        messenger.hideCurrentSnackBar();
+        return;
+      }
+      if (!context.mounted) return;
+      final conflictOk = await _confirmOriginConflictsIfNeeded(
+        context,
+        installer: installer,
+        targets: selectedEntries.map(
+          (e) =>
+              (sourceId: e.id, manifestUrl: plan.manifestUrl ?? plan.baseLink),
+        ),
+      );
+      if (!conflictOk) {
         messenger.hideCurrentSnackBar();
         return;
       }
@@ -545,7 +972,10 @@ Future<void> _installSourceFromLink(
     );
 
     if (!context.mounted) return;
-    context.read<SourceCubit>().refreshSources();
+    sourceCubit.refreshSources();
+    if (cubit != null) {
+      await cubit.loadInstalledMetadata();
+    }
 
     messenger.hideCurrentSnackBar();
     if (result.isAllSuccess) {
@@ -588,6 +1018,7 @@ Future<void> _installSourceFromLink(
 Future<void> _installSourceFromZip(
   BuildContext context, {
   SourceInstallerService? service,
+  SourceInstallerCubit? installerCubit,
 }) async {
   final messenger = ScaffoldMessenger.of(context);
   final l10n = AppLocalizations.of(context)!;
@@ -611,6 +1042,8 @@ Future<void> _installSourceFromZip(
     if (!context.mounted) return;
 
     final installer = _resolveInstaller(context, service);
+    final sourceCubit = context.read<SourceCubit>();
+    final cubit = _resolveOptionalInstallerCubit(context, installerCubit);
     final plan = await installer.inspectZip(bytes);
     List<SourceInstallCandidate> candidates;
 
@@ -618,10 +1051,23 @@ Future<void> _installSourceFromZip(
       if (!context.mounted) return;
       final selectedEntries = await _selectGlobalManifestEntries(
         context: context,
-        entries: plan.entries,
+        plan: plan,
         service: installer,
+        installerCubit: cubit,
       );
       if (selectedEntries.isEmpty) {
+        messenger.hideCurrentSnackBar();
+        return;
+      }
+      if (!context.mounted) return;
+      final conflictOk = await _confirmOriginConflictsIfNeeded(
+        context,
+        installer: installer,
+        targets: selectedEntries.map(
+          (e) => (sourceId: e.id, manifestUrl: plan.manifestUrl),
+        ),
+      );
+      if (!conflictOk) {
         messenger.hideCurrentSnackBar();
         return;
       }
@@ -664,14 +1110,16 @@ Future<void> _installSourceFromZip(
     );
 
     if (!context.mounted) return;
-    context.read<SourceCubit>().refreshSources();
+    sourceCubit.refreshSources();
+    if (cubit != null) {
+      await cubit.loadInstalledMetadata();
+    }
 
     messenger.hideCurrentSnackBar();
     if (result.isAllSuccess) {
       final message = result.installed.length == 1
           ? l10n.sourceImportInstalledFromZip(result.installed.first)
-          : AppLocalizations.of(context)!
-                .installedSourcesFromZip(result.installed.length);
+          : l10n.installedSourcesFromZip(result.installed.length);
       messenger.showSnackBar(
         SnackBar(content: Text(message), backgroundColor: AppColors.success),
       );
@@ -730,22 +1178,6 @@ String _manifestSortLabel(AppLocalizations l10n, ManifestSortMode mode) {
   }
 }
 
-SourceShelfCategory _manifestEntryCategory(GlobalManifestEntry entry) =>
-    shelfCategoryFor(
-      sourceId: entry.id,
-      watchRole: entry.watchRole,
-      videoLayout: entry.videoLayout,
-      contentType: entry.contentType,
-    );
-
-SourceSafety _manifestEntrySafety(GlobalManifestEntry entry) => shelfSafetyFor(
-  sourceId: entry.id,
-  watchRole: entry.watchRole,
-  exposure: entry.exposure,
-  videoLayout: entry.videoLayout,
-  contentType: entry.contentType,
-);
-
 String _manifestEntrySubtitle(
   AppLocalizations l10n,
   GlobalManifestEntry entry,
@@ -790,7 +1222,7 @@ String _shelfSafetyLabel(AppLocalizations l10n, SourceSafety safety) =>
 
 Color _shelfSafetyColor(ThemeData theme, SourceSafety safety) =>
     switch (safety) {
-      SourceSafety.sfw => Colors.green,
+      SourceSafety.sfw => AppColors.success,
       SourceSafety.mixed => AppColors.warning,
       SourceSafety.adult => theme.colorScheme.error,
     };
@@ -806,13 +1238,16 @@ Widget _shelfBadgeRow(
   final safetyColor = _shelfSafetyColor(theme, safety);
   return Wrap(
     spacing: 6,
-    runSpacing: 4,
+    runSpacing: DesignTokens.spaceXs,
     children: [
       Container(
-        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+        padding: const EdgeInsets.symmetric(
+          horizontal: DesignTokens.spaceSm,
+          vertical: 3,
+        ),
         decoration: BoxDecoration(
           color: theme.colorScheme.primary.withValues(alpha: 0.12),
-          borderRadius: BorderRadius.circular(99),
+          borderRadius: BorderRadius.circular(DesignTokens.radiusFull),
         ),
         child: Row(
           mainAxisSize: MainAxisSize.min,
@@ -822,23 +1257,25 @@ Widget _shelfBadgeRow(
               size: 12,
               color: theme.colorScheme.primary,
             ),
-            const SizedBox(width: 4),
+            const SizedBox(width: DesignTokens.spaceXs),
             Text(
               _shelfCategoryLabel(l10n, category),
-              style: TextStyleConst.bodySmall.copyWith(
+              style: TextStyleConst.labelSmall.copyWith(
                 color: theme.colorScheme.primary,
                 fontWeight: FontWeight.w700,
-                fontSize: 11,
               ),
             ),
           ],
         ),
       ),
       Container(
-        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+        padding: const EdgeInsets.symmetric(
+          horizontal: DesignTokens.spaceSm,
+          vertical: 3,
+        ),
         decoration: BoxDecoration(
           color: safetyColor.withValues(alpha: 0.14),
-          borderRadius: BorderRadius.circular(99),
+          borderRadius: BorderRadius.circular(DesignTokens.radiusFull),
         ),
         child: Row(
           mainAxisSize: MainAxisSize.min,
@@ -850,13 +1287,12 @@ Widget _shelfBadgeRow(
               size: 12,
               color: safetyColor,
             ),
-            const SizedBox(width: 4),
+            const SizedBox(width: DesignTokens.spaceXs),
             Text(
               _shelfSafetyLabel(l10n, safety),
-              style: TextStyleConst.bodySmall.copyWith(
+              style: TextStyleConst.labelSmall.copyWith(
                 color: safetyColor,
                 fontWeight: FontWeight.w700,
-                fontSize: 11,
               ),
             ),
           ],
@@ -869,18 +1305,18 @@ Widget _shelfBadgeRow(
 /// Rounded config icon thumbnail with a category-icon fallback.
 Widget _manifestIconThumbnail(
   BuildContext context,
-  GlobalManifestEntry entry,
+  String? resolvedIconUrl,
   SourceShelfCategory category,
 ) {
   final theme = Theme.of(context);
-  final iconUrl = entry.iconUrl?.trim() ?? '';
+  final iconUrl = resolvedIconUrl?.trim() ?? '';
   final fallback = Icon(
     _shelfCategoryIcon(category),
     size: 20,
     color: theme.colorScheme.onSurfaceVariant,
   );
   return ClipRRect(
-    borderRadius: BorderRadius.circular(10),
+    borderRadius: BorderRadius.circular(DesignTokens.radiusMd),
     child: Container(
       width: 40,
       height: 40,
@@ -899,21 +1335,22 @@ Widget _manifestIconThumbnail(
 }
 
 Widget _manifestFilterChip({
-  required BuildContext ctx,
   required ThemeData theme,
-  required IconData icon,
+  IconData? icon,
   required String label,
   required bool selected,
   required VoidCallback onSelected,
 }) {
   return ChoiceChip(
-    avatar: Icon(
-      icon,
-      size: 16,
-      color: selected
-          ? theme.colorScheme.onPrimary
-          : theme.colorScheme.onSurfaceVariant,
-    ),
+    avatar: icon == null
+        ? null
+        : Icon(
+            icon,
+            size: 16,
+            color: selected
+                ? theme.colorScheme.onPrimary
+                : theme.colorScheme.onSurfaceVariant,
+          ),
     label: Text(label),
     selected: selected,
     onSelected: (_) => onSelected(),
@@ -923,88 +1360,150 @@ Widget _manifestFilterChip({
 
 Future<List<GlobalManifestEntry>> _selectGlobalManifestEntries({
   required BuildContext context,
-  required List<GlobalManifestEntry> entries,
+  required SourceInstallSelectionPlan plan,
   required SourceInstallerService service,
+  SourceInstallerCubit? installerCubit,
 }) async {
   service.rememberCandidateVersions(
-    entries.map((entry) => (id: entry.id, version: entry.version)),
+    plan.entries.map((entry) => (id: entry.id, version: entry.version)),
   );
-  final sorted = service.sortEntriesUpdateFirst(entries);
+  final sorted = service.sortEntriesUpdateFirst(plan.entries);
   if (sorted.length == 1) {
     return sorted;
   }
-  final selected = <GlobalManifestEntry>{};
-  var searchQuery = '';
-  var sortMode = ManifestSortMode.updatesFirst;
-  SourceShelfCategory? categoryFilter;
-  final result = await showModalBottomSheet<List<GlobalManifestEntry>>(
-    context: context,
-    showDragHandle: true,
-    isScrollControlled: true,
-    builder: (ctx) => StatefulBuilder(
-      builder: (ctx, setModalState) {
-        final theme = Theme.of(ctx);
-        final query = searchQuery.trim().toLowerCase();
-        final searched = query.isEmpty
-            ? entries
-            : entries
-                  .where((entry) {
-                    final name = (entry.displayName ?? entry.id).toLowerCase();
-                    return name.contains(query) ||
-                        entry.id.toLowerCase().contains(query);
-                  })
-                  .toList(growable: false);
-        final base = categoryFilter == null
-            ? searched
-            : searched
-                  .where(
-                    (entry) => _manifestEntryCategory(entry) == categoryFilter,
-                  )
-                  .toList(growable: false);
-        final filtered = service.applyManifestSort(base, sortMode);
+
+  final existingCubit = _resolveOptionalInstallerCubit(context, installerCubit);
+  final ownsLocalCubit = existingCubit == null;
+  final cubit =
+      existingCubit ??
+      SourceInstallerCubit(installerService: service, logger: Logger());
+  final showNsfwContent = _resolveShowNsfwContent(context);
+  cubit.openManifestPlan(plan, showNsfwContent: showNsfwContent);
+
+  final sourceCubit = context.read<SourceCubit>();
+  final messenger = ScaffoldMessenger.of(context);
+
+  try {
+    final result = await showModalBottomSheet<List<GlobalManifestEntry>>(
+      context: context,
+      showDragHandle: true,
+      isScrollControlled: true,
+      builder: (ctx) => BlocProvider<SourceInstallerCubit>.value(
+        value: cubit,
+        child: _ManifestBrowserSheetContent(
+          plan: plan,
+          service: service,
+          sourceCubit: sourceCubit,
+          messenger: messenger,
+        ),
+      ),
+    );
+    return result ?? const [];
+  } finally {
+    if (ownsLocalCubit) {
+      await cubit.close();
+    }
+  }
+}
+
+class _ManifestBrowserSheetContent extends StatelessWidget {
+  const _ManifestBrowserSheetContent({
+    required this.plan,
+    required this.service,
+    required this.sourceCubit,
+    required this.messenger,
+  });
+
+  final SourceInstallSelectionPlan plan;
+  final SourceInstallerService service;
+  final SourceCubit sourceCubit;
+  final ScaffoldMessengerState messenger;
+
+  Future<void> _handleInlineAction(
+    BuildContext context,
+    SourceInstallerCubit cubit,
+    GlobalManifestEntry entry,
+  ) async {
+    final l10n = AppLocalizations.of(context)!;
+    final conflictOk = await _confirmOriginConflictsIfNeeded(
+      context,
+      installer: service,
+      targets: [
+        (sourceId: entry.id, manifestUrl: plan.manifestUrl ?? plan.baseLink),
+      ],
+    );
+    if (!conflictOk || !context.mounted) return;
+
+    final result = await cubit.installEntryInPlace(entry);
+    if (!context.mounted) return;
+    if (result.installed.isNotEmpty) {
+      sourceCubit.refreshSources();
+      messenger.hideCurrentSnackBar();
+      messenger.showSnackBar(
+        SnackBar(
+          content: Text(
+            l10n.sourceImportInstalledFromLink(result.installed.first),
+          ),
+          backgroundColor: AppColors.success,
+        ),
+      );
+    } else if (result.failed.isNotEmpty) {
+      final err = result.failedReasons[result.failed.first] ?? 'unknown error';
+      messenger.hideCurrentSnackBar();
+      messenger.showSnackBar(
+        SnackBar(
+          content: Text(l10n.sourceImportFailedFromLink(err)),
+          backgroundColor: AppColors.error,
+        ),
+      );
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final l10n = AppLocalizations.of(context)!;
+    final theme = Theme.of(context);
+    final cubit = context.read<SourceInstallerCubit>();
+
+    return BlocBuilder<SourceInstallerCubit, SourceInstallerState>(
+      builder: (ctx, state) {
+        final filtered = state.filteredEntries;
+        final visibleAllSelected =
+            filtered.isNotEmpty &&
+            filtered.every((e) => state.selectedIds.contains(e.id));
+        final languages = state.availableLanguages;
+
         return SafeArea(
           child: SizedBox(
-            height: MediaQuery.of(ctx).size.height * 0.75,
+            height: MediaQuery.of(ctx).size.height * 0.82,
             child: Column(
               children: [
                 ListTile(
-                  title: Text(
-                    AppLocalizations.of(context)!.selectSourceFromManifest,
-                  ),
-                  subtitle: Text(
-                    AppLocalizations.of(context)!.chooseMultipleSources,
-                  ),
+                  title: Text(l10n.selectSourceFromManifest),
+                  subtitle: Text(l10n.chooseMultipleSources),
                   trailing: TextButton(
                     onPressed: filtered.isEmpty
                         ? null
-                        : () => setModalState(() {
-                            if (filtered.every(selected.contains)) {
-                              selected.removeAll(filtered);
-                            } else {
-                              selected.addAll(filtered);
-                            }
-                          }),
+                        : cubit.toggleSelectAllFiltered,
                     child: Text(
-                      filtered.isNotEmpty && filtered.every(selected.contains)
-                          ? AppLocalizations.of(context)!.clearSelection
-                          : AppLocalizations.of(context)!.selectAll,
+                      visibleAllSelected ? l10n.clearSelection : l10n.selectAll,
                     ),
                   ),
                 ),
                 Padding(
-                  padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
+                  padding: const EdgeInsets.fromLTRB(
+                    DesignTokens.spaceLg,
+                    0,
+                    DesignTokens.spaceLg,
+                    DesignTokens.spaceSm,
+                  ),
                   child: TextField(
-                    onChanged: (value) {
-                      setModalState(() {
-                        searchQuery = value;
-                      });
-                    },
+                    onChanged: cubit.setSearchQuery,
                     style: TextStyleConst.bodyMedium.copyWith(
                       color: theme.colorScheme.onSurface,
                     ),
                     decoration: InputDecoration(
-                      hintText: AppLocalizations.of(context)!
-                          .sourceSelectorSearchHint,
+                      hintText: l10n.sourceSelectorSearchHint,
                       prefixIcon: Icon(
                         Icons.search_rounded,
                         color: theme.colorScheme.onSurfaceVariant,
@@ -1013,8 +1512,8 @@ Future<List<GlobalManifestEntry>> _selectGlobalManifestEntries({
                       fillColor: theme.colorScheme.surface,
                       isDense: true,
                       contentPadding: const EdgeInsets.symmetric(
-                        horizontal: 12,
-                        vertical: 12,
+                        horizontal: DesignTokens.spaceMd,
+                        vertical: DesignTokens.spaceMd,
                       ),
                       border: OutlineInputBorder(
                         borderRadius: BorderRadius.circular(
@@ -1025,66 +1524,162 @@ Future<List<GlobalManifestEntry>> _selectGlobalManifestEntries({
                     ),
                   ),
                 ),
+                // Chip Row 1: Mode (All, Read, Stream, Hybrid)
                 Padding(
-                  padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
-                  child: SingleChildScrollView(
-                    scrollDirection: Axis.horizontal,
-                    child: Row(
-                      children: [
-                        _manifestFilterChip(
-                          ctx: ctx,
-                          theme: theme,
-                          icon: Icons.apps_rounded,
-                          label: AppLocalizations.of(context)!
-                              .manifestFilterAll,
-                          selected: categoryFilter == null,
-                          onSelected: () =>
-                              setModalState(() => categoryFilter = null),
-                        ),
-                        const SizedBox(width: 8),
-                        _manifestFilterChip(
-                          ctx: ctx,
-                          theme: theme,
-                          icon: Icons.menu_book_rounded,
-                          label: AppLocalizations.of(context)!
-                              .manifestFilterKomik,
-                          selected: categoryFilter == SourceShelfCategory.komik,
-                          onSelected: () => setModalState(
-                            () => categoryFilter = SourceShelfCategory.komik,
+                  padding: const EdgeInsets.fromLTRB(
+                    DesignTokens.spaceLg,
+                    0,
+                    DesignTokens.spaceLg,
+                    DesignTokens.spaceXs,
+                  ),
+                  child: Align(
+                    alignment: Alignment.centerLeft,
+                    child: SingleChildScrollView(
+                      scrollDirection: Axis.horizontal,
+                      child: Row(
+                        children: [
+                          _manifestFilterChip(
+                            theme: theme,
+                            icon: Icons.apps_rounded,
+                            label: l10n.manifestFilterAll,
+                            selected: state.modeFilter == null,
+                            onSelected: () => cubit.setModeFilter(null),
                           ),
-                        ),
-                        const SizedBox(width: 8),
-                        _manifestFilterChip(
-                          ctx: ctx,
-                          theme: theme,
-                          icon: Icons.collections_bookmark_rounded,
-                          label: AppLocalizations.of(context)!
-                              .manifestFilterHybrid,
-                          selected:
-                              categoryFilter == SourceShelfCategory.hybrid,
-                          onSelected: () => setModalState(
-                            () => categoryFilter = SourceShelfCategory.hybrid,
+                          const SizedBox(width: DesignTokens.spaceSm),
+                          _manifestFilterChip(
+                            theme: theme,
+                            icon: Icons.menu_book_rounded,
+                            label: l10n.manifestFilterKomik,
+                            selected:
+                                state.modeFilter == SourceShelfCategory.komik,
+                            onSelected: () =>
+                                cubit.setModeFilter(SourceShelfCategory.komik),
                           ),
-                        ),
-                        const SizedBox(width: 8),
-                        _manifestFilterChip(
-                          ctx: ctx,
-                          theme: theme,
-                          icon: Icons.movie_rounded,
-                          label: AppLocalizations.of(context)!
-                              .manifestFilterMovie,
-                          selected: categoryFilter == SourceShelfCategory.movie,
-                          onSelected: () => setModalState(
-                            () => categoryFilter = SourceShelfCategory.movie,
+                          const SizedBox(width: DesignTokens.spaceSm),
+                          _manifestFilterChip(
+                            theme: theme,
+                            icon: Icons.movie_rounded,
+                            label: l10n.manifestFilterMovie,
+                            selected:
+                                state.modeFilter == SourceShelfCategory.movie,
+                            onSelected: () =>
+                                cubit.setModeFilter(SourceShelfCategory.movie),
                           ),
-                        ),
-                      ],
+                          const SizedBox(width: DesignTokens.spaceSm),
+                          _manifestFilterChip(
+                            theme: theme,
+                            icon: Icons.collections_bookmark_rounded,
+                            label: l10n.manifestFilterHybrid,
+                            selected:
+                                state.modeFilter == SourceShelfCategory.hybrid,
+                            onSelected: () =>
+                                cubit.setModeFilter(SourceShelfCategory.hybrid),
+                          ),
+                        ],
+                      ),
                     ),
                   ),
                 ),
-
+                // Chip Row 2: Rating (All, Safe, Mix, 18+ respecting showNsfwContent)
                 Padding(
-                  padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
+                  padding: const EdgeInsets.fromLTRB(
+                    DesignTokens.spaceLg,
+                    0,
+                    DesignTokens.spaceLg,
+                    DesignTokens.spaceXs,
+                  ),
+                  child: Align(
+                    alignment: Alignment.centerLeft,
+                    child: SingleChildScrollView(
+                      scrollDirection: Axis.horizontal,
+                      child: Row(
+                        children: [
+                          _manifestFilterChip(
+                            theme: theme,
+                            icon: Icons.shield_outlined,
+                            label: l10n.manifestFilterAll,
+                            selected: state.ratingFilter == null,
+                            onSelected: () => cubit.setRatingFilter(null),
+                          ),
+                          const SizedBox(width: DesignTokens.spaceSm),
+                          _manifestFilterChip(
+                            theme: theme,
+                            icon: Icons.verified_outlined,
+                            label: l10n.manifestRatingSafe,
+                            selected: state.ratingFilter == SourceSafety.sfw,
+                            onSelected: () =>
+                                cubit.setRatingFilter(SourceSafety.sfw),
+                          ),
+                          const SizedBox(width: DesignTokens.spaceSm),
+                          _manifestFilterChip(
+                            theme: theme,
+                            icon: Icons.tune_rounded,
+                            label: l10n.manifestRatingMix,
+                            selected: state.ratingFilter == SourceSafety.mixed,
+                            onSelected: () =>
+                                cubit.setRatingFilter(SourceSafety.mixed),
+                          ),
+                          if (state.showNsfwContent) ...[
+                            const SizedBox(width: DesignTokens.spaceSm),
+                            _manifestFilterChip(
+                              theme: theme,
+                              icon: Icons.warning_amber_rounded,
+                              label: l10n.manifestRatingAdult,
+                              selected:
+                                  state.ratingFilter == SourceSafety.adult,
+                              onSelected: () =>
+                                  cubit.setRatingFilter(SourceSafety.adult),
+                            ),
+                          ],
+                        ],
+                      ),
+                    ),
+                  ),
+                ),
+                // Chip Row 3: Language (All + dynamic languages from manifest)
+                if (languages.isNotEmpty)
+                  Padding(
+                    padding: const EdgeInsets.fromLTRB(
+                      DesignTokens.spaceLg,
+                      0,
+                      DesignTokens.spaceLg,
+                      DesignTokens.spaceSm,
+                    ),
+                    child: Align(
+                      alignment: Alignment.centerLeft,
+                      child: SingleChildScrollView(
+                        scrollDirection: Axis.horizontal,
+                        child: Row(
+                          children: [
+                            _manifestFilterChip(
+                              theme: theme,
+                              icon: Icons.translate_rounded,
+                              label: l10n.manifestFilterAll,
+                              selected: state.languageFilter == null,
+                              onSelected: () => cubit.setLanguageFilter(null),
+                            ),
+                            for (final code in languages) ...[
+                              const SizedBox(width: DesignTokens.spaceSm),
+                              _manifestFilterChip(
+                                theme: theme,
+                                label: formatSourceLanguageChipLabel(code),
+                                selected: state.languageFilter == code,
+                                onSelected: () => cubit.setLanguageFilter(code),
+                              ),
+                            ],
+                          ],
+                        ),
+                      ),
+                    ),
+                  ),
+                // Sort + Updates Only row
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(
+                    DesignTokens.spaceLg,
+                    0,
+                    DesignTokens.spaceLg,
+                    DesignTokens.spaceSm,
+                  ),
                   child: Row(
                     children: [
                       Icon(
@@ -1092,10 +1687,10 @@ Future<List<GlobalManifestEntry>> _selectGlobalManifestEntries({
                         size: 20,
                         color: theme.colorScheme.onSurfaceVariant,
                       ),
-                      const SizedBox(width: 8),
+                      const SizedBox(width: DesignTokens.spaceSm),
                       Expanded(
                         child: DropdownButton<ManifestSortMode>(
-                          value: sortMode,
+                          value: state.sortMode,
                           isExpanded: true,
                           isDense: true,
                           underline: const SizedBox.shrink(),
@@ -1103,23 +1698,23 @@ Future<List<GlobalManifestEntry>> _selectGlobalManifestEntries({
                             color: theme.colorScheme.onSurface,
                           ),
                           onChanged: (value) {
-                            if (value != null) {
-                              setModalState(() => sortMode = value);
-                            }
+                            if (value != null) cubit.setSortMode(value);
                           },
                           items: [
                             for (final mode in ManifestSortMode.values)
                               DropdownMenuItem(
                                 value: mode,
-                                child: Text(
-                                  _manifestSortLabel(
-                                    AppLocalizations.of(context)!,
-                                    mode,
-                                  ),
-                                ),
+                                child: Text(_manifestSortLabel(l10n, mode)),
                               ),
                           ],
                         ),
+                      ),
+                      const SizedBox(width: DesignTokens.spaceSm),
+                      FilterChip(
+                        label: Text(l10n.manifestUpdatesOnly),
+                        selected: state.updatesOnly,
+                        onSelected: (_) => cubit.toggleUpdatesOnly(),
+                        visualDensity: VisualDensity.compact,
                       ),
                     ],
                   ),
@@ -1128,12 +1723,11 @@ Future<List<GlobalManifestEntry>> _selectGlobalManifestEntries({
                   child: filtered.isEmpty
                       ? Center(
                           child: Padding(
-                            padding: const EdgeInsets.all(24),
+                            padding: const EdgeInsets.all(DesignTokens.spaceXl),
                             child: Text(
-                              searchQuery.trim().isEmpty
-                                  ? AppLocalizations.of(context)!
-                                        .sourceSelectorNoResults
-                                  : 'No sources matching "$searchQuery"',
+                              state.searchQuery.trim().isEmpty
+                                  ? l10n.sourceSelectorNoResults
+                                  : 'No sources matching "${state.searchQuery}"',
                               textAlign: TextAlign.center,
                               style: TextStyleConst.bodyMedium.copyWith(
                                 color: theme.colorScheme.onSurfaceVariant,
@@ -1146,91 +1740,148 @@ Future<List<GlobalManifestEntry>> _selectGlobalManifestEntries({
                           separatorBuilder: (_, _) => const Divider(height: 1),
                           itemBuilder: (_, index) {
                             final entry = filtered[index];
-                            final isSelected = selected.contains(entry);
-                            final installed = service.getInstalledVersion(
+                            final isSelected = state.selectedIds.contains(
                               entry.id,
                             );
-                            final status = resolveSourceVersionStatus(
-                              installedVersion: installed,
-                              candidateVersion: entry.version,
+                            final installed = state.installedVersions[entry.id];
+                            final status = state.versionStatusFor(entry);
+                            final category = state.categoryFor(entry);
+                            final safety = state.safetyFor(entry);
+                            final isCompatible = state.isEntryCompatible(entry);
+                            final isBusy = state.activeItemIds.contains(
+                              entry.id,
                             );
-                            final category = _manifestEntryCategory(entry);
-                            final safety = _manifestEntrySafety(entry);
-                            return Row(
-                              crossAxisAlignment: CrossAxisAlignment.start,
-                              children: [
-                                Padding(
-                                  padding: const EdgeInsets.only(
-                                    left: 16,
-                                    top: 12,
+                            final itemError = state.itemErrors[entry.id];
+                            final resolvedIcon = entry.resolvedIconUrl(
+                              plan.effectiveBaseUrl,
+                            );
+
+                            return Padding(
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: DesignTokens.spaceMd,
+                                vertical: DesignTokens.spaceXs,
+                              ),
+                              child: Row(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  Padding(
+                                    padding: const EdgeInsets.only(
+                                      top: DesignTokens.spaceSm,
+                                    ),
+                                    child: _manifestIconThumbnail(
+                                      ctx,
+                                      resolvedIcon,
+                                      category,
+                                    ),
                                   ),
-                                  child: _manifestIconThumbnail(
-                                    ctx,
-                                    entry,
-                                    category,
-                                  ),
-                                ),
-                                Expanded(
-                                  child: KuronCheckboxListTile(
-                                    value: isSelected,
-                                    title: Text(entry.displayName ?? entry.id),
-                                    subtitle: Column(
+                                  const SizedBox(width: DesignTokens.spaceMd),
+                                  Expanded(
+                                    child: Column(
                                       crossAxisAlignment:
                                           CrossAxisAlignment.start,
                                       mainAxisSize: MainAxisSize.min,
                                       children: [
                                         Text(
+                                          entry.displayName ?? entry.id,
+                                          style: TextStyleConst.bodyMedium
+                                              .copyWith(
+                                                fontWeight: FontWeight.w600,
+                                                color:
+                                                    theme.colorScheme.onSurface,
+                                              ),
+                                        ),
+                                        const SizedBox(height: 2),
+                                        Text(
                                           _manifestEntrySubtitle(
-                                            AppLocalizations.of(context)!,
+                                            l10n,
                                             entry,
                                             installed,
                                             status,
                                           ),
+                                          style: TextStyleConst.bodySmall
+                                              .copyWith(
+                                                color: theme
+                                                    .colorScheme
+                                                    .onSurfaceVariant,
+                                              ),
                                         ),
-                                        const SizedBox(height: 4),
+                                        const SizedBox(
+                                          height: DesignTokens.spaceXs,
+                                        ),
                                         _shelfBadgeRow(
                                           ctx,
                                           category: category,
                                           safety: safety,
                                         ),
+                                        if (itemError != null) ...[
+                                          const SizedBox(
+                                            height: DesignTokens.spaceXs,
+                                          ),
+                                          Text(
+                                            itemError,
+                                            maxLines: 2,
+                                            overflow: TextOverflow.ellipsis,
+                                            style: TextStyleConst.bodySmall
+                                                .copyWith(
+                                                  color:
+                                                      theme.colorScheme.error,
+                                                ),
+                                          ),
+                                        ],
+                                        const SizedBox(
+                                          height: DesignTokens.spaceXs,
+                                        ),
+                                        _buildInlineRowAction(
+                                          context: ctx,
+                                          theme: theme,
+                                          l10n: l10n,
+                                          entry: entry,
+                                          status: status,
+                                          isCompatible: isCompatible,
+                                          isBusy: isBusy,
+                                          onAction: () => _handleInlineAction(
+                                            ctx,
+                                            cubit,
+                                            entry,
+                                          ),
+                                        ),
                                       ],
                                     ),
-                                    onChanged: (value) {
-                                      setModalState(() {
-                                        if (value == true) {
-                                          selected.add(entry);
-                                        } else {
-                                          selected.remove(entry);
-                                        }
-                                      });
-                                    },
                                   ),
-                                ),
-                              ],
+                                  KuronCheckbox(
+                                    value: isSelected,
+                                    onChanged: (_) =>
+                                        cubit.toggleEntrySelection(entry.id),
+                                  ),
+                                ],
+                              ),
                             );
                           },
                         ),
                 ),
                 Padding(
-                  padding: const EdgeInsets.all(16),
+                  padding: const EdgeInsets.all(DesignTokens.spaceLg),
                   child: Row(
                     children: [
                       Expanded(
                         child: OutlinedButton(
-                          onPressed: () => ctx.pop(<GlobalManifestEntry>[]),
-                          child: Text(AppLocalizations.of(context)!.cancel),
+                          onPressed: () =>
+                              Navigator.of(ctx).pop(<GlobalManifestEntry>[]),
+                          child: Text(l10n.cancel),
                         ),
                       ),
-                      const SizedBox(width: 12),
+                      const SizedBox(width: DesignTokens.spaceMd),
                       Expanded(
                         child: FilledButton(
-                          onPressed: selected.isEmpty
+                          onPressed: state.selectedIds.isEmpty
                               ? null
-                              : () => ctx.pop(selected.toList(growable: false)),
+                              : () =>
+                                    Navigator.of(ctx)
+                                        .pop(state.selectedEntries),
                           child: Text(
-                            selected.isEmpty
-                                ? AppLocalizations.of(context)!.installSelected
-                                : '${AppLocalizations.of(context)!.installSelected} (${selected.length})',
+                            state.selectedIds.isEmpty
+                                ? l10n.installSelected
+                                : '${l10n.installSelected} (${state.selectedIds.length})',
                           ),
                         ),
                       ),
@@ -1242,10 +1893,62 @@ Future<List<GlobalManifestEntry>> _selectGlobalManifestEntries({
           ),
         );
       },
-    ),
-  );
+    );
+  }
 
-  return result ?? const [];
+  Widget _buildInlineRowAction({
+    required BuildContext context,
+    required ThemeData theme,
+    required AppLocalizations l10n,
+    required GlobalManifestEntry entry,
+    required SourceVersionStatus status,
+    required bool isCompatible,
+    required bool isBusy,
+    required VoidCallback onAction,
+  }) {
+    if (isBusy) {
+      return const SizedBox(
+        width: 20,
+        height: 20,
+        child: CircularProgressIndicator(strokeWidth: 2),
+      );
+    }
+    if (!isCompatible) {
+      return OutlinedButton(
+        onPressed: null,
+        child: Text(l10n.sourceRequiresAppVersion(entry.minAppVersion ?? '')),
+      );
+    }
+    if (status == SourceVersionStatus.updateAvailable) {
+      return FilledButton.tonalIcon(
+        onPressed: onAction,
+        icon: const Icon(Icons.system_update_alt_rounded, size: 16),
+        label: Text(l10n.manifestActionUpdate),
+      );
+    }
+    if (status == SourceVersionStatus.notInstalled ||
+        status == SourceVersionStatus.unknown) {
+      return OutlinedButton.icon(
+        onPressed: onAction,
+        icon: const Icon(Icons.download_rounded, size: 16),
+        label: Text(l10n.manifestActionInstall),
+      );
+    }
+    return Row(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        Icon(Icons.check_circle_outline, size: 16, color: AppColors.success),
+        const SizedBox(width: DesignTokens.spaceXs),
+        Text(
+          l10n.manifestStatusInstalled,
+          style: TextStyleConst.bodySmall.copyWith(
+            color: AppColors.success,
+            fontWeight: FontWeight.w600,
+          ),
+        ),
+      ],
+    );
+  }
 }
 
 Future<bool> _showInstallPreviewDialog(
@@ -1270,7 +1973,7 @@ Future<bool> _showInstallPreviewDialog(
       backgroundColor: cs.surface,
       title: Text(
         l10n.sourceImportPreviewTitle,
-        style: TextStyle(color: cs.onSurface),
+        style: TextStyleConst.headingSmall.copyWith(color: cs.onSurface),
       ),
       content: Column(
         mainAxisSize: MainAxisSize.min,
@@ -1278,54 +1981,62 @@ Future<bool> _showInstallPreviewDialog(
         children: [
           Text(
             '${l10n.sourceImportPreviewSourceId}: ${candidate.sourceId}',
-            style: TextStyle(color: cs.onSurface),
+            style: TextStyleConst.bodyMedium.copyWith(color: cs.onSurface),
           ),
-          const SizedBox(height: 6),
+          const SizedBox(height: DesignTokens.spaceSm),
           Text(
             '${l10n.sourceImportPreviewVersion}: $versionLine',
-            style: TextStyle(color: cs.onSurface),
+            style: TextStyleConst.bodyMedium.copyWith(color: cs.onSurface),
           ),
           if (_sourceVersionStatusLabel(l10n, status).isNotEmpty) ...[
-            const SizedBox(height: 6),
+            const SizedBox(height: DesignTokens.spaceSm),
             Text(
               _sourceVersionStatusLabel(l10n, status),
-              style: TextStyle(color: cs.primary, fontWeight: FontWeight.w700),
+              style: TextStyleConst.bodyMedium.copyWith(
+                color: cs.primary,
+                fontWeight: FontWeight.w700,
+              ),
             ),
           ],
           if (candidate.displayName != null &&
               candidate.displayName!.isNotEmpty) ...[
-            const SizedBox(height: 6),
+            const SizedBox(height: DesignTokens.spaceSm),
             Text(
               '${l10n.sourceImportPreviewDisplayName}: ${candidate.displayName}',
-              style: TextStyle(color: cs.onSurface),
+              style: TextStyleConst.bodyMedium.copyWith(color: cs.onSurface),
             ),
           ],
           if (candidate.description != null &&
               candidate.description!.isNotEmpty) ...[
-            const SizedBox(height: 6),
+            const SizedBox(height: DesignTokens.spaceSm),
             Text(
               candidate.description!,
-              style: TextStyle(color: cs.onSurfaceVariant),
+              style: TextStyleConst.bodySmall.copyWith(
+                color: cs.onSurfaceVariant,
+              ),
             ),
           ],
-          const SizedBox(height: 6),
+          const SizedBox(height: DesignTokens.spaceSm),
           Text(
             '${l10n.sourceImportPreviewVerified}: ${candidate.isVerified ? l10n.sourceImportPreviewVerifiedYes : l10n.sourceImportPreviewVerifiedNo}',
-            style: TextStyle(color: cs.onSurface),
+            style: TextStyleConst.bodyMedium.copyWith(color: cs.onSurface),
           ),
           if (status == SourceVersionStatus.downgrade && installed != null) ...[
-            const SizedBox(height: 8),
+            const SizedBox(height: DesignTokens.spaceSm),
             Text(
               l10n.sourceImportDowngradeWarning(installed, candidate.version),
-              style: TextStyle(color: cs.error),
+              style: TextStyleConst.bodySmall.copyWith(color: cs.error),
             ),
           ],
         ],
       ),
       actions: [
-        TextButton(onPressed: () => ctx.pop(false), child: Text(l10n.cancel)),
+        TextButton(
+          onPressed: () => Navigator.of(ctx).pop(false),
+          child: Text(l10n.cancel),
+        ),
         FilledButton(
-          onPressed: () => ctx.pop(true),
+          onPressed: () => Navigator.of(ctx).pop(true),
           child: Text(
             status == SourceVersionStatus.updateAvailable
                 ? l10n.sourceImportConfirmUpdate
@@ -1352,7 +2063,7 @@ Future<bool> _showBatchInstallPreviewDialog(
       backgroundColor: cs.surface,
       title: Text(
         l10n.sourceImportPreviewTitle,
-        style: TextStyle(color: cs.onSurface),
+        style: TextStyleConst.headingSmall.copyWith(color: cs.onSurface),
       ),
       content: SizedBox(
         width: double.maxFinite,
@@ -1361,16 +2072,16 @@ Future<bool> _showBatchInstallPreviewDialog(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
             Text(
-              AppLocalizations.of(context)!
-                  .selectedSourcesCount(candidates.length),
-              style: TextStyle(color: cs.onSurface),
+              l10n.selectedSourcesCount(candidates.length),
+              style: TextStyleConst.bodyMedium.copyWith(color: cs.onSurface),
             ),
-            const SizedBox(height: 8),
+            const SizedBox(height: DesignTokens.spaceSm),
             Flexible(
               child: ListView.separated(
                 shrinkWrap: true,
                 itemCount: candidates.length,
-                separatorBuilder: (_, _) => const SizedBox(height: 4),
+                separatorBuilder: (_, _) =>
+                    const SizedBox(height: DesignTokens.spaceXs),
                 itemBuilder: (_, index) {
                   final candidate = candidates[index];
                   final installed = service.getInstalledVersion(
@@ -1392,7 +2103,9 @@ Future<bool> _showBatchInstallPreviewDialog(
                     children: [
                       Text(
                         '- ${candidate.displayName ?? candidate.sourceId} ($versionText${label.isEmpty ? '' : ' • $label'})',
-                        style: TextStyle(color: cs.onSurface),
+                        style: TextStyleConst.bodyMedium.copyWith(
+                          color: cs.onSurface,
+                        ),
                       ),
                       if (status == SourceVersionStatus.downgrade &&
                           installed != null)
@@ -1401,7 +2114,9 @@ Future<bool> _showBatchInstallPreviewDialog(
                             installed,
                             candidate.version,
                           ),
-                          style: TextStyle(color: cs.error, fontSize: 12),
+                          style: TextStyleConst.bodySmall.copyWith(
+                            color: cs.error,
+                          ),
                         ),
                     ],
                   );
@@ -1412,14 +2127,67 @@ Future<bool> _showBatchInstallPreviewDialog(
         ),
       ),
       actions: [
-        TextButton(onPressed: () => ctx.pop(false), child: Text(l10n.cancel)),
+        TextButton(
+          onPressed: () => Navigator.of(ctx).pop(false),
+          child: Text(l10n.cancel),
+        ),
         FilledButton(
-          onPressed: () => ctx.pop(true),
-          child: Text(AppLocalizations.of(context)!.installSelected),
+          onPressed: () => Navigator.of(ctx).pop(true),
+          child: Text(l10n.installSelected),
         ),
       ],
     ),
   );
 
   return result ?? false;
+}
+
+class _SourceLinkInputDialog extends StatefulWidget {
+  const _SourceLinkInputDialog();
+
+  @override
+  State<_SourceLinkInputDialog> createState() => _SourceLinkInputDialogState();
+}
+
+class _SourceLinkInputDialogState extends State<_SourceLinkInputDialog> {
+  final TextEditingController _controller = TextEditingController();
+
+  @override
+  void dispose() {
+    _controller.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final l10n = AppLocalizations.of(context)!;
+    final theme = Theme.of(context);
+    return AlertDialog(
+      backgroundColor: theme.colorScheme.surface,
+      title: Text(
+        l10n.sourceImportLinkDialogTitle,
+        style: TextStyleConst.headingSmall.copyWith(
+          color: theme.colorScheme.onSurface,
+        ),
+      ),
+      content: TextField(
+        controller: _controller,
+        autofocus: true,
+        decoration: InputDecoration(
+          hintText: l10n.sourceImportConfigUrlHint,
+          labelText: l10n.sourceImportConfigUrlLabel,
+        ),
+      ),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.of(context).pop(),
+          child: Text(l10n.cancel),
+        ),
+        FilledButton(
+          onPressed: () => Navigator.of(context).pop(_controller.text.trim()),
+          child: Text(l10n.sourceImportConfirmInstall),
+        ),
+      ],
+    );
+  }
 }

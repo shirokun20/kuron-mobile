@@ -16,15 +16,35 @@ const Set<String> hybridWatchSourceIds = <String>{
   'mitaku',
 };
 
-/// Category for a source row. `watchRole`/video layout win (movie shelf);
-/// explicit hybrids and `contentType: all` fall to hybrid; everything else
-/// is Komik (reading).
+const List<String> _explicitAdultIdTokens = <String>[
+  'hentai',
+  'hanime',
+  'doujin',
+  '18',
+  'porn',
+  'xxx',
+  'nsfw',
+  'adult',
+  'jav',
+  'dewasa',
+];
+
+/// Category for a source row. Explicit [contentMode] (`read` | `stream` |
+/// `hybrid`) wins; otherwise `watchRole`/video layout map to `movie` (Stream),
+/// explicit hybrids and `contentType: all` fall to `hybrid`, and everything
+/// else stays `komik` (Read).
 SourceShelfCategory shelfCategoryFor({
   required String sourceId,
+  String? contentMode,
   WatchRole? watchRole,
   SourceVideoLayout? videoLayout,
   String? contentType,
 }) {
+  final mode = contentMode?.trim().toLowerCase();
+  if (mode == 'read') return SourceShelfCategory.komik;
+  if (mode == 'stream') return SourceShelfCategory.movie;
+  if (mode == 'hybrid') return SourceShelfCategory.hybrid;
+
   final normalizedId = sourceId.trim().toLowerCase();
   if (watchRole != null || (videoLayout != null && videoLayout.isVideo)) {
     return SourceShelfCategory.movie;
@@ -40,10 +60,10 @@ SourceShelfCategory shelfCategoryFor({
 }
 
 /// Safety badge for a source row. Explicit `exposure` wins; otherwise the
-/// watch role decides (adult role = 18+), known adult manga sources
-/// ([isHentaiSource]) and adult-flavored content types are 18+, video-shelf
-/// entries without an explicit exposure stay conservative (`mixed`), plain
-/// komik defaults to `sfw`.
+/// watch role decides (`adult` = 18+), known adult manga sources
+/// ([isHentaiSource]), `doujinshi` / explicit 18+ content types and IDs map to
+/// `adult` (never falling through to `sfw`), unverified video/hybrid entries
+/// stay conservative (`mixed`), and plain komik defaults to `sfw`.
 SourceSafety shelfSafetyFor({
   required String sourceId,
   WatchRole? watchRole,
@@ -59,17 +79,22 @@ SourceSafety shelfSafetyFor({
     };
   }
   if (watchRole == WatchRole.adult) return SourceSafety.adult;
-  if (isHentaiSource(sourceId)) return SourceSafety.adult;
+  final normalizedId = sourceId.trim().toLowerCase();
+  if (isHentaiSource(normalizedId)) return SourceSafety.adult;
   final ct = contentType?.trim().toLowerCase() ?? '';
-  final explicitAdult =
+  final explicitAdultType =
       ct.contains('hentai') ||
       ct.contains('adult') ||
       ct.contains('18+') ||
-      (ct.contains('doujin') && ct.contains('video'));
-  if (explicitAdult) return SourceSafety.adult;
+      ct.contains('nsfw') ||
+      ct.contains('doujin');
+  if (explicitAdultType) return SourceSafety.adult;
+  if (_explicitAdultIdTokens.any(normalizedId.contains)) {
+    return SourceSafety.adult;
+  }
   final isVideo =
       watchRole != null || (videoLayout != null && videoLayout.isVideo);
-  if (isVideo || hybridWatchSourceIds.contains(sourceId.trim().toLowerCase())) {
+  if (isVideo || hybridWatchSourceIds.contains(normalizedId)) {
     return SourceSafety.mixed;
   }
   return SourceSafety.sfw;

@@ -42,13 +42,11 @@ void main() {
   late WebViewSessionRegistry registry;
 
   Map<String, dynamic> bypassRaw(String sourceId, String baseUrl) => {
-        'source': sourceId,
-        'version': '1.0.0',
-        'baseUrl': baseUrl,
-        'network': {
-          'requiresBypass': true,
-        },
-      };
+    'source': sourceId,
+    'version': '1.0.0',
+    'baseUrl': baseUrl,
+    'network': {'requiresBypass': true},
+  };
   setUp(() {
     configService = RemoteConfigService(
       dio: Dio(),
@@ -69,8 +67,7 @@ void main() {
     );
   });
 
-  test('provisions adapter for requiresBypass source without manual setup',
-      () {
+  test('provisions adapter for requiresBypass source without manual setup', () {
     configService.registerSourceConfig(
       'ravenscans',
       bypassRaw('ravenscans', 'https://ravenscans.example'),
@@ -118,10 +115,9 @@ void main() {
     final jarB = jars['source-b']!;
     expect(identical(jarA, jarB), isFalse);
 
-    await jarA.saveFromResponse(
-      Uri.parse('https://a.example/'),
-      [Cookie('cf_clearance', 'token-a')],
-    );
+    await jarA.saveFromResponse(Uri.parse('https://a.example/'), [
+      Cookie('cf_clearance', 'token-a'),
+    ]);
 
     // Cookie stored in source-a jar must never leak into source-b jar.
     expect(await jarB.loadForRequest(Uri.parse('https://a.example/')), isEmpty);
@@ -176,4 +172,33 @@ void main() {
     final stored = configService.getRawConfig('komiktap-like');
     expect((stored!['network'] as Map)['requiresBypass'], isNot(true));
   });
+
+  test(
+    'invalidate removes cached adapter so next get provisions fresh config',
+    () {
+      configService.registerSourceConfig(
+        'ravenscans',
+        bypassRaw('ravenscans', 'https://old.ravenscans.example'),
+      );
+
+      final first = registry.get('ravenscans');
+      expect(first, isNotNull);
+      expect(first!.baseUrl, 'https://old.ravenscans.example');
+      expect(factoryCalls, 1);
+
+      // Update config, then invalidate cached session.
+      configService.registerSourceConfig(
+        'ravenscans',
+        bypassRaw('ravenscans', 'https://new.ravenscans.example'),
+      );
+      expect(registry.invalidate('ravenscans'), isTrue);
+      expect(registry.invalidate('ravenscans'), isFalse);
+
+      final refreshed = registry.get('ravenscans');
+      expect(refreshed, isNotNull);
+      expect(identical(first, refreshed), isFalse);
+      expect(refreshed!.baseUrl, 'https://new.ravenscans.example');
+      expect(factoryCalls, 2);
+    },
+  );
 }

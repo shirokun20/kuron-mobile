@@ -90,4 +90,17 @@ class WebViewSessionRegistry {
     _logger.d('WebViewSessionRegistry: provisioned bypass session for $key.');
     return adapter;
   }
+
+  /// Removes the cached session for [sourceId] (and any custom [cookieJarKey])
+  /// so updated or uninstalled configs never reuse stale bypass options or
+  /// baseUrl.
+  bool invalidate(String sourceId, {String? cookieJarKey}) {
+    final key = cookieJarKey ?? sourceId;
+    final removed = _sessions.remove(key);
+    if (removed != null) {
+      _logger.d('WebViewSessionRegistry: invalidated bypass session for $key.');
+      return true;
+    }
+    return false;
+  }
 }

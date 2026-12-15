@@ -6565,22 +6565,22 @@ class AppLocalizationsZh extends AppLocalizations {
   String get manifestFilterAll => '全部';
 
   @override
-  String get manifestFilterKomik => '仅漫画';
+  String get manifestFilterKomik => '阅读';
 
   @override
   String get manifestFilterHybrid => '混合';
 
   @override
-  String get manifestFilterMovie => '影视';
+  String get manifestFilterMovie => '流媒体';
 
   @override
-  String get sourceCategoryKomik => '仅漫画';
+  String get sourceCategoryKomik => '阅读';
 
   @override
   String get sourceCategoryHybrid => '混合';
 
   @override
-  String get sourceCategoryMovie => '影视';
+  String get sourceCategoryMovie => '流媒体';
 
   @override
   String get sourceSafetySfw => '全年龄';
@@ -6647,4 +6647,65 @@ class AppLocalizationsZh extends AppLocalizations {
 
   @override
   String get hlsDownloadFailed => '无法保存 HLS 视频。';
+
+  @override
+  String get manifestRatingSafe => '安全';
+
+  @override
+  String get manifestRatingMix => '混合';
+
+  @override
+  String get manifestRatingAdult => '18+';
+
+  @override
+  String get manifestUpdatesOnly => '仅看更新';
+
+  @override
+  String get manifestActionInstall => '安装';
+
+  @override
+  String get manifestActionUpdate => '更新';
+
+  @override
+  String get manifestStatusInstalled => '已安装';
+
+  @override
+  String get sourceCheckUpdates => '检查更新';
+
+  @override
+  String get sourceCheckingUpdates => '检查中...';
+
+  @override
+  String sourceUpdatesAvailableBanner(int count) {
+    return '有 $count 个可用更新';
+  }
+
+  @override
+  String get sourceUpdateAll => '全部更新';
+
+  @override
+  String get sourceNoSavedManifests => '暂无已保存的清单 URL。请先通过链接添加清单。';
+
+  @override
+  String get sourceUpToDateAll => '所有已安装的来源均为最新版本。';
+
+  @override
+  String sourceRequiresAppVersion(String version) {
+    return '需要 v$version';
+  }
+
+  @override
+  String get sourceOriginConflictTitle => '清单来源不同';
+
+  @override
+  String sourceOriginConflictBody(
+    String sourceId,
+    String existingOrigin,
+    String incomingOrigin,
+  ) {
+    return '来源 \"$sourceId\" 当前安装自：\n$existingOrigin\n\n是否替换为以下来源的版本：\n$incomingOrigin？';
+  }
+
+  @override
+  String get sourceOriginConflictConfirm => '覆盖';
 }

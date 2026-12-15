@@ -1,5 +1,6 @@
 import 'package:kuron_core/kuron_core.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+
 import '../base/base_cubit.dart';
 import 'source_state.dart';
 
@@ -8,13 +9,13 @@ class SourceCubit extends BaseCubit<SourceState> {
     required ContentSourceRegistry registry,
     required this._prefs,
     required super.logger,
-  })  : _registry = registry,
-        super(
-          initialState: SourceState(
-            availableSources: registry.allSources,
-            activeSource: registry.currentSource,
-          ),
-        ) {
+  }) : _registry = registry,
+       super(
+         initialState: SourceState(
+           availableSources: registry.allSources,
+           activeSource: registry.currentSource,
+         ),
+       ) {
     _loadSavedSource();
   }
 
@@ -48,9 +49,7 @@ class SourceCubit extends BaseCubit<SourceState> {
       _prefs.setString(_keySelectedSource, sourceId);
       logInfo('Switched source to $sourceId');
       // Keep isSwitching: true — caller must call clearSwitching() after content loads.
-      emit(state.copyWith(
-        activeSource: _registry.currentSource,
-      ));
+      emit(state.copyWith(activeSource: _registry.currentSource));
     } else {
       logWarning('Failed to switch to source $sourceId (not found)');
       emit(state.copyWith(isSwitching: false));
@@ -60,11 +59,17 @@ class SourceCubit extends BaseCubit<SourceState> {
   // Call after content has been fully reloaded to hide the switching shimmer.
   void clearSwitching() => emit(state.copyWith(isSwitching: false));
 
-  // Explicitly refresh available sources
+  // Explicitly refresh available sources. Increments refreshRevision so
+  // listeners rebuild even when the active source ID is unchanged.
   void refreshSources() {
-    emit(state.copyWith(
-      availableSources: _registry.allSources,
-      activeSource: _registry.currentSource,
-    ));
+    emit(
+      state.copyWith(
+        availableSources: List<ContentSource>.unmodifiable(
+          _registry.allSources,
+        ),
+        activeSource: _registry.currentSource,
+        refreshRevision: state.refreshRevision + 1,
+      ),
+    );
   }
 }

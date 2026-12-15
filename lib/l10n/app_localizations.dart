@@ -11514,7 +11514,7 @@ abstract class AppLocalizations {
   /// No description provided for @manifestFilterKomik.
   ///
   /// In en, this message translates to:
-  /// **'Komik Only'**
+  /// **'Read'**
   String get manifestFilterKomik;
 
   /// No description provided for @manifestFilterHybrid.
@@ -11526,13 +11526,13 @@ abstract class AppLocalizations {
   /// No description provided for @manifestFilterMovie.
   ///
   /// In en, this message translates to:
-  /// **'Movie / Nonton'**
+  /// **'Stream'**
   String get manifestFilterMovie;
 
   /// No description provided for @sourceCategoryKomik.
   ///
   /// In en, this message translates to:
-  /// **'Komik Only'**
+  /// **'Read'**
   String get sourceCategoryKomik;
 
   /// No description provided for @sourceCategoryHybrid.
@@ -11544,7 +11544,7 @@ abstract class AppLocalizations {
   /// No description provided for @sourceCategoryMovie.
   ///
   /// In en, this message translates to:
-  /// **'Movie / Nonton'**
+  /// **'Stream'**
   String get sourceCategoryMovie;
 
   /// No description provided for @sourceSafetySfw.
@@ -11666,6 +11666,112 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Could not save the HLS video.'**
   String get hlsDownloadFailed;
+
+  /// No description provided for @manifestRatingSafe.
+  ///
+  /// In en, this message translates to:
+  /// **'Safe'**
+  String get manifestRatingSafe;
+
+  /// No description provided for @manifestRatingMix.
+  ///
+  /// In en, this message translates to:
+  /// **'Mix'**
+  String get manifestRatingMix;
+
+  /// No description provided for @manifestRatingAdult.
+  ///
+  /// In en, this message translates to:
+  /// **'18+'**
+  String get manifestRatingAdult;
+
+  /// No description provided for @manifestUpdatesOnly.
+  ///
+  /// In en, this message translates to:
+  /// **'Updates Only'**
+  String get manifestUpdatesOnly;
+
+  /// No description provided for @manifestActionInstall.
+  ///
+  /// In en, this message translates to:
+  /// **'Install'**
+  String get manifestActionInstall;
+
+  /// No description provided for @manifestActionUpdate.
+  ///
+  /// In en, this message translates to:
+  /// **'Update'**
+  String get manifestActionUpdate;
+
+  /// No description provided for @manifestStatusInstalled.
+  ///
+  /// In en, this message translates to:
+  /// **'Installed'**
+  String get manifestStatusInstalled;
+
+  /// No description provided for @sourceCheckUpdates.
+  ///
+  /// In en, this message translates to:
+  /// **'Check Updates'**
+  String get sourceCheckUpdates;
+
+  /// No description provided for @sourceCheckingUpdates.
+  ///
+  /// In en, this message translates to:
+  /// **'Checking...'**
+  String get sourceCheckingUpdates;
+
+  /// No description provided for @sourceUpdatesAvailableBanner.
+  ///
+  /// In en, this message translates to:
+  /// **'{count} updates available'**
+  String sourceUpdatesAvailableBanner(int count);
+
+  /// No description provided for @sourceUpdateAll.
+  ///
+  /// In en, this message translates to:
+  /// **'Update All'**
+  String get sourceUpdateAll;
+
+  /// No description provided for @sourceNoSavedManifests.
+  ///
+  /// In en, this message translates to:
+  /// **'No saved manifest URLs yet. Add a manifest via Link first.'**
+  String get sourceNoSavedManifests;
+
+  /// No description provided for @sourceUpToDateAll.
+  ///
+  /// In en, this message translates to:
+  /// **'All installed sources are up to date.'**
+  String get sourceUpToDateAll;
+
+  /// No description provided for @sourceRequiresAppVersion.
+  ///
+  /// In en, this message translates to:
+  /// **'Requires v{version}'**
+  String sourceRequiresAppVersion(String version);
+
+  /// No description provided for @sourceOriginConflictTitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Different Manifest Origin'**
+  String get sourceOriginConflictTitle;
+
+  /// No description provided for @sourceOriginConflictBody.
+  ///
+  /// In en, this message translates to:
+  /// **'Source \"{sourceId}\" is currently installed from:\n{existingOrigin}\n\nOverwrite with the version from:\n{incomingOrigin}?'**
+  String sourceOriginConflictBody(
+    String sourceId,
+    String existingOrigin,
+    String incomingOrigin,
+  );
+
+  /// No description provided for @sourceOriginConflictConfirm.
+  ///
+  /// In en, this message translates to:
+  /// **'Overwrite'**
+  String get sourceOriginConflictConfirm;
 }
 
 class _AppLocalizationsDelegate

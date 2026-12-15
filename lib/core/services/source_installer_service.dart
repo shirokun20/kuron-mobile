@@ -14,11 +14,14 @@ import 'package:path/path.dart' as p;
 import 'package:path_provider/path_provider.dart';
 
 import 'package:nhasixapp/core/config/remote_config_service.dart';
+import 'package:nhasixapp/core/config/source_install_metadata.dart';
 import 'package:nhasixapp/core/config/config_models.dart'
     show parseManifestSchemaVersion;
 import 'package:nhasixapp/core/di/webview_session_registry.dart';
 import 'package:nhasixapp/core/network/http_client_manager.dart';
 import 'package:nhasixapp/core/utils/source_config_display_utils.dart';
+import 'package:nhasixapp/core/utils/source_language_utils.dart';
+import 'package:nhasixapp/core/utils/source_shelf_badges.dart';
 import 'package:nhasixapp/core/utils/source_version_utils.dart';
 import 'package:nhasixapp/domain/value_objects/source_video_layout.dart';
 import 'package:nhasixapp/domain/value_objects/watch_role.dart';
@@ -116,6 +119,16 @@ class SourceInstallCandidate {
     required this.description,
     required this.rawJson,
     required this.isVerified,
+    this.manifestUrl,
+    this.configUrl,
+    this.checksumSha256,
+    this.expectedRawSha256,
+    this.originType = 'link',
+    this.languages = const <String>[],
+    this.contentType,
+    this.contentMode,
+    this.safetyRating,
+    this.updatedAt,
   });
 
   final String sourceId;
@@ -124,6 +137,16 @@ class SourceInstallCandidate {
   final String? description;
   final String rawJson;
   final bool isVerified;
+  final String? manifestUrl;
+  final String? configUrl;
+  final String? checksumSha256;
+  final String? expectedRawSha256;
+  final String originType;
+  final List<String> languages;
+  final String? contentType;
+  final String? contentMode;
+  final String? safetyRating;
+  final String? updatedAt;
 }
 
 class GlobalManifestEntry {
@@ -141,6 +164,13 @@ class GlobalManifestEntry {
     this.watchRole,
     this.exposure,
     this.contentType,
+    this.contentMode,
+    this.language,
+    this.languages = const <String>[],
+    this.requiredPrimitives = const <String>[],
+    this.schemaVersion,
+    this.minAppVersion,
+    this.updatedAt,
   });
 
   final String id;
@@ -170,6 +200,48 @@ class GlobalManifestEntry {
 
   /// Manifest `meta.contentType` (e.g. `"manga"`, `"anime"`, `"all"`).
   final String? contentType;
+
+  /// Explicit catalog mode (`"read"`, `"stream"`, `"hybrid"`).
+  final String? contentMode;
+
+  /// Normalized primary language code (`meta.language`, e.g. `'ch'` -> `'zh'`).
+  final String? language;
+
+  /// Normalized list of language codes (`meta.languages`).
+  final List<String> languages;
+
+  /// Required runtime primitives (`meta.requiredPrimitives`).
+  final List<String> requiredPrimitives;
+
+  /// Manifest metadata schema version (`meta.schemaVersion`, e.g. `"2.0"`).
+  final String? schemaVersion;
+
+  /// Minimum compatible app version (`entry.minAppVersion`).
+  final String? minAppVersion;
+
+  /// ISO-8601 updated timestamp (`entry.updatedAt`).
+  final String? updatedAt;
+
+  /// Effective normalized language list (`languages`, falling back to `[language]`).
+  List<String> get effectiveLanguages => languages.isNotEmpty
+      ? languages
+      : (language != null ? <String>[language!] : const <String>[]);
+
+  /// Resolves [iconUrl] against [baseLink] (handling both manifest file URLs
+  /// and `rawBaseUrl` directory URLs without trailing slash). Returns `null`
+  /// when [iconUrl] is empty or relative without a valid [baseLink].
+  String? resolvedIconUrl(String? baseLink) {
+    final raw = iconUrl?.trim();
+    if (raw == null || raw.isEmpty) return null;
+    final iconUri = Uri.tryParse(raw);
+    if (iconUri != null &&
+        (iconUri.scheme == 'http' || iconUri.scheme == 'https')) {
+      return raw;
+    }
+    final base = baseLink?.trim();
+    if (base == null || base.isEmpty) return null;
+    return _resolveManifestRelativeUrl(base, raw);
+  }
 
   /// Normalized shield: `'lazy'`/`'turnstile'`, else null.
   String? get bypassShield {
@@ -204,6 +276,11 @@ class GlobalManifestEntry {
     WatchRole? watchRole;
     WatchExposure? exposure;
     String? contentType;
+    String? contentMode;
+    String? language;
+    List<String> languages = const <String>[];
+    List<String> requiredPrimitives = const <String>[];
+    String? schemaVersion;
     if (meta is Map<String, dynamic>) {
       displayName = (meta['displayName'] as String?)?.trim();
       description = (meta['description'] as String?)?.trim();
@@ -217,7 +294,35 @@ class GlobalManifestEntry {
       watchRole = WatchRole.tryParse(meta['watchRole']);
       exposure = WatchExposure.tryParse(meta['exposure']);
       contentType = (meta['contentType'] as String?)?.trim();
+      final rawMode = (meta['contentMode'] as String?)?.trim().toLowerCase();
+      if (rawMode != null && rawMode.isNotEmpty) {
+        contentMode = rawMode;
+      }
+      language = normalizeSourceLanguageCode(meta['language'] as String?);
+      final rawLanguages = meta['languages'];
+      languages = normalizeSourceLanguages(
+        rawLanguages is List
+            ? rawLanguages.whereType<Object>().map((e) => e.toString())
+            : null,
+        fallbackLanguage: language,
+      );
+      final rawPrims = meta['requiredPrimitives'];
+      if (rawPrims is List) {
+        requiredPrimitives = rawPrims
+            .whereType<Object>()
+            .map((e) => e.toString().trim())
+            .where((e) => e.isNotEmpty)
+            .toList(growable: false);
+      }
+      final rawSchema = meta['schemaVersion'];
+      if (rawSchema != null) {
+        final s = rawSchema.toString().trim();
+        if (s.isNotEmpty) schemaVersion = s;
+      }
     }
+
+    final minAppVersion = (map['minAppVersion'] as String?)?.trim();
+    final updatedAt = (map['updatedAt'] as String?)?.trim();
 
     return GlobalManifestEntry(
       id: _validateSourceId(readRequired('id')),
@@ -233,8 +338,38 @@ class GlobalManifestEntry {
       watchRole: watchRole,
       exposure: exposure,
       contentType: contentType,
+      contentMode: contentMode,
+      language: language,
+      languages: languages,
+      requiredPrimitives: requiredPrimitives,
+      schemaVersion: schemaVersion,
+      minAppVersion: (minAppVersion != null && minAppVersion.isNotEmpty)
+          ? minAppVersion
+          : null,
+      updatedAt: (updatedAt != null && updatedAt.isNotEmpty) ? updatedAt : null,
     );
   }
+}
+
+/// Resolves [relativePath] against [baseLink], preserving the directory segment
+/// when [baseLink] is a `rawBaseUrl` without trailing slash.
+String _resolveManifestRelativeUrl(String baseLink, String relativePath) {
+  final trimmedRel = relativePath.trim();
+  final relUri = Uri.tryParse(trimmedRel);
+  if (relUri != null && (relUri.scheme == 'http' || relUri.scheme == 'https')) {
+    return trimmedRel;
+  }
+  var normalizedBase = baseLink.trim();
+  final baseUri = Uri.tryParse(normalizedBase);
+  if (baseUri != null &&
+      !normalizedBase.endsWith('/') &&
+      !normalizedBase.toLowerCase().endsWith('.json')) {
+    normalizedBase = '$normalizedBase/';
+  }
+  final cleanRel = trimmedRel.startsWith('/')
+      ? trimmedRel.substring(1)
+      : trimmedRel;
+  return Uri.parse(normalizedBase).resolve(cleanRel).toString();
 }
 
 class SourceInstallResult {
@@ -265,11 +400,56 @@ class SourceInstallSelectionPlan extends SourceInstallPlan {
   const SourceInstallSelectionPlan({
     required this.entries,
     this.baseLink,
+    this.manifestUrl,
+    this.rawBaseUrl,
     this.zipBytes,
   });
   final List<GlobalManifestEntry> entries;
   final String? baseLink;
+  final String? manifestUrl;
+  final String? rawBaseUrl;
   final List<int>? zipBytes;
+
+  /// Base URL used to resolve relative config and icon paths.
+  String? get effectiveBaseUrl =>
+      (rawBaseUrl != null && rawBaseUrl!.trim().isNotEmpty)
+      ? rawBaseUrl!.trim()
+      : baseLink;
+}
+
+class SourceUpdateCandidate {
+  const SourceUpdateCandidate({
+    required this.entry,
+    required this.installedVersion,
+    required this.isCompatible,
+    this.manifestUrl,
+    this.baseLink,
+    this.rawBaseUrl,
+  });
+
+  final GlobalManifestEntry entry;
+  final String installedVersion;
+  final bool isCompatible;
+  final String? manifestUrl;
+  final String? baseLink;
+  final String? rawBaseUrl;
+
+  String? get effectiveBaseUrl =>
+      (rawBaseUrl != null && rawBaseUrl!.trim().isNotEmpty)
+      ? rawBaseUrl!.trim()
+      : baseLink;
+}
+
+class SourceOriginConflict {
+  const SourceOriginConflict({
+    required this.sourceId,
+    required this.existingManifestUrl,
+    required this.incomingManifestUrl,
+  });
+
+  final String sourceId;
+  final String existingManifestUrl;
+  final String incomingManifestUrl;
 }
 
 /// Bypass predicate shared by the dynamic registration call-sites
@@ -298,6 +478,7 @@ class SourceInstallerService {
   final Logger _logger;
   final WebViewSessionRegistry? _sessionRegistry;
   final PersistCookieJar Function(String jarKey)? _cookieJarFactory;
+  final String? appVersion;
 
   SourceInstallerService({
     required this._dio,
@@ -308,7 +489,19 @@ class SourceInstallerService {
     required this._logger,
     this._sessionRegistry,
     this._cookieJarFactory,
+    this.appVersion,
   });
+
+  /// Checks whether [minAppVersion] is satisfied by the running app version.
+  /// Returns `true` when [minAppVersion] or [appVersion] is absent/unparsable.
+  bool isCompatibleWithApp(String? minAppVersion) {
+    final minVer = minAppVersion?.trim();
+    final appVer = appVersion?.trim();
+    if (minVer == null || minVer.isEmpty) return true;
+    if (appVer == null || appVer.isEmpty) return true;
+    return compareSourceVersions(appVer, minVer) !=
+        SourceVersionComparison.newer;
+  }
 
   // Session-only candidate versions from the last opened manifest (link/ZIP).
   // Powers the Update badge/sort in the installed list. In-memory only by design.
@@ -453,14 +646,26 @@ class SourceInstallerService {
         ),
       );
       final version = (manifestMap['version'] as String?)?.trim() ?? 'unknown';
+      final meta = (manifestMap['meta'] as Map?)?.cast<String, dynamic>();
       final candidates = [
         SourceInstallCandidate(
           sourceId: sourceId,
           version: version,
-          displayName: null,
-          description: null,
+          displayName: (meta?['displayName'] as String?)?.trim(),
+          description: (meta?['description'] as String?)?.trim(),
           rawJson: manifestRaw,
           isVerified: false,
+          configUrl: link,
+          originType: 'link',
+          languages: normalizeSourceLanguages(
+            (meta?['languages'] as List?)?.whereType<Object>().map(
+              (e) => e.toString(),
+            ),
+            fallbackLanguage: meta?['language'] as String?,
+          ),
+          contentType: (meta?['contentType'] as String?)?.trim(),
+          contentMode: (meta?['contentMode'] as String?)?.trim(),
+          updatedAt: (manifestMap['lastUpdated'] as String?)?.trim(),
         ),
       ];
       return SourceInstallDirectPlan(candidates);
@@ -469,9 +674,23 @@ class SourceInstallerService {
     final installableSources = _parseGlobalManifestEntries(manifestMap)
         .toList();
     if (installableSources.isNotEmpty) {
+      final rootManifestUrl = (manifestMap['manifestUrl'] as String?)?.trim();
+      final rootRawBaseUrl = (manifestMap['rawBaseUrl'] as String?)?.trim();
+      final effectiveManifestUrl =
+          (rootManifestUrl != null && rootManifestUrl.isNotEmpty)
+          ? rootManifestUrl
+          : link;
+      await _remoteConfig.addSavedManifestUrl(effectiveManifestUrl);
+      if (link.trim() != effectiveManifestUrl) {
+        await _remoteConfig.addSavedManifestUrl(link);
+      }
       return SourceInstallSelectionPlan(
         entries: installableSources,
         baseLink: link,
+        manifestUrl: effectiveManifestUrl,
+        rawBaseUrl: (rootRawBaseUrl != null && rootRawBaseUrl.isNotEmpty)
+            ? rootRawBaseUrl
+            : null,
       );
     }
 
@@ -524,6 +743,11 @@ class SourceInstallerService {
         description: null,
         rawJson: rawJson,
         isVerified: manifest.checksumSha256.isNotEmpty,
+        configUrl: resolvedConfigUrl,
+        checksumSha256: manifest.checksumSha256.isNotEmpty
+            ? manifest.checksumSha256
+            : null,
+        originType: 'link',
       ),
     ];
     return SourceInstallDirectPlan(candidates);
@@ -554,8 +778,16 @@ class SourceInstallerService {
     final installableSources = _parseGlobalManifestEntries(manifestMap)
         .toList();
     if (installableSources.isNotEmpty) {
+      final rootManifestUrl = (manifestMap['manifestUrl'] as String?)?.trim();
+      final rootRawBaseUrl = (manifestMap['rawBaseUrl'] as String?)?.trim();
       return SourceInstallSelectionPlan(
         entries: installableSources,
+        manifestUrl: (rootManifestUrl != null && rootManifestUrl.isNotEmpty)
+            ? rootManifestUrl
+            : null,
+        rawBaseUrl: (rootRawBaseUrl != null && rootRawBaseUrl.isNotEmpty)
+            ? rootRawBaseUrl
+            : null,
         zipBytes: bytes,
       );
     }
@@ -577,6 +809,7 @@ class SourceInstallerService {
           description: null,
           rawJson: manifestRaw,
           isVerified: false,
+          originType: 'zip',
         ),
       ];
       return SourceInstallDirectPlan(candidates);
@@ -625,20 +858,59 @@ class SourceInstallerService {
         description: null,
         rawJson: rawJson,
         isVerified: manifest.checksumSha256.isNotEmpty,
+        checksumSha256: manifest.checksumSha256.isNotEmpty
+            ? manifest.checksumSha256
+            : null,
+        originType: 'zip',
       ),
     ];
     return SourceInstallDirectPlan(candidates);
   }
 
-  /// Downloads candidate configurations and icons for selected global manifest entries.
+  /// Runs [task] over [items] with at most [maxConcurrency] in-flight futures,
+  /// preserving output order.
+  static Future<List<R>> runBounded<T, R>(
+    List<T> items,
+    int maxConcurrency,
+    Future<R> Function(T item) task,
+  ) async {
+    if (items.isEmpty) return <R>[];
+    final limit = maxConcurrency.clamp(1, 6);
+    final results = List<R?>.filled(items.length, null);
+    var nextIndex = 0;
+
+    Future<void> worker() async {
+      while (true) {
+        final index = nextIndex++;
+        if (index >= items.length) break;
+        results[index] = await task(items[index]);
+      }
+    }
+
+    final workerCount = items.length < limit ? items.length : limit;
+    await Future.wait(List.generate(workerCount, (_) => worker()));
+    return results.cast<R>();
+  }
+
+  /// Downloads candidate configurations and icons for selected global manifest
+  /// entries using bounded concurrency (max 4-6 parallel downloads).
   Future<List<SourceInstallCandidate>> fetchSelectedLinkCandidates({
     required String baseLink,
     required List<GlobalManifestEntry> selectedEntries,
+    String? manifestUrl,
+    String? rawBaseUrl,
+    int maxConcurrency = 5,
   }) async {
-    return Future.wait(
-      selectedEntries.map(
-        (entry) =>
-            _downloadCandidateFromEntry(baseLink: baseLink, entry: entry),
+    final effectiveBase = (rawBaseUrl != null && rawBaseUrl.trim().isNotEmpty)
+        ? rawBaseUrl.trim()
+        : baseLink;
+    return runBounded(
+      selectedEntries,
+      maxConcurrency,
+      (entry) => _downloadCandidateFromEntry(
+        baseLink: effectiveBase,
+        manifestUrl: manifestUrl ?? baseLink,
+        entry: entry,
       ),
     );
   }
@@ -646,8 +918,9 @@ class SourceInstallerService {
   Future<SourceInstallCandidate> _downloadCandidateFromEntry({
     required String baseLink,
     required GlobalManifestEntry entry,
+    String? manifestUrl,
   }) async {
-    final resolvedConfigUrl = Uri.parse(baseLink).resolve(entry.url).toString();
+    final resolvedConfigUrl = _resolveManifestRelativeUrl(baseLink, entry.url);
     final configResponse = await _dio.get<String>(
       resolvedConfigUrl,
       options: Options(
@@ -692,12 +965,24 @@ class SourceInstallerService {
       description: entry.description,
       bypassStatus: entry.bypassStatus,
       requiresBypass: entry.requiresBypass,
+      contentMode: entry.contentMode,
+      languages: entry.effectiveLanguages,
+      language: entry.language,
+      exposure: entry.exposure,
     );
     await _cacheIconForLinkCandidate(
       sourceId: entry.id,
       configMap: configMap,
       entryIconUrl: entry.iconUrl,
       baseLink: baseLink,
+    );
+
+    final safety = shelfSafetyFor(
+      sourceId: entry.id,
+      watchRole: entry.watchRole,
+      exposure: entry.exposure,
+      videoLayout: entry.videoLayout,
+      contentType: entry.contentType,
     );
 
     return SourceInstallCandidate(
@@ -707,6 +992,15 @@ class SourceInstallerService {
       description: entry.description,
       rawJson: jsonEncode(configMap),
       isVerified: isVerified,
+      manifestUrl: manifestUrl,
+      configUrl: resolvedConfigUrl,
+      checksumSha256: checksum,
+      originType: 'manifest',
+      languages: entry.effectiveLanguages,
+      contentType: entry.contentType,
+      contentMode: entry.contentMode,
+      safetyRating: safety.name,
+      updatedAt: entry.updatedAt ?? DateTime.now().toUtc().toIso8601String(),
     );
   }
 
@@ -714,6 +1008,7 @@ class SourceInstallerService {
   Future<List<SourceInstallCandidate>> extractSelectedZipCandidates({
     required List<int> zipBytes,
     required List<GlobalManifestEntry> selectedEntries,
+    String? manifestUrl,
   }) async {
     final archive = ZipDecoder().decodeBytes(zipBytes);
     final candidates = <SourceInstallCandidate>[];
@@ -759,12 +1054,24 @@ class SourceInstallerService {
         description: selectedEntry.description,
         bypassStatus: selectedEntry.bypassStatus,
         requiresBypass: selectedEntry.requiresBypass,
+        contentMode: selectedEntry.contentMode,
+        languages: selectedEntry.effectiveLanguages,
+        language: selectedEntry.language,
+        exposure: selectedEntry.exposure,
       );
       await _cacheIconForZipCandidate(
         sourceId: selectedEntry.id,
         configMap: configMap,
         archive: archive,
         entryIconUrl: selectedEntry.iconUrl,
+      );
+
+      final safety = shelfSafetyFor(
+        sourceId: selectedEntry.id,
+        watchRole: selectedEntry.watchRole,
+        exposure: selectedEntry.exposure,
+        videoLayout: selectedEntry.videoLayout,
+        contentType: selectedEntry.contentType,
       );
 
       candidates.add(
@@ -775,6 +1082,17 @@ class SourceInstallerService {
           description: selectedEntry.description,
           rawJson: jsonEncode(configMap),
           isVerified: isVerified,
+          manifestUrl: manifestUrl,
+          configUrl: selectedEntry.url,
+          checksumSha256: checksum,
+          originType: 'zip',
+          languages: selectedEntry.effectiveLanguages,
+          contentType: selectedEntry.contentType,
+          contentMode: selectedEntry.contentMode,
+          safetyRating: safety.name,
+          updatedAt:
+              selectedEntry.updatedAt ??
+              DateTime.now().toUtc().toIso8601String(),
         ),
       );
     }
@@ -791,11 +1109,14 @@ class SourceInstallerService {
       return fetchSelectedLinkCandidates(
         baseLink: plan.baseLink!,
         selectedEntries: selectedEntries,
+        manifestUrl: plan.manifestUrl ?? plan.baseLink,
+        rawBaseUrl: plan.rawBaseUrl,
       );
     } else if (plan.zipBytes != null) {
       return extractSelectedZipCandidates(
         zipBytes: plan.zipBytes!,
         selectedEntries: selectedEntries,
+        manifestUrl: plan.manifestUrl,
       );
     }
     throw StateError(
@@ -803,7 +1124,210 @@ class SourceInstallerService {
     );
   }
 
-  /// Applies candidate configs, marks installed, and dynamically registers sources.
+  /// Detects when any target overwrites an already-installed source whose
+  /// recorded [SourceInstallMetadata.manifestUrl] differs from the incoming
+  /// origin URL.
+  Future<List<SourceOriginConflict>> detectOriginConflicts(
+    Iterable<({String sourceId, String? manifestUrl})> targets,
+  ) async {
+    final metadataMap = await _remoteConfig.loadInstallMetadataMap();
+    final conflicts = <SourceOriginConflict>[];
+    for (final target in targets) {
+      final incoming = _normalizeOriginUrl(target.manifestUrl);
+      if (incoming == null) continue;
+      final existing = _normalizeOriginUrl(
+        metadataMap[target.sourceId]?.manifestUrl,
+      );
+      if (existing != null && existing != incoming) {
+        conflicts.add(
+          SourceOriginConflict(
+            sourceId: target.sourceId,
+            existingManifestUrl: metadataMap[target.sourceId]!.manifestUrl!,
+            incomingManifestUrl: target.manifestUrl!.trim(),
+          ),
+        );
+      }
+    }
+    return conflicts;
+  }
+
+  static String? _normalizeOriginUrl(String? raw) {
+    final trimmed = raw?.trim();
+    if (trimmed == null || trimmed.isEmpty) return null;
+    final uri = Uri.tryParse(trimmed);
+    if (uri == null) return trimmed;
+    return uri
+        .replace(scheme: uri.scheme.toLowerCase(), host: uri.host.toLowerCase())
+        .toString();
+  }
+
+  Future<Map<String, SourceInstallMetadata>> loadInstallMetadataMap() =>
+      _remoteConfig.loadInstallMetadataMap();
+
+  Future<List<String>> getSavedManifestUrls() =>
+      _remoteConfig.getSavedManifestUrls();
+
+  /// Checks all saved manifest URLs (from `saved_manifest_urls` + sidecar
+  /// metadata) with bounded concurrency and returns available updates for
+  /// installed sources.
+  Future<
+    ({
+      Map<String, SourceUpdateCandidate> updates,
+      List<String> errors,
+      int checkedManifestCount,
+    })
+  >
+  checkUpdatesFromSavedManifests({int maxConcurrency = 4}) async {
+    final savedUrls = await _remoteConfig.getSavedManifestUrls();
+    final metadataMap = await _remoteConfig.loadInstallMetadataMap();
+    final urls = <String>{
+      ...savedUrls,
+      for (final meta in metadataMap.values)
+        if (meta.manifestUrl != null && meta.manifestUrl!.trim().isNotEmpty)
+          meta.manifestUrl!.trim(),
+    }.toList(growable: false);
+
+    if (urls.isEmpty) {
+      return (
+        updates: <String, SourceUpdateCandidate>{},
+        errors: const <String>[],
+        checkedManifestCount: 0,
+      );
+    }
+
+    final errors = <String>[];
+    final plans = await runBounded<String, SourceInstallPlan?>(
+      urls,
+      maxConcurrency,
+      (url) async {
+        try {
+          return await inspectLink(url);
+        } catch (e) {
+          _logger.w('Failed checking manifest updates from $url', error: e);
+          errors.add('$url: $e');
+          return null;
+        }
+      },
+    );
+
+    final updates = <String, SourceUpdateCandidate>{};
+    for (final plan in plans) {
+      if (plan is! SourceInstallSelectionPlan) continue;
+      rememberCandidateVersions(
+        plan.entries.map((e) => (id: e.id, version: e.version)),
+      );
+      final planManifestUrl = plan.manifestUrl ?? plan.baseLink;
+      for (final entry in plan.entries) {
+        final installed = _remoteConfig.getInstalledVersion(entry.id);
+        if (installed == null) continue;
+        final status = resolveSourceVersionStatus(
+          installedVersion: installed,
+          candidateVersion: entry.version,
+        );
+        if (status != SourceVersionStatus.updateAvailable) continue;
+
+        final existing = updates[entry.id];
+        final recordedOrigin = _normalizeOriginUrl(
+          metadataMap[entry.id]?.manifestUrl,
+        );
+        final incomingOrigin = _normalizeOriginUrl(planManifestUrl);
+        final matchesOrigin =
+            recordedOrigin != null && recordedOrigin == incomingOrigin;
+        final shouldReplace =
+            existing == null ||
+            matchesOrigin ||
+            compareSourceVersions(existing.entry.version, entry.version) ==
+                SourceVersionComparison.newer;
+        if (shouldReplace) {
+          updates[entry.id] = SourceUpdateCandidate(
+            entry: entry,
+            installedVersion: installed,
+            isCompatible: isCompatibleWithApp(entry.minAppVersion),
+            manifestUrl: planManifestUrl,
+            baseLink: plan.baseLink,
+            rawBaseUrl: plan.rawBaseUrl,
+          );
+        }
+      }
+    }
+
+    return (
+      updates: updates,
+      errors: errors,
+      checkedManifestCount: urls.length,
+    );
+  }
+
+  /// Updates a batch of [candidates] using bounded concurrency for downloads,
+  /// followed by rollback-protected local installation.
+  Future<SourceInstallResult> updateBatch(
+    List<SourceUpdateCandidate> candidates, {
+    int maxConcurrency = 4,
+    String sourceLabel = 'manifest-update',
+  }) async {
+    final installed = <String>[];
+    final failed = <String>[];
+    final failedReasons = <String, String>{};
+
+    final downloaded =
+        await runBounded<
+          SourceUpdateCandidate,
+          ({String sourceId, SourceInstallCandidate? candidate, String? error})
+        >(candidates, maxConcurrency, (item) async {
+          final base = item.effectiveBaseUrl ?? item.manifestUrl;
+          if (base == null || base.isEmpty) {
+            return (
+              sourceId: item.entry.id,
+              candidate: null,
+              error: 'Missing manifest base URL',
+            );
+          }
+          try {
+            final cand = await _downloadCandidateFromEntry(
+              baseLink: base,
+              manifestUrl: item.manifestUrl ?? base,
+              entry: item.entry,
+            );
+            return (sourceId: item.entry.id, candidate: cand, error: null);
+          } catch (e) {
+            return (
+              sourceId: item.entry.id,
+              candidate: null,
+              error: e.toString(),
+            );
+          }
+        });
+
+    final ready = <SourceInstallCandidate>[];
+    for (final res in downloaded) {
+      if (res.candidate != null) {
+        ready.add(res.candidate!);
+      } else {
+        failed.add(res.sourceId);
+        failedReasons[res.sourceId] = res.error ?? 'Download failed';
+      }
+    }
+
+    if (ready.isNotEmpty) {
+      final installRes = await installCandidates(
+        ready,
+        sourceLabel: sourceLabel,
+      );
+      installed.addAll(installRes.installed);
+      failed.addAll(installRes.failed);
+      failedReasons.addAll(installRes.failedReasons);
+    }
+
+    return SourceInstallResult(
+      installed: installed,
+      failed: failed,
+      failedReasons: failedReasons,
+    );
+  }
+
+  /// Applies candidate configs after pre-write validation (JSON + `source ==
+  /// expectedId` + optional SHA-256), snapshots previous state for rollback if
+  /// `registerSourceInRegistry` fails, and persists [SourceInstallMetadata].
   Future<SourceInstallResult> installCandidates(
     List<SourceInstallCandidate> candidates, {
     required String sourceLabel,
@@ -813,22 +1337,118 @@ class SourceInstallerService {
     final failedReasons = <String, String>{};
 
     for (final candidate in candidates) {
+      final sourceId = candidate.sourceId;
+      Map<String, dynamic>? previousRaw;
+      var wasMarkedInstalled = false;
+      SourceInstallMetadata? previousMetadata;
+      var wroteConfig = false;
+
       try {
+        _validateSourceId(sourceId);
+        if (candidate.expectedRawSha256 != null &&
+            candidate.expectedRawSha256!.isNotEmpty) {
+          _validateChecksum(
+            contentBytes: utf8.encode(candidate.rawJson),
+            expectedSha256: candidate.expectedRawSha256!,
+            checksumMismatchMessage: 'Checksum mismatch for source config',
+          );
+        }
+        final decoded = _decodeJsonObject(
+          rawJson: candidate.rawJson,
+          invalidMessage: 'Invalid config JSON',
+        );
+        final declaredSource = _requiredString(
+          decoded,
+          'source',
+          'Config is missing required "source" field',
+        );
+        if (declaredSource != sourceId) {
+          throw FormatException(
+            'Source mismatch: expected "$sourceId" but got "$declaredSource"',
+          );
+        }
+
+        final existingRaw = _remoteConfig.getRawConfig(sourceId);
+        if (existingRaw != null) {
+          previousRaw =
+              jsonDecode(jsonEncode(existingRaw)) as Map<String, dynamic>;
+        }
+        wasMarkedInstalled = (await _remoteConfig.getInstalledSourceIds())
+            .contains(sourceId);
+        previousMetadata = _remoteConfig.getInstallMetadataSync(sourceId);
+
         await _remoteConfig.applySourceConfigFromJson(
-          sourceId: candidate.sourceId,
+          sourceId: sourceId,
           rawJson: candidate.rawJson,
           sourceLabel: sourceLabel,
         );
-        await _remoteConfig.markSourceInstalled(candidate.sourceId);
-        await registerSourceInRegistry(candidate.sourceId);
-        installed.add(candidate.sourceId);
+        wroteConfig = true;
+        await _remoteConfig.markSourceInstalled(sourceId);
+        await registerSourceInRegistry(sourceId);
+
+        final installedVersion =
+            _remoteConfig.getInstalledVersion(sourceId) ?? candidate.version;
+        final metaMap = (decoded['meta'] as Map?)?.cast<String, dynamic>();
+        final uiMap = (decoded['ui'] as Map?)?.cast<String, dynamic>();
+        final languages = candidate.languages.isNotEmpty
+            ? candidate.languages
+            : normalizeSourceLanguages(
+                (metaMap?['languages'] as List?)?.whereType<Object>().map(
+                  (e) => e.toString(),
+                ),
+                fallbackLanguage: metaMap?['language'] as String?,
+              );
+        final safetyRating =
+            candidate.safetyRating ??
+            shelfSafetyFor(
+              sourceId: sourceId,
+              watchRole: WatchRole.tryParse(uiMap?['watchRole']),
+              exposure:
+                  WatchExposure.tryParse(uiMap?['exposure']) ??
+                  WatchExposure.tryParse(metaMap?['exposure']),
+              videoLayout: SourceVideoLayout.tryParse(uiMap?['videoLayout']),
+              contentType:
+                  candidate.contentType ??
+                  (metaMap?['contentType'] as String?)?.trim(),
+            ).name;
+
+        await _remoteConfig.saveInstallMetadata(
+          SourceInstallMetadata(
+            sourceId: sourceId,
+            installedVersion: installedVersion,
+            manifestUrl: candidate.manifestUrl,
+            configUrl: candidate.configUrl,
+            checksumSha256: candidate.checksumSha256,
+            originType: candidate.originType,
+            languages: languages,
+            contentType:
+                candidate.contentType ??
+                (metaMap?['contentType'] as String?)?.trim(),
+            contentMode:
+                candidate.contentMode ??
+                (metaMap?['contentMode'] as String?)?.trim(),
+            safetyRating: safetyRating,
+            updatedAt:
+                candidate.updatedAt ?? DateTime.now().toUtc().toIso8601String(),
+          ),
+        );
+        forgetCandidateVersion(sourceId);
+        installed.add(sourceId);
       } catch (e, stackTrace) {
         _logger.e(
-          'Failed installing source from $sourceLabel ${candidate.sourceId}: $e',
+          'Failed installing source from $sourceLabel $sourceId: $e',
           stackTrace: stackTrace,
         );
-        failed.add(candidate.sourceId);
-        failedReasons[candidate.sourceId] = e.toString();
+        if (wroteConfig) {
+          await _rollbackInstall(
+            sourceId: sourceId,
+            previousRaw: previousRaw,
+            wasMarkedInstalled: wasMarkedInstalled,
+            previousMetadata: previousMetadata,
+          );
+        }
+        failed.add(sourceId);
+        failedReasons[sourceId] = e.toString();
       }
     }
 
@@ -837,6 +1457,46 @@ class SourceInstallerService {
       failed: failed,
       failedReasons: failedReasons,
     );
+  }
+
+  Future<void> _rollbackInstall({
+    required String sourceId,
+    required Map<String, dynamic>? previousRaw,
+    required bool wasMarkedInstalled,
+    required SourceInstallMetadata? previousMetadata,
+  }) async {
+    try {
+      if (previousRaw != null) {
+        await _remoteConfig.applySourceConfigFromJson(
+          sourceId: sourceId,
+          rawJson: jsonEncode(previousRaw),
+          sourceLabel: 'rollback',
+        );
+        if (wasMarkedInstalled) {
+          await _remoteConfig.markSourceInstalled(sourceId);
+        } else {
+          await _remoteConfig.markSourceUninstalled(sourceId);
+        }
+        await _remoteConfig.restoreInstallMetadata(sourceId, previousMetadata);
+        try {
+          await registerSourceInRegistry(sourceId);
+        } catch (e) {
+          _logger.w('Rollback re-registration failed for $sourceId', error: e);
+        }
+      } else {
+        await _remoteConfig.uninstallSourceConfig(sourceId);
+        if (_registry.hasSource(sourceId)) {
+          _registry.unregister(sourceId);
+        }
+        _sessionRegistry?.invalidate(sourceId);
+      }
+    } catch (e, stackTrace) {
+      _logger.e(
+        'Rollback failed for $sourceId',
+        error: e,
+        stackTrace: stackTrace,
+      );
+    }
   }
 
   /// Instantiates source via resolver / GenericSourceFactory and registers it in ContentSourceRegistry.
@@ -854,6 +1514,7 @@ class SourceInstallerService {
       _genericFactory.disposeScopedClient(sourceId);
       HttpClientManager.disposeScopedClient(sourceId);
     }
+    _sessionRegistry?.invalidate(sourceId);
 
     ContentSource instance;
     try {
@@ -925,6 +1586,7 @@ class SourceInstallerService {
     }
     _genericFactory.disposeScopedClient(sourceId);
     HttpClientManager.disposeScopedClient(sourceId);
+    _sessionRegistry?.invalidate(sourceId);
     return (
       wasActive: wasActive,
       nextActiveSourceId: _registry.currentSourceId,
@@ -956,6 +1618,10 @@ class SourceInstallerService {
     String? description,
     String? bypassStatus,
     bool requiresBypass = false,
+    String? contentMode,
+    List<String> languages = const <String>[],
+    String? language,
+    WatchExposure? exposure,
   }) {
     final meta =
         (configMap['meta'] as Map?)?.cast<String, dynamic>() ??
@@ -966,6 +1632,18 @@ class SourceInstallerService {
     }
     if (description != null && description.trim().isNotEmpty) {
       meta['description'] = description.trim();
+    }
+    if (contentMode != null && contentMode.trim().isNotEmpty) {
+      meta['contentMode'] = contentMode.trim().toLowerCase();
+    }
+    if (languages.isNotEmpty) {
+      meta['languages'] = languages;
+    }
+    if (language != null && language.trim().isNotEmpty) {
+      meta['language'] = language.trim();
+    }
+    if (exposure != null) {
+      meta['exposure'] = exposure.name;
     }
 
     // Forward the manifest bypass contract into the installed config so the
@@ -1045,7 +1723,7 @@ class SourceInstallerService {
         (iconUri.scheme == 'http' || iconUri.scheme == 'https');
     final resolvedUrl = isAbsoluteHttp
         ? candidatePath
-        : Uri.parse(baseLink).resolve(candidatePath).toString();
+        : _resolveManifestRelativeUrl(baseLink, candidatePath);
 
     try {
       final response = await _dio.get<List<int>>(

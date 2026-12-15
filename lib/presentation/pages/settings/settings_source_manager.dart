@@ -1,10 +1,19 @@
 part of 'settings_screen.dart';
 
 /// Dedicated screen for installed content sources: install, health-check,
-/// activate, and uninstall — moved out of the main settings list so a large
-/// catalog doesn't stretch the settings screen.
+/// activate, update, and uninstall — moved out of the main settings list so a
+/// large catalog doesn't stretch the settings screen.
 class SourceManagerScreen extends StatefulWidget {
-  const SourceManagerScreen({super.key});
+  const SourceManagerScreen({
+    super.key,
+    this.healthMonitor,
+    this.installerService,
+    this.installerCubit,
+  });
+
+  final SourceHealthMonitor? healthMonitor;
+  final SourceInstallerService? installerService;
+  final SourceInstallerCubit? installerCubit;
 
   @override
   State<SourceManagerScreen> createState() => _SourceManagerScreenState();
@@ -12,7 +21,7 @@ class SourceManagerScreen extends StatefulWidget {
 
 class _SourceManagerScreenState extends State<SourceManagerScreen>
     with WidgetsBindingObserver {
-  final SourceHealthMonitor _healthMonitor = getIt<SourceHealthMonitor>();
+  SourceHealthMonitor? _healthMonitor;
   Map<String, SourceHealthStatus> _sourceHealthStatuses = {};
   StreamSubscription<Map<String, SourceHealthStatus>>? _healthSub;
   final TextEditingController _searchController = TextEditingController();
@@ -22,7 +31,16 @@ class _SourceManagerScreenState extends State<SourceManagerScreen>
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
+    _healthMonitor =
+        widget.healthMonitor ?? context.read<SourceHealthMonitor>();
     _runHealthCheck();
+    final installerCubit = _resolveOptionalInstallerCubit(
+      context,
+      widget.installerCubit,
+    );
+    if (installerCubit != null) {
+      unawaited(installerCubit.loadInstalledMetadata());
+    }
   }
 
   @override
@@ -39,11 +57,13 @@ class _SourceManagerScreenState extends State<SourceManagerScreen>
   }
 
   void _runHealthCheck() {
+    final monitor = _healthMonitor;
+    if (monitor == null) return;
     _healthSub?.cancel();
-    _healthSub = _healthMonitor.healthStream.listen((statuses) {
+    _healthSub = monitor.healthStream.listen((statuses) {
       if (mounted) setState(() => _sourceHealthStatuses = statuses);
     });
-    unawaited(_healthMonitor.checkAll());
+    unawaited(monitor.checkAll());
   }
 
   @override
@@ -75,8 +95,14 @@ class _SourceManagerScreenState extends State<SourceManagerScreen>
               padding: const EdgeInsets.all(20),
               sliver: SliverList(
                 delegate: SliverChildListDelegate([
-                  _buildSourceInstallCard(theme, l10n, context),
-                  const SizedBox(height: 12),
+                  _buildSourceInstallCard(
+                    theme,
+                    l10n,
+                    context,
+                    service: widget.installerService,
+                    installerCubit: widget.installerCubit,
+                  ),
+                  const SizedBox(height: DesignTokens.spaceMd),
                   _buildInstalledSourcesList(
                     theme,
                     l10n,
@@ -84,6 +110,8 @@ class _SourceManagerScreenState extends State<SourceManagerScreen>
                     _sourceHealthStatuses,
                     _runHealthCheck,
                     _searchQuery,
+                    service: widget.installerService,
+                    installerCubit: widget.installerCubit,
                   ),
                 ]),
               ),
@@ -152,6 +180,7 @@ class _SourceSearchHeaderDelegate extends SliverPersistentHeaderDelegate {
                 ),
                 suffixIcon: searchQuery.isNotEmpty
                     ? IconButton(
+                        tooltip: l10n.clearSelection,
                         icon: const Icon(Icons.clear),
                         onPressed: () {
                           controller.clear();
@@ -165,8 +194,8 @@ class _SourceSearchHeaderDelegate extends SliverPersistentHeaderDelegate {
                 fillColor: colorScheme.surfaceContainer,
                 isDense: true,
                 contentPadding: const EdgeInsets.symmetric(
-                  horizontal: 12,
-                  vertical: 12,
+                  horizontal: DesignTokens.spaceMd,
+                  vertical: DesignTokens.spaceMd,
                 ),
                 border: OutlineInputBorder(
                   borderRadius: BorderRadius.circular(DesignTokens.radiusLg),

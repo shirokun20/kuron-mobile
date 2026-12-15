@@ -6780,22 +6780,22 @@ class AppLocalizationsId extends AppLocalizations {
   String get manifestFilterAll => 'Semua';
 
   @override
-  String get manifestFilterKomik => 'Komik Saja';
+  String get manifestFilterKomik => 'Baca';
 
   @override
   String get manifestFilterHybrid => 'Hybrid';
 
   @override
-  String get manifestFilterMovie => 'Film / Nonton';
+  String get manifestFilterMovie => 'Stream';
 
   @override
-  String get sourceCategoryKomik => 'Komik Saja';
+  String get sourceCategoryKomik => 'Baca';
 
   @override
   String get sourceCategoryHybrid => 'Hybrid';
 
   @override
-  String get sourceCategoryMovie => 'Film / Nonton';
+  String get sourceCategoryMovie => 'Stream';
 
   @override
   String get sourceSafetySfw => 'Aman';
@@ -6867,4 +6867,66 @@ class AppLocalizationsId extends AppLocalizations {
 
   @override
   String get hlsDownloadFailed => 'Video HLS gagal disimpan.';
+
+  @override
+  String get manifestRatingSafe => 'Aman';
+
+  @override
+  String get manifestRatingMix => 'Campuran';
+
+  @override
+  String get manifestRatingAdult => '18+';
+
+  @override
+  String get manifestUpdatesOnly => 'Pembaruan Saja';
+
+  @override
+  String get manifestActionInstall => 'Pasang';
+
+  @override
+  String get manifestActionUpdate => 'Perbarui';
+
+  @override
+  String get manifestStatusInstalled => 'Terpasang';
+
+  @override
+  String get sourceCheckUpdates => 'Cek Pembaruan';
+
+  @override
+  String get sourceCheckingUpdates => 'Memeriksa...';
+
+  @override
+  String sourceUpdatesAvailableBanner(int count) {
+    return '$count pembaruan tersedia';
+  }
+
+  @override
+  String get sourceUpdateAll => 'Perbarui Semua';
+
+  @override
+  String get sourceNoSavedManifests =>
+      'Belum ada URL manifest tersimpan. Tambahkan manifest lewat Tautan terlebih dahulu.';
+
+  @override
+  String get sourceUpToDateAll => 'Semua sumber terpasang sudah versi terbaru.';
+
+  @override
+  String sourceRequiresAppVersion(String version) {
+    return 'Butuh v$version';
+  }
+
+  @override
+  String get sourceOriginConflictTitle => 'Asal Manifest Berbeda';
+
+  @override
+  String sourceOriginConflictBody(
+    String sourceId,
+    String existingOrigin,
+    String incomingOrigin,
+  ) {
+    return 'Sumber \"$sourceId\" saat ini terpasang dari:\n$existingOrigin\n\nTimpa dengan versi dari:\n$incomingOrigin?';
+  }
+
+  @override
+  String get sourceOriginConflictConfirm => 'Timpa';
 }

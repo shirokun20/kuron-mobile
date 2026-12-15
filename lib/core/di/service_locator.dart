@@ -1087,7 +1087,8 @@ void _setupDataSources() {
                         VideoStreamSource(
                           id: 'hanime-$i',
                           label: (() {
-                            final h = (sniffed[i]['qualityHeight'] as num?)?.toInt();
+                            final h = (sniffed[i]['qualityHeight'] as num?)
+                                ?.toInt();
                             if (h != null && h > 0) return '${h}p';
                             return sniffed.length > 1
                                 ? 'Stream ${i + 1}'
@@ -1098,8 +1099,8 @@ void _setupDataSources() {
                           mimeType:
                               sniffed[i]['mimeHint']?.toString() ??
                               'application/x-mpegURL',
-                          qualityHeight:
-                              (sniffed[i]['qualityHeight'] as num?)?.toInt(),
+                          qualityHeight: (sniffed[i]['qualityHeight'] as num?)
+                              ?.toInt(),
                           referer:
                               sniffed[i]['referer']?.toString() ??
                               'https://hanime.tv/',
@@ -1221,6 +1222,7 @@ void _setupDataSources() {
       logger: getIt<Logger>(),
       sessionRegistry: getIt<WebViewSessionRegistry>(),
       cookieJarFactory: secureCookieJar,
+      appVersion: getIt<PackageInfo>().version,
     ),
   );
 
@@ -1820,6 +1822,14 @@ void _setupCubits() {
     () => SourceCubit(
       registry: getIt<ContentSourceRegistry>(),
       prefs: getIt<SharedPreferences>(),
+      logger: getIt<Logger>(),
+    ),
+  );
+
+  // SourceInstallerCubit - Manifest filtering, sorting & one-click updates
+  getIt.registerLazySingleton<SourceInstallerCubit>(
+    () => SourceInstallerCubit(
+      installerService: getIt<SourceInstallerService>(),
       logger: getIt<Logger>(),
     ),
   );

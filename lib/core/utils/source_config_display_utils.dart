@@ -1,6 +1,7 @@
 import '../config/remote_config_service.dart';
 import '../../domain/value_objects/source_video_layout.dart';
 import '../../domain/value_objects/watch_role.dart';
+import 'source_language_utils.dart';
 
 class SourceConfigDisplayInfo {
   const SourceConfigDisplayInfo({
@@ -11,6 +12,8 @@ class SourceConfigDisplayInfo {
     this.exposure,
     this.videoLayout,
     this.contentType,
+    this.contentMode,
+    this.languages = const <String>[],
   });
 
   final String sourceId;
@@ -29,6 +32,12 @@ class SourceConfigDisplayInfo {
   /// Manifest `meta.contentType` (e.g. `"manga"`, `"anime"`, `"all"`).
   final String? contentType;
 
+  /// Manifest `meta.contentMode` (`"read"`, `"stream"`, `"hybrid"`).
+  final String? contentMode;
+
+  /// Normalized language codes from `meta.languages` / `meta.language`.
+  final List<String> languages;
+
   String get idWithVersion =>
       version == null || version!.isEmpty ? sourceId : '$sourceId • v$version';
 }
@@ -43,6 +52,9 @@ SourceConfigDisplayInfo resolveSourceConfigDisplayInfo({
   final ui = (rawConfig?['ui'] as Map?)?.cast<String, dynamic>();
 
   String? manifestContentType;
+  String? manifestContentMode;
+  WatchExposure? manifestExposure;
+  List<String> manifestLanguages = const <String>[];
   try {
     final normalizedId = sourceId.trim().toLowerCase();
     final sources = remoteConfigService.manifest?.installableSources;
@@ -50,6 +62,12 @@ SourceConfigDisplayInfo resolveSourceConfigDisplayInfo({
       for (final entry in sources) {
         if (entry.id.trim().toLowerCase() == normalizedId) {
           manifestContentType = entry.meta?.contentType;
+          manifestContentMode = entry.meta?.contentMode;
+          manifestExposure = entry.meta?.exposure;
+          manifestLanguages = normalizeSourceLanguages(
+            entry.meta?.languages,
+            fallbackLanguage: entry.meta?.language,
+          );
           break;
         }
       }
@@ -57,6 +75,12 @@ SourceConfigDisplayInfo resolveSourceConfigDisplayInfo({
   } catch (_) {
     manifestContentType = null;
   }
+
+  final rawLanguages = meta?['languages'];
+  final metaLanguages = normalizeSourceLanguages(
+    rawLanguages is List ? rawLanguages.whereType<String>() : null,
+    fallbackLanguage: meta?['language'] as String?,
+  );
 
   return SourceConfigDisplayInfo(
     sourceId: sourceId,
@@ -67,11 +91,18 @@ SourceConfigDisplayInfo resolveSourceConfigDisplayInfo({
         _normalizeDisplayValue(meta?['description'] as String?) ??
         _normalizeDisplayValue(ui?['description'] as String?),
     watchRole: typedConfig?.ui?.watchRole,
-    exposure: typedConfig?.ui?.exposure,
+    exposure:
+        typedConfig?.ui?.exposure ??
+        WatchExposure.tryParse(meta?['exposure']) ??
+        manifestExposure,
     videoLayout: typedConfig?.ui?.videoLayout,
     contentType:
         manifestContentType ??
         _normalizeDisplayValue(meta?['contentType'] as String?),
+    contentMode:
+        _normalizeDisplayValue(meta?['contentMode'] as String?) ??
+        manifestContentMode,
+    languages: metaLanguages.isNotEmpty ? metaLanguages : manifestLanguages,
   );
 }
 

@@ -88,11 +88,7 @@ void main() {
           schemaVersion: 2,
           entries: [
             _entry(id: 'plain-site'),
-            _entry(
-              id: 'lazy-site',
-              bypassStatus: 'lazy',
-              requiresBypass: true,
-            ),
+            _entry(id: 'lazy-site', bypassStatus: 'lazy', requiresBypass: true),
             _entry(
               id: 'turnstile-site',
               bypassStatus: 'turnstile',
@@ -133,10 +129,7 @@ void main() {
         entries: [
           <String, dynamic>{
             ..._entry(id: 'mixed', maintenance: true),
-            'maintenance': {
-              'active': true,
-              'reason': 'entry-level reason',
-            },
+            'maintenance': {'active': true, 'reason': 'entry-level reason'},
           },
         ],
       );
@@ -150,7 +143,10 @@ void main() {
     test('parses string/3.x/absent schemaVersion without crashing', () {
       for (final raw in ['2.0', '3.0', 3, '3']) {
         final manifest = SourceManifest.fromJson(
-          _manifest(schemaVersion: raw, entries: [_entry(id: 's')]),
+          _manifest(
+            schemaVersion: raw,
+            entries: [_entry(id: 's')],
+          ),
         );
         expect(
           manifest.schemaVersion,
@@ -159,9 +155,50 @@ void main() {
       }
 
       final legacy = SourceManifest.fromJson(
-        _manifest(schemaVersion: _absent, entries: [_entry(id: 's')]),
+        _manifest(
+          schemaVersion: _absent,
+          entries: [_entry(id: 's')],
+        ),
       );
       expect(legacy.schemaVersion, 1);
+    });
+
+    test('parses root manifestUrl, rawBaseUrl, and v2 entry/meta fields', () {
+      final manifest = SourceManifest.fromJson(
+        _manifest(
+          schemaVersion: 2,
+          extra: {
+            'manifestUrl': 'https://example.com/manifest.json',
+            'rawBaseUrl': 'https://example.com/raw',
+          },
+          entries: [
+            {
+              ..._entry(
+                id: 'anichin',
+                extraMeta: {
+                  'contentMode': 'stream',
+                  'languages': ['id', 'en'],
+                  'requiredPrimitives': ['pagination.page', 'auth.none'],
+                  'schemaVersion': '2.0',
+                  'exposure': 'sfw',
+                },
+              ),
+              'minAppVersion': '0.10.0',
+              'updatedAt': '2026-12-15T22:03:42+07:00',
+            },
+          ],
+        ),
+      );
+
+      expect(manifest.manifestUrl, 'https://example.com/manifest.json');
+      expect(manifest.rawBaseUrl, 'https://example.com/raw');
+      final entry = manifest.installableSources.single;
+      expect(entry.minAppVersion, '0.10.0');
+      expect(entry.updatedAt, '2026-12-15T22:03:42+07:00');
+      expect(entry.meta?.contentMode, 'stream');
+      expect(entry.meta?.languages, ['id', 'en']);
+      expect(entry.meta?.requiredPrimitives, ['pagination.page', 'auth.none']);
+      expect(entry.meta?.schemaVersion, '2.0');
     });
 
     test('ignores unknown future fields at every level', () {
@@ -173,7 +210,9 @@ void main() {
             bypassStatus: 'quantum',
             extraMeta: {
               'futureFlag': true,
-              'nested': {'deep': [1, 2, 3]},
+              'nested': {
+                'deep': [1, 2, 3],
+              },
             },
           ),
         ],
@@ -273,7 +312,7 @@ void main() {
   });
 
   group('real kuron-extensions checkout (opt-in)', () {
-    test('all 120 entries parse with a closed bypass vocabulary', () {
+    test('all entries parse with v2 metadata and closed bypass vocabulary', () {
       final dir =
           Platform.environment['KURON_EXTENSIONS_DIR'] ??
           '/Users/asix/Documents/ektensi/kuron-extensions';
@@ -282,13 +321,14 @@ void main() {
         markTestSkipped('kuron-extensions checkout not found at $dir');
         return;
       }
-      final json =
-          jsonDecode(file.readAsStringSync()) as Map<String, dynamic>;
+      final json = jsonDecode(file.readAsStringSync()) as Map<String, dynamic>;
       final manifest = SourceManifest.fromJson(json);
 
       expect(manifest.schemaVersion, 2);
       expect(manifest.minimumAppVersion, isNotEmpty);
-      expect(manifest.installableSources, hasLength(120));
+      expect(manifest.manifestUrl, isNotEmpty);
+      expect(manifest.rawBaseUrl, isNotEmpty);
+      expect(manifest.installableSources.length, greaterThanOrEqualTo(170));
 
       const allowed = {'none', 'lazy', 'turnstile'};
       for (final entry in manifest.installableSources) {
@@ -300,6 +340,16 @@ void main() {
           reason: '${entry.id} bypassStatus=${meta.bypassStatus}',
         );
         expect(meta.requiresBypass, isA<bool>());
+        expect(
+          meta.exposure,
+          isNotNull,
+          reason: '${entry.id} missing exposure',
+        );
+        expect(
+          meta.contentMode,
+          isNotNull,
+          reason: '${entry.id} missing contentMode',
+        );
         if (meta.requiresBypass) {
           expect(
             meta.bypassShield,

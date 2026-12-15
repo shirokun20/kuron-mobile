@@ -22,6 +22,7 @@ import 'package:nhasixapp/presentation/widgets/lifecycle_watcher.dart';
 import 'package:nhasixapp/core/services/analytics_service.dart';
 import 'package:nhasixapp/core/services/history_cleanup_service.dart';
 import 'package:nhasixapp/core/services/source_installer_service.dart';
+import 'package:nhasixapp/core/network/source_health_monitor.dart';
 import 'package:nhasixapp/data/repositories/translation_cache_repository_impl.dart';
 import 'package:nhasixapp/data/datasources/local/database_helper.dart';
 import 'package:nhasixapp/core/services/app_update_service.dart';
@@ -261,8 +262,15 @@ class MyApp extends StatelessWidget {
     // SourceInstallerService at app root: settings pushes SourceManagerScreen
     // via raw Navigator.push (sibling route, escapes page-scoped providers),
     // so the installer must be visible to every route, not just Settings.
-    return RepositoryProvider<SourceInstallerService>(
-      create: (_) => getIt<SourceInstallerService>(),
+    return MultiRepositoryProvider(
+      providers: [
+        RepositoryProvider<SourceInstallerService>(
+          create: (_) => getIt<SourceInstallerService>(),
+        ),
+        RepositoryProvider<SourceHealthMonitor>(
+          create: (_) => getIt<SourceHealthMonitor>(),
+        ),
+      ],
       child: MultiBlocProvider(
         providers: MultiBlocProviderConfig.data,
         child: LifecycleWatcher(

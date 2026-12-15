@@ -5,13 +5,15 @@ import 'package:dio/dio.dart';
 import 'package:flutter/services.dart';
 import 'package:kuron_core/kuron_core.dart' show ValidationReport;
 import 'package:kuron_generic/kuron_generic.dart'
-    show
-        DynamicSearchFormContract,
-        SourceConfigParser,
-        resolveSearchFormConfig;
+    show DynamicSearchFormContract, SourceConfigParser, resolveSearchFormConfig;
 import 'package:logger/logger.dart';
 import 'package:flutter/foundation.dart';
 import 'package:nhasixapp/core/config/config_models.dart';
+import 'package:nhasixapp/core/config/source_install_metadata.dart';
+import 'package:nhasixapp/core/utils/source_language_utils.dart';
+import 'package:nhasixapp/core/utils/source_shelf_badges.dart';
+import 'package:nhasixapp/domain/value_objects/source_video_layout.dart';
+import 'package:nhasixapp/domain/value_objects/watch_role.dart';
 import 'package:path/path.dart' as p;
 import 'package:path_provider/path_provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -103,6 +105,8 @@ class RemoteConfigService {
 
   static const String _prefLastSyncMs = 'config_last_sync_timestamp';
   static const String _prefInstalledSourceIds = 'installed_source_ids';
+  static const String _prefSavedManifestUrls = 'saved_manifest_urls';
+  static const String _installMetadataFileName = 'install_metadata.json';
 
   // Cached version for a specific source: "config_version_{sourceId}"
   static String _prefSourceVersion(String sourceId) =>
@@ -121,6 +125,9 @@ class RemoteConfigService {
   final Map<String, Map<String, dynamic>> _rawSourceConfigs = {};
   // §8.1 — static compatibility reports computed on config load.
   final Map<String, ValidationReport> _validationReports = {};
+  // Sidecar install provenance keyed by sourceId (loaded lazily from disk).
+  final Map<String, SourceInstallMetadata> _installMetadata = {};
+  bool _installMetadataLoaded = false;
 
   // ── Constructor ──────────────────────────────────────────────────────────────
 
@@ -239,8 +246,9 @@ class RemoteConfigService {
     if (typed != null) return typed;
 
     final raw = _rawSourceConfigs[source];
-    final dynamic rawSearchForm =
-        raw == null ? null : resolveSearchFormConfig(raw);
+    final dynamic rawSearchForm = raw == null
+        ? null
+        : resolveSearchFormConfig(raw);
     if (rawSearchForm is Map<String, dynamic>) {
       try {
         return SearchFormConfig.fromJson(rawSearchForm);
@@ -524,6 +532,9 @@ class RemoteConfigService {
     _sourceConfigs.remove(sourceId);
     _validationReports.remove(sourceId);
 
+    await _removeInstallMetadataEntry(sourceId, configDir: configDir);
+    await _deleteCachedSourceIcons(sourceId);
+
     final prefs = await SharedPreferences.getInstance();
     await prefs.remove(_prefSourceVersion(sourceId));
     await markSourceUninstalled(sourceId);
@@ -536,6 +547,204 @@ class RemoteConfigService {
     final prefs = await SharedPreferences.getInstance();
     final ids = prefs.getStringList(_prefInstalledSourceIds) ?? <String>[];
     return ids.toSet();
+  }
+
+  // ── Saved Manifest URLs & Sidecar Install Provenance ────────────────────────
+
+  Future<List<String>> getSavedManifestUrls() async {
+    final prefs = await SharedPreferences.getInstance();
+    final raw = prefs.getStringList(_prefSavedManifestUrls) ?? const <String>[];
+    return raw
+        .map((e) => e.trim())
+        .where((e) => e.isNotEmpty)
+        .toList(growable: false);
+  }
+
+  Future<void> addSavedManifestUrl(String url) async {
+    final trimmed = url.trim();
+    final uri = Uri.tryParse(trimmed);
+    if (uri == null || (uri.scheme != 'http' && uri.scheme != 'https')) {
+      return;
+    }
+    final prefs = await SharedPreferences.getInstance();
+    final existing = prefs.getStringList(_prefSavedManifestUrls) ?? <String>[];
+    if (existing.any((e) => e.trim() == trimmed)) return;
+    await prefs.setStringList(_prefSavedManifestUrls, [...existing, trimmed]);
+  }
+
+  Future<void> removeSavedManifestUrl(String url) async {
+    final trimmed = url.trim();
+    final prefs = await SharedPreferences.getInstance();
+    final existing = prefs.getStringList(_prefSavedManifestUrls) ?? <String>[];
+    final next = existing.where((e) => e.trim() != trimmed).toList();
+    if (next.length != existing.length) {
+      await prefs.setStringList(_prefSavedManifestUrls, next);
+    }
+  }
+
+  /// Loads persisted install provenance from `<AppDocDir>/configs/install_metadata.json`,
+  /// synthesizing graceful `'legacy'` records for already-installed sources
+  /// that lack an explicit sidecar entry.
+  Future<Map<String, SourceInstallMetadata>> loadInstallMetadataMap() async {
+    await _ensureInstallMetadataLoaded();
+    final merged = <String, SourceInstallMetadata>{..._installMetadata};
+    final installedIds = <String>{
+      ..._rawSourceConfigs.keys.where((id) => !isReservedConfigId(id)),
+      ...(await getInstalledSourceIds()).where((id) => !isReservedConfigId(id)),
+    };
+    for (final id in installedIds) {
+      merged.putIfAbsent(id, () => _synthesizeLegacyMetadata(id));
+    }
+    return Map<String, SourceInstallMetadata>.unmodifiable(merged);
+  }
+
+  /// Synchronous read of cached/synthesized provenance for [sourceId].
+  SourceInstallMetadata? getInstallMetadataSync(String sourceId) {
+    final stored = _installMetadata[sourceId];
+    if (stored != null) return stored;
+    if (!isReservedConfigId(sourceId) &&
+        (_rawSourceConfigs.containsKey(sourceId) ||
+            _sourceConfigs.containsKey(sourceId))) {
+      return _synthesizeLegacyMetadata(sourceId);
+    }
+    return null;
+  }
+
+  Future<void> saveInstallMetadata(SourceInstallMetadata metadata) async {
+    _validateSourceId(metadata.sourceId);
+    await _ensureInstallMetadataLoaded();
+    _installMetadata[metadata.sourceId] = metadata;
+    await _persistInstallMetadataMap();
+  }
+
+  Future<void> restoreInstallMetadata(
+    String sourceId,
+    SourceInstallMetadata? previous,
+  ) async {
+    await _ensureInstallMetadataLoaded();
+    if (previous == null) {
+      _installMetadata.remove(sourceId);
+    } else {
+      _installMetadata[sourceId] = previous;
+    }
+    await _persistInstallMetadataMap();
+  }
+
+  Future<void> _ensureInstallMetadataLoaded() async {
+    if (_installMetadataLoaded) return;
+    _installMetadataLoaded = true;
+    try {
+      final configDir = await _getConfigDirectory();
+      final metaFile = File(p.join(configDir.path, _installMetadataFileName));
+      if (!await metaFile.exists()) return;
+      final rawString = await metaFile.readAsString();
+      if (rawString.trim().isEmpty) return;
+      final decoded = jsonDecode(rawString);
+      if (decoded is! Map<String, dynamic>) return;
+      for (final entry in decoded.entries) {
+        if (entry.value is! Map) continue;
+        try {
+          final parsed = SourceInstallMetadata.fromJson(
+            Map<String, dynamic>.from(entry.value as Map),
+          );
+          _installMetadata[entry.key] = parsed;
+        } catch (e) {
+          _logger.w(
+            'Skipping malformed install metadata for ${entry.key}',
+            error: e,
+          );
+        }
+      }
+    } catch (e) {
+      _logger.w(
+        'Failed to load install_metadata.json; degrading gracefully',
+        error: e,
+      );
+    }
+  }
+
+  Future<void> _persistInstallMetadataMap({Directory? configDir}) async {
+    try {
+      final dir = configDir ?? await _getConfigDirectory();
+      final dirPath = p.normalize(dir.path);
+      final metaPath = p.normalize(p.join(dirPath, _installMetadataFileName));
+      if (!p.isWithin(dirPath, metaPath)) return;
+      final payload = <String, dynamic>{
+        for (final entry in _installMetadata.entries)
+          entry.key: entry.value.toJson(),
+      };
+      await File(metaPath).writeAsString(jsonEncode(payload), flush: true);
+    } catch (e) {
+      _logger.w('Failed to persist install_metadata.json', error: e);
+    }
+  }
+
+  Future<void> _removeInstallMetadataEntry(
+    String sourceId, {
+    Directory? configDir,
+  }) async {
+    await _ensureInstallMetadataLoaded();
+    final removed = _installMetadata.remove(sourceId) != null;
+    final dir = configDir ?? await _getConfigDirectory();
+    final metaFile = File(p.join(dir.path, _installMetadataFileName));
+    if (removed && await metaFile.exists()) {
+      await _persistInstallMetadataMap(configDir: dir);
+    }
+  }
+
+  Future<void> _deleteCachedSourceIcons(String sourceId) async {
+    try {
+      final docDir = await getApplicationDocumentsDirectory();
+      final iconDir = Directory(p.join(docDir.path, 'source_icons'));
+      if (!await iconDir.exists()) return;
+      final iconDirPath = p.normalize(iconDir.path);
+      await for (final entity in iconDir.list()) {
+        if (entity is! File) continue;
+        final filePath = p.normalize(entity.path);
+        if (!p.isWithin(iconDirPath, filePath)) continue;
+        if (p.basenameWithoutExtension(filePath) == sourceId) {
+          await entity.delete();
+        }
+      }
+    } catch (e) {
+      _logger.w('Failed to clean cached icon for $sourceId', error: e);
+    }
+  }
+
+  SourceInstallMetadata _synthesizeLegacyMetadata(String sourceId) {
+    final raw = _rawSourceConfigs[sourceId];
+    final meta = (raw?['meta'] as Map?)?.cast<String, dynamic>();
+    final ui = (raw?['ui'] as Map?)?.cast<String, dynamic>();
+    final rawLangs = meta?['languages'];
+    final langs = normalizeSourceLanguages(
+      rawLangs is List ? rawLangs.whereType<String>() : null,
+      fallbackLanguage: meta?['language'] as String?,
+    );
+    final contentType = (meta?['contentType'] as String?)?.trim();
+    final contentMode = (meta?['contentMode'] as String?)?.trim();
+    final watchRole = WatchRole.tryParse(ui?['watchRole']);
+    final exposure =
+        WatchExposure.tryParse(ui?['exposure']) ??
+        WatchExposure.tryParse(meta?['exposure']);
+    final videoLayout = SourceVideoLayout.tryParse(ui?['videoLayout']);
+    final safety = shelfSafetyFor(
+      sourceId: sourceId,
+      watchRole: watchRole,
+      exposure: exposure,
+      videoLayout: videoLayout,
+      contentType: contentType,
+    );
+
+    return SourceInstallMetadata(
+      sourceId: sourceId,
+      installedVersion: getInstalledVersion(sourceId) ?? 'unknown',
+      originType: 'legacy',
+      languages: langs,
+      contentType: contentType,
+      contentMode: contentMode,
+      safetyRating: safety.name,
+      updatedAt: (raw?['lastUpdated'] as String?)?.trim(),
+    );
   }
 
   Future<DateTime?> getLastSyncTime() async {

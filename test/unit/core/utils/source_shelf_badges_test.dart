@@ -33,6 +33,25 @@ void main() {
     test('plain reading sources stay komik', () {
       expect(shelfCategoryFor(sourceId: 'nhentai'), SourceShelfCategory.komik);
     });
+
+    test('explicit contentMode wins over watchRole and hybrid fallback', () {
+      expect(
+        shelfCategoryFor(
+          sourceId: 'iwara',
+          contentMode: 'hybrid',
+          watchRole: WatchRole.adult,
+        ),
+        SourceShelfCategory.hybrid,
+      );
+      expect(
+        shelfCategoryFor(sourceId: 'anichin', contentMode: 'stream'),
+        SourceShelfCategory.movie,
+      );
+      expect(
+        shelfCategoryFor(sourceId: 'mangadistrict', contentMode: 'read'),
+        SourceShelfCategory.komik,
+      );
+    });
   });
 
   group('shelfSafetyFor', () {
@@ -72,6 +91,37 @@ void main() {
       expect(
         shelfSafetyFor(sourceId: 'komikcast', contentType: 'manga'),
         SourceSafety.sfw,
+      );
+    });
+
+    test('doujinshi and explicit 18+ sources never fall through to sfw', () {
+      expect(
+        shelfSafetyFor(sourceId: 'asmhentai', contentType: 'doujinshi'),
+        SourceSafety.adult,
+      );
+      expect(
+        shelfSafetyFor(sourceId: 'customsite', contentType: 'doujinshi'),
+        SourceSafety.adult,
+      );
+      expect(
+        shelfSafetyFor(sourceId: 'customsite', contentType: '18+'),
+        SourceSafety.adult,
+      );
+      expect(
+        shelfSafetyFor(sourceId: 'customsite', contentType: 'nsfw'),
+        SourceSafety.adult,
+      );
+      expect(
+        shelfSafetyFor(sourceId: 'manga18free', contentType: 'manga'),
+        SourceSafety.adult,
+      );
+      expect(
+        shelfSafetyFor(sourceId: 'porntasia', contentType: 'anime'),
+        SourceSafety.adult,
+      );
+      expect(
+        shelfSafetyFor(sourceId: 'javguru', contentType: 'anime'),
+        SourceSafety.adult,
       );
     });
   });

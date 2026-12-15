@@ -8,6 +8,8 @@ export 'history/history_cubit.dart';
 export 'history/history_cubit_factory.dart';
 export 'source/source_cubit.dart';
 export 'source/source_state.dart';
+export 'source_installer/source_installer_cubit.dart';
+export 'source_installer/source_installer_state.dart';
 export 'combined_home/combined_home_cubit.dart';
 export 'combined_home/combined_home_state.dart';
 

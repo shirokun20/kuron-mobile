@@ -6752,22 +6752,22 @@ class AppLocalizationsEn extends AppLocalizations {
   String get manifestFilterAll => 'All';
 
   @override
-  String get manifestFilterKomik => 'Komik Only';
+  String get manifestFilterKomik => 'Read';
 
   @override
   String get manifestFilterHybrid => 'Hybrid';
 
   @override
-  String get manifestFilterMovie => 'Movie / Nonton';
+  String get manifestFilterMovie => 'Stream';
 
   @override
-  String get sourceCategoryKomik => 'Komik Only';
+  String get sourceCategoryKomik => 'Read';
 
   @override
   String get sourceCategoryHybrid => 'Hybrid';
 
   @override
-  String get sourceCategoryMovie => 'Movie / Nonton';
+  String get sourceCategoryMovie => 'Stream';
 
   @override
   String get sourceSafetySfw => 'SFW';
@@ -6838,4 +6838,66 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get hlsDownloadFailed => 'Could not save the HLS video.';
+
+  @override
+  String get manifestRatingSafe => 'Safe';
+
+  @override
+  String get manifestRatingMix => 'Mix';
+
+  @override
+  String get manifestRatingAdult => '18+';
+
+  @override
+  String get manifestUpdatesOnly => 'Updates Only';
+
+  @override
+  String get manifestActionInstall => 'Install';
+
+  @override
+  String get manifestActionUpdate => 'Update';
+
+  @override
+  String get manifestStatusInstalled => 'Installed';
+
+  @override
+  String get sourceCheckUpdates => 'Check Updates';
+
+  @override
+  String get sourceCheckingUpdates => 'Checking...';
+
+  @override
+  String sourceUpdatesAvailableBanner(int count) {
+    return '$count updates available';
+  }
+
+  @override
+  String get sourceUpdateAll => 'Update All';
+
+  @override
+  String get sourceNoSavedManifests =>
+      'No saved manifest URLs yet. Add a manifest via Link first.';
+
+  @override
+  String get sourceUpToDateAll => 'All installed sources are up to date.';
+
+  @override
+  String sourceRequiresAppVersion(String version) {
+    return 'Requires v$version';
+  }
+
+  @override
+  String get sourceOriginConflictTitle => 'Different Manifest Origin';
+
+  @override
+  String sourceOriginConflictBody(
+    String sourceId,
+    String existingOrigin,
+    String incomingOrigin,
+  ) {
+    return 'Source \"$sourceId\" is currently installed from:\n$existingOrigin\n\nOverwrite with the version from:\n$incomingOrigin?';
+  }
+
+  @override
+  String get sourceOriginConflictConfirm => 'Overwrite';
 }
