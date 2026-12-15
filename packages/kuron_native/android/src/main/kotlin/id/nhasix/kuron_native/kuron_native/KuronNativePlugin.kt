@@ -306,6 +306,10 @@ class KuronNativePlugin :
         val prefs = context.getSharedPreferences("kuron_dns", Context.MODE_PRIVATE)
         dnsResolver = id.nhasix.kuron_native.kuron_native.network.DnsResolver(context, prefs)
 
+        // Warm Cloudflare DoH off-thread so the first video open pays no
+        // 1.1.1.1 handshake (non-blocking, idempotent).
+        id.nhasix.kuron_native.kuron_native.download.VideoHttpClient.warmUpAsync()
+
         // Register native animated-WebP PlatformView.
         // AnimatedWebPView guards API level internally:
         //   ≥ API 28 → AnimatedImageDrawable (full animation, RenderThread)

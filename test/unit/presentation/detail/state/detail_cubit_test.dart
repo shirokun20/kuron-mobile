@@ -326,23 +326,20 @@ void main() {
       },
     );
     test('initial chapter load applies requested search languages', () async {
-      final detailContent = content(
-        sourceId: 'mangadex',
-      ).copyWith(id: '123', chapters: const []);
-      when(
-        () => getContentDetailUseCase(any()),
-      ).thenAnswer((_) async => detailContent);
+      final detailContent = content(sourceId: 'mangadex')
+          .copyWith(id: '123', chapters: const []);
+      when(() => getContentDetailUseCase(any()))
+          .thenAnswer((_) async => detailContent);
       final captured = <GetContentChaptersParams>[];
-      when(() => getContentChaptersUseCase(any())).thenAnswer((
-        invocation,
-      ) async {
-        captured.add(
-          invocation.positionalArguments.first as GetContentChaptersParams,
-        );
-        return const [
-          Chapter(id: 'id-1', title: 'ID 1', url: '/id-1', language: 'id'),
-        ];
-      });
+      when(() => getContentChaptersUseCase(any()))
+          .thenAnswer((invocation) async {
+            captured.add(
+              invocation.positionalArguments.first as GetContentChaptersParams,
+            );
+            return const [
+              Chapter(id: 'id-1', title: 'ID 1', url: '/id-1', language: 'id'),
+            ];
+          });
 
       await cubit.loadContentDetail(
         '123',
@@ -370,9 +367,8 @@ void main() {
           Chapter(id: 'en-0', title: 'EN 0', url: '/en-0', language: 'en'),
         ],
       );
-      when(
-        () => getContentDetailUseCase(any()),
-      ).thenAnswer((_) async => detailContent);
+      when(() => getContentDetailUseCase(any()))
+          .thenAnswer((_) async => detailContent);
       final enGate = Completer<List<Chapter>>();
       when(() => getContentChaptersUseCase(any())).thenAnswer((invocation) {
         final params =
@@ -401,32 +397,32 @@ void main() {
       expect(chapters.map((c) => c.id), const ['en-0', 'id-1']);
     });
 
-    test('unavailable requested language keeps state without crashing', () async {
-      final detailContent = content(
-        sourceId: 'mangadex',
-      ).copyWith(id: '123', chapters: const []);
-      when(
-        () => getContentDetailUseCase(any()),
-      ).thenAnswer((_) async => detailContent);
-      when(
-        () => getContentChaptersUseCase(any()),
-      ).thenAnswer((_) async => const <Chapter>[]);
+    test(
+      'unavailable requested language keeps state without crashing',
+      () async {
+        final detailContent = content(sourceId: 'mangadex')
+            .copyWith(id: '123', chapters: const []);
+        when(() => getContentDetailUseCase(any()))
+            .thenAnswer((_) async => detailContent);
+        when(() => getContentChaptersUseCase(any()))
+            .thenAnswer((_) async => const <Chapter>[]);
 
-      await cubit.loadContentDetail(
-        '123',
-        sourceId: 'mangadex',
-        requestedLanguages: const ['fr'],
-      );
-      await Future<void>.delayed(const Duration(milliseconds: 20));
+        await cubit.loadContentDetail(
+          '123',
+          sourceId: 'mangadex',
+          requestedLanguages: const ['fr'],
+        );
+        await Future<void>.delayed(const Duration(milliseconds: 20));
 
-      expect(cubit.state, isA<DetailLoaded>());
-      expect(cubit.requestedChapterLanguagesForTesting, const ['fr']);
-      expect(
-        (cubit.state as DetailLoaded).content.chapters,
-        isEmpty,
-        reason: 'no chapters is a valid empty lane, not an error',
-      );
-    });
+        expect(cubit.state, isA<DetailLoaded>());
+        expect(cubit.requestedChapterLanguagesForTesting, const ['fr']);
+        expect(
+          (cubit.state as DetailLoaded).content.chapters,
+          isEmpty,
+          reason: 'no chapters is a valid empty lane, not an error',
+        );
+      },
+    );
   });
 
   group('DetailCubit video detail state and CTA resolution', () {
@@ -723,5 +719,213 @@ void main() {
       final noStreamState = cubit.state as DetailLoaded;
       expect(noStreamState.videoState.episodeResolveError, isNotNull);
     });
+
+    test('openChapter reuses passed resolvedData without refetching', () async {
+      final videoContent = content(sourceId: 'otakudesu').copyWith(
+        id: 's1',
+        chapters: const [Chapter(id: 'ep-1', title: 'Episode 1', url: '/ep-1')],
+      );
+      const resolved = ChapterData(
+        images: ['https://cdn.example/1.jpg'],
+        videoSources: [
+          VideoStreamSource(
+            id: 'srv-1',
+            url: 'https://cdn.example/1.mp4',
+            kind: VideoStreamKind.progressive,
+            label: '720p',
+          ),
+        ],
+      );
+      when(() => getContentDetailUseCase(any()))
+          .thenAnswer((_) async => videoContent);
+      when(() => offlineContentManager.isContentAvailableOffline(any()))
+          .thenAnswer((_) async => false);
+      when(() => videoSource.getChapterImages(any()))
+          .thenThrow(StateError('must not fetch'));
+
+      await cubit.loadContentDetail('s1', sourceId: 'otakudesu');
+      await cubit.openChapter(
+        videoContent.chapters!.first,
+        resolvedData: resolved,
+      );
+
+      expect(cubit.state, isA<DetailReaderReady>());
+      verifyNever(() => videoSource.getChapterImages(any()));
+      verifyNever(() => getChapterImagesUseCase(any()));
+    });
+
+    test(
+      'openChapter reuses stream-only ChapterData without refetching',
+      () async {
+        final videoContent = content(sourceId: 'otakudesu').copyWith(
+          id: 's1',
+          chapters: const [
+            Chapter(id: 'ep-1', title: 'Episode 1', url: '/ep-1'),
+          ],
+        );
+        final resolved = ChapterData(
+          images: const [],
+          videoSources: [
+            VideoStreamSource(
+              id: 'srv-1',
+              url: 'https://cdn.example/1.mp4',
+              kind: VideoStreamKind.progressive,
+              label: '720p',
+              expiresAt: DateTime.now().toUtc().add(const Duration(hours: 1)),
+            ),
+          ],
+        );
+        when(() => getContentDetailUseCase(any()))
+            .thenAnswer((_) async => videoContent);
+        when(() => offlineContentManager.isContentAvailableOffline(any()))
+            .thenAnswer((_) async => false);
+        when(() => videoSource.getChapterImages(any()))
+            .thenThrow(StateError('must not fetch'));
+
+        await cubit.loadContentDetail('s1', sourceId: 'otakudesu');
+        await cubit.openChapter(
+          videoContent.chapters!.first,
+          resolvedData: resolved,
+        );
+
+        expect(cubit.state, isA<DetailReaderReady>());
+        verifyNever(() => videoSource.getChapterImages(any()));
+        verifyNever(() => getChapterImagesUseCase(any()));
+      },
+    );
+
+    test('openChapter refetches when cached ChapterData is expired', () async {
+      final videoContent = content(sourceId: 'otakudesu').copyWith(
+        id: 's1',
+        chapters: const [Chapter(id: 'ep-1', title: 'Episode 1', url: '/ep-1')],
+      );
+      final stale = ChapterData(
+        images: const [],
+        videoSources: [
+          VideoStreamSource(
+            id: 'srv-1',
+            url: 'https://cdn.example/stale.mp4?expires=1',
+            kind: VideoStreamKind.progressive,
+            label: '720p',
+            expiresAt: DateTime.now().toUtc().subtract(
+              const Duration(minutes: 5),
+            ),
+          ),
+        ],
+      );
+      const fresh = ChapterData(images: ['https://cdn.example/1.jpg']);
+      when(() => getContentDetailUseCase(any()))
+          .thenAnswer((_) async => videoContent);
+      when(() => offlineContentManager.isContentAvailableOffline(any()))
+          .thenAnswer((_) async => false);
+      when(() => videoSource.getChapterImages(any()))
+          .thenAnswer((_) async => fresh);
+
+      await cubit.loadContentDetail('s1', sourceId: 'otakudesu');
+      await cubit.openChapter(
+        videoContent.chapters!.first,
+        resolvedData: stale,
+      );
+
+      verify(() => videoSource.getChapterImages('ep-1')).called(1);
+      final state = cubit.state;
+      expect(state, isA<DetailReaderReady>());
+      expect((state as DetailReaderReady).chapterData?.images, hasLength(1));
+    });
+
+    test(
+      'resolveChapterDataForPlay returns fresh cache without refetching',
+      () async {
+        final videoContent = content(sourceId: 'otakudesu').copyWith(
+          id: 's1',
+          chapters: const [
+            Chapter(id: 'ep-1', title: 'Episode 1', url: '/ep-1'),
+          ],
+        );
+        when(() => getContentDetailUseCase(any()))
+            .thenAnswer((_) async => videoContent);
+        when(() => getChapterImagesUseCase(any())).thenAnswer(
+          (_) async => ChapterData(
+            images: const [],
+            videoSources: [
+              VideoStreamSource(
+                id: 'srv-1',
+                url: 'https://cdn.example/1.mp4',
+                kind: VideoStreamKind.progressive,
+                label: '720p',
+                expiresAt: DateTime.now().toUtc().add(const Duration(hours: 1)),
+              ),
+            ],
+          ),
+        );
+
+        await cubit.loadContentDetail('s1', sourceId: 'otakudesu');
+        final first = await cubit.resolveChapterDataForPlay(
+          videoContent.chapters!.first,
+        );
+        expect(first, isNotNull);
+        final second = await cubit.resolveChapterDataForPlay(
+          videoContent.chapters!.first,
+        );
+        expect(identical(second, first), isTrue);
+        verify(() => getChapterImagesUseCase(any())).called(1);
+      },
+    );
+
+    test('resolveChapterDataForPlay refetches stale cache', () async {
+      final videoContent = content(sourceId: 'otakudesu').copyWith(
+        id: 's1',
+        chapters: const [Chapter(id: 'ep-1', title: 'Episode 1', url: '/ep-1')],
+      );
+      when(() => getContentDetailUseCase(any()))
+          .thenAnswer((_) async => videoContent);
+      when(() => getChapterImagesUseCase(any())).thenAnswer(
+        (_) async => ChapterData(
+          images: const [],
+          videoSources: [
+            VideoStreamSource(
+              id: 'srv-1',
+              url: 'https://cdn.example/stale.mp4?expires=1',
+              kind: VideoStreamKind.progressive,
+              label: '720p',
+              expiresAt: DateTime.now().toUtc().subtract(
+                const Duration(minutes: 5),
+              ),
+            ),
+          ],
+        ),
+      );
+
+      await cubit.loadContentDetail('s1', sourceId: 'otakudesu');
+      await cubit.selectEpisode(videoContent.chapters!.first);
+      await cubit.resolveChapterDataForPlay(videoContent.chapters!.first);
+
+      verify(() => getChapterImagesUseCase(any())).called(2);
+    });
+
+    test(
+      'openChapter falls back to network fetch when cache is missing',
+      () async {
+        final videoContent = content(sourceId: 'otakudesu').copyWith(
+          id: 's1',
+          chapters: const [
+            Chapter(id: 'ep-1', title: 'Episode 1', url: '/ep-1'),
+          ],
+        );
+        when(() => getContentDetailUseCase(any()))
+            .thenAnswer((_) async => videoContent);
+        when(() => offlineContentManager.isContentAvailableOffline(any()))
+            .thenAnswer((_) async => false);
+        when(() => videoSource.getChapterImages(any())).thenAnswer(
+          (_) async => const ChapterData(images: ['https://cdn.example/1.jpg']),
+        );
+
+        await cubit.loadContentDetail('s1', sourceId: 'otakudesu');
+        await cubit.openChapter(videoContent.chapters!.first);
+
+        verify(() => videoSource.getChapterImages('ep-1')).called(1);
+        expect(cubit.state, isA<DetailReaderReady>());
+      },
+    );
   });
 }

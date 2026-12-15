@@ -1977,9 +1977,10 @@ class _DetailScreenState extends State<DetailScreen> {
     final chapterData = await _detailCubit.resolveChapterDataForPlay(chapter);
     if (!mounted || chapterData == null) return;
 
-    // Mixed chapters (images + video) continue through the existing reader.
+    // Mixed chapters (images + video) continue through the existing reader,
+    // reusing the just-resolved data instead of refetching `/video/{id}`.
     if (chapterData.images.isNotEmpty) {
-      await _detailCubit.openChapter(chapter);
+      await _detailCubit.openChapter(chapter, resolvedData: chapterData);
       return;
     }
 

@@ -52,11 +52,14 @@ import androidx.media3.common.Tracks
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.datasource.DataSource
 import androidx.media3.datasource.DefaultDataSource
+import androidx.media3.datasource.cache.CacheDataSource
 import androidx.media3.datasource.okhttp.OkHttpDataSource
 import androidx.media3.exoplayer.DefaultLoadControl
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.ui.PlayerView
+import id.nhasix.kuron_native.kuron_native.download.RangeChunkedDataSourceFactory
+import id.nhasix.kuron_native.kuron_native.download.VideoCache
 import id.nhasix.kuron_native.kuron_native.download.VideoHttpClient
 import okhttp3.OkHttpClient
 import java.util.concurrent.TimeUnit
@@ -96,12 +99,14 @@ class VideoPlayerActivity : AppCompatActivity() {
         private const val STATE_LAST_DUR_MS = "state_last_dur_ms"
         private const val STATE_LAST_COMPLETED = "state_last_completed"
         private const val STATE_NEXT_SEQ = "state_next_seq"
+        private const val STATE_ORIENTATION_LOCKED = "state_orientation_locked"
         private const val PROGRESS_INTERVAL_MS = 15_000L
 
         const val MENU_SOURCES = 1
         const val MENU_QUALITY = 4
         const val MENU_OPEN_IN_BROWSER = 2
         const val MENU_COPY_LINK = 3
+        const val MENU_ORIENTATION_LOCK = 5
 
         internal const val WEB_TOOLBAR_AUTO_HIDE_MS = 3_500L
         internal const val DEFAULT_WEB_SOURCE_STRIP_SELECTOR = "#kp-bar, ul.muvipro-player-tabs"
@@ -146,6 +151,23 @@ class VideoPlayerActivity : AppCompatActivity() {
             customViewActive: Boolean,
             nativeFullscreen: Boolean,
         ): Boolean = webPageActive && !customViewActive && !nativeFullscreen
+
+        /**
+         * Item 107 — orientation lock policy. A user-held lock wins over
+         * everything ([ActivityInfo.SCREEN_ORIENTATION_LOCKED] freezes the
+         * current rotation, so lying down with a tilted phone cannot
+         * auto-rotate); otherwise a fullscreen video surface wants
+         * sensor-landscape and plain playback follows the sensor. Pure
+         * function so it is unit-testable.
+         */
+        internal fun resolveRequestedOrientation(
+            orientationLocked: Boolean,
+            fullscreenVideoActive: Boolean,
+        ): Int = when {
+            orientationLocked -> ActivityInfo.SCREEN_ORIENTATION_LOCKED
+            fullscreenVideoActive -> ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
+            else -> ActivityInfo.SCREEN_ORIENTATION_SENSOR
+        }
 
         internal data class WebSourceOption(
             val index: Int,
@@ -292,6 +314,8 @@ class VideoPlayerActivity : AppCompatActivity() {
     private var qualityLevels: List<VideoQualityLevel> = emptyList()
     private var selectedQualityHeight: Int? = null
 
+    private var orientationLocked: Boolean = false
+
     private var trackingSessionId: String? = null
     private var pendingInitialSeekMs: Long = 0L
     private var initialSeekApplied: Boolean = false
@@ -316,6 +340,11 @@ class VideoPlayerActivity : AppCompatActivity() {
     private val okHttpClient: OkHttpClient by lazy {
         VideoHttpClient.create(connectTimeoutSeconds = 15, readTimeoutSeconds = 25)
     }
+
+    // Active bounded range transport for the current progressive source.
+    // Force-closed on source switch and in onDestroy (anti-leak backup —
+    // ExoPlayer already closes each source after use).
+    private var chunkedFactory: RangeChunkedDataSourceFactory? = null
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -386,6 +415,7 @@ class VideoPlayerActivity : AppCompatActivity() {
         supportActionBar?.setDisplayHomeAsUpEnabled(true)
 
         if (savedInstanceState != null) {
+            orientationLocked = savedInstanceState.getBoolean(STATE_ORIENTATION_LOCKED, false)
             trackingSessionId = savedInstanceState.getString(STATE_SESSION_ID) ?: trackingSessionId
             pendingInitialSeekMs = savedInstanceState.getLong(STATE_INITIAL_SEEK_MS, pendingInitialSeekMs)
             initialSeekApplied = savedInstanceState.getBoolean(STATE_INITIAL_SEEK_APPLIED, false)
@@ -404,6 +434,16 @@ class VideoPlayerActivity : AppCompatActivity() {
         } else {
             val targetUrl = initial?.url ?: fallbackPageUrl.orEmpty()
             openWebFallback(targetUrl, initial?.referer ?: legacyReferer)
+        }
+
+        // Item 107 cold-start landscape/tablet: onConfigurationChanged never
+        // fires when the activity opens already in landscape, so apply the
+        // same chrome-hide path now. WebView tap-to-toggle + 3.5s auto-hide
+        // keep working: the touch listener is already wired and revealWebToolbar
+        // re-arms the timer on the next tap.
+        applyOrientationPreference()
+        if (resources.configuration.orientation == Configuration.ORIENTATION_LANDSCAPE) {
+            applyOrientationChrome(isLandscape = true)
         }
     }
 
@@ -578,9 +618,27 @@ class VideoPlayerActivity : AppCompatActivity() {
             }
         }
         val lowerUrl = entry.url.lowercase()
+        // Bounded parallel range transport + 100 MiB LRU disk cache for
+        // progressive MP4 over HTTP(S). HLS/DASH keep the plain OkHttp path
+        // (playlists must not be range-sliced); local files stay on
+        // DefaultDataSource.
+        val isProgressiveHttp = entry.kind == "progressive" &&
+            (lowerUrl.startsWith("http://") || lowerUrl.startsWith("https://"))
+        chunkedFactory?.closeAll()
+        chunkedFactory = null
         val dataSourceFactory: DataSource.Factory =
             if (lowerUrl.startsWith("file://") || lowerUrl.startsWith("content://")) {
                 DefaultDataSource.Factory(this)
+            } else if (isProgressiveHttp) {
+                val chunked = RangeChunkedDataSourceFactory(okHttpClient, headers)
+                chunkedFactory = chunked
+                CacheDataSource.Factory()
+                    .setCache(VideoCache.get(this))
+                    .setUpstreamDataSourceFactory(chunked)
+                    .setFlags(
+                        CacheDataSource.FLAG_BLOCK_ON_CACHE or
+                            CacheDataSource.FLAG_IGNORE_CACHE_ON_ERROR,
+                    )
             } else {
                 OkHttpDataSource.Factory(okHttpClient).apply {
                     if (headers.isNotEmpty()) {
@@ -841,7 +899,7 @@ class VideoPlayerActivity : AppCompatActivity() {
                 wv.visibility = View.GONE
                 toolbar.visibility = View.GONE
                 root.setPadding(0, 0, 0, 0)
-                requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
+                applyOrientationPreference()
                 if (view != null) {
                     root.addView(
                         view,
@@ -870,7 +928,7 @@ class VideoPlayerActivity : AppCompatActivity() {
                 revealWebToolbar()
                 root.setPadding(barPadding[0], barPadding[1], barPadding[2], barPadding[3])
                 wv.visibility = View.VISIBLE
-                requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_SENSOR
+                applyOrientationPreference()
             }
         }
 
@@ -886,7 +944,7 @@ class VideoPlayerActivity : AppCompatActivity() {
         if (enter) {
             toolbar.visibility = View.GONE
             root.setPadding(0, 0, 0, 0)
-            requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
+            applyOrientationPreference()
             @Suppress("DEPRECATION")
             window.decorView.systemUiVisibility = (
                 View.SYSTEM_UI_FLAG_LAYOUT_STABLE
@@ -900,16 +958,28 @@ class VideoPlayerActivity : AppCompatActivity() {
             toolbar.visibility = View.VISIBLE
             if (activeWebPageUrl != null) revealWebToolbar()
             root.setPadding(barPadding[0], barPadding[1], barPadding[2], barPadding[3])
-            requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_SENSOR
+            applyOrientationPreference()
             @Suppress("DEPRECATION")
             window.decorView.systemUiVisibility = View.SYSTEM_UI_FLAG_VISIBLE
         }
     }
 
-    override fun onConfigurationChanged(newConfig: Configuration) {
-        super.onConfigurationChanged(newConfig)
-        if (customView != null) return
-        val isLandscape = newConfig.orientation == Configuration.ORIENTATION_LANDSCAPE
+    /** Single writer for `requestedOrientation` so the lock state is never bypassed. */
+    private fun applyOrientationPreference() {
+        requestedOrientation = resolveRequestedOrientation(
+            orientationLocked = orientationLocked,
+            fullscreenVideoActive = isNativeFullscreen || customView != null,
+        )
+    }
+
+    /**
+     * Item 107 — shared landscape/portrait chrome path. Rotation
+     * ([onConfigurationChanged]) and cold-start landscape ([onCreate]) both
+     * funnel here so the toolbar can never be stuck VISIBLE with no hide path.
+     * A user orientation lock does not change chrome visibility: it only
+     * freezes rotation via [applyOrientationPreference].
+     */
+    private fun applyOrientationChrome(isLandscape: Boolean) {
         if (isLandscape) {
             toolbar.visibility = View.GONE
             root.setPadding(0, 0, 0, 0)
@@ -929,6 +999,14 @@ class VideoPlayerActivity : AppCompatActivity() {
             @Suppress("DEPRECATION")
             window.decorView.systemUiVisibility = View.SYSTEM_UI_FLAG_VISIBLE
         }
+    }
+
+    override fun onConfigurationChanged(newConfig: Configuration) {
+        super.onConfigurationChanged(newConfig)
+        if (customView != null) return
+        applyOrientationChrome(
+            isLandscape = newConfig.orientation == Configuration.ORIENTATION_LANDSCAPE,
+        )
     }
 
     private fun injectWebSourcesScanner(view: WebView?) {
@@ -1304,6 +1382,12 @@ class VideoPlayerActivity : AppCompatActivity() {
         intent.getStringExtra(EXTRA_COPY_LINK_LABEL)?.let {
             menu.add(0, MENU_COPY_LINK, 3, it)
         }
+        menu.add(
+            0,
+            MENU_ORIENTATION_LOCK,
+            4,
+            if (orientationLocked) "Unlock Orientation" else "Lock Orientation",
+        ).setShowAsAction(MenuItem.SHOW_AS_ACTION_NEVER)
         return true
     }
 
@@ -1311,6 +1395,8 @@ class VideoPlayerActivity : AppCompatActivity() {
         updateQualityLevels()
         menu.findItem(MENU_QUALITY)?.isVisible =
             VideoQualitySelector.hasMultipleHeights(qualityLevels)
+        menu.findItem(MENU_ORIENTATION_LOCK)?.title =
+            if (orientationLocked) "Unlock Orientation" else "Lock Orientation"
         return super.onPrepareOptionsMenu(menu)
     }
 
@@ -1326,6 +1412,12 @@ class VideoPlayerActivity : AppCompatActivity() {
             }
             MENU_QUALITY -> {
                 showQualityDialog()
+                true
+            }
+            MENU_ORIENTATION_LOCK -> {
+                orientationLocked = !orientationLocked
+                applyOrientationPreference()
+                invalidateOptionsMenu()
                 true
             }
             MENU_COPY_LINK -> {
@@ -1369,6 +1461,7 @@ class VideoPlayerActivity : AppCompatActivity() {
 
     override fun onSaveInstanceState(outState: Bundle) {
         super.onSaveInstanceState(outState)
+        outState.putBoolean(STATE_ORIENTATION_LOCKED, orientationLocked)
         outState.putString(STATE_SESSION_ID, trackingSessionId)
         outState.putLong(STATE_INITIAL_SEEK_MS, pendingInitialSeekMs)
         outState.putBoolean(STATE_INITIAL_SEEK_APPLIED, initialSeekApplied)
@@ -1403,6 +1496,8 @@ class VideoPlayerActivity : AppCompatActivity() {
         teardownWebView()
         exoPlayer?.release()
         exoPlayer = null
+        chunkedFactory?.closeAll()
+        chunkedFactory = null
         if (!isChangingConfigurations) {
             VideoPlaylistSessionStore.remove(sessionToken)
         }

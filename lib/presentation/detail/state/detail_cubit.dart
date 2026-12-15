@@ -37,6 +37,35 @@ export 'detail_video_state.dart';
 
 part 'detail_state.dart';
 
+/// Safety margin before a signed stream URL's `expiresAt` when deciding
+/// whether cached [ChapterData] is still usable. Expired Iwara URLs answer
+/// 403, so reuse within this margin must trigger a fresh fetch instead.
+const kChapterDataExpiryMargin = Duration(seconds: 60);
+
+/// True when [data] carries playable content whose signed URLs (if any) stay
+/// valid beyond [kChapterDataExpiryMargin]. Stream-only data with empty
+/// [ChapterData.images] counts as playable; sources without `expiresAt` are
+/// treated as fresh. Null or unplayable (expired) data returns false so the
+/// caller falls through to a fresh fetch.
+bool isChapterDataFresh(ChapterData? data, {DateTime? now}) {
+  if (data == null) return false;
+  final sources = data.effectiveVideoSources;
+  final playable =
+      data.images.isNotEmpty ||
+      sources.isNotEmpty ||
+      (data.fallbackPageUrl?.trim().isNotEmpty ?? false);
+  if (!playable) return false;
+  final nowUtc = (now ?? DateTime.now()).toUtc();
+  final cutoff = nowUtc.add(kChapterDataExpiryMargin);
+  for (final source in sources) {
+    final expiresAt = source.expiresAt?.toUtc();
+    if (expiresAt != null && !expiresAt.isAfter(cutoff)) {
+      return false;
+    }
+  }
+  return true;
+}
+
 bool shouldReuseEmbeddedRelated(Content content) {
   return content.sourceId == 'mangafire' || content.relatedContent.isNotEmpty;
 }
@@ -1138,8 +1167,19 @@ class DetailCubit extends BaseCubit<DetailState> {
     }
   }
 
-  // Open a specific chapter
-  Future<void> openChapter(Chapter chapter, {int initialPage = 1}) async {
+  // Open a specific chapter.
+  //
+  // [resolvedData] (or the state's already-resolved [ChapterData] for the
+  // same chapter, e.g. from `selectEpisode`/`resolveChapterDataForPlay`) is
+  // reused when fresh (see [isChapterDataFresh]), avoiding a redundant
+  // `/video/{id}` + signed-URL hop (Iwara `fileUrl` mode). Falls back to
+  // offline/network fetch when the cached data is missing, unplayable, or
+  // expired (signed URLs past [kChapterDataExpiryMargin]).
+  Future<void> openChapter(
+    Chapter chapter, {
+    int initialPage = 1,
+    ChapterData? resolvedData,
+  }) async {
     final currentState = state;
     if (currentState is! DetailLoaded) return;
 
@@ -1190,6 +1230,25 @@ class DetailCubit extends BaseCubit<DetailState> {
       List<String> images = [];
       ChapterData? chapterData;
 
+      // Reuse already-resolved streams/images for this chapter when fresh.
+      // Stream-only data (empty images, non-empty video sources) is
+      // playable: it must NOT fall through to the image fetch below.
+      final stateCached =
+          currentState.videoState.selectedEpisodeId == chapter.id
+          ? currentState.videoState.selectedChapterData
+          : null;
+      final candidate = resolvedData ?? stateCached;
+      final reusable = isChapterDataFresh(candidate) ? candidate : null;
+      if (reusable != null) {
+        chapterData = reusable;
+        images = List<String>.of(reusable.images);
+        logInfo('Reusing resolved chapter data for ${chapter.id} (no refetch)');
+      } else if (candidate != null) {
+        logInfo(
+          'Cached chapter data for ${chapter.id} is stale/expired; refetching',
+        );
+      }
+
       // 🚀 OFFLINE-FIRST: Check if chapter is available offline
       final isOfflineAvailable = await _offlineContentManager
           .isContentAvailableOffline(chapter.id);
@@ -1207,8 +1266,10 @@ class DetailCubit extends BaseCubit<DetailState> {
         }
       }
 
-      // Fallback to online API if offline content not available or failed
-      if (images.isEmpty) {
+      // Fallback to online API if offline content not available or failed.
+      // Stream-only reuse (images empty, video sources present) skips the
+      // image fetch: there is nothing to fetch for a pure stream chapter.
+      if (images.isEmpty && !(chapterData?.hasVideo ?? false)) {
         logInfo('📡 Fetching chapter from online API');
 
         if (source != null) {
@@ -1233,7 +1294,7 @@ class DetailCubit extends BaseCubit<DetailState> {
       // "no image logic" trap that kept the reader from ever opening.
       if (!isChapterReadable(
         images: images,
-        streamCount: chapterData?.videoUrls.length ?? 0,
+        streamCount: chapterData?.videoCount ?? 0,
       )) {
         // Use ActionFailure to preserve UI instead of replacing with Error screen
         String message = 'Failed to load chapter images';
@@ -1464,14 +1525,18 @@ class DetailCubit extends BaseCubit<DetailState> {
     }
   }
 
-  /// Returns cached [ChapterData] for [chapter] if already resolved, or resolves
-  /// it now.
+  /// Returns cached [ChapterData] for [chapter] if freshly resolved, or
+  /// resolves it now. Stale cache (signed URLs within
+  /// [kChapterDataExpiryMargin] of expiry) triggers a fresh [selectEpisode]
+  /// so expired Iwara URLs never reach the player.
   Future<ChapterData?> resolveChapterDataForPlay(Chapter chapter) async {
     final currentState = state;
     if (currentState is! DetailLoaded) return null;
-    if (currentState.videoState.selectedEpisodeId == chapter.id &&
-        currentState.videoState.selectedChapterData != null) {
-      return currentState.videoState.selectedChapterData;
+    final cached = currentState.videoState.selectedEpisodeId == chapter.id
+        ? currentState.videoState.selectedChapterData
+        : null;
+    if (isChapterDataFresh(cached)) {
+      return cached;
     }
     return selectEpisode(chapter);
   }
