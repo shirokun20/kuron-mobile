@@ -1178,7 +1178,7 @@ String _manifestSortLabel(AppLocalizations l10n, ManifestSortMode mode) {
   }
 }
 
-String _manifestEntrySubtitle(
+String _manifestEntryMetaLine(
   AppLocalizations l10n,
   GlobalManifestEntry entry,
   String? installed,
@@ -1188,14 +1188,9 @@ String _manifestEntrySubtitle(
       ? 'v${entry.version}'
       : l10n.sourceImportVersionDiff(installed, entry.version);
   final statusLabel = _sourceVersionStatusLabel(l10n, status);
-  final versionLine = statusLabel.isEmpty
+  return statusLabel.isEmpty
       ? '${entry.id} • $versionDiff'
       : '${entry.id} • $versionDiff • $statusLabel';
-
-  if (entry.description == null || entry.description!.isEmpty) {
-    return versionLine;
-  }
-  return '${entry.description!}\n$versionLine';
 }
 
 IconData _shelfCategoryIcon(SourceShelfCategory category) => switch (category) {
@@ -1315,22 +1310,26 @@ Widget _manifestIconThumbnail(
     size: 20,
     color: theme.colorScheme.onSurfaceVariant,
   );
-  return ClipRRect(
-    borderRadius: BorderRadius.circular(DesignTokens.radiusMd),
-    child: Container(
-      width: 40,
-      height: 40,
+  return Container(
+    width: 40,
+    height: 40,
+    clipBehavior: Clip.antiAlias,
+    decoration: BoxDecoration(
       color: theme.colorScheme.surfaceContainerHighest.withValues(alpha: 0.6),
-      child: iconUrl.isEmpty
-          ? Center(child: fallback)
-          : Image.network(
-              iconUrl,
-              width: 40,
-              height: 40,
-              fit: BoxFit.cover,
-              errorBuilder: (_, _, _) => Center(child: fallback),
-            ),
+      borderRadius: BorderRadius.circular(DesignTokens.radiusMd),
+      border: Border.all(
+        color: theme.colorScheme.outlineVariant.withValues(alpha: 0.5),
+      ),
     ),
+    child: iconUrl.isEmpty
+        ? Center(child: fallback)
+        : Image.network(
+            iconUrl,
+            width: 40,
+            height: 40,
+            fit: BoxFit.cover,
+            errorBuilder: (_, _, _) => Center(child: fallback),
+          ),
   );
 }
 
@@ -1341,20 +1340,61 @@ Widget _manifestFilterChip({
   required bool selected,
   required VoidCallback onSelected,
 }) {
+  final style = _manifestChipStyle(theme: theme, selected: selected);
   return ChoiceChip(
     avatar: icon == null
         ? null
-        : Icon(
-            icon,
-            size: 16,
-            color: selected
-                ? theme.colorScheme.onPrimary
-                : theme.colorScheme.onSurfaceVariant,
-          ),
+        : Icon(icon, size: 16, color: style.foregroundColor),
     label: Text(label),
     selected: selected,
+    showCheckmark: false,
+    elevation: DesignTokens.elevationNone,
+    pressElevation: DesignTokens.elevationNone,
+    selectedColor: style.selectedColor,
+    backgroundColor: style.backgroundColor,
+    side: style.side,
+    shape: style.shape,
+    labelStyle: style.labelStyle,
     onSelected: (_) => onSelected(),
     visualDensity: VisualDensity.compact,
+  );
+}
+
+({
+  Color selectedColor,
+  Color backgroundColor,
+  Color foregroundColor,
+  BorderSide side,
+  OutlinedBorder shape,
+  TextStyle labelStyle,
+})
+_manifestChipStyle({required ThemeData theme, required bool selected}) {
+  final cs = theme.colorScheme;
+  final primaryIsLight =
+      ThemeData.estimateBrightnessForColor(cs.primary) == Brightness.light;
+  final onPrimaryIsDark =
+      ThemeData.estimateBrightnessForColor(cs.onPrimary) == Brightness.dark;
+  final selectedTextColor = primaryIsLight
+      ? (onPrimaryIsDark ? cs.onPrimary : AppColors.brandDark)
+      : cs.onPrimary;
+  final foregroundColor = selected ? selectedTextColor : cs.onSurfaceVariant;
+  final baseLabel = theme.textTheme.labelLarge ?? TextStyleConst.labelLarge;
+
+  return (
+    selectedColor: cs.primary,
+    backgroundColor: cs.surfaceContainerHighest,
+    foregroundColor: foregroundColor,
+    side: BorderSide(
+      color: selected ? cs.primary : cs.outline.withValues(alpha: 0.7),
+      width: 1,
+    ),
+    shape: RoundedRectangleBorder(
+      borderRadius: BorderRadius.circular(DesignTokens.radiusMd),
+    ),
+    labelStyle: baseLabel.copyWith(
+      color: foregroundColor,
+      fontWeight: selected ? FontWeight.w700 : FontWeight.w500,
+    ),
   );
 }
 
@@ -1710,11 +1750,27 @@ class _ManifestBrowserSheetContent extends StatelessWidget {
                         ),
                       ),
                       const SizedBox(width: DesignTokens.spaceSm),
-                      FilterChip(
-                        label: Text(l10n.manifestUpdatesOnly),
-                        selected: state.updatesOnly,
-                        onSelected: (_) => cubit.toggleUpdatesOnly(),
-                        visualDensity: VisualDensity.compact,
+                      Builder(
+                        builder: (context) {
+                          final updatesStyle = _manifestChipStyle(
+                            theme: theme,
+                            selected: state.updatesOnly,
+                          );
+                          return FilterChip(
+                            label: Text(l10n.manifestUpdatesOnly),
+                            selected: state.updatesOnly,
+                            showCheckmark: false,
+                            elevation: DesignTokens.elevationNone,
+                            pressElevation: DesignTokens.elevationNone,
+                            selectedColor: updatesStyle.selectedColor,
+                            backgroundColor: updatesStyle.backgroundColor,
+                            side: updatesStyle.side,
+                            shape: updatesStyle.shape,
+                            labelStyle: updatesStyle.labelStyle,
+                            onSelected: (_) => cubit.toggleUpdatesOnly(),
+                            visualDensity: VisualDensity.compact,
+                          );
+                        },
                       ),
                     ],
                   ),
@@ -1752,108 +1808,193 @@ class _ManifestBrowserSheetContent extends StatelessWidget {
                               entry.id,
                             );
                             final itemError = state.itemErrors[entry.id];
+                            final description = entry.description?.trim();
                             final resolvedIcon = entry.resolvedIconUrl(
                               plan.effectiveBaseUrl,
                             );
 
-                            return Padding(
-                              padding: const EdgeInsets.symmetric(
-                                horizontal: DesignTokens.spaceMd,
-                                vertical: DesignTokens.spaceXs,
+                            return InkWell(
+                              onTap: () => cubit.toggleEntrySelection(entry.id),
+                              splashColor: theme.colorScheme.primary.withValues(
+                                alpha: 0.1,
                               ),
-                              child: Row(
-                                crossAxisAlignment: CrossAxisAlignment.start,
-                                children: [
-                                  Padding(
-                                    padding: const EdgeInsets.only(
-                                      top: DesignTokens.spaceSm,
+                              highlightColor:
+                                  theme.colorScheme.surfaceContainerHighest,
+                              child: Padding(
+                                padding: const EdgeInsets.fromLTRB(
+                                  DesignTokens.spaceLg,
+                                  DesignTokens.spaceMd,
+                                  DesignTokens.spaceSm,
+                                  DesignTokens.spaceMd,
+                                ),
+                                child: Row(
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  children: [
+                                    Padding(
+                                      padding: const EdgeInsets.only(
+                                        top: DesignTokens.spaceXs,
+                                      ),
+                                      child: _manifestIconThumbnail(
+                                        ctx,
+                                        resolvedIcon,
+                                        category,
+                                      ),
                                     ),
-                                    child: _manifestIconThumbnail(
-                                      ctx,
-                                      resolvedIcon,
-                                      category,
-                                    ),
-                                  ),
-                                  const SizedBox(width: DesignTokens.spaceMd),
-                                  Expanded(
-                                    child: Column(
-                                      crossAxisAlignment:
-                                          CrossAxisAlignment.start,
-                                      mainAxisSize: MainAxisSize.min,
-                                      children: [
-                                        Text(
-                                          entry.displayName ?? entry.id,
-                                          style: TextStyleConst.bodyMedium
-                                              .copyWith(
-                                                fontWeight: FontWeight.w600,
-                                                color:
-                                                    theme.colorScheme.onSurface,
-                                              ),
-                                        ),
-                                        const SizedBox(height: 2),
-                                        Text(
-                                          _manifestEntrySubtitle(
-                                            l10n,
-                                            entry,
-                                            installed,
-                                            status,
-                                          ),
-                                          style: TextStyleConst.bodySmall
-                                              .copyWith(
-                                                color: theme
-                                                    .colorScheme
-                                                    .onSurfaceVariant,
-                                              ),
-                                        ),
-                                        const SizedBox(
-                                          height: DesignTokens.spaceXs,
-                                        ),
-                                        _shelfBadgeRow(
-                                          ctx,
-                                          category: category,
-                                          safety: safety,
-                                        ),
-                                        if (itemError != null) ...[
-                                          const SizedBox(
-                                            height: DesignTokens.spaceXs,
-                                          ),
-                                          Text(
-                                            itemError,
-                                            maxLines: 2,
-                                            overflow: TextOverflow.ellipsis,
-                                            style: TextStyleConst.bodySmall
-                                                .copyWith(
-                                                  color:
-                                                      theme.colorScheme.error,
+                                    const SizedBox(width: DesignTokens.spaceMd),
+                                    Expanded(
+                                      child: Column(
+                                        crossAxisAlignment:
+                                            CrossAxisAlignment.start,
+                                        mainAxisSize: MainAxisSize.min,
+                                        children: [
+                                          Row(
+                                            crossAxisAlignment:
+                                                CrossAxisAlignment.center,
+                                            children: [
+                                              Expanded(
+                                                child: Column(
+                                                  crossAxisAlignment:
+                                                      CrossAxisAlignment.start,
+                                                  mainAxisSize:
+                                                      MainAxisSize.min,
+                                                  children: [
+                                                    Text(
+                                                      entry.displayName ??
+                                                          entry.id,
+                                                      maxLines: 2,
+                                                      overflow:
+                                                          TextOverflow.ellipsis,
+                                                      style:
+                                                          TextStyleConst.styleSemiBold()
+                                                              .copyWith(
+                                                                color: theme
+                                                                    .colorScheme
+                                                                    .onSurface,
+                                                              ),
+                                                    ),
+                                                    Text(
+                                                      _manifestEntryMetaLine(
+                                                        l10n,
+                                                        entry,
+                                                        installed,
+                                                        status,
+                                                      ),
+                                                      maxLines: 2,
+                                                      overflow:
+                                                          TextOverflow.ellipsis,
+                                                      style: TextStyleConst
+                                                          .bodySmall
+                                                          .copyWith(
+                                                            color: theme
+                                                                .colorScheme
+                                                                .onSurfaceVariant,
+                                                          ),
+                                                    ),
+                                                  ],
                                                 ),
+                                              ),
+                                              const SizedBox(
+                                                width: DesignTokens.spaceSm,
+                                              ),
+                                              KuronCheckbox(
+                                                value: isSelected,
+                                                onChanged: (_) =>
+                                                    cubit.toggleEntrySelection(
+                                                      entry.id,
+                                                    ),
+                                              ),
+                                            ],
                                           ),
+                                          if (description != null &&
+                                              description.isNotEmpty) ...[
+                                            const SizedBox(
+                                              height: DesignTokens.spaceXs,
+                                            ),
+                                            Padding(
+                                              padding: const EdgeInsets.only(
+                                                right: DesignTokens.spaceSm,
+                                              ),
+                                              child: Text(
+                                                description,
+                                                maxLines: 2,
+                                                overflow: TextOverflow.ellipsis,
+                                                style: TextStyleConst.bodySmall
+                                                    .copyWith(
+                                                      color: theme
+                                                          .colorScheme
+                                                          .onSurfaceVariant,
+                                                    ),
+                                              ),
+                                            ),
+                                          ],
+                                          const SizedBox(
+                                            height: DesignTokens.spaceSm,
+                                          ),
+                                          Padding(
+                                            padding: const EdgeInsets.only(
+                                              right: DesignTokens.spaceSm,
+                                            ),
+                                            child: SizedBox(
+                                              width: double.infinity,
+                                              child: Wrap(
+                                                alignment:
+                                                    WrapAlignment.spaceBetween,
+                                                crossAxisAlignment:
+                                                    WrapCrossAlignment.center,
+                                                spacing: DesignTokens.spaceSm,
+                                                runSpacing:
+                                                    DesignTokens.spaceSm,
+                                                children: [
+                                                  _shelfBadgeRow(
+                                                    ctx,
+                                                    category: category,
+                                                    safety: safety,
+                                                  ),
+                                                  _buildInlineRowAction(
+                                                    context: ctx,
+                                                    theme: theme,
+                                                    l10n: l10n,
+                                                    entry: entry,
+                                                    status: status,
+                                                    isCompatible: isCompatible,
+                                                    isBusy: isBusy,
+                                                    onAction: () =>
+                                                        _handleInlineAction(
+                                                          ctx,
+                                                          cubit,
+                                                          entry,
+                                                        ),
+                                                  ),
+                                                ],
+                                              ),
+                                            ),
+                                          ),
+                                          if (itemError != null) ...[
+                                            const SizedBox(
+                                              height: DesignTokens.spaceXs,
+                                            ),
+                                            Padding(
+                                              padding: const EdgeInsets.only(
+                                                right: DesignTokens.spaceSm,
+                                              ),
+                                              child: Text(
+                                                itemError,
+                                                maxLines: 2,
+                                                overflow: TextOverflow.ellipsis,
+                                                style: TextStyleConst.bodySmall
+                                                    .copyWith(
+                                                      color: theme
+                                                          .colorScheme
+                                                          .error,
+                                                    ),
+                                              ),
+                                            ),
+                                          ],
                                         ],
-                                        const SizedBox(
-                                          height: DesignTokens.spaceXs,
-                                        ),
-                                        _buildInlineRowAction(
-                                          context: ctx,
-                                          theme: theme,
-                                          l10n: l10n,
-                                          entry: entry,
-                                          status: status,
-                                          isCompatible: isCompatible,
-                                          isBusy: isBusy,
-                                          onAction: () => _handleInlineAction(
-                                            ctx,
-                                            cubit,
-                                            entry,
-                                          ),
-                                        ),
-                                      ],
+                                      ),
                                     ),
-                                  ),
-                                  KuronCheckbox(
-                                    value: isSelected,
-                                    onChanged: (_) =>
-                                        cubit.toggleEntrySelection(entry.id),
-                                  ),
-                                ],
+                                  ],
+                                ),
                               ),
                             );
                           },
@@ -1906,6 +2047,10 @@ class _ManifestBrowserSheetContent extends StatelessWidget {
     required bool isBusy,
     required VoidCallback onAction,
   }) {
+    const compactButtonPadding = EdgeInsets.symmetric(
+      horizontal: DesignTokens.spaceMd,
+      vertical: DesignTokens.spaceSm,
+    );
     if (isBusy) {
       return const SizedBox(
         width: 20,
@@ -1916,12 +2061,20 @@ class _ManifestBrowserSheetContent extends StatelessWidget {
     if (!isCompatible) {
       return OutlinedButton(
         onPressed: null,
+        style: OutlinedButton.styleFrom(
+          visualDensity: VisualDensity.compact,
+          padding: compactButtonPadding,
+        ),
         child: Text(l10n.sourceRequiresAppVersion(entry.minAppVersion ?? '')),
       );
     }
     if (status == SourceVersionStatus.updateAvailable) {
       return FilledButton.tonalIcon(
         onPressed: onAction,
+        style: FilledButton.styleFrom(
+          visualDensity: VisualDensity.compact,
+          padding: compactButtonPadding,
+        ),
         icon: const Icon(Icons.system_update_alt_rounded, size: 16),
         label: Text(l10n.manifestActionUpdate),
       );
@@ -1930,23 +2083,29 @@ class _ManifestBrowserSheetContent extends StatelessWidget {
         status == SourceVersionStatus.unknown) {
       return OutlinedButton.icon(
         onPressed: onAction,
+        style: OutlinedButton.styleFrom(
+          visualDensity: VisualDensity.compact,
+          padding: compactButtonPadding,
+        ),
         icon: const Icon(Icons.download_rounded, size: 16),
         label: Text(l10n.manifestActionInstall),
       );
     }
-    return Row(
-      mainAxisSize: MainAxisSize.min,
-      children: [
-        Icon(Icons.check_circle_outline, size: 16, color: AppColors.success),
-        const SizedBox(width: DesignTokens.spaceXs),
-        Text(
-          l10n.manifestStatusInstalled,
-          style: TextStyleConst.bodySmall.copyWith(
-            color: AppColors.success,
-            fontWeight: FontWeight.w600,
+    return Padding(
+      padding: const EdgeInsets.symmetric(vertical: DesignTokens.spaceXs),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Icon(Icons.check_circle_outline, size: 16, color: AppColors.success),
+          const SizedBox(width: DesignTokens.spaceXs),
+          Text(
+            l10n.manifestStatusInstalled,
+            style: TextStyleConst.labelMedium.copyWith(
+              color: AppColors.success,
+            ),
           ),
-        ),
-      ],
+        ],
+      ),
     );
   }
 }

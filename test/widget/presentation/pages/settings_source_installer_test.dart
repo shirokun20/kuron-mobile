@@ -443,4 +443,198 @@ void main() {
       expect(remoteConfig.getInstalledVersion('komikcast'), '1.2.0');
     },
   );
+
+  testWidgets(
+    'Manifest Browser Sheet row aligns icon, title, checkbox, and inline action cleanly on mobile width',
+    (tester) async {
+      tester.view.physicalSize = const Size(480, 800);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+
+      await tester.pumpWidget(
+        wrap(
+          SourceManagerScreen(
+            healthMonitor: healthMonitor,
+            installerService: installerService,
+            installerCubit: installerCubit,
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.text('Add via Link'));
+      await tester.pumpAndSettle();
+
+      await tester.enterText(
+        find.byType(TextField).last,
+        'https://cdn.example.com/manifest.json',
+      );
+      await tester.tap(find.text('Install'));
+      await tester.runAsync(
+        () => Future<void>.delayed(const Duration(milliseconds: 50)),
+      );
+      await tester.pumpAndSettle();
+
+      expect(tester.takeException(), isNull);
+
+      final listViewFinder = find.byType(ListView);
+      final firstRowFinder = find
+          .descendant(of: listViewFinder, matching: find.byType(InkWell))
+          .first;
+      final thumbFinder = find
+          .descendant(
+            of: firstRowFinder,
+            matching: find.byWidgetPredicate(
+              (w) =>
+                  w is Container &&
+                  w.constraints?.minWidth == 40 &&
+                  w.constraints?.minHeight == 40,
+            ),
+          )
+          .first;
+      final titleFinder = find.descendant(
+        of: firstRowFinder,
+        matching: find.text('Komikcast'),
+      );
+      final checkboxFinder = find.descendant(
+        of: firstRowFinder,
+        matching: find.byType(Checkbox),
+      );
+      final updateBtnFinder = find.descendant(
+        of: firstRowFinder,
+        matching: find.text('Update'),
+      );
+
+      final thumbRect = tester.getRect(thumbFinder);
+      final titleRect = tester.getRect(titleFinder);
+      final checkboxRect = tester.getRect(checkboxFinder);
+      final updateRect = tester.getRect(updateBtnFinder);
+
+      // Icon is strictly left of title with breathing room and shares header band.
+      expect(thumbRect.right, lessThanOrEqualTo(titleRect.left - 8));
+      expect(
+        (thumbRect.center.dy - checkboxRect.center.dy).abs(),
+        lessThan(12),
+      );
+
+      // Title sits cleanly left of checkbox without crowding it.
+      expect(titleRect.right, lessThanOrEqualTo(checkboxRect.left));
+
+      // Inline Update button sits below the header, not squeezed into the checkbox column.
+      expect(updateRect.top, greaterThanOrEqualTo(titleRect.bottom));
+      expect(updateRect.left, greaterThanOrEqualTo(thumbRect.right));
+
+      // Tapping the row toggles selection via InkWell.
+      await tester.tap(titleFinder);
+      await tester.pumpAndSettle();
+      expect(find.textContaining('(1)'), findsOneWidget);
+    },
+  );
+
+  testWidgets(
+    'Manifest Browser Sheet filter chips keep icons, disable checkmarks, and render high-contrast active vs inactive state',
+    (tester) async {
+      tester.view.physicalSize = const Size(1080, 1920);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+
+      await tester.pumpWidget(
+        wrap(
+          SourceManagerScreen(
+            healthMonitor: healthMonitor,
+            installerService: installerService,
+            installerCubit: installerCubit,
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.text('Add via Link'));
+      await tester.pumpAndSettle();
+
+      await tester.enterText(
+        find.byType(TextField).last,
+        'https://cdn.example.com/manifest.json',
+      );
+      await tester.tap(find.text('Install'));
+      await tester.runAsync(
+        () => Future<void>.delayed(const Duration(milliseconds: 50)),
+      );
+      await tester.pumpAndSettle();
+
+      final choiceChips = tester
+          .widgetList<ChoiceChip>(find.byType(ChoiceChip))
+          .toList();
+      expect(choiceChips, isNotEmpty);
+
+      // Checkmarks are disabled on all ChoiceChips so selected icons stay clean.
+      for (final chip in choiceChips) {
+        expect(chip.showCheckmark, isFalse);
+      }
+
+      // Mode/Rating/All chips keep their avatar icons visible in both states.
+      final firstAllChip = choiceChips.first;
+      final hybridChip = tester.widget<ChoiceChip>(
+        find.ancestor(
+          of: find.text('Hybrid'),
+          matching: find.byType(ChoiceChip),
+        ),
+      );
+      expect(firstAllChip.avatar, isA<Icon>());
+      expect(hybridChip.avatar, isA<Icon>());
+      expect(firstAllChip.selected, isTrue);
+      expect(hybridChip.selected, isFalse);
+      expect(firstAllChip.selectedColor, isNotNull);
+      expect(
+        firstAllChip.selectedColor,
+        isNot(equals(hybridChip.backgroundColor)),
+      );
+      expect(firstAllChip.labelStyle?.fontWeight, FontWeight.w700);
+      expect(hybridChip.labelStyle?.fontWeight, FontWeight.w500);
+      expect(
+        firstAllChip.labelStyle?.color,
+        isNot(equals(hybridChip.labelStyle?.color)),
+      );
+      expect(
+        (firstAllChip.avatar! as Icon).color,
+        equals(firstAllChip.labelStyle?.color),
+      );
+      expect(
+        (hybridChip.avatar! as Icon).color,
+        equals(hybridChip.labelStyle?.color),
+      );
+
+      // Updates Only FilterChip uses the same clean no-checkmark contrast treatment.
+      final updatesChip = tester.widget<FilterChip>(
+        find.ancestor(
+          of: find.text('Updates Only'),
+          matching: find.byType(FilterChip),
+        ),
+      );
+      expect(updatesChip.showCheckmark, isFalse);
+      expect(updatesChip.selected, isFalse);
+
+      // Selecting "Stream" switches active state and filters entries cleanly.
+      final streamChipFinder = find.ancestor(
+        of: find.text('Stream'),
+        matching: find.byType(ChoiceChip),
+      );
+      await tester.tap(streamChipFinder);
+      await tester.pumpAndSettle();
+
+      final streamChipAfter = tester.widget<ChoiceChip>(streamChipFinder);
+      final allChipAfter = tester
+          .widgetList<ChoiceChip>(find.byType(ChoiceChip))
+          .first;
+      expect(streamChipAfter.selected, isTrue);
+      expect(allChipAfter.selected, isFalse);
+      expect(find.text('Anichin'), findsOneWidget);
+      expect(find.text('Komikcast'), findsNothing);
+
+      await tester.tap(find.text('Cancel'));
+      await tester.pumpAndSettle();
+    },
+  );
 }
