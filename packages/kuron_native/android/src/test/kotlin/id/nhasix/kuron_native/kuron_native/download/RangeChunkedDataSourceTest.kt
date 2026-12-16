@@ -3,9 +3,11 @@ package id.nhasix.kuron_native.kuron_native.download
 import android.net.Uri
 import androidx.media3.common.C
 import androidx.media3.datasource.DataSpec
+import okhttp3.Dns
 import okhttp3.OkHttpClient
 import org.mockito.Mockito
 import java.io.BufferedReader
+import java.io.IOException
 import java.io.InputStreamReader
 import java.net.InetAddress
 import java.net.ServerSocket
@@ -18,6 +20,7 @@ import kotlin.test.BeforeTest
 import kotlin.test.Test
 import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
 import kotlin.test.assertTrue
 
 /**
@@ -26,7 +29,9 @@ import kotlin.test.assertTrue
  *
  * Covers the review findings: strictly aligned chunk fetches on unaligned
  * opens (incl. a `moov`-style tail read), plain-streaming fallback + idempotent
- * double-close without NPE, and prompt cancellation without deadlock.
+ * double-close without NPE, prompt cancellation without deadlock, coalesced
+ * in-flight fetches, no 1-byte probe, truncated-body rejection, and Iwara CDN
+ * node auto-fallback.
  */
 @androidx.media3.common.util.UnstableApi
 class RangeChunkedDataSourceTest {
@@ -41,6 +46,7 @@ class RangeChunkedDataSourceTest {
         val reason: String,
         val headers: Map<String, String>,
         val body: ByteArray,
+        val advertisedLength: Int? = null,
     )
 
     /** Minimal HTTP/1.1 origin speaking 206/200 + connection-close. */
@@ -53,56 +59,168 @@ class RangeChunkedDataSourceTest {
             ServerSocket(0, 50, InetAddress.getByName("127.0.0.1"))
         val port: Int = socket.localPort
 
+        val hostHeaders: MutableList<String> =
+            Collections.synchronizedList(mutableListOf())
+        val requestLines: MutableList<String> =
+            Collections.synchronizedList(mutableListOf())
+
+        /** Extra sleep before answering a range, by (start, end). Test-only. */
+        @Volatile
+        var delayMsFor: ((Long, Long) -> Long)? = null
+
+        /** Hosts (without port) whose connections stall past client timeouts. */
+        val hangHosts: MutableSet<String> =
+            Collections.synchronizedSet(mutableSetOf())
+
+        /** Range starts answered with a truncated body (full Content-Range). */
+        val truncateStarts: MutableSet<Long> =
+            Collections.synchronizedSet(mutableSetOf())
+
+        /** Hostname -> HTTP status served for Range requests (e.g. 500/404). */
+        val failStatusHosts: MutableMap<String, Int> =
+            Collections.synchronizedMap(mutableMapOf())
+
+        /** Range starts the [failStatusHosts] override applies to. */
+        val failStatusStarts: MutableSet<Long> =
+            Collections.synchronizedSet(mutableSetOf())
+
+        /** Hosts served `200 + full body` even for Range requests. */
+        val ignoreRangeHosts: MutableSet<String> =
+            Collections.synchronizedSet(mutableSetOf())
+
+        /**
+         * Range starts answered with a lying short span: `Content-Range`
+         * covers only the first 100 bytes of the requested chunk span.
+         */
+        val shortSpanStarts: MutableSet<Long> =
+            Collections.synchronizedSet(mutableSetOf())
+
+        /**
+         * Range starts that send headers + 1 KiB then stall mid-body past any
+         * client read timeout.
+         */
+        val stallMidBodyStarts: MutableSet<Long> =
+            Collections.synchronizedSet(mutableSetOf())
+
         @Volatile
         private var running = true
         private val acceptThread = thread(isDaemon = true, name = "fake-origin") {
             while (running) {
                 try {
                     val client = socket.accept()
-                    thread(isDaemon = true) { serve(client) }
+                    thread(isDaemon = true) {
+                        runCatching { serve(client) }
+                    }
                 } catch (_: Exception) {
                     // Closed during stop().
                 }
             }
         }
 
+        private fun hostNameOf(hostHeader: String): String =
+            hostHeader.substringBefore(':').trim().lowercase()
+
         private fun serve(client: Socket) {
             client.use { sock ->
                 val reader: BufferedReader =
                     BufferedReader(InputStreamReader(sock.getInputStream()))
                 val requestLine = reader.readLine() ?: return
-                val path = requestLine.split(" ").getOrNull(1).orEmpty()
                 var range: String? = null
+                var host = ""
                 while (true) {
                     val line = reader.readLine() ?: break
                     if (line.isEmpty()) break
                     if (line.startsWith("Range:", ignoreCase = true)) {
                         range = line.substringAfter(':').trim()
                     }
+                    if (line.startsWith("Host:", ignoreCase = true)) {
+                        host = line.substringAfter(':').trim()
+                    }
                 }
-                val match = Regex("""bytes=(\d+)-(\d+)""").find(range.orEmpty())
-                val response = if (honorRange && path == "/video" && match != null) {
-                    val start = match.groupValues[1].toLong().coerceAtMost(content.size - 1L)
-                    val end = match.groupValues[2].toLong().coerceAtMost(content.size - 1L)
-                    rangesSeen.add("$start-$end")
-                    val slice = content.copyOfRange(start.toInt(), (end + 1).toInt())
-                    FakeResponse(
-                        206,
-                        "Partial Content",
-                        mapOf(
-                            "Accept-Ranges" to "bytes",
-                            "Content-Range" to "bytes $start-$end/${content.size}",
-                        ),
-                        slice,
-                    )
-                } else {
-                    // No Range (or range-ignoring origin): 200 + full body.
-                    FakeResponse(200, "OK", emptyMap(), content)
+                requestLines.add(requestLine)
+                hostHeaders.add(host)
+                val hostName = hostNameOf(host)
+                if (hangHosts.contains(hostName)) {
+                    // Stalled CDN node: hold the socket past the client read
+                    // timeout so the fetch fails over to the next host.
+                    Thread.sleep(10_000)
+                    return
                 }
                 val out = sock.getOutputStream()
+                val match = Regex("""bytes=(\d+)-(\d+)""").find(range.orEmpty())
+                val ranged = honorRange && match != null &&
+                    !ignoreRangeHosts.contains(hostName)
+                if (ranged) {
+                    val start = requireNotNull(match).groupValues[1].toLong()
+                        .coerceAtMost(content.size - 1L)
+                    val end = match.groupValues[2].toLong()
+                        .coerceAtMost(content.size - 1L)
+                    delayMsFor?.invoke(start, end)?.let { if (it > 0L) Thread.sleep(it) }
+                    val status = failStatusHosts[hostName]
+                        ?.takeIf { start in failStatusStarts }
+                    if (status != null && status != 206) {
+                        rangesSeen.add("$start-$end")
+                        out.write(
+                            "HTTP/1.1 $status Error\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+                                .toByteArray(Charsets.US_ASCII),
+                        )
+                        out.flush()
+                        return
+                    }
+                    if (start in shortSpanStarts) {
+                        // Lying short span: fewer bytes than the requested
+                        // chunk span, with a matching short Content-Range.
+                        val shortEnd = minOf(start + 99, end)
+                        rangesSeen.add("$start-$shortEnd")
+                        val slice = content.copyOfRange(start.toInt(), (shortEnd + 1).toInt())
+                        val head = buildString {
+                            append("HTTP/1.1 206 Partial Content\r\n")
+                            append("Content-Length: ${slice.size}\r\n")
+                            append("Connection: close\r\n")
+                            append("Accept-Ranges: bytes\r\n")
+                            append("Content-Range: bytes $start-$shortEnd/${content.size}\r\n")
+                            append("\r\n")
+                        }
+                        out.write(head.toByteArray(Charsets.US_ASCII))
+                        out.write(slice)
+                        out.flush()
+                        return
+                    }
+                    rangesSeen.add("$start-$end")
+                    val slice = content.copyOfRange(start.toInt(), (end + 1).toInt())
+                    val truncated = truncateStarts.contains(start)
+                    val body = if (truncated) {
+                        slice.copyOf(minOf(64 * 1024, slice.size))
+                    } else {
+                        slice
+                    }
+                    val head = buildString {
+                        append("HTTP/1.1 206 Partial Content\r\n")
+                        append("Content-Length: ${slice.size}\r\n")
+                        append("Connection: close\r\n")
+                        append("Accept-Ranges: bytes\r\n")
+                        append("Content-Range: bytes $start-$end/${content.size}\r\n")
+                        append("\r\n")
+                    }
+                    out.write(head.toByteArray(Charsets.US_ASCII))
+                    if (start in stallMidBodyStarts) {
+                        // Headers + 1 KiB, then stall past any client read
+                        // timeout: only a Call tracked across execute() AND
+                        // streaming lets close() abort this.
+                        out.write(body, 0, minOf(1024, body.size))
+                        out.flush()
+                        Thread.sleep(15_000)
+                        return
+                    }
+                    out.write(body)
+                    out.flush()
+                    return
+                }
+                // No Range (or range-ignoring origin/host): 200 + full body.
+                val response = FakeResponse(200, "OK", emptyMap(), content)
                 val head = buildString {
                     append("HTTP/1.1 ${response.code} ${response.reason}\r\n")
-                    append("Content-Length: ${response.body.size}\r\n")
+                    append("Content-Length: ${response.advertisedLength ?: response.body.size}\r\n")
                     append("Connection: close\r\n")
                     for ((name, value) in response.headers) {
                         append("$name: $value\r\n")
@@ -134,8 +252,23 @@ class RangeChunkedDataSourceTest {
         return uri
     }
 
-    private fun newSource(): RangeChunkedDataSource =
-        RangeChunkedDataSource(OkHttpClient())
+    private fun newSource(client: OkHttpClient = OkHttpClient()): RangeChunkedDataSource =
+        RangeChunkedDataSource(client)
+
+    private fun iwaraClient(): OkHttpClient {
+        val fakeDns = Dns { hostname ->
+            if (hostname.endsWith("iwara.tv")) {
+                listOf(InetAddress.getByName("127.0.0.1"))
+            } else {
+                Dns.SYSTEM.lookup(hostname)
+            }
+        }
+        return OkHttpClient.Builder()
+            .dns(fakeDns)
+            .connectTimeout(5, TimeUnit.SECONDS)
+            .readTimeout(2, TimeUnit.SECONDS)
+            .build()
+    }
 
     private fun readFully(source: RangeChunkedDataSource, length: Long): ByteArray {
         val out = ByteArray(length.toInt())
@@ -177,16 +310,299 @@ class RangeChunkedDataSourceTest {
         } finally {
             source.close()
         }
-        // Every stored fetch is chunk-aligned (probe excepted): the 1-byte
-        // total probe is the only request allowed to start off-alignment,
-        // and no request may span more than one chunk.
-        val dataRanges = requestedRanges.toList().filterNot { it == "$pos-$pos" }
+        // Every stored fetch is chunk-aligned, and no 1-byte total probe is
+        // sent: the first request is the aligned chunk containing pos, and no
+        // request may span more than one chunk.
+        val dataRanges = requestedRanges.toList()
         assertTrue(dataRanges.isNotEmpty(), "expected aligned chunk fetch, saw none")
+        assertTrue(
+            dataRanges.none { it == "$pos-$pos" },
+            "1-byte probe still sent: $dataRanges",
+        )
+        assertEquals("0-${CHUNK - 1}", dataRanges.first())
         for (range in dataRanges) {
             val (start, end) = range.split("-").map(String::toLong)
             assertEquals(0L, start % CHUNK, "unaligned fetch start: $range")
             assertTrue(end - start + 1 <= CHUNK, "unbounded fetch: $range")
         }
+    }
+
+    @Test
+    fun prefetchAndDemandForSameChunkCoalesceIntoOneRequest() {
+        // Chunk 1 answers slowly so the demand read arrives while its prefetch
+        // is still in flight; both must share one HTTP Range request.
+        origin.delayMsFor = { start, _ -> if (start == CHUNK) 1200L else 0L }
+        val source = newSource()
+        val length = CHUNK + 4096L
+        val opened = source.open(DataSpec(mockUri("$baseUrl/video"), 0L, length))
+        assertEquals(length, opened)
+        try {
+            val got = readFully(source, length)
+            assertContentEquals(content.copyOfRange(0, length.toInt()), got)
+        } finally {
+            source.close()
+        }
+        assertEquals(
+            1,
+            requestedRanges.count { it == "$CHUNK-${2 * CHUNK - 1}" },
+            "duplicate fetch for coalesced chunk: ${requestedRanges.toList()}",
+        )
+    }
+
+    @Test
+    fun truncatedChunkBodyThrowsInsteadOfCaching() {
+        // Chunk 0 is intact so open() succeeds; chunk 1 short-reads.
+        origin.truncateStarts.add(CHUNK)
+        val source = newSource()
+        val length = CHUNK + 4096L
+        source.open(DataSpec(mockUri("$baseUrl/video"), 0L, length))
+        try {
+            val head = readFully(source, CHUNK)
+            assertContentEquals(content.copyOfRange(0, CHUNK.toInt()), head)
+            assertFailsWith<IOException> {
+                val buf = ByteArray(64 * 1024)
+                while (true) {
+                    val n = source.read(buf, 0, buf.size)
+                    if (n == C.RESULT_END_OF_INPUT) break
+                }
+            }
+        } finally {
+            source.close()
+        }
+    }
+
+    @Test
+    fun iwaraStalledNodeFailsOverToFallbackHostPreservingPathAndQuery() {
+        val fakeDns = Dns { hostname ->
+            if (hostname.endsWith("iwara.tv")) {
+                listOf(InetAddress.getByName("127.0.0.1"))
+            } else {
+                Dns.SYSTEM.lookup(hostname)
+            }
+        }
+        val iwaraClient = OkHttpClient.Builder()
+            .dns(fakeDns)
+            .connectTimeout(5, TimeUnit.SECONDS)
+            .readTimeout(2, TimeUnit.SECONDS)
+            .build()
+        origin.hangHosts.add("asta.iwara.tv")
+        val path = "/view/AbC123?token=xyz&expires=9"
+        val source = newSource(iwaraClient)
+        val opened = source.open(
+            DataSpec(mockUri("http://asta.iwara.tv:${origin.port}$path"), 0L, TOTAL),
+        )
+        assertEquals(TOTAL, opened)
+        try {
+            val got = readFully(source, TOTAL)
+            assertContentEquals(content, got)
+        } finally {
+            source.close()
+        }
+        val hosts = origin.hostHeaders.toList()
+        assertTrue(
+            hosts.any { it.startsWith("asta.iwara.tv:") },
+            "origin never attempted: $hosts",
+        )
+        assertTrue(
+            hosts.any { it.startsWith("mikoto.iwara.tv:") },
+            "no failover request to mikoto.iwara.tv: $hosts",
+        )
+        val mikotoLines = origin.requestLines.toList().filterIndexed { i, _ ->
+            hosts[i].startsWith("mikoto.iwara.tv:")
+        }
+        assertTrue(mikotoLines.isNotEmpty(), "no mikoto request lines recorded")
+        for (line in mikotoLines) {
+            assertTrue(
+                line.contains(path),
+                "failover dropped path/query: $line",
+            )
+        }
+    }
+
+    @Test
+    fun closeAbortsStalledMidBodyReadAndUnblocksAwaiters() {
+        // Chunk 1 sends headers + 1 KiB then stalls: the Call must stay
+        // tracked across execute() AND streaming so close() aborts it, and
+        // every inFlight entry must complete so the parked demand read wakes.
+        origin.stallMidBodyStarts.add(CHUNK)
+        val source = newSource()
+        source.open(DataSpec(mockUri("$baseUrl/video"), 0L, TOTAL))
+        val buf = ByteArray(64 * 1024)
+        val err = java.util.concurrent.atomic.AtomicReference<Throwable?>(null)
+        val reader = thread(isDaemon = true) {
+            try {
+                while (true) {
+                    val n = source.read(buf, 0, buf.size)
+                    if (n == C.RESULT_END_OF_INPUT) break
+                }
+            } catch (e: Exception) {
+                err.set(e)
+            }
+        }
+        // Chunk 0 reads in ms; the demand for chunk 1 then parks on the
+        // stalled prefetch. close() must abort it well under the stall.
+        Thread.sleep(1000)
+        source.close()
+        reader.join(TimeUnit.SECONDS.toMillis(8))
+        assertTrue(!reader.isAlive, "demand awaiter hung past close()")
+        assertTrue(err.get() is IOException, "expected IOException after close, got ${err.get()}")
+    }
+
+    @Test
+    fun concurrentFailuresOnStaleHostDoNotSkipMikoto() {
+        // Chunks 1 and 2 fail concurrently on asta: only the attempt still on
+        // the active host may advance, so mikoto is tried before hime — hime
+        // must never be requested.
+        origin.failStatusHosts["asta.iwara.tv"] = 500
+        origin.failStatusStarts.addAll(listOf(CHUNK, 2 * CHUNK))
+        val source = newSource(iwaraClient())
+        val opened = source.open(
+            DataSpec(mockUri("http://asta.iwara.tv:${origin.port}/video"), 0L, TOTAL),
+        )
+        assertEquals(TOTAL, opened)
+        try {
+            val got = readFully(source, TOTAL)
+            assertContentEquals(content, got)
+        } finally {
+            source.close()
+        }
+        val hosts = origin.hostHeaders.toList()
+        assertTrue(
+            hosts.any { it.startsWith("mikoto.iwara.tv:") },
+            "no failover to mikoto.iwara.tv: $hosts",
+        )
+        assertTrue(
+            hosts.none { it.startsWith("hime.iwara.tv:") },
+            "stale attempt double-advanced past mikoto: $hosts",
+        )
+    }
+
+    @Test
+    fun clientErrorResponsesDoNotTriggerFailover() {
+        // A 404 refuses the route itself: no host switch, and the streaming
+        // fallback on the same host surfaces the failure.
+        origin.failStatusHosts["asta.iwara.tv"] = 404
+        origin.failStatusStarts.addAll(listOf(0L, CHUNK, 2 * CHUNK))
+        val source = newSource(iwaraClient())
+        try {
+            assertFailsWith<IOException> {
+                source.open(
+                    DataSpec(mockUri("http://asta.iwara.tv:${origin.port}/video"), 0L, TOTAL),
+                )
+            }
+        } finally {
+            source.close()
+        }
+        val hosts = origin.hostHeaders.toList()
+        assertTrue(hosts.isNotEmpty(), "origin never attempted")
+        assertTrue(
+            hosts.all { it.startsWith("asta.iwara.tv:") },
+            "failover on 404 must not switch hosts: $hosts",
+        )
+    }
+
+    @Test
+    fun streamingFallbackUsesLatestHostOverride() {
+        // asta stalls (fail over to mikoto), mikoto answers 200: the fallback
+        // must stream from mikoto, not back on the dead asta host.
+        // Uri.parse is stubbed: android.jar returns null for it in unit tests.
+        origin.hangHosts.add("asta.iwara.tv")
+        origin.ignoreRangeHosts.add("mikoto.iwara.tv")
+        Mockito.mockStatic(Uri::class.java).use { staticUri ->
+            staticUri.`when`<Uri> { Uri.parse(Mockito.anyString()) }
+                .thenAnswer { invocation -> mockUri(invocation.getArgument(0)) }
+            val source = newSource(iwaraClient())
+            val opened = source.open(
+                DataSpec(mockUri("http://asta.iwara.tv:${origin.port}/video"), 0L, TOTAL),
+            )
+            assertEquals(TOTAL, opened)
+            try {
+                val got = readFully(source, TOTAL)
+                assertContentEquals(content, got)
+            } finally {
+                source.close()
+            }
+        }
+        val hosts = origin.hostHeaders.toList()
+        assertTrue(
+            hosts.any { it.startsWith("mikoto.iwara.tv:") },
+            "fallback never used the override host: $hosts",
+        )
+    }
+
+    @Test
+    fun shortMidFileSpanThrowsAgainstFullChunkSpan() {
+        // Chunk 1 answers 206 with a Content-Range covering only its first
+        // 100 bytes: the expected length is the full requested span, so this
+        // must throw instead of caching a truncated chunk.
+        origin.shortSpanStarts.add(CHUNK)
+        val source = newSource()
+        source.open(DataSpec(mockUri("$baseUrl/video"), 0L, TOTAL))
+        try {
+            val head = readFully(source, CHUNK)
+            assertContentEquals(content.copyOfRange(0, CHUNK.toInt()), head)
+            assertFailsWith<IOException> {
+                val buf = ByteArray(64 * 1024)
+                while (true) {
+                    val n = source.read(buf, 0, buf.size)
+                    if (n == C.RESULT_END_OF_INPUT) break
+                }
+            }
+        } finally {
+            source.close()
+        }
+    }
+
+    @Test
+    fun iwaraHostHelpers() {
+        assertTrue(RangeChunkedDataSource.isIwaraHost("asta.iwara.tv"))
+        assertTrue(RangeChunkedDataSource.isIwaraHost("mikoto.iwara.tv"))
+        assertTrue(RangeChunkedDataSource.isIwaraHost("iwara.tv"))
+        assertTrue(!RangeChunkedDataSource.isIwaraHost("example.com"))
+        assertEquals(
+            "https://mikoto.iwara.tv/view/AbC?token=xyz",
+            RangeChunkedDataSource.withHost(
+                "https://asta.iwara.tv/view/AbC?token=xyz",
+                "mikoto.iwara.tv",
+            ),
+        )
+        assertEquals(1048575L, RangeChunkedDataSource.parseRangeEnd("bytes 0-1048575/12345678"))
+        assertEquals(null, RangeChunkedDataSource.parseRangeEnd(null))
+    }
+
+    @Test
+    fun staleFailoverAttemptRetriesCurrentOverride() {
+        val allTried = setOf("asta.iwara.tv", "mikoto.iwara.tv", "hime.iwara.tv")
+        // A concurrent worker still failing on mikoto must retry hime (the
+        // already-selected override), not give up with null — even when every
+        // fallback is marked tried.
+        assertEquals(
+            "hime.iwara.tv",
+            RangeChunkedDataSource.nextFailoverHost("mikoto.iwara.tv", "hime.iwara.tv", allTried),
+        )
+        // A failure on the active host advances to the next untried node.
+        assertEquals(
+            "mikoto.iwara.tv",
+            RangeChunkedDataSource.nextFailoverHost(
+                "asta.iwara.tv",
+                "asta.iwara.tv",
+                setOf("asta.iwara.tv"),
+            ),
+        )
+        // The active attempt with every fallback tried gives up.
+        assertEquals(
+            null,
+            RangeChunkedDataSource.nextFailoverHost("hime.iwara.tv", "hime.iwara.tv", allTried),
+        )
+        // A stale attempt with no override to retry gives up.
+        assertEquals(
+            null,
+            RangeChunkedDataSource.nextFailoverHost(
+                "asta.iwara.tv",
+                null,
+                setOf("asta.iwara.tv"),
+            ),
+        )
     }
 
     @Test
@@ -203,7 +619,7 @@ class RangeChunkedDataSourceTest {
         }
         // The tail read must not pull the file head: every request starts at
         // or after the aligned chunk containing pos (chunk 2), never at 0.
-        val dataRanges = requestedRanges.toList().filterNot { it == "$pos-$pos" }
+        val dataRanges = requestedRanges.toList()
         assertTrue(dataRanges.isNotEmpty(), "expected tail chunk fetch, saw none")
         for (range in dataRanges) {
             val (start, end) = range.split("-").map(String::toLong)

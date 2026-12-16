@@ -338,7 +338,7 @@ class VideoPlayerActivity : AppCompatActivity() {
     }
 
     private val okHttpClient: OkHttpClient by lazy {
-        VideoHttpClient.create(connectTimeoutSeconds = 15, readTimeoutSeconds = 25)
+        VideoHttpClient.create(connectTimeoutSeconds = 15, readTimeoutSeconds = 12)
     }
 
     // Active bounded range transport for the current progressive source.

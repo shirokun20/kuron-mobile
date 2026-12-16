@@ -5,6 +5,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.launch
 import okhttp3.ConnectionPool
+import okhttp3.Dns
 import okhttp3.HttpUrl.Companion.toHttpUrl
 import okhttp3.OkHttpClient
 import okhttp3.Request
@@ -31,6 +32,28 @@ internal object VideoHttpClient {
             .connectTimeout(15, TimeUnit.SECONDS)
             .readTimeout(25, TimeUnit.SECONDS)
             .build()
+    }
+
+    /**
+     * DoH with a system-resolver safety net: a throwing or empty DoH answer
+     * (captive portal, UDP-blocked bootstrap, expired bootstrap IP) falls
+     * back to `Dns.SYSTEM` instead of failing the lookup outright.
+     */
+    private val fallbackDns: Dns by lazy {
+        object : Dns {
+            override fun lookup(hostname: String): List<InetAddress> {
+                val doh = dohDns
+                if (doh != null) {
+                    try {
+                        val result = doh.lookup(hostname)
+                        if (result.isNotEmpty()) return result
+                    } catch (_: Exception) {
+                        // Fall through to the system resolver below.
+                    }
+                }
+                return Dns.SYSTEM.lookup(hostname)
+            }
+        }
     }
 
     private val dohDns: DnsOverHttps? by lazy {
@@ -86,7 +109,7 @@ internal object VideoHttpClient {
             .followSslRedirects(true)
             .retryOnConnectionFailure(true)
             .apply {
-                dohDns?.let { dns(it) }
+                dns(fallbackDns)
             }
             .build()
     }
