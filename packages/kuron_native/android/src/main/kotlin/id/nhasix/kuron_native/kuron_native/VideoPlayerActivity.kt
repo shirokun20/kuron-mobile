@@ -84,6 +84,7 @@ class VideoPlayerActivity : AppCompatActivity() {
         const val EXTRA_WEB_SOURCE_STRIP_SELECTOR = "extra_web_source_strip_selector"
         const val EXTRA_WEB_SOURCE_HOST_KEYWORDS = "extra_web_source_host_keywords"
         const val EXTRA_EXTRA_AD_HOSTS = "extra_extra_ad_hosts"
+        const val EXTRA_WEB_ALLOWED_HOSTS = "extra_web_allowed_hosts"
 
         const val RESULT_SESSION_ID = "result_session_id"
         const val RESULT_SEQUENCE = "result_sequence"
@@ -125,6 +126,23 @@ class VideoPlayerActivity : AppCompatActivity() {
             "VOE",
             "SERVER\\s*\\d+",
         )
+
+        /**
+         * Origin (`scheme://authority`) for [url], or null when it is not an
+         * http(s) URL. Feeds the `Origin` request header derived from the
+         * entry referer when the extractor did not set one explicitly.
+         */
+        internal fun deriveOrigin(url: String): String? = runCatching {
+            val parsed = Uri.parse(url.trim())
+            val scheme = parsed.scheme?.lowercase()
+            if ((scheme == "http" || scheme == "https") &&
+                !parsed.authority.isNullOrBlank()
+            ) {
+                "$scheme://${parsed.authority}"
+            } else {
+                null
+            }
+        }.getOrNull()
 
         /**
          * Build a JS `RegExp` source matching built-in host keywords plus any
@@ -296,6 +314,20 @@ class VideoPlayerActivity : AppCompatActivity() {
     }
     private val extraAdHosts: Set<String> by lazy {
         intent.getStringArrayListExtra(EXTRA_EXTRA_AD_HOSTS)
+            ?.map { it.trim().lowercase() }
+            ?.filter { it.isNotEmpty() }
+            ?.toSet()
+            .orEmpty()
+    }
+
+    /**
+     * Item 112 — hosts from `reader.video.allowedHosts` (LK21: `abyss.to`,
+     * `iamcdn.net`, `acek-cdn.com`, `retirementpension.cfd`, `tiktokcdn.com`,
+     * …). Merged into the WebView fallback allow-list so server pages that
+     * bounce across these CDNs are not ad-blocked mid-playback.
+     */
+    private val webAllowedHosts: Set<String> by lazy {
+        intent.getStringArrayListExtra(EXTRA_WEB_ALLOWED_HOSTS)
             ?.map { it.trim().lowercase() }
             ?.filter { it.isNotEmpty() }
             ?.toSet()
@@ -605,6 +637,14 @@ class VideoPlayerActivity : AppCompatActivity() {
             if (!entry.referer.isNullOrBlank() && !containsKey("Referer")) {
                 put("Referer", entry.referer)
             }
+            // Hotlink-checked HLS/progress hosts (morencius, abyss): keep an
+            // explicit Origin when the extractor set one, else derive it from
+            // the referer so the request is not Origin-less.
+            if (!containsKey("Origin")) {
+                entry.referer?.trim()?.takeIf { it.isNotEmpty() }?.let { ref ->
+                    deriveOrigin(ref)?.let { put("Origin", it) }
+                }
+            }
             if (!containsKey("User-Agent")) {
                 put(
                     "User-Agent",
@@ -809,6 +849,7 @@ class VideoPlayerActivity : AppCompatActivity() {
         spinner.bringToFront()
 
         val allowedHosts = buildSet {
+            addAll(webAllowedHosts)
             Uri.parse(url).host?.lowercase()?.let { add(it) }
             ref?.let { Uri.parse(it).host?.lowercase()?.let { host -> add(host) } }
         }

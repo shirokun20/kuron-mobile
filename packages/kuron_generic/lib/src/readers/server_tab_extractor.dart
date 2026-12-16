@@ -183,11 +183,12 @@ class ServerTabExtractor {
               if (body.isEmpty || body == '0' || body == '-1') return;
               final frag = html_parser.parseFragment(body);
               final embedEl = frag.querySelector(embedSel);
-              final rawSrc =
-                  (embedEl?.attributes['src'] ??
-                          embedEl?.attributes['data-src'])
-                      ?.trim() ??
-                  '';
+              // LK21 Server 2/3 leave a placeholder `src=""` (or
+              // `about:blank`) with the real URL in `data-src`.
+              var rawSrc = embedEl?.attributes['src']?.trim() ?? '';
+              if (rawSrc.isEmpty || rawSrc.toLowerCase() == 'about:blank') {
+                rawSrc = embedEl?.attributes['data-src']?.trim() ?? '';
+              }
               if (rawSrc.isEmpty) return;
               final resolved = chapterUri.resolve(rawSrc);
               if (resolved.scheme != 'http' && resolved.scheme != 'https') {

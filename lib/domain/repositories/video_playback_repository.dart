@@ -30,6 +30,7 @@ class VideoPlaybackLaunchRequest {
     this.webSourceStripSelector,
     this.webSourceHostKeywords = const [],
     this.extraAdHosts = const [],
+    this.webAllowedHosts = const [],
   });
 
   final String sessionId;
@@ -44,6 +45,7 @@ class VideoPlaybackLaunchRequest {
   final String? webSourceStripSelector;
   final List<String> webSourceHostKeywords;
   final List<String> extraAdHosts;
+  final List<String> webAllowedHosts;
 }
 
 /// Abstraction over native/external video playback and progress telemetry.

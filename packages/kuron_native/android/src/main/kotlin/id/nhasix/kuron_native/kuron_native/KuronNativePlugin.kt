@@ -1698,6 +1698,16 @@ class KuronNativePlugin :
     }
 
     private fun applyWebPlayerExtras(call: MethodCall, intent: android.content.Intent) {
+        call.argument<List<String>>("webAllowedHosts")
+            ?.map { it.trim().lowercase() }
+            ?.filter { it.isNotEmpty() }
+            ?.takeIf { it.isNotEmpty() }
+            ?.let {
+                intent.putStringArrayListExtra(
+                    VideoPlayerActivity.EXTRA_WEB_ALLOWED_HOSTS,
+                    ArrayList(it),
+                )
+            }
         call.argument<String>("webSourceStripSelector")?.trim()?.takeIf { it.isNotEmpty() }?.let {
             intent.putExtra(VideoPlayerActivity.EXTRA_WEB_SOURCE_STRIP_SELECTOR, it)
         }

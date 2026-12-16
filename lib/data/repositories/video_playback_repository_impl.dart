@@ -35,6 +35,7 @@ class VideoPlaybackRepositoryImpl implements VideoPlaybackRepository {
       webSourceStripSelector: request.webSourceStripSelector,
       webSourceHostKeywords: request.webSourceHostKeywords,
       extraAdHosts: request.extraAdHosts,
+      webAllowedHosts: request.webAllowedHosts,
     );
     if (result == null) return null;
     return decodeProgressEvent(result);
@@ -53,6 +54,7 @@ class VideoPlaybackRepositoryImpl implements VideoPlaybackRepository {
       webSourceStripSelector: request.webSourceStripSelector,
       webSourceHostKeywords: request.webSourceHostKeywords,
       extraAdHosts: request.extraAdHosts,
+      webAllowedHosts: request.webAllowedHosts,
     );
   }
 

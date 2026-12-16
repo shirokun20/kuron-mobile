@@ -374,6 +374,7 @@ class MethodChannelKuronNative extends KuronNativePlatform {
     String? webSourceStripSelector,
     List<String> webSourceHostKeywords = const [],
     List<String> extraAdHosts = const [],
+    List<String> webAllowedHosts = const [],
   }) async {
     final strip = webSourceStripSelector?.trim();
     await methodChannel.invokeMethod('openVideoPlayer', {
@@ -387,6 +388,7 @@ class MethodChannelKuronNative extends KuronNativePlatform {
       if (webSourceHostKeywords.isNotEmpty)
         'webSourceHostKeywords': webSourceHostKeywords,
       if (extraAdHosts.isNotEmpty) 'extraAdHosts': extraAdHosts,
+      if (webAllowedHosts.isNotEmpty) 'webAllowedHosts': webAllowedHosts,
     });
   }
 
@@ -402,6 +404,7 @@ class MethodChannelKuronNative extends KuronNativePlatform {
     String? webSourceStripSelector,
     List<String> webSourceHostKeywords = const [],
     List<String> extraAdHosts = const [],
+    List<String> webAllowedHosts = const [],
   }) async {
     final strip = webSourceStripSelector?.trim();
     await methodChannel.invokeMethod('openVideoPlaylist', {
@@ -416,6 +419,7 @@ class MethodChannelKuronNative extends KuronNativePlatform {
       if (webSourceHostKeywords.isNotEmpty)
         'webSourceHostKeywords': webSourceHostKeywords,
       if (extraAdHosts.isNotEmpty) 'extraAdHosts': extraAdHosts,
+      if (webAllowedHosts.isNotEmpty) 'webAllowedHosts': webAllowedHosts,
     });
   }
 
@@ -433,6 +437,7 @@ class MethodChannelKuronNative extends KuronNativePlatform {
     String? webSourceStripSelector,
     List<String> webSourceHostKeywords = const [],
     List<String> extraAdHosts = const [],
+    List<String> webAllowedHosts = const [],
   }) async {
     final strip = webSourceStripSelector?.trim();
     final result = await methodChannel.invokeMapMethod<String, dynamic>(
@@ -451,6 +456,7 @@ class MethodChannelKuronNative extends KuronNativePlatform {
         if (webSourceHostKeywords.isNotEmpty)
           'webSourceHostKeywords': webSourceHostKeywords,
         if (extraAdHosts.isNotEmpty) 'extraAdHosts': extraAdHosts,
+        if (webAllowedHosts.isNotEmpty) 'webAllowedHosts': webAllowedHosts,
       },
     );
     return result;

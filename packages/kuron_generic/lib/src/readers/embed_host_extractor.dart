@@ -752,21 +752,41 @@ class EmbedHostExtractor {
     );
     final out = <VideoStreamSource>[];
     final seen = <String>{};
+    // Hotlink guard for hosts that check it (morencius `/stream/...`).
+    final pageOrigin =
+        (uri.scheme == 'http' || uri.scheme == 'https') && uri.host.isNotEmpty
+        ? uri.origin
+        : null;
+    final headers = pageOrigin == null
+        ? const <String, String>{}
+        : <String, String>{'Origin': pageOrigin};
+    // Quoted relative manifests (e.g. morencius `/stream/.../master.m3u8`).
+    final relativeRegex = RegExp(
+      r'''["'](/[^\s\x22\x27<>\\]+\.m3u8[^\s\x22\x27<>\\]*)["']''',
+      caseSensitive: false,
+    );
+    void addResolved(String? resolved) {
+      if (resolved == null || !seen.add(resolved)) return;
+      out.add(
+        VideoStreamSource(
+          id: '${serverIdPrefix ?? 'packer'}-${out.length}',
+          label: _label(fallback, serverLabelPrefix),
+          url: resolved,
+          kind: VideoStreamKind.hls,
+          mimeType: 'application/x-mpegURL',
+          referer: embedUrl,
+          headers: headers,
+        ),
+      );
+    }
+
     for (final section in sections) {
       final cleaned = _unescapeForUrl(section);
       for (final match in regex.allMatches(cleaned)) {
-        final resolved = _resolveUrl(_trimUrlTail(match.group(0)!), uri);
-        if (resolved == null || !seen.add(resolved)) continue;
-        out.add(
-          VideoStreamSource(
-            id: '${serverIdPrefix ?? 'packer'}-${out.length}',
-            label: _label(fallback, serverLabelPrefix),
-            url: resolved,
-            kind: VideoStreamKind.hls,
-            mimeType: 'application/x-mpegURL',
-            referer: embedUrl,
-          ),
-        );
+        addResolved(_resolveUrl(_trimUrlTail(match.group(0)!), uri));
+      }
+      for (final match in relativeRegex.allMatches(cleaned)) {
+        addResolved(_resolveUrl(match.group(1)!, uri));
       }
     }
     return out;

@@ -439,6 +439,30 @@ void main() {
     });
 
     test(
+      'Morencius relative /stream master.m3u8 resolves with Origin header',
+      () async {
+        const html = r'''
+<script>
+var player = {"sources":[{"file":"/stream/abc123/master.m3u8?token=xyz","label":"HD"}]};
+</script>
+''';
+        final sources = await EmbedHostExtractor.extract(
+          dio: mockHtml(html),
+          embedUrl: 'https://morencius.com/embed/abc',
+          referer: 'https://lk21layarkaca21.cam/once-more-2026/',
+        );
+        expect(sources, hasLength(1));
+        expect(
+          sources.single.url,
+          'https://morencius.com/stream/abc123/master.m3u8?token=xyz',
+        );
+        expect(sources.single.kind, VideoStreamKind.hls);
+        expect(sources.single.referer, 'https://morencius.com/embed/abc');
+        expect(sources.single.headers['Origin'], 'https://morencius.com');
+      },
+    );
+
+    test(
       'Hentaimo and Aidorama embeds extract HLS sources from var config',
       () async {
         const html = '''

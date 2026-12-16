@@ -61,18 +61,85 @@ import kotlin.math.min
  *   chunk fetch fails at the network/timeout/5xx level or measures slow;
  *   protocol refusals (200/4xx, misaligned ranges) never switch hosts. Only
  *   the attempt running on the active host advances the override, so
- *   concurrent chunks cannot double-advance and skip a node; each fallback
- *   host is tried at most once per instance, so there is no retry loop. The
- *   streaming fallback reuses the latest override, never the dead origin.
+ * concurrent chunks cannot double-advance and skip a node; each fallback
+ * host is tried at most once per session, so there is no retry loop. The
+ * streaming fallback reuses the latest override, never the dead origin. The
+ * override and tried-host set live session-wide on the factory (see
+ * [IwaraFailoverSession]), so seeks and fragment re-opens keep the fast node.
  * - A new [open] with a position outside the current window (seek gap)
  *   cancels pending prefetch jobs and resets the window.
  * - [close] is idempotent, calls `transferEnded()` only when a transfer was
  *   started, and cancels every prefetch job and every in-flight OkHttp [Call].
  */
+/**
+ * Iwara CDN failover state shared by every [RangeChunkedDataSource] a
+ * [RangeChunkedDataSourceFactory] hands out for one playback session.
+ *
+ * ExoPlayer (via `CacheDataSource`) creates a fresh data source per `open()`
+ * — `moov`-atom seeks and fragment re-opens included — so per-instance state
+ * would reset [hostOverride] back to the slow origin (`asta`/`acheron`/
+ * `firefly`) on every seek. Hoisting it here keeps the selected fast node
+ * (`mikoto`/`hime`) for the whole session; the factory dies with the source
+ * switch, so no stale override can leak into the next video.
+ *
+ * All compound decisions are atomic under [lock]; callers must never hold a
+ * data-source lock while calling in — the data source always takes its own
+ * lock first, then this one, so the order is fixed and deadlock-free.
+ */
+internal class IwaraFailoverSession {
+    private val lock = Any()
+    private var baseHost: String? = null
+    private var hostOverride: String? = null
+    private val triedHosts = mutableSetOf<String>()
+
+    fun override(): String? = synchronized(lock) { hostOverride }
+
+    /**
+     * Seeds the session origin (first open wins; the factory lives for one
+     * source, so the base never changes) and marks it tried.
+     */
+    fun setBaseHost(host: String) {
+        synchronized(lock) {
+            if (baseHost == null) baseHost = host
+            triedHosts.add(host)
+        }
+    }
+
+    fun hasUntriedFallback(): Boolean = synchronized(lock) {
+        RangeChunkedDataSource.IWARA_FALLBACK_HOSTS.any { it !in triedHosts }
+    }
+
+    /**
+     * Records a failure on [attemptedHost] and, when it ran on the active
+     * host, advances to the next untried fallback node — atomically under
+     * [lock]. The active host is resolved inside the lock (override, else
+     * the session base), so two instances racing on the same origin cannot
+     * snapshot a stale override and double-advance past `mikoto.iwara.tv`:
+     * the loser sees the already-selected override and retries it without
+     * consuming a node. Returns null to give up.
+     */
+    fun tryAdvance(attemptedHost: String): String? =
+        synchronized(lock) {
+            triedHosts.add(attemptedHost)
+            val active = hostOverride ?: baseHost ?: return null
+            val next = RangeChunkedDataSource.nextFailoverHost(
+                attemptedHost,
+                active,
+                triedHosts,
+            ) ?: return null
+            if (next != active) {
+                triedHosts.add(next)
+                hostOverride = next
+            }
+            return next
+        }
+}
+
 @UnstableApi
 internal open class RangeChunkedDataSource(
     private val client: OkHttpClient,
     private val defaultRequestProperties: Map<String, String> = emptyMap(),
+    private val failoverSession: IwaraFailoverSession = IwaraFailoverSession(),
 ) : BaseDataSource(true) {
 
     companion object {
@@ -104,6 +171,14 @@ internal open class RangeChunkedDataSource(
         /** Below this throughput over at least [SLOW_MIN_MS], the node is slow. */
         private const val SLOW_BYTES_PER_SEC = 80_000L
         private const val SLOW_MIN_MS = 1_500L
+
+        /**
+         * Mid-chunk slow-drip abort: [readCapped] throws [SlowHostException]
+         * once a chunk body reads below [SLOW_BYTES_PER_SEC] for at least
+         * this long, failing over ~2s in instead of riding a 1 MiB drip or
+         * waiting out the 12s read timeout.
+         */
+        private const val SLOW_ABORT_MIN_MS = 2_000L
 
         private val UNSET: Long = C.LENGTH_UNSET.toLong()
 
@@ -185,9 +260,9 @@ internal open class RangeChunkedDataSource(
     // Chunk index currently being copied out in read(); never evicted.
     private var pinnedIndex: Long? = null
 
-    // Iwara CDN failover state. Guarded by [lock].
-    private var hostOverride: String? = null
-    private val triedHosts = mutableSetOf<String>()
+    // Iwara CDN failover state, shared session-wide via [failoverSession] so
+    // moov seeks and CacheDataSource fragment re-opens keep the override.
+    // Instance fields below stay guarded by [lock].
 
     private var dataSpec: DataSpec? = null
     private var responseHeaders: Map<String, List<String>> = emptyMap()
@@ -207,9 +282,10 @@ internal open class RangeChunkedDataSource(
             chunks.clear()
             pinnedIndex = null
             generation++
-            hostOverride = null
-            triedHosts.clear()
-            hostOf(dataSpec.uri.toString())?.let { triedHosts.add(it) }
+            // Session failover state intentionally survives open(): a moov
+            // seek or fragment re-open must reuse the fast node, never fall
+            // back to the slow origin. Only seed the session origin.
+            hostOf(dataSpec.uri.toString())?.let { failoverSession.setBaseHost(it) }
             val stale = fallback
             fallback = null
             if (stale != null) runCatching { stale.close() }
@@ -284,7 +360,7 @@ internal open class RangeChunkedDataSource(
         // A chunked attempt may already have failed over: stream from the
         // live node, never back on the original dead host.
         val effective = synchronized(lock) {
-            val override = hostOverride
+            val override = failoverSession.override()
             if (override == null) {
                 dataSpec
             } else {
@@ -362,8 +438,7 @@ internal open class RangeChunkedDataSource(
             chunks.clear()
             pinnedIndex = null
             generation++
-            hostOverride = null
-            triedHosts.clear()
+            // See open(): close() must not reset the session override.
             dataSpec = null
             bytesRemaining = 0L
             delegate = fallback
@@ -620,7 +695,13 @@ internal open class RangeChunkedDataSource(
                     if (expected <= 0L) {
                         throw NoFailoverException("empty range for chunk $index")
                     }
-                    val bytes = readCapped(resp.body, expected)
+                    // Mid-chunk slow-drip abort: a retryable Iwara /view
+                    // stream dripping below 80 KB/s fails over ~2s in via
+                    // SlowHostException instead of riding the full 1 MiB
+                    // drip or waiting out the 12s read timeout.
+                    val bytes = readCapped(resp.body, expected) {
+                        isSlowAbortAvailable(url, attemptedHost)
+                    }
                     if (bytes.size.toLong() != expected) {
                         throw IOException(
                             "truncated chunk $index: got ${bytes.size}, expected $expected",
@@ -655,10 +736,10 @@ internal open class RangeChunkedDataSource(
         }
     }
 
-    /** Request URL with the active Iwara [hostOverride] applied, if any. */
+    /** Request URL with the active session Iwara override applied, if any. */
     private fun currentRequestUrlLocked(): String {
         val base = dataSpec?.uri?.toString() ?: throw IOException("no DataSpec")
-        val override = hostOverride ?: return base
+        val override = failoverSession.override() ?: return base
         return withHost(base, override)
     }
 
@@ -673,15 +754,10 @@ internal open class RangeChunkedDataSource(
      */
     private fun tryFailoverLocked(attemptedHost: String?): String? {
         if (closed || attemptedHost == null || !isIwaraHost(attemptedHost)) return null
-        triedHosts.add(attemptedHost)
-        val base = dataSpec?.uri?.toString() ?: return null
-        val active = hostOverride ?: hostOf(base)
-        val next = nextFailoverHost(attemptedHost, active, triedHosts) ?: return null
-        if (next != active) {
-            triedHosts.add(next)
-            hostOverride = next
-        }
-        return next
+        if (dataSpec?.uri?.toString() == null) return null
+        // Active-host resolution and advance are atomic inside the session:
+        // no override snapshot is taken outside its lock.
+        return failoverSession.tryAdvance(attemptedHost)
     }
 
     private fun noteChunkStats(
@@ -691,17 +767,12 @@ internal open class RangeChunkedDataSource(
         attemptedHost: String?,
     ) {
         val bps = if (elapsedMs > 0L) bytes * 1000L / elapsedMs else Long.MAX_VALUE
-        val via = synchronized(lock) { hostOverride }
+        val via = synchronized(lock) { failoverSession.override() }
         Log.d(TAG, "chunk $index: $bytes B in ${elapsedMs}ms (${bps}B/s via ${via ?: "origin"})")
         if (elapsedMs >= SLOW_MIN_MS && bps < SLOW_BYTES_PER_SEC) {
-            val next = synchronized(lock) {
-                if (closed) return@synchronized null
-                val base = dataSpec?.uri?.toString() ?: return@synchronized null
-                val active = hostOverride ?: hostOf(base)
-                // Slow readings race too: only the attempt that ran on the
-                // active host may advance.
-                if (attemptedHost == active) tryFailoverLocked(attemptedHost) else null
-            }
+            // Same guarded path as failures: non-Iwara hosts never rewrite
+            // to mikoto, and staleness is resolved atomically in-session.
+            val next = synchronized(lock) { tryFailoverLocked(attemptedHost) }
             if (next != null) {
                 Log.w(TAG, "chunk $index slow (${bps}B/s over ${elapsedMs}ms), switched to $next")
             }
@@ -754,6 +825,25 @@ internal open class RangeChunkedDataSource(
     /** Protocol refusal: never triggers Iwara host failover. */
     private class NoFailoverException(message: String) : IOException(message)
 
+    /**
+     * Mid-chunk slow drip below [SLOW_BYTES_PER_SEC]: eligible for Iwara
+     * host failover exactly like a timeout (caught by the [IOException]
+     * branch in [fetchChunk], never by [NoFailoverException]).
+     */
+    internal class SlowHostException(message: String) : IOException(message)
+
+    /**
+     * True when aborting a slow chunk body read can actually fail over:
+     * an Iwara `/view` URL with an untried fallback node left. Checked on
+     * every slow 8 KiB step inside [readCapped], so no point aborting when
+     * there is nowhere to go.
+     */
+    private fun isSlowAbortAvailable(url: String, attemptedHost: String?): Boolean {
+        if (attemptedHost == null || !isIwaraHost(attemptedHost)) return false
+        if (!url.contains("/view")) return false
+        return failoverSession.hasUntriedFallback()
+    }
+
     private fun newRangeCall(
         headers: Map<String, String>,
         url: String,
@@ -772,16 +862,34 @@ internal open class RangeChunkedDataSource(
      * whole file (the OOM this transport exists to prevent). Callers verify
      * the exact expected length and reject short reads as truncated.
      */
-    private fun readCapped(body: ResponseBody?, maxBytes: Long): ByteArray {
+    private fun readCapped(
+        body: ResponseBody?,
+        maxBytes: Long,
+        slowAbort: (() -> Boolean)? = null,
+    ): ByteArray {
         if (body == null) return ByteArray(0)
         body.use { b ->
             val source = b.source()
             val buffer = okio.Buffer()
             var remaining = maxBytes + 1 // +1 detects overflow
+            val t0 = System.nanoTime()
+            var readSoFar = 0L
             while (remaining > 0) {
                 val read = source.read(buffer, min(remaining, 8192L))
                 if (read == -1L) break
                 remaining -= read
+                readSoFar += read
+                if (slowAbort != null) {
+                    val elapsedMs = (System.nanoTime() - t0) / 1_000_000L
+                    if (elapsedMs >= SLOW_ABORT_MIN_MS &&
+                        readSoFar * 1000L / elapsedMs < SLOW_BYTES_PER_SEC &&
+                        slowAbort()
+                    ) {
+                        throw SlowHostException(
+                            "slow drip: $readSoFar B in ${elapsedMs}ms",
+                        )
+                    }
+                }
             }
             val out = buffer.readByteArray()
             if (out.size > maxBytes) {
@@ -811,6 +919,10 @@ internal open class RangeChunkedDataSource(
  * Factory for [RangeChunkedDataSource] that tracks every instance it hands
  * out so the hosting activity can force-close them (leak backup — ExoPlayer
  * already closes each source after use).
+ *
+ * Owns the [IwaraFailoverSession] for one playback session: every instance
+ * created here shares it, so `moov` seeks and `CacheDataSource` fragment
+ * re-opens keep the fast Iwara node instead of resetting to the slow origin.
  */
 @UnstableApi
 internal class RangeChunkedDataSourceFactory(
@@ -821,8 +933,10 @@ internal class RangeChunkedDataSourceFactory(
     private val live: MutableSet<RangeChunkedDataSource> =
         Collections.synchronizedSet(mutableSetOf())
 
+    internal val failoverSession = IwaraFailoverSession()
+
     override fun createDataSource(): RangeChunkedDataSource {
-        val source = object : RangeChunkedDataSource(client, defaultRequestProperties) {
+        val source = object : RangeChunkedDataSource(client, defaultRequestProperties, failoverSession) {
             override fun close() {
                 try {
                     super.close()

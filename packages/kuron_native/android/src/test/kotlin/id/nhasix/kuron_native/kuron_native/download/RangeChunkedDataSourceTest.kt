@@ -72,6 +72,14 @@ class RangeChunkedDataSourceTest {
         val hangHosts: MutableSet<String> =
             Collections.synchronizedSet(mutableSetOf())
 
+        /**
+         * Hosts answered with a slow drip (~16 KiB/s: 8 KiB every 500 ms)
+         * instead of the full body at once. Drives the mid-chunk slow abort
+         * without tripping the client read timeout (use a long one).
+         */
+        val slowDripHosts: MutableSet<String> =
+            Collections.synchronizedSet(mutableSetOf())
+
         /** Range starts answered with a truncated body (full Content-Range). */
         val truncateStarts: MutableSet<Long> =
             Collections.synchronizedSet(mutableSetOf())
@@ -188,6 +196,30 @@ class RangeChunkedDataSourceTest {
                     }
                     rangesSeen.add("$start-$end")
                     val slice = content.copyOfRange(start.toInt(), (end + 1).toInt())
+                    if (hostName in slowDripHosts) {
+                        val head = buildString {
+                            append("HTTP/1.1 206 Partial Content\r\n")
+                            append("Content-Length: ${slice.size}\r\n")
+                            append("Connection: close\r\n")
+                            append("Accept-Ranges: bytes\r\n")
+                            append("Content-Range: bytes $start-$end/${content.size}\r\n")
+                            append("\r\n")
+                        }
+                        out.write(head.toByteArray(Charsets.US_ASCII))
+                        out.flush()
+                        // Slow drip: the client must abort via
+                        // SlowHostException (~2s) instead of riding this.
+                        // Broken pipe after the abort ends the writes.
+                        var off = 0
+                        while (off < slice.size) {
+                            val n = minOf(8192, slice.size - off)
+                            out.write(slice, off, n)
+                            out.flush()
+                            off += n
+                            Thread.sleep(500)
+                        }
+                        return
+                    }
                     val truncated = truncateStarts.contains(start)
                     val body = if (truncated) {
                         slice.copyOf(minOf(64 * 1024, slice.size))
@@ -649,6 +681,180 @@ class RangeChunkedDataSourceTest {
         } finally {
             origin200.stop()
         }
+    }
+
+    @Test
+    fun hostOverridePersistsAcrossCloseAndReopenOnSameFactory() {
+        // Item 112: moov seeks and CacheDataSource fragment re-opens create a
+        // fresh instance per open() — the session override must survive
+        // close() instead of resetting to the slow origin on every seek.
+        origin.hangHosts.add("asta.iwara.tv")
+        val factory = RangeChunkedDataSourceFactory(iwaraClient())
+        val path = "/view/persist1?token=x"
+        val first = factory.createDataSource()
+        first.open(
+            DataSpec(mockUri("http://asta.iwara.tv:${origin.port}$path"), 0L, TOTAL),
+        )
+        try {
+            assertContentEquals(content, readFully(first, TOTAL))
+        } finally {
+            first.close()
+        }
+        assertEquals("mikoto.iwara.tv", factory.failoverSession.override())
+
+        // A moov-style re-open on a new instance must go straight to the
+        // fast node: asta is never attempted again.
+        val second = factory.createDataSource()
+        second.open(
+            DataSpec(
+                mockUri("http://asta.iwara.tv:${origin.port}$path"),
+                TOTAL - 100L,
+                100L,
+            ),
+        )
+        try {
+            assertContentEquals(
+                content.copyOfRange(TOTAL.toInt() - 100, TOTAL.toInt()),
+                readFully(second, 100L),
+            )
+        } finally {
+            second.close()
+        }
+        assertEquals("mikoto.iwara.tv", factory.failoverSession.override())
+        assertEquals(
+            1,
+            origin.hostHeaders.count { it.startsWith("asta.iwara.tv:") },
+            "re-open reset the override to the slow origin: ${origin.hostHeaders}",
+        )
+        assertTrue(
+            origin.hostHeaders.any { it.startsWith("mikoto.iwara.tv:") },
+            "no failover request to mikoto.iwara.tv: ${origin.hostHeaders}",
+        )
+    }
+
+    @Test
+    fun slowDripAbortsEarlyAndFailsOverToNextHost() {
+        // Item 112: a < 80 KB/s drip over >= 2s aborts mid-chunk via
+        // SlowHostException and fails over immediately — well under the 12s
+        // read timeout (30s here, so only the abort can trigger failover).
+        origin.slowDripHosts.add("asta.iwara.tv")
+        val slowClient = OkHttpClient.Builder()
+            .dns(Dns { hostname ->
+                if (hostname.endsWith("iwara.tv")) {
+                    listOf(InetAddress.getByName("127.0.0.1"))
+                } else {
+                    Dns.SYSTEM.lookup(hostname)
+                }
+            })
+            .connectTimeout(5, TimeUnit.SECONDS)
+            .readTimeout(30, TimeUnit.SECONDS)
+            .build()
+        val factory = RangeChunkedDataSourceFactory(slowClient)
+        val source = factory.createDataSource()
+        val t0 = System.nanoTime()
+        source.open(
+            DataSpec(
+                mockUri("http://asta.iwara.tv:${origin.port}/view/slow1"),
+                0L,
+                TOTAL,
+            ),
+        )
+        try {
+            assertContentEquals(content, readFully(source, TOTAL))
+        } finally {
+            source.close()
+        }
+        val elapsedMs = (System.nanoTime() - t0) / 1_000_000L
+        assertEquals("mikoto.iwara.tv", factory.failoverSession.override())
+        assertTrue(
+            origin.hostHeaders.any { it.startsWith("mikoto.iwara.tv:") },
+            "no slow-drip failover to mikoto.iwara.tv: ${origin.hostHeaders}",
+        )
+        // Riding the 16 KiB/s drip for 3 MiB would take ~3 minutes; the abort
+        // must fire ~2s in, so the whole read lands far below the timeout.
+        assertTrue(
+            elapsedMs < 20_000L,
+            "slow drip not aborted early: ${elapsedMs}ms",
+        )
+    }
+
+    @Test
+    fun slowNonIwaraChunkNeverFailsOverToIwara() {
+        // Review finding: the post-chunk slow path must keep the Iwara
+        // guard — a slow generic CDN must never rewrite to mikoto.iwara.tv.
+        origin.slowDripHosts.add("127.0.0.1")
+        // Short read timeout: the unabortable drip times out into the plain
+        // streaming fallback (fast full body), which must also stay put.
+        val slowClient = OkHttpClient.Builder()
+            .connectTimeout(5, TimeUnit.SECONDS)
+            .readTimeout(5, TimeUnit.SECONDS)
+            .build()
+        val factory = RangeChunkedDataSourceFactory(slowClient)
+        val source = factory.createDataSource()
+        val length = 64L * 1024L
+        source.open(DataSpec(mockUri("$baseUrl/video"), 0L, length))
+        try {
+            assertContentEquals(
+                content.copyOfRange(0, length.toInt()),
+                readFully(source, length),
+            )
+        } finally {
+            source.close()
+        }
+        assertEquals(null, factory.failoverSession.override())
+        val hosts = origin.hostHeaders.toList()
+        assertTrue(hosts.isNotEmpty(), "origin never attempted")
+        assertTrue(
+            hosts.none { it.contains("iwara.tv") },
+            "slow non-Iwara chunk failed over to Iwara: $hosts",
+        )
+    }
+
+    @Test
+    fun concurrentInstancesSharingFactoryDoNotSkipMikoto() {
+        // Review finding: two instances racing on the same stalled origin
+        // must converge on mikoto — never double-advance past it to hime.
+        origin.hangHosts.add("asta.iwara.tv")
+        val factory = RangeChunkedDataSourceFactory(iwaraClient())
+        val url = "http://asta.iwara.tv:${origin.port}/view/race1"
+        val length = 4096L
+        val errors = Collections.synchronizedList(mutableListOf<Throwable>())
+        val t1 = thread(isDaemon = true) {
+            val s = factory.createDataSource()
+            try {
+                s.open(DataSpec(mockUri(url), 0L, length))
+                readFully(s, length)
+            } catch (e: Throwable) {
+                errors.add(e)
+            } finally {
+                runCatching { s.close() }
+            }
+        }
+        val t2 = thread(isDaemon = true) {
+            val s = factory.createDataSource()
+            try {
+                s.open(DataSpec(mockUri(url), 0L, length))
+                readFully(s, length)
+            } catch (e: Throwable) {
+                errors.add(e)
+            } finally {
+                runCatching { s.close() }
+            }
+        }
+        t1.join(TimeUnit.SECONDS.toMillis(30))
+        t2.join(TimeUnit.SECONDS.toMillis(30))
+        assertTrue(!t1.isAlive && !t2.isAlive, "racing open hung")
+        assertTrue(errors.isEmpty(), "racing opens failed: $errors")
+        assertEquals("mikoto.iwara.tv", factory.failoverSession.override())
+        val hosts = origin.hostHeaders.toList()
+        assertTrue(
+            hosts.any { it.startsWith("mikoto.iwara.tv:") },
+            "no failover to mikoto.iwara.tv: $hosts",
+        )
+        assertTrue(
+            hosts.none { it.startsWith("hime.iwara.tv:") },
+            "racing instances double-advanced past mikoto: $hosts",
+        )
     }
 
     @Test

@@ -592,6 +592,7 @@ void main() {
                 'webSourceStripSelector': ' #kp-bar ',
                 'webSourceHostKeywords': ['VIKINGFILE', '  ', 'GDPLAYER'],
                 'extraAdHosts': ['ads.example.com', ''],
+                'allowedHosts': ['Abyss.to', 'abyss.to', '  ', 'iamcdn.net'],
               },
             },
           },
@@ -601,6 +602,7 @@ void main() {
       expect(cfg.sourceStripSelector, '#kp-bar');
       expect(cfg.sourceHostKeywords, ['VIKINGFILE', 'GDPLAYER']);
       expect(cfg.extraAdHosts, ['ads.example.com']);
+      expect(cfg.webAllowedHosts, ['abyss.to', 'iamcdn.net']);
     });
   });
 }

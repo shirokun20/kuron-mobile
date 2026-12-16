@@ -235,6 +235,7 @@ class KuronNative {
     String? webSourceStripSelector,
     List<String> webSourceHostKeywords = const [],
     List<String> extraAdHosts = const [],
+    List<String> webAllowedHosts = const [],
   }) {
     return KuronNativePlatform.instance.openVideoPlayer(
       url: url,
@@ -246,6 +247,7 @@ class KuronNative {
       webSourceStripSelector: webSourceStripSelector,
       webSourceHostKeywords: webSourceHostKeywords,
       extraAdHosts: extraAdHosts,
+      webAllowedHosts: webAllowedHosts,
     );
   }
 
@@ -262,6 +264,7 @@ class KuronNative {
     String? webSourceStripSelector,
     List<String> webSourceHostKeywords = const [],
     List<String> extraAdHosts = const [],
+    List<String> webAllowedHosts = const [],
   }) {
     return KuronNativePlatform.instance.openVideoPlaylist(
       sources: sources,
@@ -274,6 +277,7 @@ class KuronNative {
       webSourceStripSelector: webSourceStripSelector,
       webSourceHostKeywords: webSourceHostKeywords,
       extraAdHosts: extraAdHosts,
+      webAllowedHosts: webAllowedHosts,
     );
   }
 
@@ -293,6 +297,7 @@ class KuronNative {
     String? webSourceStripSelector,
     List<String> webSourceHostKeywords = const [],
     List<String> extraAdHosts = const [],
+    List<String> webAllowedHosts = const [],
   }) {
     return KuronNativePlatform.instance.openTrackedVideoPlaylist(
       sessionId: sessionId,
@@ -307,6 +312,7 @@ class KuronNative {
       webSourceStripSelector: webSourceStripSelector,
       webSourceHostKeywords: webSourceHostKeywords,
       extraAdHosts: extraAdHosts,
+      webAllowedHosts: webAllowedHosts,
     );
   }
 

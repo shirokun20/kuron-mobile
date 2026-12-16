@@ -178,6 +178,7 @@ class WatchPlaybackCubit extends BaseCubit<WatchPlaybackState> {
           webSourceHostKeywords:
               webPlayer?.sourceHostKeywords ?? const <String>[],
           extraAdHosts: webPlayer?.extraAdHosts ?? const <String>[],
+          webAllowedHosts: webPlayer?.webAllowedHosts ?? const <String>[],
         ),
       );
 

@@ -100,6 +100,74 @@ void main() {
       },
     );
 
+    test('falls back to data-src when src is empty or about:blank', () async {
+      final dio = Dio(BaseOptions(baseUrl: 'https://lk21layarkaca21.cam'));
+      final adapter = DioAdapter(dio: dio);
+      const chapterUrl = 'https://lk21layarkaca21.cam/eps/sample-ep-2/';
+      const html = '''
+        <div id="muvipro_player_content_id" data-id="777">
+          <div id="p2" class="tab-content-ajax"></div>
+          <div id="p3" class="tab-content-ajax"></div>
+        </div>
+        <ul class="muvipro-player-tabs">
+          <li><a href="#p2" id="player2">Server 2</a></li>
+          <li><a href="#p3" id="player3">Server 3</a></li>
+        </ul>
+      ''';
+
+      adapter.onPost(
+        '/wp-admin/admin-ajax.php',
+        (server) => server.reply(
+          200,
+          '<iframe src="" data-src="https://morencius.com/embed/omega"></iframe>',
+          headers: {
+            Headers.contentTypeHeader: ['text/html; charset=utf-8'],
+          },
+        ),
+        data: {
+          'action': 'muvipro_player_content',
+          'tab': 'p2',
+          'post_id': '777',
+        },
+      );
+      adapter.onPost(
+        '/wp-admin/admin-ajax.php',
+        (server) => server.reply(
+          200,
+          '<iframe src="about:blank" data-src="https://player.abyssplayer.com/embed/omega"></iframe>',
+          headers: {
+            Headers.contentTypeHeader: ['text/html; charset=utf-8'],
+          },
+        ),
+        data: {
+          'action': 'muvipro_player_content',
+          'tab': 'p3',
+          'post_id': '777',
+        },
+      );
+
+      final results = await ServerTabExtractor.extractFormAjaxEmbeds(
+        dio: dio,
+        html: html,
+        chapterUrl: chapterUrl,
+        config: const {
+          'mode': 'formAjax',
+          'container': '#muvipro_player_content_id',
+          'tabSelector': 'ul.muvipro-player-tabs > li > a[href]',
+          'endpoint': '/wp-admin/admin-ajax.php',
+          'action': 'muvipro_player_content',
+          'embedSelector': 'iframe[src]',
+          'maxTabs': 12,
+        },
+      );
+
+      expect(results, hasLength(2));
+      expect(results[0].tabId, 'p2');
+      expect(results[0].embedUrl, 'https://morencius.com/embed/omega');
+      expect(results[1].tabId, 'p3');
+      expect(results[1].embedUrl, 'https://player.abyssplayer.com/embed/omega');
+    });
+
     test('rejects cross-origin formAjax endpoint', () async {
       final dio = Dio(BaseOptions(baseUrl: 'https://lk21layarkaca21.cam'));
       const html = '''

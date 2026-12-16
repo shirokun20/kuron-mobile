@@ -110,6 +110,7 @@ Future<void> openChapterPlaylist(
       webSourceStripSelector: webPlayer.sourceStripSelector,
       webSourceHostKeywords: webPlayer.sourceHostKeywords,
       extraAdHosts: webPlayer.extraAdHosts,
+      webAllowedHosts: webPlayer.webAllowedHosts,
     );
   } catch (e) {
     logger.w('video playlist native player failed, falling back: $e');

@@ -364,6 +364,33 @@ void main() {
       });
     });
 
+    test('forwards webAllowedHosts when non-empty', () async {
+      final calls = <MethodCall>[];
+      TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+          .setMockMethodCallHandler(channel, (MethodCall methodCall) async {
+            calls.add(methodCall);
+            return null;
+          });
+
+      await platform.openVideoPlaylist(
+        sources: const [
+          {
+            'id': 's2',
+            'label': 'Server 2',
+            'url': 'https://morencius.com/embed/omega',
+            'kind': 'page',
+          },
+        ],
+        webAllowedHosts: const ['abyss.to', 'iamcdn.net'],
+      );
+
+      expect(calls.single.method, 'openVideoPlaylist');
+      expect(calls.single.arguments['webAllowedHosts'], [
+        'abyss.to',
+        'iamcdn.net',
+      ]);
+    });
+
     test('sniffVideoStreams forwards profile and requestId, cancelSniffVideoStreams cancels', () async {
       final calls = <MethodCall>[];
       TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger

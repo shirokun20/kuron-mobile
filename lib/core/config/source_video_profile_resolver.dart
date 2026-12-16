@@ -435,11 +435,17 @@ class WebPlayerConfig {
     this.sourceStripSelector,
     this.sourceHostKeywords = const <String>[],
     this.extraAdHosts = const <String>[],
+    this.webAllowedHosts = const <String>[],
   });
 
   final String? sourceStripSelector;
   final List<String> sourceHostKeywords;
   final List<String> extraAdHosts;
+
+  /// Extra hosts permitted in the `VideoPlayerActivity` WebView fallback
+  /// (e.g. `abyss.to`, `iamcdn.net`, `acek-cdn.com`), read from
+  /// `reader.video.allowedHosts` alongside the sniff gate.
+  final List<String> webAllowedHosts;
 
   static WebPlayerConfig fromRawConfig(Map<String, dynamic>? rawConfig) {
     final scraper = rawConfig?['scraper'];
@@ -460,7 +466,18 @@ class WebPlayerConfig {
       sourceStripSelector: stripSelector,
       sourceHostKeywords: _stringList(video['webSourceHostKeywords']),
       extraAdHosts: _stringList(video['extraAdHosts']),
+      webAllowedHosts: _hostList(video['allowedHosts']),
     );
+  }
+
+  /// Lowercased host allow-list (`reader.video.allowedHosts`).
+  static List<String> _hostList(Object? raw) {
+    final out = <String>[];
+    for (final item in _stringList(raw)) {
+      final host = item.toLowerCase();
+      if (host.isNotEmpty && !out.contains(host)) out.add(host);
+    }
+    return out;
   }
 
   static List<String> _stringList(Object? raw) {
