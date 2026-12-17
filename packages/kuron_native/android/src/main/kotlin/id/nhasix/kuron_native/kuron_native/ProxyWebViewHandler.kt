@@ -419,6 +419,16 @@ class ProxyWebViewHandler(
                     if (scheme != "http" && scheme != "https") {
                         return true
                     }
+                    // During sniffing the main frame must stay on the
+                    // entry host or a config-allowed host (subdomains
+                    // included): off-origin redirects (popunder/ad
+                    // bounces) end the sniff instead of dragging it
+                    // across ad domains.
+                    if (request.isForMainFrame && allowedSet.isNotEmpty() &&
+                        !VideoPlayerActivity.isHostAllowed(targetUri.host, allowedSet)
+                    ) {
+                        return true
+                    }
                     return AdBlocker.isStreamAd(targetUri.toString(), allowedSet)
                 }
 
@@ -432,7 +442,7 @@ class ProxyWebViewHandler(
                               if (!doc) return;
                               var v = doc.querySelector('video');
                               if (v && v.paused) { v.muted = true; v.play().catch(function(){}); }
-                              var sels = ['.jw-display-icon-container', '.jw-icon-display', '.plyr__control--overlaid', '.vjs-big-play-button', '#play', '.play-btn', '.btn-play', '[aria-label="Play"]', '#playback', '#overlay'];
+                              var sels = ['.jw-display-icon-container', '.jw-icon-display', '.plyr__control--overlaid', '.vjs-big-play-button', '#play', '.play-btn', '.btn-play', '[aria-label="Play"]', '#playback'];
                               for (var i = 0; i < sels.length; i++) {
                                 var el = doc.querySelector(sels[i]);
                                 if (el) { el.click(); break; }

@@ -1,4 +1,6 @@
 import '../../../domain/entities/entities.dart';
+import '../../../domain/entities/settings/network_settings.dart';
+import '../../../domain/repositories/settings_repository.dart';
 import '../../../core/utils/tag_blacklist_utils.dart';
 import '../../../core/services/preferences_service.dart';
 import '../../../core/services/app_disguise_service.dart';
@@ -14,6 +16,7 @@ class SettingsCubit extends BaseCubit<SettingsState> {
     required this._preferencesService,
     required super.logger,
     this.localizations,
+    this.settingsRepository,
   }) : super(initialState: const SettingsInitial()) {
     _loadSettings();
   }
@@ -21,12 +24,71 @@ class SettingsCubit extends BaseCubit<SettingsState> {
   final PreferencesService _preferencesService;
   final AppLocalizations? localizations;
 
+  /// App settings repository for [NetworkSettings] (Iwara BYO relay).
+  /// Null in tests/legacy call sites — the relay section then stays hidden.
+  final SettingsRepository? settingsRepository;
+
+  /// Normalized active Iwara relay template, or null when the relay is
+  /// disabled/unconfigured (callers then stream direct URLs).
+  String? get activeIwaraRelayTemplate {
+    final state = this.state;
+    if (state is! SettingsLoaded) return null;
+    final settings = state.networkSettings;
+    if (settings == null || !settings.iwaraProxyEnabled) return null;
+    final template = settings.iwaraProxyUrlTemplate?.trim() ?? '';
+    if (template.isEmpty) return null;
+    if (template.contains('{url}')) return template;
+    final base = template.endsWith('/')
+        ? template.substring(0, template.length - 1)
+        : template;
+    return '$base/view?url={url}';
+  }
+
+  /// Persists the Iwara BYO relay toggle/template. No-op when
+  /// [settingsRepository] is unavailable.
+  Future<void> updateIwaraRelay({bool? enabled, String? template}) async {
+    final repo = settingsRepository;
+    final current = state;
+    if (repo == null || current is! SettingsLoaded) return;
+    final previous =
+        current.networkSettings ??
+        const NetworkSettings(
+          connectionTimeout: 30,
+          readTimeout: 30,
+          maxRetries: 3,
+          useProxy: false,
+        );
+    final next = NetworkSettings(
+      connectionTimeout: previous.connectionTimeout,
+      readTimeout: previous.readTimeout,
+      maxRetries: previous.maxRetries,
+      useProxy: previous.useProxy,
+      userAgent: previous.userAgent,
+      iwaraProxyEnabled: enabled ?? previous.iwaraProxyEnabled,
+      iwaraProxyUrlTemplate: template ?? previous.iwaraProxyUrlTemplate,
+    );
+    await repo.updateNetworkSettings(next);
+    emit(current.copyWith(networkSettings: next, lastUpdated: DateTime.now()));
+  }
+
+  Future<NetworkSettings?> _loadNetworkSettings() async {
+    final repo = settingsRepository;
+    if (repo == null) return null;
+    try {
+      return await repo.getNetworkSettings();
+    } catch (e) {
+      logWarning('Failed to load network settings: $e');
+      return null;
+    }
+  }
+
   // Load settings from PreferencesService
   Future<void> _loadSettings() async {
     try {
       logInfo('Loading user preferences');
 
       final preferences = await _preferencesService.getUserPreferences();
+      final networkSettings = await _loadNetworkSettings();
       logInfo(
         'Loaded preferences: blur=${preferences.blurThumbnails}, blacklistTags=${preferences.blacklistedTags.length}',
       );
@@ -53,6 +115,7 @@ class SettingsCubit extends BaseCubit<SettingsState> {
             SettingsLoaded(
               preferences: updatedPreferences,
               lastUpdated: DateTime.now(),
+              networkSettings: networkSettings,
             ),
           );
         } else {
@@ -60,13 +123,18 @@ class SettingsCubit extends BaseCubit<SettingsState> {
             SettingsLoaded(
               preferences: preferences,
               lastUpdated: DateTime.now(),
+              networkSettings: networkSettings,
             ),
           );
         }
       } catch (e) {
         logWarning('Failed to get current disguise mode from Android: $e');
         emit(
-          SettingsLoaded(preferences: preferences, lastUpdated: DateTime.now()),
+          SettingsLoaded(
+            preferences: preferences,
+            lastUpdated: DateTime.now(),
+            networkSettings: networkSettings,
+          ),
         );
       }
 

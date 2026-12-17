@@ -5,7 +5,9 @@ import 'package:kuron_core/kuron_core.dart'
     show ChapterData, VideoStreamKind, VideoStreamSource;
 import 'package:logger/logger.dart';
 import 'package:mocktail/mocktail.dart';
+import 'package:nhasixapp/domain/entities/settings/network_settings.dart';
 import 'package:nhasixapp/domain/entities/watch_progress.dart';
+import 'package:nhasixapp/domain/repositories/settings_repository.dart';
 import 'package:nhasixapp/domain/repositories/user_data_repository.dart';
 import 'package:nhasixapp/domain/repositories/video_playback_repository.dart';
 import 'package:nhasixapp/domain/usecases/content/get_chapter_images_usecase.dart';
@@ -15,6 +17,8 @@ class _MockVideoPlaybackRepository extends Mock
     implements VideoPlaybackRepository {}
 
 class _MockUserDataRepository extends Mock implements UserDataRepository {}
+
+class _MockSettingsRepository extends Mock implements SettingsRepository {}
 
 class _MockGetChapterImagesUseCase extends Mock
     implements GetChapterImagesUseCase {}
@@ -283,6 +287,123 @@ void main() {
         .single as GetChapterImagesParams;
     expect(params.sourceId, 'otakudesu');
     expect(params.chapterId.value, 'ep1');
+  });
+
+  test('wraps iwara view sources in the enabled relay and passes sourceId',
+      () async {
+    const iwaraChapter = ChapterData(
+      images: <String>[],
+      videoSources: <VideoStreamSource>[
+        VideoStreamSource(
+          id: 'iwara-360',
+          label: '360',
+          url:
+              'https://acheron.iwara.tv/view?filename=a_360.mp4&expires=1796831517',
+          kind: VideoStreamKind.progressive,
+          headers: {'X-Site': 'www.iwara.tv'},
+        ),
+        VideoStreamSource(
+          id: 'iwara-src',
+          label: 'Source',
+          url: 'https://cdn.example.com/clip.mp4',
+          kind: VideoStreamKind.progressive,
+        ),
+      ],
+    );
+    final settingsRepo = _MockSettingsRepository();
+    when(() => settingsRepo.getNetworkSettings()).thenAnswer(
+      (_) async => const NetworkSettings(
+        connectionTimeout: 30,
+        readTimeout: 30,
+        maxRetries: 3,
+        useProxy: false,
+        iwaraProxyEnabled: true,
+        iwaraProxyUrlTemplate: 'https://ss.ixq.pp.ua',
+      ),
+    );
+    final relayCubit = WatchPlaybackCubit(
+      videoPlaybackRepository: playbackRepo,
+      userDataRepository: userDataRepo,
+      getChapterImagesUseCase: getChapterImagesUseCase,
+      settingsRepository: settingsRepo,
+      logger: Logger(level: Level.off),
+    );
+    late VideoPlaybackLaunchRequest capturedRequest;
+    when(() => playbackRepo.openTrackedPlaylist(any())).thenAnswer((inv) {
+      capturedRequest =
+          inv.positionalArguments[0] as VideoPlaybackLaunchRequest;
+      return Future<VideoProgressEvent?>.value();
+    });
+
+    await relayCubit.play(
+      sourceId: 'iwara',
+      contentId: 'c1',
+      chapterId: 'ep1',
+      chapterData: iwaraChapter,
+    );
+    await relayCubit.close();
+
+    expect(capturedRequest.sourceId, 'iwara');
+    expect(capturedRequest.iwaraRelayTemplate,
+        'https://ss.ixq.pp.ua/view?url={url}');
+    final sources = capturedRequest.sources;
+    expect(sources, hasLength(2));
+    expect(
+      (sources[0]['url'] as String).startsWith('https://ss.ixq.pp.ua/view?url='),
+      isTrue,
+    );
+    expect(sources[0]['headers'], {'X-Site': 'www.iwara.tv'});
+    expect(sources[1]['url'], 'https://cdn.example.com/clip.mp4');
+  });
+
+  test('disabled relay leaves primary playback urls direct', () async {
+    final settingsRepo = _MockSettingsRepository();
+    when(() => settingsRepo.getNetworkSettings()).thenAnswer(
+      (_) async => const NetworkSettings(
+        connectionTimeout: 30,
+        readTimeout: 30,
+        maxRetries: 3,
+        useProxy: false,
+      ),
+    );
+    final directCubit = WatchPlaybackCubit(
+      videoPlaybackRepository: playbackRepo,
+      userDataRepository: userDataRepo,
+      getChapterImagesUseCase: getChapterImagesUseCase,
+      settingsRepository: settingsRepo,
+      logger: Logger(level: Level.off),
+    );
+    late VideoPlaybackLaunchRequest capturedRequest;
+    when(() => playbackRepo.openTrackedPlaylist(any())).thenAnswer((inv) {
+      capturedRequest =
+          inv.positionalArguments[0] as VideoPlaybackLaunchRequest;
+      return Future<VideoProgressEvent?>.value();
+    });
+
+    await directCubit.play(
+      sourceId: 'iwara',
+      contentId: 'c1',
+      chapterId: 'ep1',
+      chapterData: const ChapterData(
+        images: <String>[],
+        videoSources: <VideoStreamSource>[
+          VideoStreamSource(
+            id: 'iwara-360',
+            label: '360',
+            url:
+                'https://acheron.iwara.tv/view?filename=a_360.mp4&expires=1796831517',
+            kind: VideoStreamKind.progressive,
+          ),
+        ],
+      ),
+    );
+    await directCubit.close();
+
+    expect(capturedRequest.iwaraRelayTemplate, isNull);
+    expect(
+      capturedRequest.sources.single['url'],
+      'https://acheron.iwara.tv/view?filename=a_360.mp4&expires=1796831517',
+    );
   });
 
   test('routes magnet stream to openExternalUrl without writing progress', () async {

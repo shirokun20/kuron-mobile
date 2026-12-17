@@ -81,6 +81,7 @@ class VideoStreamSource extends Equatable {
     this.headers = const {},
     this.subtitles = const [],
     this.expiresAt,
+    this.cdnFallbackHosts = const [],
   });
 
   final String id;
@@ -95,6 +96,10 @@ class VideoStreamSource extends Equatable {
   final Map<String, String> headers;
   final List<VideoSubtitleTrack> subtitles;
   final DateTime? expiresAt;
+
+  /// Iwara multi-CDN fallback nodes for this stream (`api.images.cdnFallbackHosts`).
+  /// Empty means the platform default (`mikoto`/`hime`) applies.
+  final List<String> cdnFallbackHosts;
 
   bool get isNativePlayable =>
       kind == VideoStreamKind.hls ||
@@ -114,6 +119,7 @@ class VideoStreamSource extends Equatable {
     Map<String, String>? headers,
     List<VideoSubtitleTrack>? subtitles,
     DateTime? expiresAt,
+    List<String>? cdnFallbackHosts,
   }) {
     return VideoStreamSource(
       id: id ?? this.id,
@@ -128,6 +134,7 @@ class VideoStreamSource extends Equatable {
       headers: headers ?? this.headers,
       subtitles: subtitles ?? this.subtitles,
       expiresAt: expiresAt ?? this.expiresAt,
+      cdnFallbackHosts: cdnFallbackHosts ?? this.cdnFallbackHosts,
     );
   }
 
@@ -145,6 +152,8 @@ class VideoStreamSource extends Equatable {
     if (subtitles.isNotEmpty)
       'subtitles': subtitles.map((e) => e.toMap()).toList(growable: false),
     if (expiresAt != null) 'expiresAt': expiresAt!.toUtc().toIso8601String(),
+    if (cdnFallbackHosts.isNotEmpty)
+      'cdnFallbackHosts': List<String>.unmodifiable(cdnFallbackHosts),
   };
 
   static VideoStreamSource? fromMap(Object? raw) {
@@ -177,6 +186,7 @@ class VideoStreamSource extends Equatable {
       headers: _stringMap(raw['headers']),
       subtitles: List.unmodifiable(subtitles),
       expiresAt: _readDateTime(raw['expiresAt']),
+      cdnFallbackHosts: _stringList(raw['cdnFallbackHosts']),
     );
   }
 
@@ -209,6 +219,7 @@ class VideoStreamSource extends Equatable {
     headers,
     subtitles,
     expiresAt,
+    cdnFallbackHosts,
   ];
 }
 
@@ -231,6 +242,16 @@ DateTime? _readDateTime(Object? value) {
     return DateTime.tryParse(value.trim());
   }
   return null;
+}
+
+List<String> _stringList(Object? value) {
+  if (value is! List) return const [];
+  final result = <String>[];
+  for (final item in value) {
+    final s = item?.toString().trim() ?? '';
+    if (s.isNotEmpty && !result.contains(s)) result.add(s);
+  }
+  return List.unmodifiable(result);
 }
 
 Map<String, String> _stringMap(Object? value) {

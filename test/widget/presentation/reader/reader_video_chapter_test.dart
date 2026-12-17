@@ -19,6 +19,7 @@ import 'package:nhasixapp/presentation/reader/reader_video_chapter.dart'
     show
         ReaderVideoStrip,
         VideoPosterCard,
+        canSaveVideoSource,
         isDirectFileStream,
         isMagnetStream,
         isVideoChapter,
@@ -314,6 +315,47 @@ void main() {
         isFalse,
       );
     });
+
+    test('accepts Iwara /view URLs naming the file via ?filename=', () {
+      expect(
+        isDirectFileStream(
+          'https://acheron.iwara.tv/view?filename=abc_360.mp4&expires=1',
+        ),
+        isTrue,
+      );
+      expect(
+        isDirectFileStream(
+          'https://acheron.iwara.tv/view?filename=abc_Source.mp4&expires=1',
+        ),
+        isTrue,
+      );
+      expect(
+        isDirectFileStream('https://acheron.iwara.tv/view?hash=h&expires=1'),
+        isFalse,
+      );
+    });
+  });
+
+  group('canSaveVideoSource() Iwara /view', () {
+    test('accepts signed /view?filename= Source streams for download', () {
+      const source = VideoStreamSource(
+        id: 'iwara-360',
+        label: '360',
+        url: 'https://acheron.iwara.tv/view?filename=abc_360.mp4&expires=1796831517',
+        kind: VideoStreamKind.progressive,
+      );
+      expect(canSaveVideoSource(source), isTrue);
+    });
+
+    test('rejects extensionless /view URLs without a video filename', () {
+      const source = VideoStreamSource(
+        id: 'iwara-view',
+        label: '360',
+        url: 'https://acheron.iwara.tv/view?hash=h&expires=1',
+        kind: VideoStreamKind.progressive,
+      );
+      expect(canSaveVideoSource(source), isFalse);
+    });
   });
 
   group('videoFileName()', () {
@@ -359,6 +401,26 @@ void main() {
       );
       expect(name.length, lessThanOrEqualTo(64));
       expect(name, endsWith(' - Episode 12.mp4'));
+    });
+
+    test('derives the extension from ?filename= for Iwara /view URLs', () {
+      expect(
+        videoFileName(
+          title: 'Episode 12',
+          url: 'https://acheron.iwara.tv/view?filename=abc_Source.mp4&expires=1796831517',
+        ),
+        'Episode 12.mp4',
+      );
+    });
+
+    test('falls back to mp4 for extensionless URLs without a filename', () {
+      expect(
+        videoFileName(
+          title: 'Episode 12',
+          url: 'https://acheron.iwara.tv/view?hash=h&expires=1',
+        ),
+        'Episode 12.mp4',
+      );
     });
   });
 

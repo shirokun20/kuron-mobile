@@ -707,6 +707,8 @@ class SettingsRepositoryImpl implements SettingsRepository {
           maxRetries: json['maxRetries'] ?? 3,
           useProxy: json['useProxy'] ?? false,
           userAgent: json['userAgent'],
+          iwaraProxyEnabled: json['iwaraProxyEnabled'] == true,
+          iwaraProxyUrlTemplate: json['iwaraProxyUrlTemplate'],
         );
       }
 
@@ -743,6 +745,8 @@ class SettingsRepositoryImpl implements SettingsRepository {
         'maxRetries': settings.maxRetries,
         'useProxy': settings.useProxy,
         'userAgent': settings.userAgent,
+        'iwaraProxyEnabled': settings.iwaraProxyEnabled,
+        'iwaraProxyUrlTemplate': settings.iwaraProxyUrlTemplate,
       };
 
       await sharedPreferences.setString(_networkSettingsKey, jsonEncode(json));

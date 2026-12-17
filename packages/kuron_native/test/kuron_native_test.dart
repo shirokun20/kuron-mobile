@@ -144,6 +144,7 @@ class MockKuronNativePlatform extends KuronNativePlatform {
     List<String> webSourceHostKeywords = const [],
     List<String> extraAdHosts = const [],
     List<String> webAllowedHosts = const [],
+    String? sourceId,
   }) async {
     return;
   }
@@ -161,6 +162,7 @@ class MockKuronNativePlatform extends KuronNativePlatform {
     List<String> webSourceHostKeywords = const [],
     List<String> extraAdHosts = const [],
     List<String> webAllowedHosts = const [],
+    String? sourceId,
   }) async {
     return;
   }
@@ -180,6 +182,7 @@ class MockKuronNativePlatform extends KuronNativePlatform {
     List<String> webSourceHostKeywords = const [],
     List<String> extraAdHosts = const [],
     List<String> webAllowedHosts = const [],
+    String? sourceId,
   }) async => null;
 
   @override

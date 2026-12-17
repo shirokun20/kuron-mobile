@@ -11772,6 +11772,48 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Overwrite'**
   String get sourceOriginConflictConfirm;
+
+  /// No description provided for @videoRelaySection.
+  ///
+  /// In en, this message translates to:
+  /// **'VIDEO RELAY'**
+  String get videoRelaySection;
+
+  /// No description provided for @videoRelayDescription.
+  ///
+  /// In en, this message translates to:
+  /// **'Optional relay for Iwara streams. Off by default; enable it only if direct playback stalls on your network.'**
+  String get videoRelayDescription;
+
+  /// No description provided for @videoRelayEnabled.
+  ///
+  /// In en, this message translates to:
+  /// **'Enable Iwara video relay'**
+  String get videoRelayEnabled;
+
+  /// No description provided for @videoRelayEnabledDescription.
+  ///
+  /// In en, this message translates to:
+  /// **'Route Iwara streams through your own relay URL (BYO Cloudflare Worker or public instance).'**
+  String get videoRelayEnabledDescription;
+
+  /// No description provided for @videoRelayUrlTemplate.
+  ///
+  /// In en, this message translates to:
+  /// **'Relay URL template'**
+  String get videoRelayUrlTemplate;
+
+  /// No description provided for @videoRelayUrlTemplateHint.
+  ///
+  /// In en, this message translates to:
+  /// **'Paste the full template URL, or just the domain — a bare domain is auto-expanded to its /view form.'**
+  String get videoRelayUrlTemplateHint;
+
+  /// No description provided for @videoRelayUsePreset.
+  ///
+  /// In en, this message translates to:
+  /// **'Use public relay preset'**
+  String get videoRelayUsePreset;
 }
 
 class _AppLocalizationsDelegate

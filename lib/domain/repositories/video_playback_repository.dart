@@ -31,6 +31,8 @@ class VideoPlaybackLaunchRequest {
     this.webSourceHostKeywords = const [],
     this.extraAdHosts = const [],
     this.webAllowedHosts = const [],
+    this.sourceId,
+    this.iwaraRelayTemplate,
   });
 
   final String sessionId;
@@ -46,6 +48,15 @@ class VideoPlaybackLaunchRequest {
   final List<String> webSourceHostKeywords;
   final List<String> extraAdHosts;
   final List<String> webAllowedHosts;
+
+  /// Owning source ID (`iwara`/`iwaraai`): lets the native player scope
+  /// its range transport to Iwara even for non-iwara-host URLs.
+  final String? sourceId;
+
+  /// Normalized BYO Iwara relay template (`{url}` form), or null when the
+  /// relay is disabled. Rewrites only `url` strings of Iwara `view` maps —
+  /// `kind`, `headers` and `expiresAt` pass through untouched.
+  final String? iwaraRelayTemplate;
 }
 
 /// Abstraction over native/external video playback and progress telemetry.

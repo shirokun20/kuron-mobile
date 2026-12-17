@@ -33,6 +33,7 @@ import '../../widgets/kuro_mascot.dart';
 import '../../widgets/kuron_checkbox.dart';
 import '../../utils/kuron_motion_policy.dart';
 import 'settings_theme_widgets.dart';
+import 'settings_video_relay_widgets.dart';
 import 'settings_download_widgets.dart';
 import 'settings_privacy_widgets.dart';
 import 'settings_app_lock_widgets.dart';
@@ -304,6 +305,10 @@ class _SettingsScreenState extends State<SettingsScreen>
           ),
           SizedBox(height: DesignTokens.spaceMd),
           buildDownloadSection(context, theme, l10n),
+
+          SizedBox(height: DesignTokens.spaceXl),
+
+          const VideoRelaySection(),
 
           SizedBox(height: DesignTokens.spaceXl),
 

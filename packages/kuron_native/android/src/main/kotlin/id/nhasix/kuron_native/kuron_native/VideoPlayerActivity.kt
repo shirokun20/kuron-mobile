@@ -58,6 +58,7 @@ import androidx.media3.exoplayer.DefaultLoadControl
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.ui.PlayerView
+import id.nhasix.kuron_native.kuron_native.download.RangeChunkedDataSource
 import id.nhasix.kuron_native.kuron_native.download.RangeChunkedDataSourceFactory
 import id.nhasix.kuron_native.kuron_native.download.VideoCache
 import id.nhasix.kuron_native.kuron_native.download.VideoHttpClient
@@ -80,6 +81,7 @@ class VideoPlayerActivity : AppCompatActivity() {
         const val EXTRA_COPY_LINK_LABEL = "extra_copy_link_label"
         const val EXTRA_SUBTITLES = "extra_subtitles"
         const val EXTRA_PLAYLIST_SESSION_TOKEN = "extra_playlist_session_token"
+        const val EXTRA_SOURCE_ID = "extra_source_id"
         const val EXTRA_SOURCES_LABEL = "extra_sources_label"
         const val EXTRA_WEB_SOURCE_STRIP_SELECTOR = "extra_web_source_strip_selector"
         const val EXTRA_WEB_SOURCE_HOST_KEYWORDS = "extra_web_source_host_keywords"
@@ -187,6 +189,135 @@ class VideoPlayerActivity : AppCompatActivity() {
             else -> ActivityInfo.SCREEN_ORIENTATION_SENSOR
         }
 
+        /**
+         * True for retryable transport failures: connection loss/timeout.
+         * Decode, DRM, and 4xx-style errors are not retried in place — they
+         * fall through to the next source or the web fallback.
+         */
+        internal fun isTransientNetworkError(error: PlaybackException): Boolean =
+            error.errorCode == PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_FAILED ||
+                error.errorCode == PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_TIMEOUT ||
+                error.errorCode == PlaybackException.ERROR_CODE_IO_UNSPECIFIED ||
+                error.errorCode == PlaybackException.ERROR_CODE_TIMEOUT
+
+        /**
+         * True when [host] equals [allowed] or is a subdomain of it
+         * (`edge1.x.owphbf24.com` under `owphbf24.com`). Case-insensitive;
+         * null/blank hosts never match. Used for the main-frame allow-lists
+         * so CDN subdomains are not mistaken for popunder bounces.
+         */
+        internal fun isHostAllowed(host: String?, allowedHosts: Set<String>): Boolean {
+            val h = host?.trim()?.lowercase().orEmpty()
+            if (h.isEmpty()) return false
+            return allowedHosts.any { raw ->
+                val allowed = raw.trim().lowercase()
+                allowed.isNotEmpty() && (h == allowed || h.endsWith(".$allowed"))
+            }
+        }
+
+        /**
+         * True when [url] must stream through the bounded parallel range
+         * transport instead of plain OkHttp streaming. STRICTLY Iwara-only:
+         * `*.iwara.tv/view` URLs, relayed URLs wrapping an Iwara view
+         * target, or an `iwara`/`iwaraai` source ID. Every other progressive
+         * MP4 (fast generic CDNs) plays via standard streaming
+         * `OkHttpDataSource` with no 1 MiB synchronous chunk-0 blocking in
+         * `open()`, so non-Iwara sources start immediately. Pure —
+         * unit-testable.
+         */
+        internal fun shouldUseRangeChunkedDataSource(
+            url: String,
+            sourceId: String?,
+        ): Boolean {
+            when (sourceId?.trim()?.lowercase()) {
+                "iwara", "iwaraai" -> return true
+            }
+            if (RangeChunkedDataSource.relayDirectUrl(url) != null) return true
+            val host = RangeChunkedDataSource.hostOf(url) ?: return false
+            return RangeChunkedDataSource.isIwaraHost(host)
+        }
+
+        /**
+         * True only for `abyssplayer` embed pages (`player.abyssplayer.com` /
+         * `*.abyssplayer.com`), which bust out of their frame via a
+         * `top.location == self.location` guard (a top-level load redirects
+         * to `https://abyss.to/`). Wrapping the embed in a same-origin parent
+         * page keeps `top !== self`, so the guard never fires.
+         *
+         * Every other embed (`morencius.com`, `vibuxer.com`, …) loads
+         * normally with its chapter Referer — wrapping those in
+         * `loadDataWithBaseURL` would drop the Referer hotlink-protected
+         * hosts validate against. Pure string logic — unit-testable.
+         */
+        internal fun shouldWrapEmbedInIframe(url: String): Boolean {
+            // java.net.URI (not android.net.Uri): pure JVM, so unit tests
+            // exercise the real parsing instead of Robolectric-less stubs.
+            val host = runCatching {
+                java.net.URI(url).host?.lowercase().orEmpty()
+            }.getOrDefault("").trim()
+            if (host.isEmpty()) return false
+            return host == "player.abyssplayer.com" ||
+                host.endsWith(".abyssplayer.com")
+        }
+
+        /** Origin (`scheme://host[:port]`) used as the wrapper shell base URL. */
+        internal fun originOf(url: String): String {
+            val uri = runCatching { java.net.URI(url) }.getOrNull()
+                ?: return ""
+            val scheme = uri.scheme?.lowercase().orEmpty()
+            val host = uri.host.orEmpty()
+            if ((scheme != "http" && scheme != "https") || host.isEmpty()) return ""
+            val port = if (uri.port != -1) ":${uri.port}" else ""
+            return "$scheme://$host$port"
+        }
+
+        /** Minimal `&`/`<>`/`"`/`'` escaping for an attribute-quoted URL. */
+        internal fun escapeHtmlAttribute(raw: String): String {
+            val out = StringBuilder(raw.length + 16)
+            for (c in raw) {
+                when (c) {
+                    '&' -> out.append("&amp;")
+                    '<' -> out.append("&lt;")
+                    '>' -> out.append("&gt;")
+                    '"' -> out.append("&quot;")
+                    '\'' -> out.append("&#39;")
+                    else -> out.append(c)
+                }
+            }
+            return out.toString()
+        }
+
+        /**
+         * Full-viewport wrapper shell for a frame-busting embed. The iframe
+         * carries no `sandbox` attribute on purpose: sandboxed frames without
+         * `allow-same-origin` opaque their origin and break players that need
+         * storage/cookies, while `allow-scripts allow-same-origin` would
+         * re-enable `top.location` writes — defeating the wrap.
+         */
+        internal fun buildEmbedIframeShell(embedUrl: String): String {
+            val src = escapeHtmlAttribute(embedUrl)
+            return "<!DOCTYPE html><html><head>" +
+                "<meta name=\"viewport\" content=\"width=device-width,initial-scale=1\">" +
+                "<style>html,body{margin:0;padding:0;height:100%;background:#000;overflow:hidden}" +
+                "iframe{position:fixed;inset:0;width:100vw;height:100vh;border:0}</style>" +
+                "</head><body>" +
+                "<iframe src=\"$src\" allowfullscreen " +
+                "allow=\"autoplay; fullscreen; encrypted-media\" frameborder=\"0\">" +
+                "</iframe></body></html>"
+        }
+
+        /**
+         * Throttle for the "blocked navigation" toast in
+         * `shouldOverrideUrlLoading`: ad storms can bounce the main frame
+         * several times a second, and an unthrottled toast would queue for
+         * the whole playback. Pure — unit-testable.
+         */
+        internal fun shouldShowBlockedToast(
+            nowMs: Long,
+            lastMs: Long,
+            windowMs: Long = 3_000L,
+        ): Boolean = lastMs <= 0L || nowMs - lastMs >= windowMs
+
         internal data class WebSourceOption(
             val index: Int,
             val label: String,
@@ -223,6 +354,7 @@ class VideoPlayerActivity : AppCompatActivity() {
     private var exoPlayer: ExoPlayer? = null
     private var webView: WebView? = null
     private var webProgressBar: android.widget.ProgressBar? = null
+    private var lastBlockedNavToastMs: Long = 0L
     private var customView: View? = null
     private var customViewCallback: WebChromeClient.CustomViewCallback? = null
     private var isNativeFullscreen = false
@@ -337,6 +469,7 @@ class VideoPlayerActivity : AppCompatActivity() {
     private var sources: List<VideoStreamEntry> = emptyList()
     private var webSources: List<WebSourceOption> = emptyList()
     private var fallbackPageUrl: String? = null
+    private var playlistSourceId: String? = null
     private var currentSource: VideoStreamEntry? = null
     private var confirmedSource: VideoStreamEntry? = null
     private var confirmedPositionMs: Long = 0L
@@ -345,6 +478,7 @@ class VideoPlayerActivity : AppCompatActivity() {
     private var activeWebPageUrl: String? = null
     private var qualityLevels: List<VideoQualityLevel> = emptyList()
     private var selectedQualityHeight: Int? = null
+    private var nativeErrorStrikes = mutableMapOf<String, Int>()
 
     private var orientationLocked: Boolean = false
 
@@ -370,7 +504,7 @@ class VideoPlayerActivity : AppCompatActivity() {
     }
 
     private val okHttpClient: OkHttpClient by lazy {
-        VideoHttpClient.create(connectTimeoutSeconds = 15, readTimeoutSeconds = 12)
+        VideoHttpClient.create(connectTimeoutSeconds = 15, readTimeoutSeconds = 25)
     }
 
     // Active bounded range transport for the current progressive source.
@@ -388,11 +522,14 @@ class VideoPlayerActivity : AppCompatActivity() {
         if (session != null) {
             sources = session.sources
             fallbackPageUrl = session.fallbackPageUrl
+            playlistSourceId = session.sourceId?.trim()?.takeIf { it.isNotEmpty() }
             currentSource = sources.firstOrNull { it.id == session.selectedSourceId }
                 ?: sources.firstOrNull()
             trackingSessionId = session.trackingSessionId
             pendingInitialSeekMs = session.initialPositionMs.coerceAtLeast(0L)
         } else if (legacyUrl.isNotBlank()) {
+            playlistSourceId = intent.getStringExtra(EXTRA_SOURCE_ID)
+                ?.trim()?.takeIf { it.isNotEmpty() }
             val inferredKind = inferKind(legacyUrl)
             val entry = VideoStreamEntry(
                 id = "legacy-0",
@@ -483,12 +620,16 @@ class VideoPlayerActivity : AppCompatActivity() {
         val existing = exoPlayer
         if (existing != null) return existing
 
+        // Snappy startup for all streams (Item 120 scope fix): fast playback
+        // start after 1.5 s buffered, 2.5 s after a rebuffer, within a
+        // 25–50 s window. No higher Iwara-only buffering: the range
+        // transport already keeps ~5 MiB of aligned chunks ahead.
         val loadControl = DefaultLoadControl.Builder()
             .setBufferDurationsMs(
-                15_000,
+                25_000,
                 50_000,
-                1_000,
-                2_000,
+                1_500,
+                2_500,
             )
             .build()
 
@@ -506,6 +647,7 @@ class VideoPlayerActivity : AppCompatActivity() {
                     if (playbackState == Player.STATE_READY) {
                         confirmedSource = currentSource
                         pendingRollback = false
+                        currentSource?.id?.let { nativeErrorStrikes.remove(it) }
                         if (!initialSeekApplied && pendingInitialSeekMs > 0L) {
                             val dur = VideoProgressSanitizer.normalizeDuration(player.duration)
                             val seekMs = VideoProgressSanitizer.resolveInitialSeekMs(
@@ -563,6 +705,49 @@ class VideoPlayerActivity : AppCompatActivity() {
                         playNativeSource(rollback, confirmedPositionMs, playWhenReady = true)
                         return
                     }
+                    // Behind-live-window: the live edge moved on — rejoin it
+                    // in place instead of dropping to the web fallback.
+                    // prepare() first: after an error the player sits in
+                    // STATE_IDLE and seekToDefaultPosition() alone never
+                    // leaves it.
+                    if (error.errorCode == PlaybackException.ERROR_CODE_BEHIND_LIVE_WINDOW) {
+                        exoPlayer?.seekToDefaultPosition()
+                        exoPlayer?.prepare()
+                        exoPlayer?.playWhenReady = true
+                        return
+                    }
+                    // Transient network/timeout: retry in place up to twice
+                    // per source before moving on. Bounded: strikes are keyed
+                    // by source id and cleared on the next successful READY.
+                    val failedId = currentSource?.id
+                    if (failedId != null && isTransientNetworkError(error)) {
+                        val strikes = (nativeErrorStrikes[failedId] ?: 0) + 1
+                        nativeErrorStrikes[failedId] = strikes
+                        if (strikes <= 2) {
+                            exoPlayer?.let {
+                                it.prepare()
+                                it.playWhenReady = true
+                            }
+                            return
+                        }
+                    }
+                    // Next native-playable entry in playlist order before the
+                    // web fallback, so one dead CDN does not end playback.
+                    val order = sources.indexOfFirst { it.id == failedId }.takeIf { it >= 0 } ?: -1
+                    val nextNative = sources.drop(order + 1).firstOrNull { it.isNativePlayable }
+                    if (nextNative != null) {
+                        Toast.makeText(
+                            this@VideoPlayerActivity,
+                            "Source failed, trying ${nextNative.label}",
+                            Toast.LENGTH_SHORT,
+                        ).show()
+                        switchToSource(nextNative)
+                        // Error-recovery hop, not a user pick: never roll
+                        // back to the just-failed source, or two dead
+                        // sources ping-pong forever.
+                        pendingRollback = false
+                        return
+                    }
                     val nextFallback = fallbackPageUrl
                     if (!nextFallback.isNullOrBlank()) {
                         Toast.makeText(
@@ -570,7 +755,9 @@ class VideoPlayerActivity : AppCompatActivity() {
                             "Stream unavailable, opening web player",
                             Toast.LENGTH_SHORT,
                         ).show()
-                        openWebFallback(nextFallback, currentSource?.referer ?: nextFallback)
+                        // The fallback page's own URL is the Referer: never
+                        // leak another tab's referer into this request.
+                        openWebFallback(nextFallback, nextFallback)
                     } else {
                         Toast.makeText(
                             this@VideoPlayerActivity,
@@ -658,19 +845,30 @@ class VideoPlayerActivity : AppCompatActivity() {
             }
         }
         val lowerUrl = entry.url.lowercase()
-        // Bounded parallel range transport + 100 MiB LRU disk cache for
-        // progressive MP4 over HTTP(S). HLS/DASH keep the plain OkHttp path
-        // (playlists must not be range-sliced); local files stay on
-        // DefaultDataSource.
+        // Item 120 scope fix: the bounded parallel range transport (+ 100 MiB
+        // LRU disk cache) is STRICTLY for Iwara streams — its synchronous
+        // 1 MiB chunk-0 fetch in open() would add multi-second startup/seek
+        // delay to every other fast progressive MP4. Non-Iwara progressive
+        // HTTP(S) uses plain OkHttp streaming like HLS/DASH (playlists must
+        // not be range-sliced); local files stay on DefaultDataSource.
         val isProgressiveHttp = entry.kind == "progressive" &&
             (lowerUrl.startsWith("http://") || lowerUrl.startsWith("https://"))
+        val useChunked = isProgressiveHttp &&
+            shouldUseRangeChunkedDataSource(entry.url, playlistSourceId)
         chunkedFactory?.closeAll()
         chunkedFactory = null
         val dataSourceFactory: DataSource.Factory =
             if (lowerUrl.startsWith("file://") || lowerUrl.startsWith("content://")) {
                 DefaultDataSource.Factory(this)
-            } else if (isProgressiveHttp) {
-                val chunked = RangeChunkedDataSourceFactory(okHttpClient, headers)
+            } else if (useChunked) {
+                // Item 120 — resolution-scaled slow threshold + per-source
+                // multi-CDN pre-race nodes ride the factory into the session.
+                val chunked = RangeChunkedDataSourceFactory(
+                    okHttpClient,
+                    headers,
+                    qualityHeight = entry.qualityHeight,
+                    fallbackHosts = entry.cdnFallbackHosts,
+                )
                 chunkedFactory = chunked
                 CacheDataSource.Factory()
                     .setCache(VideoCache.get(this))
@@ -866,6 +1064,7 @@ class VideoPlayerActivity : AppCompatActivity() {
             override fun onPageFinished(view: WebView?, pageUrl: String?) {
                 super.onPageFinished(view, pageUrl)
                 webProgressBar?.visibility = View.GONE
+                injectPopunderShim(view)
                 injectWebSourcesScanner(view)
                 toolbarHandler.postDelayed({
                     if (activeWebPageUrl != null) injectWebSourcesScanner(webView)
@@ -909,7 +1108,22 @@ class VideoPlayerActivity : AppCompatActivity() {
                 val scheme = target.scheme?.lowercase()
                 if (scheme != "http" && scheme != "https") return true
                 if (AdBlocker.isStreamAd(target.toString(), allowedHosts, extraAdHosts)) return true
-                if (redirectGuard.shouldBreak(target.toString())) {
+                // Popunder/ad tabs must never hijack the main frame: only
+                // allow-listed video hosts (or their subdomains) may drive
+                // top-level navigation.
+                if (request.isForMainFrame && allowedHosts.isNotEmpty() &&
+                    !isHostAllowed(target.host, allowedHosts)
+                ) {
+                    // Blocked popunder/ad bounce: hide the spinner or it
+                    // spins forever on a page that will never commit, and
+                    // nudge once (throttled) instead of toasting per bounce.
+                    webProgressBar?.visibility = View.GONE
+                    showBlockedNavigationToast()
+                    return true
+                }
+                // Loop detection only sees main-frame navigations: subframes
+                // and XHRs cycle legitimately and must not trip the guard.
+                if (request.isForMainFrame && redirectGuard.shouldBreak(target.toString())) {
                     view?.stopLoading()
                     Toast.makeText(
                         this@VideoPlayerActivity,
@@ -923,6 +1137,9 @@ class VideoPlayerActivity : AppCompatActivity() {
             }
         }
         wv.webChromeClient = object : WebChromeClient() {
+            // Popunders blocked: with no window to attach, `window.open`
+            // returns null and its fallback `location.href` overwrite is
+            // caught by the main-frame allow-list above.
             override fun onCreateWindow(
                 view: WebView?,
                 isDialog: Boolean,
@@ -973,11 +1190,38 @@ class VideoPlayerActivity : AppCompatActivity() {
             }
         }
 
-        if (ref.isNullOrBlank()) {
+        if (shouldWrapEmbedInIframe(url)) {
+            // Frame-busting embed (LK21 `player.abyssplayer.com` redirects a
+            // top-level load to `https://abyss.to/`): host it inside a
+            // same-origin wrapper page so `top.location !== self.location`
+            // and the guard never fires. `loadDataWithBaseURL` sends no
+            // Referer for the iframe, but the wrapper's base URL keeps the
+            // embed's origin intact for its own subresource/doc requests.
+            val baseUrl = originOf(url).ifEmpty { null }
+            wv.loadDataWithBaseURL(
+                baseUrl,
+                buildEmbedIframeShell(url),
+                "text/html",
+                "utf-8",
+                null,
+            )
+        } else if (ref.isNullOrBlank()) {
             wv.loadUrl(url)
         } else {
             wv.loadUrl(url, mapOf("Referer" to ref))
         }
+    }
+
+    /** Throttled hint when a main-frame navigation is blocked. */
+    private fun showBlockedNavigationToast() {
+        val now = System.currentTimeMillis()
+        if (!shouldShowBlockedToast(now, lastBlockedNavToastMs)) return
+        lastBlockedNavToastMs = now
+        Toast.makeText(
+            this@VideoPlayerActivity,
+            "Blocked navigation outside video hosts",
+            Toast.LENGTH_SHORT,
+        ).show()
     }
 
     private fun toggleNativeFullscreen(enter: Boolean) {
@@ -1047,6 +1291,20 @@ class VideoPlayerActivity : AppCompatActivity() {
         if (customView != null) return
         applyOrientationChrome(
             isLandscape = newConfig.orientation == Configuration.ORIENTATION_LANDSCAPE,
+        )
+    }
+
+    /**
+     * Neutralizes `window.open` popunders on the fallback page: with no new
+     * window, ad scripts cannot smuggle navigation into a background tab and
+     * their `location.href` fallback on the main frame is caught by the
+     * allow-list in `shouldOverrideUrlLoading`. Runs in the page context, so
+     * late-loading scripts are covered by the delayed re-injections.
+     */
+    private fun injectPopunderShim(view: WebView?) {
+        view?.evaluateJavascript(
+            "(function(){try{if(window.__kuronNoPopunder)return;window.__kuronNoPopunder=true;window.open=function(){return null;};}catch(_){}})();",
+            null,
         )
     }
 
@@ -1170,7 +1428,10 @@ class VideoPlayerActivity : AppCompatActivity() {
             if (activeWebPageUrl != null && activeWebPageUrl == fb) {
                 checkedIndex = options.size
             }
-            options.add("Web Page" to { openWebFallback(fb, fb) })
+            // Chapter Referer, not self-referer: hotlink-protected embeds
+            // validate the framing page, and the fallback page is the embed.
+            val fbRef = currentSource?.referer?.takeIf { it.isNotBlank() } ?: fb
+            options.add("Web Page" to { openWebFallback(fb, fbRef) })
         }
         if (options.isEmpty()) return
 
@@ -1181,13 +1442,33 @@ class VideoPlayerActivity : AppCompatActivity() {
         )
     }
 
+    /**
+     * Progressive multi-resolution entries for the Quality menu when the
+     * Media3 tracks offer no choice (single progressive MP4 per source, as
+     * with Iwara `540p`/`360p`/`Source`). Empty unless at least two
+     * distinct resolutions are on offer.
+     */
+    private fun progressiveQualityOptions(): List<VideoStreamEntry> =
+        if (activeWebPageUrl == null) {
+            VideoQualitySelector.collectProgressiveQualityOptions(sources)
+        } else {
+            emptyList()
+        }
+
     private fun showQualityDialog() {
         val player = exoPlayer ?: return
         // Snapshot for labels; the tracks are re-read on submit so a stale
         // dialog cannot apply an override that no longer exists.
         val levels = VideoQualitySelector.collectLevels(player.currentTracks)
-        if (!VideoQualitySelector.hasMultipleHeights(levels)) return
+        if (VideoQualitySelector.hasMultipleHeights(levels)) {
+            showTrackQualityDialog(player, levels)
+            return
+        }
+        showProgressiveQualityDialog()
+    }
 
+    /** Quality via Media3 track overrides (adaptive/HLS sources). */
+    private fun showTrackQualityDialog(player: ExoPlayer, levels: List<VideoQualityLevel>) {
         val options = ArrayList<Pair<String, () -> Unit>>(levels.size + 1)
         options.add(
             getString(R.string.video_quality_auto) to {
@@ -1227,6 +1508,25 @@ class VideoPlayerActivity : AppCompatActivity() {
             title = getString(R.string.video_quality),
             options = options,
             checkedIndex = checkedIndex,
+        )
+    }
+
+    /**
+     * Quality via direct source switching when every entry is a single
+     * progressive file: picking `540p`/`360p`/`Source (Original)` swaps the
+     * entry, preserving the current position like a manual source switch.
+     */
+    private fun showProgressiveQualityDialog() {
+        val options = progressiveQualityOptions()
+        if (options.isEmpty()) return
+        val checkedIndex = options.indexOfFirst { it.id == currentSource?.id }
+        showDarkPickerSheet(
+            title = getString(R.string.video_quality),
+            options = options.map { entry ->
+                VideoQualitySelector.formatSourceLabel(entry.label, entry.qualityHeight) to
+                    { switchToSource(entry) }
+            },
+            checkedIndex = checkedIndex.coerceAtLeast(0),
         )
     }
 
@@ -1435,7 +1735,8 @@ class VideoPlayerActivity : AppCompatActivity() {
     override fun onPrepareOptionsMenu(menu: Menu): Boolean {
         updateQualityLevels()
         menu.findItem(MENU_QUALITY)?.isVisible =
-            VideoQualitySelector.hasMultipleHeights(qualityLevels)
+            VideoQualitySelector.hasMultipleHeights(qualityLevels) ||
+                progressiveQualityOptions().isNotEmpty()
         menu.findItem(MENU_ORIENTATION_LOCK)?.title =
             if (orientationLocked) "Unlock Orientation" else "Lock Orientation"
         return super.onPrepareOptionsMenu(menu)
@@ -1630,7 +1931,11 @@ internal class WebViewRedirectLoopGuard(
     private data class Visit(val fingerprint: String, val atMs: Long)
     private val visits = ArrayDeque<Visit>()
 
-    /** Returns true when this navigation closes a repeated self-redirect loop. */
+    /**
+     * Returns true when this navigation closes a redirect loop: [maxConsecutive]
+     * hits of the same fingerprint inside [windowMs], consecutively
+     * (`A → A → A`) or alternating (`A → B → A → B → A`).
+     */
     fun shouldBreak(url: String?): Boolean {
         val fingerprint = fingerprint(url) ?: return false
         val now = clockMs()
@@ -1639,12 +1944,11 @@ internal class WebViewRedirectLoopGuard(
         }
         visits.addLast(Visit(fingerprint, now))
 
-        var streak = 0
+        var count = 0
         for (i in visits.indices.reversed()) {
-            if (visits[i].fingerprint != fingerprint) break
-            streak++
+            if (visits[i].fingerprint == fingerprint) count++
         }
-        if (streak >= maxConsecutive) {
+        if (count >= maxConsecutive) {
             visits.clear()
             return true
         }

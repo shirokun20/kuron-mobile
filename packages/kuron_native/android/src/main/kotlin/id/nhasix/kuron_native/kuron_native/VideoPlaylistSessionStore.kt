@@ -26,6 +26,12 @@ data class VideoStreamEntry(
     val referer: String? = null,
     val headers: Map<String, String> = emptyMap(),
     val subtitles: List<VideoSubtitleEntry> = emptyList(),
+    /**
+     * Item 120 — per-source Iwara multi-CDN fallback nodes
+     * (`api.images.cdnFallbackHosts`). Empty means the transport default
+     * (`mikoto`/`hime`) applies.
+     */
+    val cdnFallbackHosts: List<String> = emptyList(),
 ) {
     val isNativePlayable: Boolean
         get() = kind == "hls" || kind == "dash" || kind == "progressive"
@@ -37,6 +43,11 @@ data class VideoPlaylistSession(
     val fallbackPageUrl: String?,
     val trackingSessionId: String? = null,
     val initialPositionMs: Long = 0L,
+    /**
+     * Item 120 — owning source ID (`iwara`/`iwaraai`) so the player can
+     * scope the range transport to Iwara even for non-iwara-host URLs.
+     */
+    val sourceId: String? = null,
 )
 
 data class VideoProgressSnapshot(
@@ -186,6 +197,10 @@ object VideoPlaylistSessionStore {
                 }
             }
 
+            val cdnFallbackHosts = ((raw["cdnFallbackHosts"] as? List<*>)?.mapNotNull {
+                (it as? String)?.trim()?.lowercase()?.takeIf { s -> s.isNotEmpty() }
+            }?.distinct().orEmpty())
+
             parsed.add(
                 VideoStreamEntry(
                     id = id,
@@ -199,6 +214,7 @@ object VideoPlaylistSessionStore {
                     referer = referer,
                     headers = headersMap,
                     subtitles = subtitles,
+                    cdnFallbackHosts = cdnFallbackHosts,
                 )
             )
         }

@@ -17,6 +17,7 @@ import '../nhentai/nhentai_shapes.dart';
 import '../models/source_config_runtime.dart';
 import '../parsers/generic_html_parser.dart';
 import '../parsers/generic_json_parser.dart';
+import '../readers/iwara_relay.dart';
 import '../readers/rest_attachment_media.dart';
 import '../url_builder/generic_url_builder.dart';
 import 'generic_adapter.dart';
@@ -1243,9 +1244,7 @@ class GenericRestAdapter implements GenericAdapter {
               final name = entry['name']?.toString().trim() ?? '';
               if (id.isEmpty || name.isEmpty) continue;
               imageUrls.add(
-                imageTemplate
-                    .replaceAll('{id}', id)
-                    .replaceAll('{name}', name),
+                imageTemplate.replaceAll('{id}', id).replaceAll('{name}', name),
               );
             }
             if (imageUrls.isNotEmpty) {
@@ -1280,14 +1279,26 @@ class GenericRestAdapter implements GenericAdapter {
             imagesCfg['expiresQuery']?.toString().trim().isNotEmpty == true
             ? imagesCfg['expiresQuery'].toString().trim()
             : 'expires';
+        // Fallback CDN nodes, defaulting to mikoto/hime when unconfigured.
+        final parsedFallbackHosts = _readStringList(
+          imagesCfg['cdnFallbackHosts'],
+        );
+        final cdnFallbackHosts = parsedFallbackHosts.isEmpty
+            ? IwaraRelay.defaultCdnFallbackHosts
+            : parsedFallbackHosts;
+        final relayTemplate = imagesCfg['iwaraRelayEnabled'] == true
+            ? IwaraRelay.normalizeTemplate(
+                imagesCfg['iwaraRelayUrlTemplate']?.toString(),
+              )
+            : null;
 
         final headers = _extractHeaders(rawConfig);
         final referer =
             imagesCfg['videoReferer']?.toString().trim().isNotEmpty == true
             ? imagesCfg['videoReferer'].toString().trim()
             : (headers['Referer']?.trim().isNotEmpty == true
-                ? headers['Referer']!.trim()
-                : (_getBaseUrl(rawConfig) ?? ''));
+                  ? headers['Referer']!.trim()
+                  : (_getBaseUrl(rawConfig) ?? ''));
 
         final entries = _parser.extractItems(
           hopData,
@@ -1295,43 +1306,53 @@ class GenericRestAdapter implements GenericAdapter {
         );
         final videos = <VideoStreamSource>[];
         for (final entry in entries) {
-          final label = (_parser.extractString(
-                    entry,
-                    FieldSelector(selector: labelPath),
-                  ) ??
-                  entry['name']?.toString() ??
-                  '')
-              .trim();
+          final label =
+              (_parser.extractString(
+                        entry,
+                        FieldSelector(selector: labelPath),
+                      ) ??
+                      entry['name']?.toString() ??
+                      '')
+                  .trim();
           if (label.isEmpty || skipLabels.contains(label.toLowerCase())) {
             continue;
           }
-          var view = (_parser.extractString(
-                    entry,
-                    FieldSelector(selector: viewPath),
-                  ) ??
-                  '')
-              .trim();
+          var view =
+              (_parser.extractString(
+                        entry,
+                        FieldSelector(selector: viewPath),
+                      ) ??
+                      '')
+                  .trim();
           if (view.isEmpty) continue;
           if (view.startsWith('//')) view = 'https:$view';
-          final mime =
-              _parser.extractString(
-                entry,
-                FieldSelector(selector: typePath),
-              )?.trim();
+          final mime = _parser
+              .extractString(entry, FieldSelector(selector: typePath))
+              ?.trim();
           final qualityHeight = int.tryParse(
             RegExp(r'^(\d+)').firstMatch(label)?.group(1) ?? '',
           );
+          // Infer kind + expiry from the raw `view` URL first: a wrapped
+          // `/view?url=...` relay URL must still classify as progressive
+          // with a valid `expiresAt`, and headers (notably per-source
+          // `X-Site`) pass through untouched — only the URL is rewritten.
+          final kind = _inferFileUrlKind(view, mime);
+          final expiresAt = _expiresAtFromUrl(view, expiresQuery);
+          final wrappedView = relayTemplate == null
+              ? view
+              : IwaraRelay.wrap(view, relayTemplate);
           videos.add(
             VideoStreamSource(
               id: '${chapterId.trim()}_$label',
               label: label,
-              url: view,
-              kind: _inferFileUrlKind(view, mime),
+              url: wrappedView,
+              kind: kind,
               mimeType: (mime == null || mime.isEmpty) ? null : mime,
               qualityHeight: qualityHeight,
               referer: referer.isEmpty ? null : referer,
               headers: headers,
-              expiresAt: _expiresAtFromUrl(view, expiresQuery),
+              expiresAt: expiresAt,
+              cdnFallbackHosts: cdnFallbackHosts,
             ),
           );
         }

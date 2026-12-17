@@ -135,6 +135,73 @@ class VideoQualitySelectorTest {
     }
 
     @Test
+    fun `bare resolution labels read as resolution and source as original`() {
+        assertEquals("540p", VideoQualitySelector.formatSourceLabel("540", 540))
+        assertEquals("360p", VideoQualitySelector.formatSourceLabel("360", 360))
+        assertEquals(
+            "Source (Original)",
+            VideoQualitySelector.formatSourceLabel("Source", null),
+        )
+        assertEquals(
+            "Source (Original)",
+            VideoQualitySelector.formatSourceLabel("source", 0),
+        )
+        assertEquals(
+            "Server 1 (540p)",
+            VideoQualitySelector.formatSourceLabel("Server 1", 540),
+        )
+        assertEquals(
+            "Source (Original)",
+            VideoQualitySelector.formatSourceLabel("Source (Original)", null),
+        )
+    }
+
+    @Test
+    fun `progressive multi-resolution sources collapse to one quality option per height`() {
+        val options = VideoQualitySelector.collectProgressiveQualityOptions(
+            listOf(
+                entry("a", "540", 540),
+                entry("b", "360", 360),
+                entry("c", "Source", null),
+            ),
+        )
+        assertEquals(listOf(540, 360, null), options.map { it.qualityHeight })
+        assertEquals("540p", VideoQualitySelector.formatSourceLabel(options[0].label, options[0].qualityHeight))
+        assertEquals("Source (Original)", VideoQualitySelector.formatSourceLabel(options[2].label, options[2].qualityHeight))
+    }
+
+    @Test
+    fun `single resolution or server-based sources offer no quality options`() {
+        assertTrue(
+            VideoQualitySelector.collectProgressiveQualityOptions(
+                listOf(entry("a", "720p", 720)),
+            ).isEmpty(),
+        )
+        assertTrue(
+            VideoQualitySelector.collectProgressiveQualityOptions(
+                listOf(
+                    entry("a", "Server 1", null, serverId = "s1"),
+                    entry("b", "Server 2", null, serverId = "s2"),
+                ),
+            ).isEmpty(),
+        )
+    }
+
+    private fun entry(
+        id: String,
+        label: String,
+        qualityHeight: Int?,
+        serverId: String? = null,
+    ) = VideoStreamEntry(
+        id = id,
+        label = label,
+        url = "https://cdn.example/$id.mp4",
+        kind = "progressive",
+        serverId = serverId,
+        qualityHeight = qualityHeight,
+    )
+
+    @Test
     fun `source label gains height only when missing`() {
         assertEquals(
             "Server 1 (720p)",

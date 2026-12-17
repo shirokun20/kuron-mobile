@@ -10,7 +10,9 @@ class MethodChannelKuronNative extends KuronNativePlatform {
   final methodChannel = const MethodChannel('kuron_native');
 
   @visibleForTesting
-  final videoProgressChannel = const EventChannel('kuron_native/video_progress');
+  final videoProgressChannel = const EventChannel(
+    'kuron_native/video_progress',
+  );
 
   Stream<Map<String, dynamic>>? _videoProgressStream;
 
@@ -240,10 +242,9 @@ class MethodChannelKuronNative extends KuronNativePlatform {
 
   @override
   Future<bool> deleteContentUri(String uri) async {
-    final deleted = await methodChannel.invokeMethod<bool>(
-      'deleteContentUri',
-      {'uri': uri},
-    );
+    final deleted = await methodChannel.invokeMethod<bool>('deleteContentUri', {
+      'uri': uri,
+    });
     return deleted ?? false;
   }
 
@@ -375,6 +376,7 @@ class MethodChannelKuronNative extends KuronNativePlatform {
     List<String> webSourceHostKeywords = const [],
     List<String> extraAdHosts = const [],
     List<String> webAllowedHosts = const [],
+    String? sourceId,
   }) async {
     final strip = webSourceStripSelector?.trim();
     await methodChannel.invokeMethod('openVideoPlayer', {
@@ -389,6 +391,7 @@ class MethodChannelKuronNative extends KuronNativePlatform {
         'webSourceHostKeywords': webSourceHostKeywords,
       if (extraAdHosts.isNotEmpty) 'extraAdHosts': extraAdHosts,
       if (webAllowedHosts.isNotEmpty) 'webAllowedHosts': webAllowedHosts,
+      if (sourceId != null && sourceId.trim().isNotEmpty) 'sourceId': sourceId,
     });
   }
 
@@ -405,6 +408,7 @@ class MethodChannelKuronNative extends KuronNativePlatform {
     List<String> webSourceHostKeywords = const [],
     List<String> extraAdHosts = const [],
     List<String> webAllowedHosts = const [],
+    String? sourceId,
   }) async {
     final strip = webSourceStripSelector?.trim();
     await methodChannel.invokeMethod('openVideoPlaylist', {
@@ -420,6 +424,7 @@ class MethodChannelKuronNative extends KuronNativePlatform {
         'webSourceHostKeywords': webSourceHostKeywords,
       if (extraAdHosts.isNotEmpty) 'extraAdHosts': extraAdHosts,
       if (webAllowedHosts.isNotEmpty) 'webAllowedHosts': webAllowedHosts,
+      if (sourceId != null && sourceId.trim().isNotEmpty) 'sourceId': sourceId,
     });
   }
 
@@ -438,6 +443,7 @@ class MethodChannelKuronNative extends KuronNativePlatform {
     List<String> webSourceHostKeywords = const [],
     List<String> extraAdHosts = const [],
     List<String> webAllowedHosts = const [],
+    String? sourceId,
   }) async {
     final strip = webSourceStripSelector?.trim();
     final result = await methodChannel.invokeMapMethod<String, dynamic>(
@@ -457,6 +463,8 @@ class MethodChannelKuronNative extends KuronNativePlatform {
           'webSourceHostKeywords': webSourceHostKeywords,
         if (extraAdHosts.isNotEmpty) 'extraAdHosts': extraAdHosts,
         if (webAllowedHosts.isNotEmpty) 'webAllowedHosts': webAllowedHosts,
+        if (sourceId != null && sourceId.trim().isNotEmpty)
+          'sourceId': sourceId,
       },
     );
     return result;

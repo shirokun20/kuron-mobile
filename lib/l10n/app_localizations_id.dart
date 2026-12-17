@@ -6929,4 +6929,28 @@ class AppLocalizationsId extends AppLocalizations {
 
   @override
   String get sourceOriginConflictConfirm => 'Timpa';
+
+  @override
+  String get videoRelaySection => 'RELAY VIDEO';
+
+  @override
+  String get videoRelayDescription =>
+      'Relay opsional untuk stream Iwara. Mati secara default; aktifkan hanya jika pemutaran langsung macet di jaringanmu.';
+
+  @override
+  String get videoRelayEnabled => 'Aktifkan relay video Iwara';
+
+  @override
+  String get videoRelayEnabledDescription =>
+      'Arahkan stream Iwara lewat URL relay milikmu (Cloudflare Worker sendiri atau instance publik).';
+
+  @override
+  String get videoRelayUrlTemplate => 'Template URL relay';
+
+  @override
+  String get videoRelayUrlTemplateHint =>
+      'Tempel URL template lengkap, atau cukup domainnya — domain saja otomatis menjadi bentuk /view.';
+
+  @override
+  String get videoRelayUsePreset => 'Pakai preset relay publik';
 }

@@ -418,6 +418,17 @@ extension _GenericRestDetailParsers on GenericRestAdapter {
     return str.isEmpty ? null : str;
   }
 
+  // Extract a de-duplicated string list (e.g. `api.images.cdnFallbackHosts`).
+  List<String> _readStringList(Object? raw) {
+    if (raw is! List) return const [];
+    final out = <String>[];
+    for (final item in raw) {
+      final s = item?.toString().trim() ?? '';
+      if (s.isNotEmpty && !out.contains(s)) out.add(s);
+    }
+    return out;
+  }
+
   Content _emptyContent(String id) => Content(
     id: id,
     sourceId: _sourceId,

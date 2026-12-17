@@ -750,6 +750,14 @@ class EmbedHostExtractor {
       r'(?:(?:https?:)?//)[^\s\x22\x27<>\\]+\.m3u8[^\s\x22\x27<>\\]*',
       caseSensitive: false,
     );
+    // LK21 `streamrevlino.xyz` serves its HLS playlist as `.txt`
+    // (`.../links.hls3/master.txt`, `index-v1-a1.txt`): match HLS-ish `.txt`
+    // basenames alongside `.m3u8`, absolute or relative. A bare `.txt` match
+    // would misclassify subtitles/robots as HLS, so the stem is required.
+    final txtRegex = RegExp(
+      r'(?:(?:https?:)?//)[^\s\x22\x27<>\\]*?/(?:master|playlist|chunklist|media|index[^/\s\x22\x27<>\\]*|links[^/\s\x22\x27<>\\]*\.hls\d*)[^\s\x22\x27<>\\]*\.txt(?:[?#][^\s\x22\x27<>\\]*)?',
+      caseSensitive: false,
+    );
     final out = <VideoStreamSource>[];
     final seen = <String>{};
     // Hotlink guard for hosts that check it (morencius `/stream/...`).
@@ -760,9 +768,14 @@ class EmbedHostExtractor {
     final headers = pageOrigin == null
         ? const <String, String>{}
         : <String, String>{'Origin': pageOrigin};
-    // Quoted relative manifests (e.g. morencius `/stream/.../master.m3u8`).
+    // Quoted relative manifests (e.g. morencius `/stream/.../master.m3u8`,
+    // LK21 `streamrevlino.xyz` `/.../master.txt`).
     final relativeRegex = RegExp(
       r'''["'](/[^\s\x22\x27<>\\]+\.m3u8[^\s\x22\x27<>\\]*)["']''',
+      caseSensitive: false,
+    );
+    final relativeTxtRegex = RegExp(
+      r'''["'](/[^\s\x22\x27<>\\]*?/(?:master|playlist|chunklist|media|index[^/\s\x22\x27<>\\]*)[^\s\x22\x27<>\\]*\.txt(?:[?#][^\s\x22\x27<>\\]*)?)["']''',
       caseSensitive: false,
     );
     void addResolved(String? resolved) {
@@ -785,7 +798,13 @@ class EmbedHostExtractor {
       for (final match in regex.allMatches(cleaned)) {
         addResolved(_resolveUrl(_trimUrlTail(match.group(0)!), uri));
       }
+      for (final match in txtRegex.allMatches(cleaned)) {
+        addResolved(_resolveUrl(_trimUrlTail(match.group(0)!), uri));
+      }
       for (final match in relativeRegex.allMatches(cleaned)) {
+        addResolved(_resolveUrl(match.group(1)!, uri));
+      }
+      for (final match in relativeTxtRegex.allMatches(cleaned)) {
         addResolved(_resolveUrl(match.group(1)!, uri));
       }
     }

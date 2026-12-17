@@ -6708,4 +6708,27 @@ class AppLocalizationsZh extends AppLocalizations {
 
   @override
   String get sourceOriginConflictConfirm => '覆盖';
+
+  @override
+  String get videoRelaySection => '视频中继';
+
+  @override
+  String get videoRelayDescription => 'Iwara 串流的可选中继。默认关闭；仅在你的网络直接播放卡顿时启用。';
+
+  @override
+  String get videoRelayEnabled => '启用 Iwara 视频中继';
+
+  @override
+  String get videoRelayEnabledDescription =>
+      '通过你的中继 URL（自建 Cloudflare Worker 或公共实例）播放 Iwara 串流。';
+
+  @override
+  String get videoRelayUrlTemplate => '中继 URL 模板';
+
+  @override
+  String get videoRelayUrlTemplateHint =>
+      '粘贴完整模板 URL，或仅填域名——纯域名会自动补全为 /view 形式。';
+
+  @override
+  String get videoRelayUsePreset => '使用公共中继预设';
 }

@@ -195,6 +195,7 @@ abstract class KuronNativePlatform extends PlatformInterface {
     List<String> webSourceHostKeywords = const [],
     List<String> extraAdHosts = const [],
     List<String> webAllowedHosts = const [],
+    String? sourceId,
   }) {
     throw UnimplementedError('openVideoPlayer() has not been implemented.');
   }
@@ -213,6 +214,7 @@ abstract class KuronNativePlatform extends PlatformInterface {
     List<String> webSourceHostKeywords = const [],
     List<String> extraAdHosts = const [],
     List<String> webAllowedHosts = const [],
+    String? sourceId,
   }) {
     throw UnimplementedError('openVideoPlaylist() has not been implemented.');
   }
@@ -234,6 +236,7 @@ abstract class KuronNativePlatform extends PlatformInterface {
     List<String> webSourceHostKeywords = const [],
     List<String> extraAdHosts = const [],
     List<String> webAllowedHosts = const [],
+    String? sourceId,
   }) {
     throw UnimplementedError(
       'openTrackedVideoPlaylist() has not been implemented.',
@@ -243,9 +246,7 @@ abstract class KuronNativePlatform extends PlatformInterface {
   /// Broadcast stream of progress snapshots emitted by the native player via
   /// `kuron_native/video_progress`.
   Stream<Map<String, dynamic>> get videoProgressEvents {
-    throw UnimplementedError(
-      'videoProgressEvents has not been implemented.',
-    );
+    throw UnimplementedError('videoProgressEvents has not been implemented.');
   }
 
   // Clears all cookies from the native WebView.

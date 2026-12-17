@@ -7,6 +7,7 @@ import 'package:go_router/go_router.dart';
 import 'package:logger/web.dart';
 import 'package:kuron_native/kuron_native.dart';
 import 'package:share_plus/share_plus.dart';
+import 'package:url_launcher/url_launcher.dart';
 import 'package:nhasixapp/core/constants/design_tokens.dart';
 import 'package:nhasixapp/core/constants/text_style_const.dart';
 import 'package:nhasixapp/l10n/app_localizations.dart';
@@ -2482,9 +2483,26 @@ class _DetailScreenState extends State<DetailScreen> {
       case 'copy_link':
         _copyContentLink(content);
         break;
+      case 'open_browser':
+        _openInBrowser(content);
+        break;
       case 'manage_collections':
         _showManageCollectionsSheet(content);
         break;
+    }
+  }
+
+  // Open the canonical public web URL for the content in an external browser.
+  Future<void> _openInBrowser(Content content) async {
+    final rawUrl = _buildContentUrl(content);
+    final uri = Uri.tryParse(rawUrl);
+    if (uri == null || (uri.scheme != 'http' && uri.scheme != 'https')) {
+      return;
+    }
+    try {
+      await launchUrl(uri, mode: LaunchMode.externalApplication);
+    } catch (e) {
+      Logger().e('Error opening browser link: $e');
     }
   }
 

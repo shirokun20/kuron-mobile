@@ -33,6 +33,38 @@ internal class WebViewRedirectLoopGuardTest {
     }
 
     @Test
+    fun `alternating a b a cycle breaks the loop`() {
+        var now = 0L
+        val guard = guard { now }
+        assertFalse(guard.shouldBreak("https://lk21.test/eps/movie-1/"))
+        now = 100
+        assertFalse(guard.shouldBreak("https://voe.sx/e/abc"))
+        now = 200
+        assertFalse(guard.shouldBreak("https://lk21.test/eps/movie-1/"))
+        now = 300
+        assertFalse(guard.shouldBreak("https://voe.sx/e/abc"))
+        now = 400
+        assertTrue(guard.shouldBreak("https://lk21.test/eps/movie-1/"))
+    }
+
+    @Test
+    fun `cycle counting stays inside the window`() {
+        var now = 0L
+        val guard = guard { now }
+        assertFalse(guard.shouldBreak("https://voe.sx/e/abc"))
+        now = 100
+        assertFalse(guard.shouldBreak("https://voe.sx/e_OTHER/"))
+        // Both early visits age out of the 2s window here.
+        now = 5_000
+        assertFalse(guard.shouldBreak("https://voe.sx/e/abc"))
+        now = 5_100
+        assertFalse(guard.shouldBreak("https://voe.sx/e_OTHER/"))
+        now = 5_200
+        // Only two in-window hits: no break.
+        assertFalse(guard.shouldBreak("https://voe.sx/e/abc"))
+    }
+
+    @Test
     fun `different paths and hosts never break`() {
         val guard = guard { 0L }
         assertFalse(guard.shouldBreak("https://lk21.test/eps/movie-1/"))

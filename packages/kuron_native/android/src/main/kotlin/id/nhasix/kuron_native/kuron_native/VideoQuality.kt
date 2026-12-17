@@ -83,13 +83,50 @@ object VideoQualitySelector {
         params.overrides.values.any { it.type == C.TRACK_TYPE_VIDEO }
 
     /**
-     * Appends the source's known [qualityHeight] to its Sources-dialog label,
-     * unless the label already carries a height (`720p`, `1080P`, ...).
+     * Normalizes a source label for the Sources/Quality dialogs. Bare
+     * resolution labels (`540`, `360`) read as `540p`/`360p`, and the
+     * original file (`Source`) reads as `Source (Original)`; anything
+     * already carrying a height (`720p`, `1080P`, ...) is left alone.
      */
     fun formatSourceLabel(label: String, qualityHeight: Int?): String {
-        if (qualityHeight == null || qualityHeight <= 0) return label
-        if (HEIGHT_IN_LABEL.matcher(label).find()) return label
-        return "$label (${qualityHeight}p)"
+        val trimmed = label.trim()
+        if (trimmed.isEmpty()) return label
+        if (trimmed.equals("Source", ignoreCase = true)) return "Source (Original)"
+        if (trimmed.contains("(Original)")) return trimmed
+        val height = qualityHeight?.takeIf { it > 0 }
+        if (height != null) {
+            if (HEIGHT_IN_LABEL.matcher(trimmed).find()) return trimmed
+            if (trimmed == height.toString()) return "${height}p"
+            return "$trimmed (${height}p)"
+        }
+        // No known height: a bare numeric label is still a resolution.
+        if (trimmed.matches(Regex("^\\d{3,4}$"))) return "${trimmed}p"
+        return label
+    }
+
+    /**
+     * Progressive multi-resolution options for the Quality menu: one entry
+     * per distinct [VideoStreamEntry.qualityHeight] among server-less
+     * (`serverId == null`) progressive sources (Iwara `540p`/`360p`/
+     * `Source`), tallest first with the original (`null` height) last.
+     * Single-resolution or server-based lists return empty — those stay in
+     * the Sources dialog only.
+     */
+    fun collectProgressiveQualityOptions(
+        sources: List<VideoStreamEntry>,
+    ): List<VideoStreamEntry> {
+        val candidates = sources.filter {
+            it.isNativePlayable && it.kind == "progressive" && it.serverId == null
+        }
+        if (candidates.size < 2) return emptyList()
+        val options = candidates
+            .groupBy { it.qualityHeight }
+            .map { (_, same) -> same.first() }
+            .sortedWith(
+                compareByDescending<VideoStreamEntry> { it.qualityHeight ?: -1 },
+            )
+        if (options.size < 2) return emptyList()
+        return options
     }
 
     private data class Candidate(

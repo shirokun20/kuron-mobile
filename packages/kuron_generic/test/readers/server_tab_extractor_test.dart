@@ -482,6 +482,195 @@ void main() {
     );
   });
 
+  group('ServerTabExtractor default embedSelector (Item 120)', () {
+    test(
+      'formAjax matches data-src-only iframes without config override',
+      () async {
+        final dio = Dio(BaseOptions(baseUrl: 'https://lk21layarkaca21.cam'));
+        final adapter = DioAdapter(dio: dio);
+        const chapterUrl = 'https://lk21layarkaca21.cam/eps/sample-ep-9/';
+        const html = '''
+        <div id="muvipro_player_content_id" data-id="4242">
+          <div id="p1" class="tab-content-ajax"></div>
+        </div>
+        <ul class="muvipro-player-tabs">
+          <li><a href="#p1" id="player1">Server 1</a></li>
+        </ul>
+      ''';
+
+        adapter.onPost(
+          '/wp-admin/admin-ajax.php',
+          (server) => server.reply(
+            200,
+            '<iframe data-src="https://player.abyssplayer.com/embed/nosrc"></iframe>',
+            headers: {
+              Headers.contentTypeHeader: ['text/html; charset=utf-8'],
+            },
+          ),
+          data: {
+            'action': 'muvipro_player_content',
+            'tab': 'p1',
+            'post_id': '4242',
+          },
+        );
+
+        // No `embedSelector` key: the default must include `iframe[data-src]`.
+        final results = await ServerTabExtractor.extractFormAjaxEmbeds(
+          dio: dio,
+          html: html,
+          chapterUrl: chapterUrl,
+          config: const {
+            'mode': 'formAjax',
+            'container': '#muvipro_player_content_id',
+            'tabSelector': 'ul.muvipro-player-tabs > li > a[href]',
+            'endpoint': '/wp-admin/admin-ajax.php',
+            'action': 'muvipro_player_content',
+          },
+        );
+
+        expect(results, hasLength(1));
+        expect(
+          results.single.embedUrl,
+          'https://player.abyssplayer.com/embed/nosrc',
+        );
+      },
+    );
+
+    test(
+      'formGet matches data-src-only iframes without config override',
+      () async {
+        final dio = Dio();
+        const chapterUrl = 'https://new39.ngefilm.site/omega-2026/';
+        dio.interceptors.add(
+          InterceptorsWrapper(
+            onRequest: (options, handler) {
+              if (options.uri.toString() == '$chapterUrl?player=1') {
+                return handler.resolve(
+                  Response(
+                    requestOptions: options,
+                    statusCode: 200,
+                    data: '<iframe data-src="https://morencius.com/embed/nosrc"></iframe>',
+                  ),
+                );
+              }
+              return handler.resolve(
+                Response(requestOptions: options, statusCode: 404),
+              );
+            },
+          ),
+        );
+
+        // No `embedSelector` key: the default must include `iframe[data-src]`.
+        final results = await ServerTabExtractor.extractFormGetEmbeds(
+          dio: dio,
+          html:
+              '<ul class="muvipro-player-tabs">'
+              '<li><a href="?player=1">Server Morencius</a></li></ul>',
+          chapterUrl: chapterUrl,
+          config: const {
+            'mode': 'formGet',
+            'tabSelector': '.muvipro-player-tabs a[href]',
+          },
+        );
+
+        expect(results, hasLength(1));
+        expect(results.single.embedUrl, 'https://morencius.com/embed/nosrc');
+      },
+    );
+  });
+
+  group('ServerTabExtractor data-src placeholder fallback (Item 120)', () {
+    test('formGet falls back for empty and about:blank src', () async {
+      final dio = Dio();
+      const chapterUrl = 'https://new39.ngefilm.site/omega-2026/';
+      dio.interceptors.add(
+        InterceptorsWrapper(
+          onRequest: (options, handler) {
+            final path = options.uri.toString();
+            if (path == '$chapterUrl?player=1') {
+              return handler.resolve(
+                Response(
+                  requestOptions: options,
+                  statusCode: 200,
+                  data: '<iframe src="" data-src="https://morencius.com/embed/empty"></iframe>',
+                ),
+              );
+            }
+            if (path == '$chapterUrl?player=2') {
+              return handler.resolve(
+                Response(
+                  requestOptions: options,
+                  statusCode: 200,
+                  data: '<iframe src="about:blank" data-src="https://morencius.com/embed/blank"></iframe>',
+                ),
+              );
+            }
+            return handler.resolve(
+              Response(requestOptions: options, statusCode: 404),
+            );
+          },
+        ),
+      );
+
+      final results = await ServerTabExtractor.extractFormGetEmbeds(
+        dio: dio,
+        html:
+            '<ul class="muvipro-player-tabs">'
+            '<li><a href="?player=1">Server Morencius</a></li>'
+            '<li><a href="?player=2">Server Moren 2</a></li></ul>',
+        chapterUrl: chapterUrl,
+        config: const {
+          'mode': 'formGet',
+          'tabSelector': '.muvipro-player-tabs a[href]',
+        },
+      );
+
+      expect(results, hasLength(2));
+      expect(results[0].embedUrl, 'https://morencius.com/embed/empty');
+      expect(results[1].embedUrl, 'https://morencius.com/embed/blank');
+    });
+  });
+
+  group(
+    'ServerTabExtractor.isUnresolvedPageCandidate subdomains (Item 120)',
+    () {
+      const chapterUrl = 'https://new39.ngefilm.site/omega-2026/';
+
+      test('accepts a subdomain of a confirmed embed host', () {
+        expect(
+          ServerTabExtractor.isUnresolvedPageCandidate(
+            embedUrl: 'https://edge1-frankfurt-sprintcdn.owphbf24.com/e/abc',
+            chapterUrl: chapterUrl,
+            allowedHosts: {'owphbf24.com'},
+          ),
+          isTrue,
+        );
+      });
+
+      test('rejects suffix coincidences without a dot boundary', () {
+        expect(
+          ServerTabExtractor.isUnresolvedPageCandidate(
+            embedUrl: 'https://eviltiktokcdn.com/e/x',
+            chapterUrl: chapterUrl,
+            allowedHosts: {'tiktokcdn.com'},
+          ),
+          isFalse,
+        );
+      });
+
+      test('accepts a subdomain of the chapter host', () {
+        expect(
+          ServerTabExtractor.isUnresolvedPageCandidate(
+            embedUrl: 'https://cdn.new39.ngefilm.site/e/x',
+            chapterUrl: chapterUrl,
+            allowedHosts: const {},
+          ),
+          isTrue,
+        );
+      });
+    },
+  );
+
   group('ServerTabExtractor.isUnresolvedPageCandidate (A2)', () {
     const chapterUrl = 'https://new39.ngefilm.site/omega-2026/';
 

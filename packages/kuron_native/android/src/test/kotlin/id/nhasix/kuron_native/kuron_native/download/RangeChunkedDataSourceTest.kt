@@ -418,6 +418,10 @@ class RangeChunkedDataSourceTest {
             .readTimeout(2, TimeUnit.SECONDS)
             .build()
         origin.hangHosts.add("asta.iwara.tv")
+        // Item 120: the pre-race probes hime too, so hime refuses the probe
+        // span to keep the pinned winner deterministic.
+        origin.failStatusHosts["hime.iwara.tv"] = 500
+        origin.failStatusStarts.add(0L)
         val path = "/view/AbC123?token=xyz&expires=9"
         val source = newSource(iwaraClient)
         val opened = source.open(
@@ -688,7 +692,11 @@ class RangeChunkedDataSourceTest {
         // Item 112: moov seeks and CacheDataSource fragment re-opens create a
         // fresh instance per open() — the session override must survive
         // close() instead of resetting to the slow origin on every seek.
+        // Item 120: the pre-race probes hime too, so hime refuses the probe
+        // span to keep the pinned winner deterministic.
         origin.hangHosts.add("asta.iwara.tv")
+        origin.failStatusHosts["hime.iwara.tv"] = 500
+        origin.failStatusStarts.add(0L)
         val factory = RangeChunkedDataSourceFactory(iwaraClient())
         val path = "/view/persist1?token=x"
         val first = factory.createDataSource()
@@ -750,6 +758,10 @@ class RangeChunkedDataSourceTest {
             .readTimeout(30, TimeUnit.SECONDS)
             .build()
         val factory = RangeChunkedDataSourceFactory(slowClient)
+        // Item 120: pin the dripping origin so the multi-CDN pre-race is
+        // skipped and this test keeps exercising the mid-chunk slow-drip
+        // abort (not the race bypass).
+        factory.failoverSession.pinOverride("asta.iwara.tv")
         val source = factory.createDataSource()
         val t0 = System.nanoTime()
         source.open(
@@ -814,7 +826,13 @@ class RangeChunkedDataSourceTest {
     fun concurrentInstancesSharingFactoryDoNotSkipMikoto() {
         // Review finding: two instances racing on the same stalled origin
         // must converge on mikoto — never double-advance past it to hime.
+        // Item 120: the multi-CDN pre-race probes hime by design, so hime
+        // refuses the probe (500 on the probe span) to keep the winner
+        // deterministic; the no-double-advance invariant now lives in
+        // tryAdvance (see staleFailoverAttemptRetriesCurrentOverride).
         origin.hangHosts.add("asta.iwara.tv")
+        origin.failStatusHosts["hime.iwara.tv"] = 500
+        origin.failStatusStarts.add(0L)
         val factory = RangeChunkedDataSourceFactory(iwaraClient())
         val url = "http://asta.iwara.tv:${origin.port}/view/race1"
         val length = 4096L
@@ -851,9 +869,332 @@ class RangeChunkedDataSourceTest {
             hosts.any { it.startsWith("mikoto.iwara.tv:") },
             "no failover to mikoto.iwara.tv: $hosts",
         )
+    }
+
+    @Test
+    fun streamKeySurvivesIwaraFailoverButSplitsResolution() {
+        val sd = streamKeyOf("http://asta.iwara.tv/view?expires=1&filename=abc_540.mp4")
+        val same = streamKeyOf("http://mikoto.iwara.tv/view?expires=1&filename=abc_540.mp4")
+        assertEquals(sd, same, "failover must share chunks for the same video")
+        val res360 = streamKeyOf("http://mikoto.iwara.tv/view?expires=1&filename=abc_360.mp4")
+        assertTrue(res360 != sd, "resolution switch must not share chunks")
+        val other = streamKeyOf("http://mikoto.iwara.tv/view?expires=1&filename=xyz_540.mp4")
+        assertTrue(other != sd, "video switch must not share chunks")
+    }
+
+    @Test
+    fun streamKeyKeepsHostForNonIwara() {
         assertTrue(
-            hosts.none { it.startsWith("hime.iwara.tv:") },
-            "racing instances double-advanced past mikoto: $hosts",
+            streamKeyOf("http://cdn-a.example/v.mp4") !=
+                streamKeyOf("http://cdn-b.example/v.mp4"),
+        )
+    }
+
+    @Test
+    fun sharedCacheNeverServesAnotherUrlsBytes() {
+        val factory = RangeChunkedDataSourceFactory(OkHttpClient())
+        val first = factory.createDataSource()
+        first.open(DataSpec(mockUri("$baseUrl/video-a"), 0L, TOTAL))
+        try {
+            readFully(first, TOTAL)
+        } finally {
+            first.close()
+        }
+        val headFetchesAfterFirst = requestedRanges.count { it.startsWith("0-") }
+        assertTrue(headFetchesAfterFirst > 0, "expected a chunk-0 fetch: $requestedRanges")
+
+        // Same factory, different URL: chunk 0 must be refetched from the
+        // network, never adopted from video-a's shared entry.
+        val second = factory.createDataSource()
+        second.open(DataSpec(mockUri("$baseUrl/video-b"), 0L, 4096L))
+        try {
+            readFully(second, 4096L)
+        } finally {
+            second.close()
+        }
+        assertTrue(
+            requestedRanges.count { it.startsWith("0-") } > headFetchesAfterFirst,
+            "video-b adopted video-a's chunk 0 from the shared cache: $requestedRanges",
+        )
+    }
+
+    @Test
+    fun closeAllClearsSharedChunksAndBumpsGeneration() {
+        val factory = RangeChunkedDataSourceFactory(OkHttpClient())
+        val gen0 = factory.currentFactoryGeneration()
+        val s = factory.createDataSource()
+        s.open(DataSpec(mockUri("$baseUrl/video"), 0L, 4096L))
+        try {
+            readFully(s, 4096L)
+        } finally {
+            s.close()
+        }
+        assertTrue(factory.sharedChunks.isNotEmpty(), "expected shared chunks after read")
+        factory.closeAll()
+        assertTrue(factory.sharedChunks.isEmpty(), "closeAll must clear shared chunks")
+        assertEquals(gen0 + 1, factory.currentFactoryGeneration())
+    }
+
+    @Test
+    fun prefetchStaysInsideTheFragment() {
+        val source = newSource()
+        val length = 100L
+        source.open(DataSpec(mockUri("$baseUrl/video"), 0L, length))
+        try {
+            readFully(source, length)
+            // Let any stray prefetch jobs fire: with the clamp, none exist.
+            Thread.sleep(500)
+        } finally {
+            source.close()
+        }
+        for (range in requestedRanges.toList()) {
+            val (start, end) = range.split("-").map(String::toLong)
+            assertTrue(start >= 0, "negative fetch: $range")
+            assertTrue(end < CHUNK, "prefetch escaped the 100-byte fragment: $range")
+        }
+    }
+
+    @Test
+    fun slowThresholdScalesWithResolution() {
+        // Item 120: <= 540p tolerates a 250 kB/s floor; >= 720p / Source /
+        // unknown heights need 750 kB/s.
+        assertEquals(250_000L, RangeChunkedDataSource.slowThresholdFor(540))
+        assertEquals(250_000L, RangeChunkedDataSource.slowThresholdFor(360))
+        assertEquals(750_000L, RangeChunkedDataSource.slowThresholdFor(541))
+        assertEquals(750_000L, RangeChunkedDataSource.slowThresholdFor(720))
+        assertEquals(750_000L, RangeChunkedDataSource.slowThresholdFor(1080))
+        assertEquals(750_000L, RangeChunkedDataSource.slowThresholdFor(null))
+    }
+
+    @Test
+    fun relayUrlHelpersUnwrapAndClassify() {
+        // Item 120: a relayed URL carries the direct Iwara view URL in `?url=`.
+        val inner = "http://asta.iwara.tv/view?filename=a_540.mp4&expires=1"
+        val relayed =
+            "https://ss.ixq.pp.ua/view?url=" +
+                java.net.URLEncoder.encode(inner, "UTF-8")
+        assertTrue(RangeChunkedDataSource.isIwaraViewUrl(inner))
+        // The relay host itself is not Iwara — only the unwrapped URL is.
+        assertTrue(!RangeChunkedDataSource.isIwaraViewUrl(relayed))
+        assertEquals(inner, RangeChunkedDataSource.relayDirectUrl(relayed))
+        assertEquals(null, RangeChunkedDataSource.relayDirectUrl(inner))
+        assertEquals(
+            null,
+            RangeChunkedDataSource.relayDirectUrl("https://ss.ixq.pp.ua/view?x=1"),
+        )
+        // Relay and inner key identically, so relay→direct fallback reuses
+        // cached chunks instead of refetching them.
+        assertEquals(streamKeyOf(inner), streamKeyOf(relayed))
+    }
+
+    @Test
+    fun relayFallbackSessionIsOneShot() {
+        val session = IwaraFailoverSession()
+        assertEquals(null, session.directOverride())
+        assertTrue(session.tryRelayFallback("http://asta.iwara.tv/view?x=1"))
+        assertEquals(
+            "http://asta.iwara.tv/view?x=1",
+            session.directOverride(),
+        )
+        assertTrue(!session.tryRelayFallback("http://hime.iwara.tv/view?x=2"))
+        assertEquals(
+            "http://asta.iwara.tv/view?x=1",
+            session.directOverride(),
+        )
+    }
+
+    @Test
+    fun relayFallbackMovesOriginSoFailoverAdvancesToHime() {
+        // Item 120 review: after the relay→direct switch the session origin
+        // must be the direct host, or the next failure loops on the first
+        // direct node instead of advancing through cdnFallbackHosts.
+        val session = IwaraFailoverSession()
+        assertTrue(session.tryRelayFallback("http://asta.iwara.tv/view?x=1"))
+        assertEquals("mikoto.iwara.tv", session.tryAdvance("asta.iwara.tv"))
+        assertEquals("hime.iwara.tv", session.tryAdvance("mikoto.iwara.tv"))
+        assertEquals(null, session.tryAdvance("hime.iwara.tv"))
+    }
+
+    @Test
+    fun nextFailoverHostHonorsCustomFallbacks() {
+        assertEquals(
+            "hime.iwara.tv",
+            RangeChunkedDataSource.nextFailoverHost(
+                "asta.iwara.tv",
+                "asta.iwara.tv",
+                setOf("asta.iwara.tv"),
+                listOf("hime.iwara.tv"),
+            ),
+        )
+        assertEquals(
+            null,
+            RangeChunkedDataSource.nextFailoverHost(
+                "hime.iwara.tv",
+                "hime.iwara.tv",
+                setOf("asta.iwara.tv", "hime.iwara.tv"),
+                listOf("hime.iwara.tv"),
+            ),
+        )
+    }
+
+    @Test
+    fun range429OnRelayFallsBackToDirectUrl() {
+        // Item 120: a retryable relay failure (429 here) switches the session
+        // to the direct `*.iwara.tv/view` URL from `?url=` — once, bounded.
+        val inner =
+            "http://asta.iwara.tv:${origin.port}/view/direct1?expires=1"
+        val relayed =
+            "http://relay.example:${origin.port}/view?url=" +
+                java.net.URLEncoder.encode(inner, "UTF-8")
+        origin.failStatusHosts["relay.example"] = 429
+        origin.failStatusStarts.add(0L)
+        val relayDns = Dns { hostname ->
+            if (hostname.endsWith("iwara.tv") || hostname == "relay.example") {
+                listOf(InetAddress.getByName("127.0.0.1"))
+            } else {
+                Dns.SYSTEM.lookup(hostname)
+            }
+        }
+        val relayClient = OkHttpClient.Builder()
+            .dns(relayDns)
+            .connectTimeout(5, TimeUnit.SECONDS)
+            .readTimeout(5, TimeUnit.SECONDS)
+            .build()
+        val factory = RangeChunkedDataSourceFactory(relayClient)
+        val source = factory.createDataSource()
+        source.open(DataSpec(mockUri(relayed), 0L, TOTAL))
+        try {
+            assertContentEquals(content, readFully(source, TOTAL))
+        } finally {
+            source.close()
+        }
+        assertEquals(inner, factory.failoverSession.directOverride())
+        val ranges = requestedRanges.toList()
+        // Relayed URLs skip the multi-CDN race (single-homed relay host):
+        // no 256 KiB probe is ever sent.
+        assertTrue(
+            ranges.none { it == "0-262143" },
+            "relay URL must not pre-race: $ranges",
+        )
+        // The relay attempt refused ranges; the direct retry fetched chunk 0.
+        assertTrue(
+            ranges.any { it == "0-${CHUNK - 1}" },
+            "direct retry missing: $ranges",
+        )
+    }
+
+    @Test
+    fun relayFallbackThenOriginFailureAdvancesToMikoto() {
+        // Item 120 review: relay 429 → direct URL, then the direct origin
+        // 500s → failover must advance to mikoto, not loop on the direct
+        // node (baseHost moved off the relay host by tryRelayFallback).
+        val inner =
+            "http://asta.iwara.tv:${origin.port}/view/direct2?expires=1"
+        val relayed =
+            "http://relay.example:${origin.port}/view?url=" +
+                java.net.URLEncoder.encode(inner, "UTF-8")
+        origin.failStatusHosts["relay.example"] = 429
+        origin.failStatusHosts["asta.iwara.tv"] = 500
+        origin.failStatusStarts.add(0L)
+        val relayDns = Dns { hostname ->
+            if (hostname.endsWith("iwara.tv") || hostname == "relay.example") {
+                listOf(InetAddress.getByName("127.0.0.1"))
+            } else {
+                Dns.SYSTEM.lookup(hostname)
+            }
+        }
+        val relayClient = OkHttpClient.Builder()
+            .dns(relayDns)
+            .connectTimeout(5, TimeUnit.SECONDS)
+            .readTimeout(5, TimeUnit.SECONDS)
+            .build()
+        val factory = RangeChunkedDataSourceFactory(relayClient)
+        val source = factory.createDataSource()
+        source.open(DataSpec(mockUri(relayed), 0L, TOTAL))
+        try {
+            assertContentEquals(content, readFully(source, TOTAL))
+        } finally {
+            source.close()
+        }
+        assertEquals("mikoto.iwara.tv", factory.failoverSession.override())
+        val hosts = origin.hostHeaders.toList()
+        assertTrue(
+            hosts.any { it.startsWith("mikoto.iwara.tv:") },
+            "failover did not advance to mikoto: $hosts",
+        )
+    }
+
+    @Test
+    fun preRacePinsWinnerSkipsRefusedAndSeedsHead() {
+        // Item 120: dripping origin (probe times out) + refusing hime (500
+        // on the probe span) leave mikoto as the deterministic winner. The
+        // winner is pinned session-wide and its 256 KiB probe seeds chunk 0
+        // (only the remainder is refetched — no full `0-1MiB` fetch).
+        origin.slowDripHosts.add("asta.iwara.tv")
+        origin.failStatusHosts["hime.iwara.tv"] = 500
+        origin.failStatusStarts.add(0L)
+        val factory = RangeChunkedDataSourceFactory(
+            iwaraClient(),
+            qualityHeight = 720,
+        )
+        val url = "http://asta.iwara.tv:${origin.port}/view/race2?expires=1"
+        val first = factory.createDataSource()
+        first.open(DataSpec(mockUri(url), 0L, TOTAL))
+        try {
+            assertContentEquals(content, readFully(first, TOTAL))
+        } finally {
+            first.close()
+        }
+        assertEquals("mikoto.iwara.tv", factory.failoverSession.override())
+        // All three probes are sent (asta's times out client-side but still
+        // registers server-side); only mikoto's 206 completes.
+        val probes = requestedRanges.count { it == "0-262143" }
+        assertEquals(3, probes, "expected asta+mikoto+hime probes: $requestedRanges")
+        assertTrue(
+            requestedRanges.any { it == "262144-${CHUNK - 1}" },
+            "winner remainder not fetched: $requestedRanges",
+        )
+        assertTrue(
+            requestedRanges.none { it == "0-${CHUNK - 1}" },
+            "probe bytes not seeded (full chunk-0 refetch): $requestedRanges",
+        )
+
+        // A fragment re-open reuses the pinned winner without re-racing.
+        val second = factory.createDataSource()
+        second.open(DataSpec(mockUri(url), 0L, 4096L))
+        try {
+            assertContentEquals(
+                content.copyOfRange(0, 4096),
+                readFully(second, 4096L),
+            )
+        } finally {
+            second.close()
+        }
+        assertEquals(
+            3,
+            requestedRanges.count { it == "0-262143" },
+            "re-open must not re-race: $requestedRanges",
+        )
+        assertTrue(
+            requestedRanges.any { it == "0-${CHUNK - 1}" },
+            "re-open must fetch chunk 0 from the winner: $requestedRanges",
+        )
+    }
+
+    @Test
+    fun factoryCarriesQualityHeightAndCdnFallbackHosts() {
+        val factory = RangeChunkedDataSourceFactory(
+            OkHttpClient(),
+            qualityHeight = 360,
+            fallbackHosts = listOf(" HIME.iwara.tv ", ""),
+        )
+        assertEquals(360, factory.qualityHeight)
+        assertEquals(listOf("hime.iwara.tv"), factory.cdnFallbackHosts)
+        // Empty config falls back to the transport default.
+        val plain = RangeChunkedDataSourceFactory(OkHttpClient())
+        assertEquals(
+            RangeChunkedDataSource.IWARA_FALLBACK_HOSTS,
+            plain.cdnFallbackHosts,
         )
     }
 

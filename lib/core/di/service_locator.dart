@@ -1839,6 +1839,7 @@ void _setupCubits() {
     () => SettingsCubit(
       preferencesService: getIt<PreferencesService>(),
       logger: getIt<Logger>(),
+      settingsRepository: getIt<SettingsRepository>(),
     ),
   );
   // Source-anomaly diagnostics (Grup 6 integration): UI contracts bound to
@@ -2090,6 +2091,7 @@ void _setupCubits() {
       userDataRepository: getIt<UserDataRepository>(),
       getChapterImagesUseCase: getIt<GetChapterImagesUseCase>(),
       sourceVideoProfileResolver: getIt<SourceVideoProfileResolver>(),
+      settingsRepository: getIt<SettingsRepository>(),
       logger: getIt<Logger>(),
     ),
   );

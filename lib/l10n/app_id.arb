@@ -3914,5 +3914,12 @@
   "sourceRequiresAppVersion": "Butuh v{version}",
   "sourceOriginConflictTitle": "Asal Manifest Berbeda",
   "sourceOriginConflictBody": "Sumber \"{sourceId}\" saat ini terpasang dari:\n{existingOrigin}\n\nTimpa dengan versi dari:\n{incomingOrigin}?",
-  "sourceOriginConflictConfirm": "Timpa"
+  "sourceOriginConflictConfirm": "Timpa",
+  "videoRelaySection": "RELAY VIDEO",
+  "videoRelayDescription": "Relay opsional untuk stream Iwara. Mati secara default; aktifkan hanya jika pemutaran langsung macet di jaringanmu.",
+  "videoRelayEnabled": "Aktifkan relay video Iwara",
+  "videoRelayEnabledDescription": "Arahkan stream Iwara lewat URL relay milikmu (Cloudflare Worker sendiri atau instance publik).",
+  "videoRelayUrlTemplate": "Template URL relay",
+  "videoRelayUrlTemplateHint": "Tempel URL template lengkap, atau cukup domainnya — domain saja otomatis menjadi bentuk /view.",
+  "videoRelayUsePreset": "Pakai preset relay publik"
 }

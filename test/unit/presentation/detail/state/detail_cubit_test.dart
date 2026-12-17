@@ -720,6 +720,56 @@ void main() {
       expect(noStreamState.videoState.episodeResolveError, isNotNull);
     });
 
+    test(
+      'single-video tube detail auto-resolves streams before Play',
+      () async {
+        when(() => profileResolver.layoutFor('iwara'))
+            .thenReturn(SourceVideoLayout.tube);
+        final videoContent = content(sourceId: 'iwara')
+            .copyWith(id: 'v1', chapters: const []);
+        when(() => getContentDetailUseCase(any()))
+            .thenAnswer((_) async => videoContent);
+        when(() => getChapterImagesUseCase(any())).thenAnswer(
+          (_) async => const ChapterData(
+            images: [],
+            videoSources: [
+              VideoStreamSource(
+                id: 'v1_540',
+                url: 'https://cdn.example/v_540.mp4',
+                kind: VideoStreamKind.progressive,
+                label: '540',
+                qualityHeight: 540,
+              ),
+              VideoStreamSource(
+                id: 'v1_Source',
+                url: 'https://cdn.example/v_source.mp4',
+                kind: VideoStreamKind.progressive,
+                label: 'Source',
+              ),
+            ],
+          ),
+        );
+
+        await cubit.loadContentDetail('v1', sourceId: 'iwara');
+
+        final loaded =
+            await cubit.stream
+                    .firstWhere(
+                      (s) =>
+                          s is DetailLoaded &&
+                          s.videoState.selectedChapterData != null,
+                    )
+                    .timeout(const Duration(seconds: 5))
+                as DetailLoaded;
+        expect(
+          loaded.videoState.selectedChapterData?.effectiveVideoSources,
+          hasLength(2),
+        );
+        expect(loaded.videoState.isResolvingEpisode, isFalse);
+        expect(loaded.videoState.episodeResolveError, isNull);
+      },
+    );
+
     test('openChapter reuses passed resolvedData without refetching', () async {
       final videoContent = content(sourceId: 'otakudesu').copyWith(
         id: 's1',

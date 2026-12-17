@@ -1531,6 +1531,12 @@ class KuronNativePlugin :
                 id.nhasix.kuron_native.kuron_native.VideoPlayerActivity::class.java
             ).apply {
                 putExtra(id.nhasix.kuron_native.kuron_native.VideoPlayerActivity.EXTRA_URL, url)
+                call.argument<String>("sourceId")?.trim()?.takeIf { it.isNotEmpty() }?.let {
+                    putExtra(
+                        id.nhasix.kuron_native.kuron_native.VideoPlayerActivity.EXTRA_SOURCE_ID,
+                        it,
+                    )
+                }
                 if (!referer.isNullOrBlank()) {
                     putExtra(
                         id.nhasix.kuron_native.kuron_native.VideoPlayerActivity.EXTRA_REFERER,
@@ -1579,11 +1585,13 @@ class KuronNativePlugin :
             }
 
             val selectedId = call.argument<String>("selectedSourceId")?.trim()?.takeIf { it.isNotEmpty() }
+            val playlistSourceId = call.argument<String>("sourceId")?.trim()?.takeIf { it.isNotEmpty() }
             val sessionToken = VideoPlaylistSessionStore.put(
                 VideoPlaylistSession(
                     sources = sources,
                     selectedSourceId = selectedId,
                     fallbackPageUrl = fallbackPageUrl,
+                    sourceId = playlistSourceId,
                 )
             )
             val initialUrl = sources.firstOrNull { it.id == selectedId }?.url
@@ -1655,6 +1663,7 @@ class KuronNativePlugin :
                     fallbackPageUrl = fallbackPageUrl,
                     trackingSessionId = sessionId,
                     initialPositionMs = initialPositionMs,
+                    sourceId = call.argument<String>("sourceId")?.trim()?.takeIf { it.isNotEmpty() },
                 )
             )
             val initialUrl = sources.firstOrNull { it.id == selectedId }?.url

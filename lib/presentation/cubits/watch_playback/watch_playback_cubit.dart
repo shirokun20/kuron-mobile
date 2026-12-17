@@ -1,11 +1,14 @@
 // ignore_for_file: prefer_initializing_formals
 import 'dart:async';
 
-import 'package:kuron_core/kuron_core.dart' show ChapterData;
+import 'package:kuron_core/kuron_core.dart'
+    show ChapterData, VideoStreamSource;
+import 'package:kuron_generic/kuron_generic.dart' show IwaraRelay;
 import 'package:logger/logger.dart';
 
 import '../../../core/config/source_video_profile_resolver.dart';
 import '../../../domain/entities/watch_progress.dart';
+import '../../../domain/repositories/settings_repository.dart';
 import '../../../domain/repositories/user_data_repository.dart';
 import '../../../domain/repositories/video_playback_repository.dart';
 import '../../../domain/usecases/content/get_chapter_images_usecase.dart';
@@ -46,11 +49,13 @@ class WatchPlaybackCubit extends BaseCubit<WatchPlaybackState> {
     required UserDataRepository userDataRepository,
     required GetChapterImagesUseCase getChapterImagesUseCase,
     SourceVideoProfileResolver? sourceVideoProfileResolver,
+    SettingsRepository? settingsRepository,
     Logger? logger,
   })  : _videoPlaybackRepository = videoPlaybackRepository,
         _userDataRepository = userDataRepository,
         _getChapterImagesUseCase = getChapterImagesUseCase,
         _sourceVideoProfileResolver = sourceVideoProfileResolver,
+        _settingsRepository = settingsRepository,
         super(
           initialState: const WatchPlaybackState(),
           logger: logger ?? Logger(),
@@ -60,6 +65,40 @@ class WatchPlaybackCubit extends BaseCubit<WatchPlaybackState> {
   final UserDataRepository _userDataRepository;
   final GetChapterImagesUseCase _getChapterImagesUseCase;
   final SourceVideoProfileResolver? _sourceVideoProfileResolver;
+
+  /// App [SettingsRepository] for the Iwara BYO relay ([NetworkSettings]).
+  /// Null in tests/legacy call sites — playback then uses direct URLs.
+  final SettingsRepository? _settingsRepository;
+
+  /// Active BYO Iwara relay template, or null when the relay is
+  /// disabled/unconfigured/unavailable (direct URLs then play).
+  Future<String?> _activeRelayTemplate() async {
+    final repo = _settingsRepository;
+    if (repo == null) return null;
+    try {
+      final settings = await repo.getNetworkSettings();
+      if (!settings.iwaraProxyEnabled) return null;
+      return IwaraRelay.normalizeTemplate(settings.iwaraProxyUrlTemplate);
+    } catch (_) {
+      return null;
+    }
+  }
+
+  /// Wraps every Iwara `view` source in the relay template AFTER kind and
+  /// `expiresAt` were inferred upstream. Only the URL is rewritten — ids,
+  /// kind, headers (per-source `X-Site`), referer and expiry stay untouched,
+  /// so resolution selection and auth survive. Null template = as-is.
+  static List<VideoStreamSource> _relayedSources(
+    List<VideoStreamSource> sources,
+    String? template,
+  ) {
+    final relay = IwaraRelay.normalizeTemplate(template);
+    if (relay == null) return sources;
+    return [
+      for (final s in sources)
+        IwaraRelay.isViewUrl(s.url) ? s.copyWith(url: IwaraRelay.wrap(s.url, relay)) : s,
+    ];
+  }
 
   _ActiveTrackedSession? _activeSession;
   StreamSubscription<VideoProgressEvent>? _progressSubscription;
@@ -112,8 +151,13 @@ class WatchPlaybackCubit extends BaseCubit<WatchPlaybackState> {
             GetChapterImagesParams.fromString(chapterId, sourceId: sourceId),
           );
 
-      final sources = resolvedChapter.effectiveVideoSources;
+      final rawSources = resolvedChapter.effectiveVideoSources;
       final fallbackPageUrl = resolvedChapter.fallbackPageUrl;
+      // Opt-in BYO Iwara relay on the primary playback path: wrap EVERY
+      // resolution entry AFTER kind + expiresAt inference, preserving ids,
+      // kind, headers (per-source X-Site), referer and expiry.
+      final relayTemplate = await _activeRelayTemplate();
+      final sources = _relayedSources(rawSources, relayTemplate);
       if (sources.isEmpty && (fallbackPageUrl?.trim().isEmpty ?? true)) {
         _finishSession(session, errorMessage: 'No playable video stream available.');
         return;
@@ -166,6 +210,8 @@ class WatchPlaybackCubit extends BaseCubit<WatchPlaybackState> {
       final terminal = await _videoPlaybackRepository.openTrackedPlaylist(
         VideoPlaybackLaunchRequest(
           sessionId: sessionId,
+          sourceId: sourceId,
+          iwaraRelayTemplate: relayTemplate,
           sources: [for (final s in sources) s.toMap()],
           initialPositionMs: initialPositionMs,
           selectedSourceId: selected?.id,

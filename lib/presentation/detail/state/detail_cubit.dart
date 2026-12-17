@@ -579,6 +579,11 @@ class DetailCubit extends BaseCubit<DetailState> {
         ),
       );
 
+      // Single-video sources (tube layout, or no chapters at all) resolve
+      // the episode's streams now — non-blocking — so the quality picker is
+      // populated before Play instead of on first tap.
+      _maybeAutoResolveSingleVideo(effectiveVideoChapters);
+
       if (shouldLoadChaptersAsync) {
         // Load initial chapters filtered by the source's default language
         // (e.g. English for MangaDex and MangaFire) so users see the right language first.
@@ -878,6 +883,10 @@ class DetailCubit extends BaseCubit<DetailState> {
           lastUpdated: DateTime.now(),
         ),
       );
+
+      // The chapters lane just landed: single-video sources still need their
+      // streams resolved for the pre-Play quality picker.
+      _maybeAutoResolveSingleVideo(effectiveVideoChapters);
     } catch (e, stackTrace) {
       if (isClosed || (generation != null && generation != _loadGeneration)) {
         return;
@@ -1417,6 +1426,37 @@ class DetailCubit extends BaseCubit<DetailState> {
         ),
       ),
     );
+  }
+
+  /// Auto-resolves streams for single-video content (`tube` layout or no
+  /// chapters) without blocking the caller. No-op when already resolved,
+  /// already resolving, or when there is nothing single to resolve.
+  void _maybeAutoResolveSingleVideo(List<Chapter> effectiveVideoChapters) {
+    final currentState = state;
+    if (currentState is! DetailLoaded || isClosed) return;
+    final videoState = currentState.videoState;
+    if (!videoState.videoLayout.isVideo) return;
+    final isSingle =
+        videoState.videoLayout == SourceVideoLayout.tube ||
+        (currentState.content.chapters?.isEmpty ?? true);
+    if (!isSingle) return;
+    if (videoState.selectedChapterData != null ||
+        videoState.isResolvingEpisode) {
+      return;
+    }
+    final selectedId = videoState.selectedEpisodeId;
+    Chapter? target;
+    for (final chapter in effectiveVideoChapters) {
+      if (chapter.id == selectedId) {
+        target = chapter;
+        break;
+      }
+    }
+    target ??= effectiveVideoChapters.isNotEmpty
+        ? effectiveVideoChapters.first
+        : null;
+    if (target == null) return;
+    unawaited(selectEpisode(target));
   }
 
   /// Selects a server/quality index for the currently resolved episode.

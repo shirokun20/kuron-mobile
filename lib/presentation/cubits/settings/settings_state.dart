@@ -19,26 +19,39 @@ class SettingsLoaded extends SettingsState {
     required this.preferences,
     required this.lastUpdated,
     this.isUpdatingDisguiseMode = false,
+    this.networkSettings,
   });
 
   final UserPreferences preferences;
   final DateTime lastUpdated;
   final bool isUpdatingDisguiseMode;
 
+  /// App [NetworkSettings] (Iwara BYO relay toggle/template). Null when the
+  /// repository is unavailable — the relay section then stays hidden.
+  final NetworkSettings? networkSettings;
+
   @override
-  List<Object?> get props => [preferences, lastUpdated, isUpdatingDisguiseMode];
+  List<Object?> get props => [
+    preferences,
+    lastUpdated,
+    isUpdatingDisguiseMode,
+    networkSettings?.iwaraProxyEnabled,
+    networkSettings?.iwaraProxyUrlTemplate,
+  ];
 
   // Create a copy with updated properties
   SettingsLoaded copyWith({
     UserPreferences? preferences,
     DateTime? lastUpdated,
     bool? isUpdatingDisguiseMode,
+    NetworkSettings? networkSettings,
   }) {
     return SettingsLoaded(
       preferences: preferences ?? this.preferences,
       lastUpdated: lastUpdated ?? this.lastUpdated,
       isUpdatingDisguiseMode:
           isUpdatingDisguiseMode ?? this.isUpdatingDisguiseMode,
+      networkSettings: networkSettings ?? this.networkSettings,
     );
   }
 
@@ -226,10 +239,7 @@ class SettingsLoaded extends SettingsState {
 
 // State when there's an error with settings
 class SettingsError extends SettingsState {
-  const SettingsError({
-    required this.message,
-    required this.errorType,
-  });
+  const SettingsError({required this.message, required this.errorType});
 
   final String message;
   final String errorType;

@@ -5068,5 +5068,12 @@
         "type": "String"
       }
     }
-  }
+  },
+  "videoRelaySection": "VIDEO RELAY",
+  "videoRelayDescription": "Optional relay for Iwara streams. Off by default; enable it only if direct playback stalls on your network.",
+  "videoRelayEnabled": "Enable Iwara video relay",
+  "videoRelayEnabledDescription": "Route Iwara streams through your own relay URL (BYO Cloudflare Worker or public instance).",
+  "videoRelayUrlTemplate": "Relay URL template",
+  "videoRelayUrlTemplateHint": "Paste the full template URL, or just the domain — a bare domain is auto-expanded to its /view form.",
+  "videoRelayUsePreset": "Use public relay preset"
 }

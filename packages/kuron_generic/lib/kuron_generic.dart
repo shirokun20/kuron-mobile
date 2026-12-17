@@ -15,6 +15,7 @@ export 'src/routing/search_query_routing.dart';
 export 'src/readers/base64_html_shell_decoder.dart';
 export 'src/readers/image_bytes_decryptor.dart';
 export 'src/readers/rest_attachment_media.dart';
+export 'src/readers/iwara_relay.dart';
 export 'src/nhentai/nhentai_shapes.dart';
 export 'src/filters/generic_filter_transformer.dart';
 export 'src/generic_http_source.dart';

@@ -426,4 +426,129 @@ void main() {
     expect(chLegacy, isNotNull);
     expect(chLegacy!.videoSources.single.label, '540');
   });
+
+  group('fileUrl BYO relay + cdnFallbackHosts (Item 120)', () {
+    const detailUrl = '$_apiBase/video/E4P8b9bNaJbAHm';
+    const fileUrl =
+        'https://filesq.iwara.tv/file/c7623fb1?expires=1796831112392&hash=abc';
+    final resolutionArray = [
+      {
+        'id': 'ebc28bdc',
+        'name': '360',
+        'src': {
+          'view':
+              '//acheron.iwara.tv/view?hash=h&filename=c7623fb1_360.mp4&path=x&expires=1796831517',
+        },
+        'type': 'video/mp4',
+      },
+      {
+        'id': 'source-id',
+        'name': 'Source',
+        'src': {
+          'view':
+              '//acheron.iwara.tv/view?hash=h2&filename=c7623fb1_Source.mp4&expires=1796831517',
+        },
+        'type': 'video/mp4',
+      },
+    ];
+
+    Map<String, dynamic> relayConfig({
+      Object? template = 'https://ss.ixq.pp.ua/view?url={url}',
+      Object? hosts = const ['mikoto.iwara.tv', 'hime.iwara.tv'],
+    }) {
+      final cfg = _fileUrlConfig();
+      (cfg['api'] as Map<String, dynamic>)['images'] = {
+        'mode': 'fileUrl',
+        'videoReferer': _webReferer,
+        'iwaraRelayEnabled': true,
+        'iwaraRelayUrlTemplate': template,
+        'cdnFallbackHosts': hosts,
+      };
+      (cfg['network'] as Map<String, dynamic>)['headers'] = {
+        'Referer': _webReferer,
+        'X-Site': 'www.iwara.tv',
+      };
+      return cfg;
+    }
+
+    test('wraps every resolution after kind+expiresAt, keeps headers',
+        () async {
+      final dio = Dio(BaseOptions(baseUrl: _apiBase));
+      final m = DioAdapter(dio: dio, matcher: const UrlRequestMatcher());
+      final adapter = _buildAdapter(dio);
+      _stubJson(m, detailUrl, {'id': 'E4P8b9bNaJbAHm', 'fileUrl': fileUrl});
+      _stubJson(m, fileUrl, resolutionArray);
+
+      final result = await adapter.fetchChapterImages(
+        'E4P8b9bNaJbAHm',
+        relayConfig(),
+      );
+      expect(result, isNotNull);
+      expect(result!.videoSources, hasLength(2));
+      for (final s in result.videoSources) {
+        // Still progressive with a valid expiry: inferred BEFORE wrapping.
+        expect(s.kind, VideoStreamKind.progressive);
+        expect(
+          s.expiresAt,
+          DateTime.fromMillisecondsSinceEpoch(1796831517 * 1000, isUtc: true),
+        );
+        // Only the URL is rewritten — per-source X-Site survives.
+        expect(s.headers['X-Site'], 'www.iwara.tv');
+        expect(s.cdnFallbackHosts, ['mikoto.iwara.tv', 'hime.iwara.tv']);
+        expect(
+          s.url.startsWith('https://ss.ixq.pp.ua/view?url='),
+          isTrue,
+          reason: s.label,
+        );
+      }
+    });
+
+    test('bare base template normalizes to /view?url={url}', () async {
+      final dio = Dio(BaseOptions(baseUrl: _apiBase));
+      final m = DioAdapter(dio: dio, matcher: const UrlRequestMatcher());
+      final adapter = _buildAdapter(dio);
+      _stubJson(m, detailUrl, {'id': 'E4P8b9bNaJbAHm', 'fileUrl': fileUrl});
+      _stubJson(m, fileUrl, [resolutionArray.first]);
+
+      final result = await adapter.fetchChapterImages(
+        'E4P8b9bNaJbAHm',
+        relayConfig(template: 'https://ss.ixq.pp.ua'),
+      );
+      expect(result, isNotNull);
+      expect(result!.videoSources, hasLength(1));
+      expect(
+        result.videoSources.single.url.startsWith(
+          'https://ss.ixq.pp.ua/view?url=',
+        ),
+        isTrue,
+      );
+      expect(result.videoSources.single.kind, VideoStreamKind.progressive);
+    });
+
+    test('relay off leaves direct view URLs untouched', () async {
+      final dio = Dio(BaseOptions(baseUrl: _apiBase));
+      final m = DioAdapter(dio: dio, matcher: const UrlRequestMatcher());
+      final adapter = _buildAdapter(dio);
+      _stubJson(m, detailUrl, {'id': 'E4P8b9bNaJbAHm', 'fileUrl': fileUrl});
+      _stubJson(m, fileUrl, [resolutionArray.first]);
+
+      final result = await adapter.fetchChapterImages(
+        'E4P8b9bNaJbAHm',
+        _fileUrlConfig(),
+      );
+      expect(result, isNotNull);
+      expect(result!.videoSources, hasLength(1));
+      expect(
+        result.videoSources.single.url.startsWith(
+          'https://acheron.iwara.tv/view?',
+        ),
+        isTrue,
+      );
+      // Unconfigured hosts default to mikoto/hime at parse time.
+      expect(
+        result.videoSources.single.cdnFallbackHosts,
+        ['mikoto.iwara.tv', 'hime.iwara.tv'],
+      );
+    });
+  });
 }

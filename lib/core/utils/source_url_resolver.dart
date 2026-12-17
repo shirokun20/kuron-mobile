@@ -33,11 +33,17 @@ class SourceUrlResolver {
       return '';
     }
 
-    final urlBuilder = GenericUrlBuilder(baseUrl: baseUrl);
-    final urlPatterns = ((rawConfig['scraper'] as Map?)?['urlPatterns'] as Map?)
+    // Share/Copy Link targets the public web page, not the API endpoint
+    // (e.g. Iwara's `api.iwara.tv` must not leak into shared links).
+    // API request paths keep using [_resolveBaseUrl] untouched.
+    final webBaseUrl = _resolveWebBaseUrl(rawConfig, baseUrl);
+    final urlBuilder = GenericUrlBuilder(baseUrl: webBaseUrl);
+    final urlPatterns =
+        ((rawConfig['scraper'] as Map?)?['urlPatterns'] as Map?)
             ?.cast<String, dynamic>() ??
         const <String, dynamic>{};
-    final apiEndpoints = ((rawConfig['api'] as Map?)?['endpoints'] as Map?)
+    final apiEndpoints =
+        ((rawConfig['api'] as Map?)?['endpoints'] as Map?)
             ?.cast<String, dynamic>() ??
         const <String, dynamic>{};
 
@@ -48,7 +54,8 @@ class SourceUrlResolver {
       }
     }
 
-    final detailTemplate = _patternUrl(urlPatterns['detail']) ??
+    final detailTemplate =
+        _patternUrl(urlPatterns['detail']) ??
         _patternUrl(apiEndpoints['contentUrl']) ??
         _patternUrl(apiEndpoints['detail']);
     if (detailTemplate != null && detailTemplate.isNotEmpty) {
@@ -56,6 +63,38 @@ class SourceUrlResolver {
     }
 
     return '';
+  }
+
+  /// Public web base for share/copy-link URLs. Prefers the config's
+  /// `ui.openInBrowserUrl` (Iwara keeps it under `ui`), then a top-level
+  /// `openInBrowserUrl`, then strips a leading `api.` host prefix off the
+  /// API [baseUrl] as a last resort.
+  static String _resolveWebBaseUrl(
+    Map<String, dynamic> rawConfig,
+    String baseUrl,
+  ) {
+    final ui = (rawConfig['ui'] as Map?)?.cast<String, dynamic>();
+    final candidates = <dynamic>[
+      ui?['openInBrowserUrl'],
+      rawConfig['openInBrowserUrl'],
+    ];
+    for (final candidate in candidates) {
+      var value = candidate?.toString().trim() ?? '';
+      // Templates start with `/…`; drop a trailing `/` so the join never
+      // produces `host//path`.
+      while (value.length > 1 && value.endsWith('/')) {
+        value = value.substring(0, value.length - 1);
+      }
+      if (value.isNotEmpty) {
+        return value;
+      }
+    }
+    final uri = Uri.tryParse(baseUrl);
+    final host = uri?.host ?? '';
+    if (uri != null && host.toLowerCase().startsWith('api.')) {
+      return uri.replace(host: host.substring('api.'.length)).toString();
+    }
+    return baseUrl;
   }
 
   static String _resolveBaseUrl(Map<String, dynamic> rawConfig) {

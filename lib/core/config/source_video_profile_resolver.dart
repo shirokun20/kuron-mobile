@@ -462,11 +462,28 @@ class WebPlayerConfig {
         ? rawSelector.trim()
         : null;
 
+    // The WebView fallback allow-list merges every video-host signal: the
+    // sniff gate (`allowedHosts`), the confirmed embed family (`embedHosts`,
+    // e.g. `player.abyssplayer.com`), and the source's own first-party host
+    // from `baseUrl` — so chapter-page navigations are never ad-blocked.
+    final mergedHosts = _hostList([
+      ..._stringList(video['allowedHosts']),
+      ..._stringList(video['embedHosts']),
+    ]);
+    final baseHost =
+        Uri.tryParse(rawConfig?['baseUrl']?.toString() ?? '')?.host
+            .trim()
+            .toLowerCase() ??
+        '';
+    if (baseHost.isNotEmpty && !mergedHosts.contains(baseHost)) {
+      mergedHosts.add(baseHost);
+    }
+
     return WebPlayerConfig(
       sourceStripSelector: stripSelector,
       sourceHostKeywords: _stringList(video['webSourceHostKeywords']),
       extraAdHosts: _stringList(video['extraAdHosts']),
-      webAllowedHosts: _hostList(video['allowedHosts']),
+      webAllowedHosts: mergedHosts,
     );
   }
 

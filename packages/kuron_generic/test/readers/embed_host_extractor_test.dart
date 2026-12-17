@@ -462,6 +462,55 @@ var player = {"sources":[{"file":"/stream/abc123/master.m3u8?token=xyz","label":
       },
     );
 
+    test('LK21 streamrevlino absolute master.txt and index-v1-a1.txt classify as HLS', () async {
+      const html = r'''
+<script>
+var player = {file: "https://cdn.rev.example/links.hls3/master.txt?token=xyz"};
+var alt = "https://cdn.rev.example/vid/index-v1-a1.txt";
+var sub = "https://cdn.rev.example/subs/id.srt";
+</script>
+''';
+      final sources = await EmbedHostExtractor.extract(
+        dio: mockHtml(html),
+        embedUrl: 'https://morencius.com/embed/lk21',
+        referer: 'https://lk21layarkaca21.cam/once-more-2026/',
+      );
+      final urls = [for (final s in sources) s.url];
+      expect(
+        urls,
+        contains('https://cdn.rev.example/links.hls3/master.txt?token=xyz'),
+      );
+      expect(urls, contains('https://cdn.rev.example/vid/index-v1-a1.txt'));
+      // A bare `.txt` subtitle must never classify as HLS.
+      expect(urls, isNot(contains('https://cdn.rev.example/subs/id.srt')));
+      for (final s in sources) {
+        expect(s.kind, VideoStreamKind.hls);
+      }
+    });
+
+    test(
+      'LK21 relative /stream master.txt resolves with Origin header',
+      () async {
+        const html = r'''
+<script>
+var player = {"sources":[{"file":"/stream/abc123/master.txt?token=xyz","label":"HD"}]};
+</script>
+''';
+        final sources = await EmbedHostExtractor.extract(
+          dio: mockHtml(html),
+          embedUrl: 'https://morencius.com/embed/abc',
+          referer: 'https://lk21layarkaca21.cam/once-more-2026/',
+        );
+        expect(sources, hasLength(1));
+        expect(
+          sources.single.url,
+          'https://morencius.com/stream/abc123/master.txt?token=xyz',
+        );
+        expect(sources.single.kind, VideoStreamKind.hls);
+        expect(sources.single.headers['Origin'], 'https://morencius.com');
+      },
+    );
+
     test(
       'Hentaimo and Aidorama embeds extract HLS sources from var config',
       () async {

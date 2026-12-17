@@ -6900,4 +6900,28 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get sourceOriginConflictConfirm => 'Overwrite';
+
+  @override
+  String get videoRelaySection => 'VIDEO RELAY';
+
+  @override
+  String get videoRelayDescription =>
+      'Optional relay for Iwara streams. Off by default; enable it only if direct playback stalls on your network.';
+
+  @override
+  String get videoRelayEnabled => 'Enable Iwara video relay';
+
+  @override
+  String get videoRelayEnabledDescription =>
+      'Route Iwara streams through your own relay URL (BYO Cloudflare Worker or public instance).';
+
+  @override
+  String get videoRelayUrlTemplate => 'Relay URL template';
+
+  @override
+  String get videoRelayUrlTemplateHint =>
+      'Paste the full template URL, or just the domain — a bare domain is auto-expanded to its /view form.';
+
+  @override
+  String get videoRelayUsePreset => 'Use public relay preset';
 }

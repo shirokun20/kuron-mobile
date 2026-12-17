@@ -575,8 +575,14 @@ void main() {
 
   group('WebPlayerConfig from scraper.selectors.reader.video', () {
     test('returns defaults when omitted or blank', () {
-      expect(resolver.webPlayerConfigFor('missing').sourceStripSelector, isNull);
-      expect(resolver.webPlayerConfigFor('missing').sourceHostKeywords, isEmpty);
+      expect(
+        resolver.webPlayerConfigFor('missing').sourceStripSelector,
+        isNull,
+      );
+      expect(
+        resolver.webPlayerConfigFor('missing').sourceHostKeywords,
+        isEmpty,
+      );
       expect(resolver.webPlayerConfigFor('missing').extraAdHosts, isEmpty);
     });
 
@@ -603,6 +609,31 @@ void main() {
       expect(cfg.sourceHostKeywords, ['VIKINGFILE', 'GDPLAYER']);
       expect(cfg.extraAdHosts, ['ads.example.com']);
       expect(cfg.webAllowedHosts, ['abyss.to', 'iamcdn.net']);
+    });
+
+    test('merges embedHosts and baseUrl host into webAllowedHosts', () {
+      remoteConfigService.registerSourceConfig('lk21', <String, dynamic>{
+        'source': 'lk21',
+        'version': '1.0.0',
+        'baseUrl': 'https://lk21layarkaca21.cam',
+        'scraper': <String, dynamic>{
+          'enabled': true,
+          'selectors': <String, dynamic>{
+            'reader': <String, dynamic>{
+              'video': <String, dynamic>{
+                'allowedHosts': ['abyss.to'],
+                'embedHosts': ['Player.AbyssPlayer.com', 'abyss.to'],
+              },
+            },
+          },
+        },
+      });
+      final cfg = resolver.webPlayerConfigFor('lk21');
+      expect(cfg.webAllowedHosts, [
+        'abyss.to',
+        'player.abyssplayer.com',
+        'lk21layarkaca21.cam',
+      ]);
     });
   });
 }

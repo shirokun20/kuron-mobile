@@ -126,7 +126,8 @@ class ServerTabExtractor {
     final action =
         (config['action'] as String?)?.trim() ?? 'muvipro_player_content';
     final embedSel =
-        (config['embedSelector'] as String?)?.trim() ?? 'iframe[src]';
+        (config['embedSelector'] as String?)?.trim() ??
+        'iframe[src], iframe[data-src]';
     final maxTabs = ((config['maxTabs'] as num?)?.toInt() ?? 12).clamp(1, 24);
 
     final doc = html_parser.parse(html);
@@ -373,7 +374,8 @@ class ServerTabExtractor {
     final patternRaw =
         (config['tabValuePattern'] as String?)?.trim() ?? r'player=(\d+)';
     final embedSel =
-        (config['embedSelector'] as String?)?.trim() ?? 'iframe[src]';
+        (config['embedSelector'] as String?)?.trim() ??
+        'iframe[src], iframe[data-src]';
     final maxTabs = ((config['maxTabs'] as num?)?.toInt() ?? 12).clamp(1, 24);
 
     final excludes = <RegExp>[
@@ -440,10 +442,12 @@ class ServerTabExtractor {
               final frag = html_parser.parseFragment(resp.data ?? '');
               final tabPageUri = Uri.parse(spec.url);
               for (final embed in frag.querySelectorAll(embedSel)) {
-                final rawSrc =
-                    (embed.attributes['src'] ?? embed.attributes['data-src'])
-                        ?.trim() ??
-                    '';
+                // Placeholder `src=""` (or `about:blank`) with the real URL
+                // in `data-src` — same fallback as `extractFormAjaxEmbeds`.
+                var rawSrc = embed.attributes['src']?.trim() ?? '';
+                if (rawSrc.isEmpty || rawSrc.toLowerCase() == 'about:blank') {
+                  rawSrc = embed.attributes['data-src']?.trim() ?? '';
+                }
                 if (rawSrc.isEmpty) continue;
                 final resolved = tabPageUri.resolve(rawSrc).toString();
                 if (!resolved.startsWith('http://') &&
@@ -493,9 +497,17 @@ class ServerTabExtractor {
     final host = uri.host.trim().toLowerCase();
     if (host.isEmpty || uri.userInfo.isNotEmpty) return false;
     if (allowedHosts.contains(host)) return true;
+    // Subdomain match mirrors `VideoPlayerActivity.isHostAllowed`: CDN nodes
+    // (`edge1.x.owphbf24.com` under `owphbf24.com`) are the same embed
+    // family, not popunder bounces.
+    for (final allowed in allowedHosts) {
+      final a = allowed.trim().toLowerCase();
+      if (a.isNotEmpty && (host == a || host.endsWith('.$a'))) return true;
+    }
     final chapterHost =
         Uri.tryParse(chapterUrl)?.host.trim().toLowerCase() ?? '';
-    return chapterHost.isNotEmpty && host == chapterHost;
+    return chapterHost.isNotEmpty &&
+        (host == chapterHost || host.endsWith('.$chapterHost'));
   }
 
   static String? _resolveOptionEmbed({

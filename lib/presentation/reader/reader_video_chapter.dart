@@ -1,8 +1,10 @@
 import 'dart:async';
 
 import 'package:flutter/services.dart';
+import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:kuron_core/kuron_core.dart' show ChapterData, VideoStreamSource;
+import 'package:kuron_generic/kuron_generic.dart' show IwaraRelay;
 import 'package:kuron_native/kuron_native.dart';
 import 'package:logger/logger.dart';
 import 'package:url_launcher/url_launcher.dart';
@@ -17,6 +19,7 @@ import '../../core/utils/snackbar_utils.dart';
 import '../../domain/services/hls_master_playlist_parser.dart';
 import 'hls_video_save.dart';
 import 'state/reader_cubit.dart';
+import '../cubits/settings/settings_cubit.dart';
 import '../../l10n/app_localizations.dart';
 
 /// Issue #68: a chapter whose pages serve `<video>`/HLS instead of `<img>`.
@@ -66,6 +69,17 @@ int readerPageIndexFor(int itemIndex, int videoAt) =>
 int readerNavSlot({required int pageCount, required bool hasVideoStrip}) =>
     pageCount + (hasVideoStrip ? 1 : 0);
 
+/// Active BYO Iwara relay template for this context, or null when the relay
+/// is disabled, unconfigured, or no [SettingsCubit] is provided (isolated or
+/// widget-test contexts stream direct URLs).
+String? iwaraRelayTemplateOf(BuildContext context) {
+  try {
+    return context.read<SettingsCubit>().activeIwaraRelayTemplate;
+  } catch (_) {
+    return null;
+  }
+}
+
 /// Play a chapter stream in the app's own player screen.
 ///
 /// ponytail: playback opens the plugin's `VideoPlayerActivity` via
@@ -83,10 +97,26 @@ Future<void> openChapterPlaylist(
   String? fallbackPageUrl,
   String? title,
   WebPlayerConfig webPlayer = const WebPlayerConfig(),
+  String? iwaraRelayTemplate,
+  // Owning source ID (`iwara`/`iwaraai`): scopes the native range transport
+  // to Iwara even for non-iwara-host URLs. Null falls back to URL sniffing.
+  String? sourceId,
 }) async {
   if (sources.isEmpty && (fallbackPageUrl?.trim().isEmpty ?? true)) return;
-  final selected = sources.isNotEmpty
-      ? sources[selectedIndex.clamp(0, sources.length - 1)]
+  // Opt-in BYO Iwara relay (Item 120): wrap EVERY resolution entry
+  // (`360`/`540`/`Source`) for both `iwara` and `iwaraai` AFTER kind and
+  // `expiresAt` were inferred upstream. Only the URL is rewritten — ids,
+  // kind, headers (per-source `X-Site`), referer and expiry stay untouched,
+  // so resolution selection and auth survive the wrap.
+  final relay = IwaraRelay.normalizeTemplate(iwaraRelayTemplate);
+  final effectiveSources = relay == null
+      ? sources
+      : [
+          for (final s in sources)
+            s.copyWith(url: IwaraRelay.wrap(s.url, relay)),
+        ];
+  final selected = effectiveSources.isNotEmpty
+      ? effectiveSources[selectedIndex.clamp(0, effectiveSources.length - 1)]
       : null;
   if (selected != null && isMagnetStream(selected.url)) {
     await openMagnetLink(context, selected.url);
@@ -96,11 +126,12 @@ Future<void> openChapterPlaylist(
   final logger = Logger();
   final l10n = AppLocalizations.of(context);
   final hasReferer =
-      selected?.referer != null || sources.any((s) => s.referer != null);
+      selected?.referer != null ||
+      effectiveSources.any((s) => s.referer != null);
 
   try {
     await KuronNative.instance.openVideoPlaylist(
-      sources: [for (final s in sources) s.toMap()],
+      sources: [for (final s in effectiveSources) s.toMap()],
       selectedSourceId: selected?.id,
       fallbackPageUrl: fallbackPageUrl,
       title: title,
@@ -111,6 +142,7 @@ Future<void> openChapterPlaylist(
       webSourceHostKeywords: webPlayer.sourceHostKeywords,
       extraAdHosts: webPlayer.extraAdHosts,
       webAllowedHosts: webPlayer.webAllowedHosts,
+      sourceId: sourceId,
     );
   } catch (e) {
     logger.w('video playlist native player failed, falling back: $e');
@@ -199,18 +231,36 @@ Future<void> copyMagnetLink(BuildContext context, String url) async {
 }
 
 /// Whether [url] points to a single progressive video file.
+///
+/// Iwara signed streams (`https://<cdn>.iwara.tv/view?filename=<id>_Source.mp4`)
+/// carry no video extension in the path — the `filename` query param names
+/// the file instead, so it counts too.
 bool isDirectFileStream(String url) {
-  var path = Uri.tryParse(url)?.path.toLowerCase() ?? '';
-  while (path.endsWith('/') && path.length > 1) {
-    path = path.substring(0, path.length - 1);
+  bool hasVideoExtension(String value) {
+    var path = value.toLowerCase();
+    while (path.endsWith('/') && path.length > 1) {
+      path = path.substring(0, path.length - 1);
+    }
+    return const [
+      '.mp4',
+      '.webm',
+      '.mov',
+      '.m4v',
+      '.mkv',
+    ].any((extension) => path.endsWith(extension));
   }
-  return const [
-    '.mp4',
-    '.webm',
-    '.mov',
-    '.m4v',
-    '.mkv',
-  ].any((extension) => path.endsWith(extension));
+
+  final uri = Uri.tryParse(url);
+  if (uri == null) return false;
+  if (hasVideoExtension(uri.path)) return true;
+  // Extensionless `/view` URLs name the file via `?filename=...`.
+  if (uri.path.contains('/view')) {
+    final filename = uri.queryParameters['filename'] ?? '';
+    if (filename.trim().isNotEmpty && hasVideoExtension(filename)) {
+      return true;
+    }
+  }
+  return false;
 }
 
 bool canSaveVideoSource(VideoStreamSource source) =>
@@ -356,8 +406,25 @@ String videoFileName({String? title, required String url}) {
   );
   final heading = rawHeading.toLowerCase() == 'unknown' ? '' : rawHeading;
   final base = heading.isEmpty ? 'video' : heading;
-  final extension =
-      Uri.tryParse(url)?.path.split('.').last.toLowerCase() ?? 'mp4';
+  // Extensionless `/view?filename=<id>_Source.mp4` URLs: derive the extension
+  // from `filename`, never from the `.view` path (which would save `.view` files).
+  final uri = Uri.tryParse(url);
+  final filenameParam = uri?.queryParameters['filename']?.trim() ?? '';
+  final extSource = filenameParam.isNotEmpty
+      ? filenameParam
+      : (uri?.path ?? url);
+  // `split('.').last` on an extensionless name returns the name itself —
+  // fall back to `mp4` instead of saving `.view` files.
+  var extension = 'mp4';
+  final dot = extSource.lastIndexOf('.');
+  if (dot >= 0) {
+    final candidate = extSource
+        .substring(dot + 1)
+        .toLowerCase()
+        .split(RegExp(r'[^a-z0-9]'))
+        .first;
+    if (candidate.isNotEmpty) extension = candidate;
+  }
   // Filesystem-safe on every Android volume: 255 bytes, and these titles are
   // mostly CJK where a character is three bytes. Preserve a trailing
   // ` - <episode>` suffix when truncating so episode numbers stay intact.
@@ -513,6 +580,8 @@ class _ReaderVideoChapterState extends State<ReaderVideoChapter> {
                   webPlayer: widget.cubit.webPlayerConfigFor(
                     widget.cubit.state.content?.sourceId,
                   ),
+                  iwaraRelayTemplate: iwaraRelayTemplateOf(context),
+                  sourceId: widget.cubit.state.content?.sourceId,
                 );
               },
               onSave: !magnet && canSaveVideoSource(current)
@@ -779,6 +848,7 @@ class _ReaderVideoStripState extends State<ReaderVideoStrip> {
                   fallbackPageUrl: widget.chapterData.fallbackPageUrl,
                   title: widget.title,
                   webPlayer: widget.webPlayer,
+                  iwaraRelayTemplate: iwaraRelayTemplateOf(context),
                 ),
                 child: Padding(
                   padding: const EdgeInsets.symmetric(

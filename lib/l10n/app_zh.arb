@@ -4510,5 +4510,12 @@
   "sourceRequiresAppVersion": "需要 v{version}",
   "sourceOriginConflictTitle": "清单来源不同",
   "sourceOriginConflictBody": "来源 \"{sourceId}\" 当前安装自：\n{existingOrigin}\n\n是否替换为以下来源的版本：\n{incomingOrigin}？",
-  "sourceOriginConflictConfirm": "覆盖"
+  "sourceOriginConflictConfirm": "覆盖",
+  "videoRelaySection": "视频中继",
+  "videoRelayDescription": "Iwara 串流的可选中继。默认关闭；仅在你的网络直接播放卡顿时启用。",
+  "videoRelayEnabled": "启用 Iwara 视频中继",
+  "videoRelayEnabledDescription": "通过你的中继 URL（自建 Cloudflare Worker 或公共实例）播放 Iwara 串流。",
+  "videoRelayUrlTemplate": "中继 URL 模板",
+  "videoRelayUrlTemplateHint": "粘贴完整模板 URL，或仅填域名——纯域名会自动补全为 /view 形式。",
+  "videoRelayUsePreset": "使用公共中继预设"
 }

@@ -1212,8 +1212,13 @@ extension _GenericScraperReader on GenericScraperAdapter {
         }
       }
 
+      // Fallback page for the player's "Web Page" entry. A raw iframe URL
+      // self-refers and drops tab context, so with several server tabs prefer
+      // a non-abyss candidate page; when every tab is a raw abyss embed keep
+      // the chapter page (tabs + proper chapter Referer) instead of the
+      // first iframe.
       final preferredFallbackPage = rawEmbedCandidates.isNotEmpty
-          ? rawEmbedCandidates.first.embedUrl
+          ? _preferFallbackPage(rawEmbedCandidates, workingUrl)
           : workingUrl;
       final fallbackPage = videoMap['fallbackToPage'] == true
           ? preferredFallbackPage
@@ -2001,6 +2006,22 @@ extension _GenericScraperReader on GenericScraperAdapter {
   ///
   /// Returns the sniffer's raw `{'url', 'referer'?}` entries, or empty when
   /// the sniff fails. Never throws except on cancellation.
+  /// Picks the fallback page without blindly taking the first raw iframe URL.
+  static String _preferFallbackPage(
+    List<ServerEmbedCandidate> candidates,
+    String workingUrl,
+  ) {
+    if (candidates.length == 1) return candidates.first.embedUrl;
+    for (final candidate in candidates) {
+      final host =
+          Uri.tryParse(candidate.embedUrl)?.host.trim().toLowerCase() ?? '';
+      if (host.isNotEmpty && !host.contains('abyss')) {
+        return candidate.embedUrl;
+      }
+    }
+    return workingUrl;
+  }
+
   Future<List<Map<String, dynamic>>> _sniffVideoStreams({
     required VideoStreamSniffer sniffer,
     required String pageUrl,
@@ -2017,7 +2038,10 @@ extension _GenericScraperReader on GenericScraperAdapter {
       readerConfig: readerConfig,
       cookieId: cookieId,
     );
-    rawHeaders['Referer'] = pageUrl;
+    // Never overwrite the configured `Referer` with the candidate embed URL:
+    // `_resolveRequestHeaders` already falls back to [pageUrl], so an
+    // explicit assignment here would clobber the chapter `workingUrl` /
+    // configured Referer hotlink-protected hosts validate against.
     final headers = <String, String>{
       for (final entry in rawHeaders.entries)
         entry.key.toString(): entry.value.toString(),
