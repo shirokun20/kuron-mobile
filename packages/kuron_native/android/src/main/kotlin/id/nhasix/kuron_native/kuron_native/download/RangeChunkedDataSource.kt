@@ -6,6 +6,7 @@ import androidx.media3.common.util.UnstableApi
 import androidx.media3.datasource.BaseDataSource
 import androidx.media3.datasource.DataSource
 import androidx.media3.datasource.DataSpec
+import androidx.media3.datasource.HttpDataSource
 import androidx.media3.datasource.okhttp.OkHttpDataSource
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
@@ -26,6 +27,7 @@ import okhttp3.Request
 import okhttp3.ResponseBody
 import java.io.IOException
 import java.io.InterruptedIOException
+import java.net.SocketTimeoutException
 import java.util.Collections
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.Semaphore
@@ -95,6 +97,7 @@ internal class IwaraFailoverSession(
     private var hostOverride: String? = null
     private val triedHosts = mutableSetOf<String>()
     private var relayDirect: String? = null
+    private var relayFailures = 0
 
     fun override(): String? = synchronized(lock) { hostOverride }
 
@@ -118,9 +121,89 @@ internal class IwaraFailoverSession(
      */
     fun pinOverride(host: String) {
         synchronized(lock) {
+            // A stall-excluded mirror is never re-pinned: a stale in-flight
+            // failure racing the exclusion must not resurrect the slow
+            // route for the next window.
+            if (excludedHosts.contains(host.lowercase())) return
             triedHosts.add(host)
             hostOverride = host
         }
+    }
+
+    /**
+     * Per-playback-session stall exclusion set. Hosts land here only via
+     * [abandonSlowRoute] — a stall watchdog recovery that attributed the
+     * stall to the active mirror — never for pause/seek alone or transient
+     * slowness while playable progress continues. Bounded
+     * ([RangeChunkedDataSource.MAX_EXCLUDED_HOSTS], oldest evicted); in-memory only, carried
+     * across in-session recovery reloads and seeks via factory seeding,
+     * reset on every genuinely new session. Excluded hosts are skipped in
+     * candidate selection ([untriedFallbacks], pre-race, [tryAdvance]) and
+     * pinning ([pinOverride], [pinDirect]), but the explicit dataSpec URL
+     * always stays eligible as a last resort so an all-excluded session
+     * degrades instead of refusing to play.
+     */
+    private val excludedHosts = LinkedHashSet<String>()
+
+    /** True when [host] was stall-excluded this session. */
+    fun isExcluded(host: String): Boolean =
+        synchronized(lock) { excludedHosts.contains(host.lowercase()) }
+
+    /** Snapshot for seeding a recovery factory. Bounded, oldest-first. */
+    fun excludedSnapshot(): Set<String> = synchronized(lock) {
+        LinkedHashSet(excludedHosts)
+    }
+
+    /** Pre-seeds exclusions carried across an in-session recovery reload. */
+    fun seedExcluded(hosts: Set<String>) {
+        synchronized(lock) {
+            for (h in hosts) {
+                val host = h.trim().lowercase()
+                if (host.isEmpty()) continue
+                excludedHosts.add(host)
+                while (excludedHosts.size > RangeChunkedDataSource.MAX_EXCLUDED_HOSTS) {
+                    val oldest = excludedHosts.iterator()
+                    if (!oldest.hasNext()) break
+                    oldest.next()
+                    oldest.remove()
+                }
+            }
+        }
+    }
+
+    /**
+     * Records [host] as stall-excluded. Idempotent; bounded like the seed.
+     * Returns true when newly added.
+     */
+    fun excludeHost(host: String): Boolean {
+        val h = host.trim().lowercase()
+        if (h.isEmpty()) return false
+        synchronized(lock) {
+            val added = excludedHosts.add(h)
+            while (excludedHosts.size > RangeChunkedDataSource.MAX_EXCLUDED_HOSTS) {
+                val oldest = excludedHosts.iterator()
+                if (!oldest.hasNext()) break
+                oldest.next()
+                oldest.remove()
+            }
+            return added
+        }
+    }
+
+    /**
+     * Immediate stall failover bookkeeping: unpins the active route
+     * (override, else the session base) and records it in the exclusion
+     * set, so the next open re-resolves candidates without waiting for the
+     * blocked chunk — and a stale in-flight failure can never re-pin it.
+     * Returns the abandoned host, or null when no route was active.
+     * Does NOT touch the relay→direct escape or failure counters: those
+     * stay governed by their own bounds.
+     */
+    fun abandonSlowRoute(): String? = synchronized(lock) {
+        val active = (hostOverride ?: baseHost)?.lowercase() ?: return null
+        hostOverride = null
+        excludeHost(active)
+        return active
     }
 
     /** Marks a probed host tried so later failover skips measured-slow/refused nodes. */
@@ -129,11 +212,13 @@ internal class IwaraFailoverSession(
     }
 
     /**
-     * One-shot bounded relay→direct fallback: the first retryable relay
-     * failure (`429`/`5xx`/timeout on a `?url=` relay URL) switches the
-     * session to the direct `*.iwara.tv/view` URL, where normal CDN failover
-     * applies. Later calls return false — a single fallback per session, no
-     * relay/direct ping-pong.
+     * Bounded relay→direct fallback: the first transient relay failure
+     * (`429`/`5xx`/timeout/slow-drip on a `?url=` relay URL) only retries
+     * the relay URL (returns false — no switch yet); the second consecutive
+     * failure switches the session to the direct `*.iwara.tv/view` URL,
+     * where normal CDN failover applies. Later calls return false — a single
+     * fallback per session, no relay/direct ping-pong. A healthy (fast)
+     * chunk completion resets the counter via [noteRelaySuccess].
      *
      * The session origin moves to the unwrapped direct host too: without
      * this, `baseHost` stays the relay host and the next failure loops on
@@ -142,6 +227,46 @@ internal class IwaraFailoverSession(
      */
     fun tryRelayFallback(innerDirectUrl: String): Boolean = synchronized(lock) {
         if (relayDirect != null) return false
+        relayFailures++
+        if (relayFailures < 2) return false
+        setDirectLocked(innerDirectUrl)
+        true
+    }
+
+    /**
+     * Pins the direct URL won by the streaming fallback (which never went
+     * through [tryRelayFallback]). Idempotent; resets the failure counter
+     * and clears any previously failed CDN override, so subsequent requests
+     * route to the winner instead of a dead node.
+     */
+    fun pinDirect(innerDirectUrl: String) {
+        synchronized(lock) {
+            // Never pin a stall-excluded mirror as the direct escape:
+            // routing would fall straight back to the abandoned node.
+            val directHost = runCatching {
+                innerDirectUrl.toHttpUrl().host.lowercase()
+            }.getOrNull()
+            if (directHost != null && excludedHosts.contains(directHost)) return
+            setDirectLocked(innerDirectUrl)
+            hostOverride = null
+            relayFailures = 0
+        }
+    }
+
+    /**
+     * Forces the relay→direct switch regardless of the shared failure
+     * counter — used when a single fetch already spent its own bounded relay
+     * retry while concurrent healthy chunks kept resetting the counter.
+     * Returns false only when a direct URL is already pinned (the fetch loop
+     * then retries on it via [directOverride]).
+     */
+    fun forceRelayFallback(innerDirectUrl: String): Boolean = synchronized(lock) {
+        if (relayDirect != null) return true
+        setDirectLocked(innerDirectUrl)
+        true
+    }
+
+    private fun setDirectLocked(innerDirectUrl: String) {
         relayDirect = innerDirectUrl
         val directHost = runCatching {
             innerDirectUrl.toHttpUrl().host.lowercase()
@@ -150,11 +275,24 @@ internal class IwaraFailoverSession(
             baseHost = directHost
             triedHosts.add(directHost)
         }
-        true
+    }
+
+    /**
+     * CDN fallback nodes not tried yet — bounds the streaming fallback.
+     * Stall-excluded mirrors are skipped: they were already measured slow
+     * this session.
+     */
+    fun untriedFallbacks(): List<String> = synchronized(lock) {
+        fallbacks.filter { it !in triedHosts && it.lowercase() !in excludedHosts }
+    }
+
+    /** Resets the consecutive-relay-failure counter after a healthy chunk. */
+    fun noteRelaySuccess() {
+        synchronized(lock) { relayFailures = 0 }
     }
 
     fun hasUntriedFallback(): Boolean = synchronized(lock) {
-        fallbacks.any { it !in triedHosts }
+        fallbacks.any { it !in triedHosts && it.lowercase() !in excludedHosts }
     }
 
     /** Failover node count — bounds the fetch retry loop. */
@@ -176,7 +314,9 @@ internal class IwaraFailoverSession(
             val next = RangeChunkedDataSource.nextFailoverHost(
                 attemptedHost,
                 active,
-                triedHosts,
+                // Excluded mirrors are ineligible even when untried: a stale
+                // in-flight failure must advance past them, never onto them.
+                triedHosts + excludedHosts,
                 fallbacks,
             ) ?: return null
             if (next != active) {
@@ -233,6 +373,13 @@ internal open class RangeChunkedDataSource(
 
         /** Max chunks buffered — bounds memory to ~5 MiB. */
         private const val MAX_WINDOW_CHUNKS = 5
+
+        /**
+         * Cap for the per-session stall exclusion set: session fallback
+         * lists hold a handful of hosts (origin + 2–3 CDN nodes), so 8
+         * never truncates a live session but keeps the set bounded.
+         */
+        internal const val MAX_EXCLUDED_HOSTS = 8
 
         /**
          * Max concurrent Range workers (demand + prefetch share this).
@@ -301,6 +448,27 @@ internal open class RangeChunkedDataSource(
         internal fun isIwaraHost(host: String): Boolean =
             host == "iwara.tv" || host.endsWith(".iwara.tv")
 
+        /** Credential headers that must never cross origins unpermitted. */
+        internal fun isCredentialHeader(name: String): Boolean {
+            if (name.equals("Cookie", ignoreCase = true)) return true
+            if (name.equals("Cookie2", ignoreCase = true)) return true
+            if (name.equals("Authorization", ignoreCase = true)) return true
+            if (name.equals("Proxy-Authorization", ignoreCase = true)) return true
+            if (name.equals("Set-Cookie", ignoreCase = true)) return true
+            return false
+        }
+
+        /**
+         * Recognized Iwara media routes: a relayed URL carrying a direct
+         * Iwara `view` URL, or an Iwara `/view` URL itself. 403/404 on these
+         * is failover-eligible (expired edge grant); any other host — and any
+         * non-`/view` path — stays terminal.
+         */
+        internal fun isIwaraUrl(url: String): Boolean {
+            if (relayDirectUrl(url) != null) return true
+            return isIwaraViewUrl(url)
+        }
+
         /** True for signed Iwara progressive streams (`*.iwara.tv/.../view...`). */
         internal fun isIwaraViewUrl(url: String): Boolean {
             val http = runCatching { url.toHttpUrl() }.getOrNull() ?: return false
@@ -326,6 +494,41 @@ internal open class RangeChunkedDataSource(
             runCatching {
                 url.toHttpUrl().newBuilder().host(newHost).build().toString()
             }.getOrDefault(url)
+
+        /**
+         * Request origin: scheme + host + effective port (`HttpUrl.port`
+         * resolves the scheme default, so `https://h` and `https://h:443`
+         * compare equal while `:8443` does not).
+         */
+        internal data class Origin(
+            val scheme: String,
+            val host: String,
+            val port: Int,
+        )
+
+        internal fun originOf(url: String?): Origin? {
+            if (url.isNullOrBlank()) return null
+            val http = runCatching { url.toHttpUrl() }.getOrNull() ?: return null
+            return Origin(http.scheme.lowercase(), http.host.lowercase(), http.port)
+        }
+
+        /**
+         * Single credential-forwarding policy for every outgoing request AND
+         * redirect hop: same origin always; otherwise only inside the
+         * same-scheme Iwara CDN family (shared signed-URL session — a
+         * plaintext downgrade never carries credentials). Used by
+         * [RangeChunkedDataSource.headersForUrl] and the
+         * [VideoHttpClient][id.nhasix.kuron_native.kuron_native.download.VideoHttpClient]
+         * redirect interceptor so the two paths cannot drift.
+         */
+        internal fun originsAllowCredentials(
+            original: Origin,
+            candidate: Origin,
+        ): Boolean {
+            if (original == candidate) return true
+            return original.scheme == candidate.scheme &&
+                isIwaraHost(original.host) && isIwaraHost(candidate.host)
+        }
 
     internal fun parseRangeEnd(contentRange: String?): Long? {
         // "bytes 0-1048575/12345678" → 1048575; absent/garbage → null.
@@ -354,8 +557,7 @@ internal open class RangeChunkedDataSource(
     }
 
     private val lock = Any()
-    private val activeCalls: MutableSet<Call> =
-        Collections.synchronizedSet(mutableSetOf())
+    private val activeCalls: MutableSet<Call> = ConcurrentHashMap.newKeySet()
 
     private var ioScope: CoroutineScope = newScope()
     private var windowJobs = mutableListOf<Job>()
@@ -443,6 +645,11 @@ internal open class RangeChunkedDataSource(
             closed = false
             transferStartedFlag = false
         }
+        // Capture the factory generation before the first fetch: closeAll()
+        // during this open must make trackCall reject new registrations.
+        synchronized(lock) {
+            sharedGen = sharedOwner?.currentFactoryGeneration() ?: -1L
+        }
         transferInitializing(dataSpec)
         try {
             val headers = defaultRequestProperties + dataSpec.httpRequestHeaders
@@ -459,6 +666,9 @@ internal open class RangeChunkedDataSource(
                 preRaceFirstChunk(headers, index, start, end)
                     ?: fetchChunk(headers, start, end, index, null)
             } catch (e: IOException) {
+                // Seek/close teardown is not a failure: propagate without
+                // burning the bounded relay retry or opening a fallback.
+                if (isTeardown(e)) throw e
                 // First chunk unusable (truncated, refused range, ...):
                 // plain streaming can still play it.
                 Log.w(TAG, "first chunk $index failed, streaming fallback", e)
@@ -509,29 +719,206 @@ internal open class RangeChunkedDataSource(
         dataSpec: DataSpec,
         headers: Map<String, String>,
     ): Long {
-        // A chunked attempt may already have failed over: stream from the
-        // live node, never back on the original dead host.
-        val effective = synchronized(lock) {
-            val override = failoverSession.override()
-            if (override == null) {
-                dataSpec
-            } else {
-                dataSpec.withUri(
-                    android.net.Uri.parse(withHost(dataSpec.uri.toString(), override)),
-                )
+        val originalUrl = dataSpec.uri.toString()
+        // Window generation at entry: close()/reopen() resets closed=false
+        // but bumps generation, so the delegate install below must match
+        // this entry generation — never a reopened window's.
+        val entryGen = synchronized(lock) { generation }
+        // Route through live failover state: stream from the direct override
+        // or winning CDN host, never back on the original rejected relay URL.
+        val candidates: List<String> = synchronized(lock) { fallbackCandidatesLocked() }
+        val directUrl = failoverSession.directOverride() ?: relayDirectUrl(originalUrl)
+        var lastError: IOException? = null
+        for (candidate in candidates) {
+            val delegateHeaders = headersForUrl(headers, originalUrl, candidate)
+            val specHeaders = headersForUrl(
+                dataSpec.httpRequestHeaders ?: emptyMap(),
+                originalUrl,
+                candidate,
+            )
+            // Uri.parse never returns null on device for these URLs; the
+            // null-fallback only triggers under unit-test android.jar stubs.
+            val parsed = android.net.Uri.parse(candidate)
+            val effective = (if (parsed == null) dataSpec else dataSpec.withUri(parsed))
+                .withRequestHeaders(specHeaders)
+            val delegate = OkHttpDataSource.Factory(client).apply {
+                if (delegateHeaders.isNotEmpty()) setDefaultRequestProperties(delegateHeaders)
+            }.createDataSource()
+            try {
+                // Throws on connect failure: the catch in open() restores
+                // closed-state.
+                val opened = delegate.open(effective)
+                synchronized(lock) {
+                    if (closed || generation != entryGen) {
+                        // close() won the race while opening — or a full
+                        // close()/reopen() cycle replaced this window (a
+                        // reopen resets closed=false, so the entry
+                        // generation above is the only guard): never install
+                        // the stale delegate (socket leak + reads served
+                        // from the wrong window) — close it and fail.
+                        // The catch in open() sees closed-state already set.
+                        runCatching { delegate.close() }
+                        throw IOException("Closed")
+                    }
+                    if (Thread.currentThread().isInterrupted) {
+                        // A torn-down loader thread must not pin a winner
+                        // for a window that is already gone.
+                        runCatching { delegate.close() }
+                        throw InterruptedIOException("interrupted during fallback open")
+                    }
+                    // Pin the winning route so fragment re-opens keep it:
+                    // the unwrapped direct URL when the delegate streamed
+                    // from it (pinning its CDN host instead would route back
+                    // to the dead relay), else the winning CDN host. Nothing
+                    // is pinned when every route refused — the session must
+                    // not stick on a broken candidate.
+                    pinFallbackWinner(candidate, directUrl)
+                    fallback = delegate
+                    bytesRemaining = opened
+                }
+                return opened
+            } catch (e: IOException) {
+                runCatching { delegate.close() }
+                val code = (e as? HttpDataSource.InvalidResponseCodeException)?.responseCode
+                if ((code == 403 || code == 404) && isIwaraUrl(candidate)) {
+                    // The route refused here too: bounded walk over the
+                    // remaining eligible routes before failing cleanly.
+                    Log.w(TAG, "streaming fallback $candidate refused ($code), trying next route", e)
+                    lastError = e
+                    continue
+                }
+                throw e
             }
         }
-        val delegate = OkHttpDataSource.Factory(client).apply {
-            if (headers.isNotEmpty()) setDefaultRequestProperties(headers)
-        }.createDataSource()
-        // Throws on connect failure: the catch in open() restores closed-state.
-        val opened = delegate.open(effective)
-        synchronized(lock) {
-            fallback = delegate
-            bytesRemaining = opened
-        }
-        return opened
+        throw lastError ?: IOException("streaming fallback exhausted")
     }
+
+    /**
+     * Streaming fallback routes, most-live first: the current failover URL
+     * ([directOverride] / winning CDN host), then — for Iwara routes only —
+     * the unwrapped direct URL (when no override is pinned yet) plus every
+     * untried CDN node. Strictly bounded: 1 + 1 + [untriedFallbacks].
+     */
+    private fun fallbackCandidatesLocked(): List<String> {
+        val base = dataSpec?.uri?.toString() ?: throw IOException("no DataSpec")
+        val live = currentRequestUrlLocked()
+        // A stall-excluded live route is skipped so automatic retries never
+        // reintroduce the abandoned mirror. The explicit live URL returns
+        // only as a last resort when it is genuinely separate — i.e. NOT
+        // stall-excluded. An excluded live with no other eligible candidate
+        // yields an empty list: the caller throws instead of looping the
+        // slow mirror, and the error path offers manual retry.
+        val liveHost = hostOf(live)?.lowercase()
+        val skipLive = liveHost != null && failoverSession.isExcluded(liveHost)
+        val out = mutableListOf<String>()
+        if (!skipLive) out.add(live)
+        val direct = failoverSession.directOverride()
+            ?: relayDirectUrl(base) ?: relayDirectUrl(live)
+        // The unwrapped direct URL is a derived alias of the same content,
+        // not an independent route: when its host is stall-excluded it is
+        // filtered exactly like every other candidate. This is the proof
+        // against reintroduction — no automatic path can select an excluded
+        // host, because live, direct, pre-race, pinning, and failover
+        // advance all consult the same per-session exclusion set.
+        val directHost = direct?.let { hostOf(it)?.lowercase() }
+        val skipDirect = directHost != null && failoverSession.isExcluded(directHost)
+        val iwaraBase: String? = when {
+            direct != null -> direct
+            hostOf(live)?.let { isIwaraHost(it) } == true -> live
+            else -> null
+        }
+        if (iwaraBase != null) {
+            if (direct != null && !skipDirect && direct != live &&
+                out.none { it == direct }
+            ) {
+                out.add(direct)
+            }
+            val seen = out.mapNotNullTo(mutableSetOf()) { hostOf(it)?.lowercase() }
+            for (host in failoverSession.untriedFallbacks()) {
+                if (seen.add(host.lowercase())) out.add(withHost(iwaraBase, host))
+            }
+        }
+        if (out.isEmpty() && !skipLive) out.add(live)
+        return out
+    }
+
+    /**
+     * Pins a streaming-fallback win. Testable decision extracted from
+     * [openFallback]: the unwrapped direct URL wins over its CDN host
+     * (otherwise routing falls back to the dead relay), a CDN host win is
+     * pinned as override, and anything off the Iwara family pins nothing.
+     * Pure decision — liveness (interrupted / closed / stale generation) is
+     * enforced by the callers ([openFallback], [preRaceFirstChunk]), which
+     * must never pin a winner for a dead window.
+     */
+    internal fun pinFallbackWinner(candidate: String, directUrl: String?) {
+        if (directUrl != null && candidate == directUrl) {
+            failoverSession.pinDirect(directUrl)
+            return
+        }
+        val host = hostOf(candidate)
+        if (host == null || !isIwaraHost(host)) return
+        if (directUrl != null) {
+            // CDN rewrite of the unwrapped direct URL: the direct escape
+            // must be pinned too, or routing (directOverride null) reverts
+            // to the failed relay and forgets the winning CDN route.
+            // pinDirect clears the failed override first; re-pin the winner.
+            failoverSession.pinDirect(directUrl)
+        }
+        failoverSession.pinOverride(host)
+    }
+
+    /**
+     * Headers safe to forward from [originalHost] to [candidateHost]. The
+     * transport manages its own Range, so a stale Range is always dropped.
+     * `Cookie`/`Authorization` and other credentials never cross hosts —
+     * except inside the same host or the same-site Iwara CDN family, which
+     * shares the signed-URL session. Safe playback headers (`User-Agent`,
+     * `Referer`, `Origin`, …) always survive.
+     */
+    internal fun headersForHost(
+        headers: Map<String, String>,
+        originalHost: String?,
+        candidateHost: String?,
+    ): Map<String, String> {
+        var out = headers.filterKeys { !it.equals("Range", ignoreCase = true) }
+        if (!allowsCredentials(originalHost, candidateHost)) {
+            out = out.filterKeys { !isCredentialHeader(it) }
+        }
+        return out
+    }
+
+    private fun allowsCredentials(originalHost: String?, candidateHost: String?): Boolean {
+        if (originalHost == null || candidateHost == null) return false
+        if (originalHost.equals(candidateHost, ignoreCase = true)) return true
+        // Same-site Iwara CDN family shares the signed-URL session.
+        return isIwaraHost(originalHost) && isIwaraHost(candidateHost)
+    }
+
+    /**
+     * Headers safe to forward from [originalUrl] to [candidateUrl].
+     * Origin-scoped (`scheme://host:effective-port`): a scheme downgrade or
+     * port change strips credentials exactly like a cross-host hop, and an
+     * unparseable URL fails closed. The same-site Iwara CDN family still
+     * shares the signed-URL session, but only over the same scheme. This is
+     * the production path — [headersForHost] stays for host-only callers.
+     */
+    internal fun headersForUrl(
+        headers: Map<String, String>,
+        originalUrl: String?,
+        candidateUrl: String?,
+    ): Map<String, String> {
+        var out = headers.filterKeys { !it.equals("Range", ignoreCase = true) }
+        val original = originOf(originalUrl)
+        val candidate = originOf(candidateUrl)
+        if (original == null || candidate == null || !allowsOrigin(original, candidate)) {
+            out = out.filterKeys { !isCredentialHeader(it) }
+        }
+        return out
+    }
+
+    private fun allowsOrigin(original: Origin, candidate: Origin): Boolean =
+        originsAllowCredentials(original, candidate)
 
     private fun markTransferStarted(dataSpec: DataSpec) {
         transferStarted(dataSpec)
@@ -553,26 +940,30 @@ internal open class RangeChunkedDataSource(
         // can never drop the buffer under us (the local ref alone would be
         // enough — the pin makes the invariant explicit and checkable).
         synchronized(lock) { pinnedIndex = chunkIndex }
+        val result: Int
         try {
             val chunkOffset = (readPosition() % CHUNK_SIZE).toInt()
             val inChunk = chunk.size - chunkOffset
-            if (inChunk <= 0) return C.RESULT_END_OF_INPUT
             val remaining = synchronized(lock) { bytesRemaining }
             val count = min(min(inChunk.toLong(), length.toLong()), remaining).toInt()
-            if (count <= 0) return C.RESULT_END_OF_INPUT
-            chunk.copyInto(buffer, offset, chunkOffset, chunkOffset + count)
-            synchronized(lock) {
-                readPosition += count
-                bytesRemaining -= count
+            if (inChunk <= 0 || count <= 0) {
+                result = C.RESULT_END_OF_INPUT
+            } else {
+                chunk.copyInto(buffer, offset, chunkOffset, chunkOffset + count)
+                synchronized(lock) {
+                    readPosition += count
+                    bytesRemaining -= count
+                }
+                bytesTransferred(count)
+                result = count
             }
-            bytesTransferred(count)
-            return count
         } finally {
             synchronized(lock) {
                 if (pinnedIndex == chunkIndex) pinnedIndex = null
             }
             kickPrefetch()
         }
+        return result
     }
 
     override fun getUri(): android.net.Uri? = synchronized(lock) { dataSpec?.uri }
@@ -795,7 +1186,7 @@ internal open class RangeChunkedDataSource(
         }
     }
 
-    private data class ChunkFetch(
+    internal data class ChunkFetch(
         val contentRange: String?,
         val headers: Map<String, List<String>>,
         val bytes: ByteArray,
@@ -809,10 +1200,11 @@ internal open class RangeChunkedDataSource(
      * Short reads are rejected against the full requested span
      * (`min(end, total - 1) - start + 1`, never the response's own range
      * end): a short mid-file 206 throws [IOException] instead of caching a
-     * truncated chunk. Only network/timeout/5xx failures advance the Iwara
-     * [hostOverride]; protocol refusals (non-206 2xx/4xx, misaligned or
-     * total-less responses) throw [NoFailoverException] and never switch
-     * hosts.
+     * truncated chunk. Network/timeout/5xx/429 failures advance the Iwara
+     * [hostOverride], as do 403/404 on recognized Iwara media routes
+     * ([isIwaraUrl]); other protocol refusals (non-206 2xx, off-route 4xx,
+     * misaligned or total-less responses) throw [NoFailoverException] and
+     * never switch hosts.
      */
     private fun fetchChunk(
         headers: Map<String, String>,
@@ -822,19 +1214,29 @@ internal open class RangeChunkedDataSource(
         totalHint: Long?,
     ): ChunkFetch {
         var attempts = 0
+        var relayRetries = 0
         while (true) {
             val url: String
             val attemptedHost: String?
+            val baseUrl: String?
+            val wgen: Long
             synchronized(lock) {
                 url = currentRequestUrlLocked()
                 attemptedHost = hostOf(url)
+                baseUrl = dataSpec?.uri?.toString()
+                wgen = generation
             }
             val t0 = System.nanoTime()
-            val call = newRangeCall(headers, url, start, end)
+            // Credentials never cross origins mid-failover (relay Cookie
+            // must not leak to direct/CDN range GETs — same scheme, host
+            // AND effective port required); same-origin and same-scheme
+            // Iwara-family requests keep their session headers.
+            val call = newRangeCall(headersForUrl(headers, baseUrl, url), url, start, end)
             // Tracked across execute() AND body streaming so close() aborts
             // a stalled readCapped() immediately instead of waiting out the
-            // read timeout.
-            synchronized(activeCalls) { activeCalls.add(call) }
+            // read timeout. Self-cancels when created after close() or when
+            // this window's generation already moved on (close/reopen).
+            trackCall(call, wgen)
             try {
                 val response = call.execute()
                 response.use { resp ->
@@ -843,12 +1245,20 @@ internal open class RangeChunkedDataSource(
                     if (code != 206) {
                         // A 5xx may be node-local: eligible for failover, as
                         // is a 429 (relay/CDN rate-limit — retry on the next
-                        // node or, for relay URLs, on the direct URL). Other
-                        // 2xx/4xx mean the route itself refuses ranges —
-                        // retrying another node cannot help.
+                        // node or, for relay URLs, on the direct URL). A 403
+                        // or 404 on a recognized Iwara media route is an
+                        // expired edge grant, not a dead route: bounded
+                        // relay→direct→CDN recovery applies. Any other 2xx
+                        // or 4xx (including 403/404 off Iwara routes) refuses
+                        // the route itself and stays terminal.
                         if (code in 500..599 || code == 429) {
                             throw IOException(
                                 "range response $code for chunk $index",
+                            )
+                        }
+                        if ((code == 403 || code == 404) && isIwaraUrl(url)) {
+                            throw IOException(
+                                "range response $code for chunk $index (iwara route)",
                             )
                         }
                         throw NoFailoverException(
@@ -884,7 +1294,7 @@ internal open class RangeChunkedDataSource(
                         )
                     }
                     val elapsedMs = (System.nanoTime() - t0) / 1_000_000L
-                    noteChunkStats(index, bytes.size.toLong(), elapsedMs, attemptedHost)
+                    noteChunkStats(index, bytes.size.toLong(), elapsedMs, attemptedHost, url)
                     val multiHeaders = mutableMapOf<String, MutableList<String>>()
                     for (name in resp.headers.names()) {
                         multiHeaders[name] = resp.headers.values(name).toMutableList()
@@ -895,20 +1305,44 @@ internal open class RangeChunkedDataSource(
                 Log.w(TAG, "chunk $index fetch failed", e)
                 throw e
             } catch (e: IOException) {
+                // User seek / close cancellation is never a CDN or relay
+                // failure: rethrow before touching failover state so a seek
+                // never burns the bounded relay retry or a fallback node.
+                if (isUserCancel(e, call)) {
+                    throw e
+                }
                 // Only the attempt running on the active host may advance the
                 // override: a concurrent chunk failing on a stale host
                 // retries the current host instead of double-advancing past
                 // mikoto.iwara.tv. A retryable failure on a `?url=` relay URL
-                // additionally arms the one-shot relay→direct fallback.
+                // retries the relay once, then arms relay→direct fallback.
                 val next = synchronized(lock) { tryFailoverLocked(attemptedHost, url) }
                 if (next == null || attempts >= failoverSession.fallbackCount() + 1) {
                     Log.w(TAG, "chunk $index fetch failed", e)
                     throw e
                 }
-                attempts++
+                // The bounded relay self-retry must not consume the CDN
+                // attempt budget: otherwise a relay blip starves the final
+                // fallback node (relay, relay, direct, mikoto — hime skipped).
+                if (next != url) {
+                    attempts++
+                } else if (relayRetries >= 1) {
+                    // Strict per-fetch cap: a concurrent healthy chunk may
+                    // have reset the shared relay counter, but this fetch
+                    // already spent its one relay retry — force the switch
+                    // instead of looping on the relay forever.
+                    val inner = relayDirectUrl(url)
+                    val forced = inner != null &&
+                        synchronized(lock) { failoverSession.forceRelayFallback(inner) }
+                    if (!forced) throw e
+                    Log.w(TAG, "chunk $index forcing relay fallback to $inner", e)
+                    attempts++
+                } else {
+                    relayRetries++
+                }
                 Log.w(TAG, "chunk $index fetch failed, failing over to $next", e)
             } finally {
-                synchronized(activeCalls) { activeCalls.remove(call) }
+                activeCalls.remove(call)
             }
         }
     }
@@ -941,13 +1375,48 @@ internal open class RangeChunkedDataSource(
      * mikoto.iwara.tv. Returns null to give up (non-Iwara URL, closed
      * instance, or every fallback already tried).
      */
+    /**
+     * True when [e] came from the player tearing the fetch down (seek or
+     * close): the instance is closed, the thread was interrupted, or the
+     * failure is an interruption rather than a timeout. Coroutine
+     * cancellation and a server-driven HTTP/2 `CANCEL` reset are teardowns
+     * too — never relay/CDN failures. Single-exit, lock-free, no monitors:
+     * safe beside any `try/finally`.
+     */
+    internal fun isTeardown(e: Exception): Boolean {
+        if (e is CancellationException) return true
+        val wasClosed = synchronized(lock) { closed }
+        if (wasClosed) return true
+        if (Thread.currentThread().isInterrupted) return true
+        if (e is InterruptedIOException && e !is SocketTimeoutException) return true
+        var cause: Throwable? = e
+        while (cause != null) {
+            if (cause is okhttp3.internal.http2.StreamResetException) {
+                return cause.errorCode == okhttp3.internal.http2.ErrorCode.CANCEL
+            }
+            cause = cause.cause
+        }
+        return false
+    }
+
+    internal fun isUserCancel(e: IOException, call: Call): Boolean {
+        if (call.isCanceled()) return true
+        return isTeardown(e)
+    }
+
     private fun tryFailoverLocked(attemptedHost: String?, attemptedUrl: String?): String? {
         if (closed) return null
         if (attemptedUrl != null) {
             val inner = relayDirectUrl(attemptedUrl)
-            if (inner != null && failoverSession.tryRelayFallback(inner)) {
-                Log.w(TAG, "relay failed, falling back to direct $inner")
-                return inner
+            if (inner != null) {
+                if (failoverSession.tryRelayFallback(inner)) {
+                    Log.w(TAG, "relay failed, falling back to direct $inner")
+                    return inner
+                }
+                // First consecutive relay failure: bounded retry on the
+                // relay URL itself. Returns non-null so the fetch loop
+                // retries instead of giving up.
+                return attemptedUrl
             }
         }
         if (attemptedHost == null || !isIwaraHost(attemptedHost)) return null
@@ -957,11 +1426,12 @@ internal open class RangeChunkedDataSource(
         return failoverSession.tryAdvance(attemptedHost)
     }
 
-    private fun noteChunkStats(
+    internal fun noteChunkStats(
         index: Long,
         bytes: Long,
         elapsedMs: Long,
         attemptedHost: String?,
+        attemptedUrl: String?,
     ) {
         val threshold = slowThreshold()
         val bps = if (elapsedMs > 0L) bytes * 1000L / elapsedMs else Long.MAX_VALUE
@@ -969,11 +1439,14 @@ internal open class RangeChunkedDataSource(
         Log.d(TAG, "chunk $index: $bytes B in ${elapsedMs}ms (${bps}B/s via ${via ?: "origin"})")
         if (elapsedMs >= SLOW_MIN_MS && bps < threshold) {
             // Same guarded path as failures: non-Iwara hosts never rewrite
-            // to mikoto, and staleness is resolved atomically in-session.
-            val next = synchronized(lock) { tryFailoverLocked(attemptedHost, null) }
-            if (next != null) {
+            // to mikoto, and staleness is resolved atomically in-session. A
+            // slow relay completion counts toward the bounded relay retry.
+            val next = synchronized(lock) { tryFailoverLocked(attemptedHost, attemptedUrl) }
+            if (next != null && next != attemptedUrl) {
                 Log.w(TAG, "chunk $index slow (${bps}B/s over ${elapsedMs}ms), switched to $next")
             }
+        } else {
+            failoverSession.noteRelaySuccess()
         }
     }
 
@@ -1041,12 +1514,40 @@ internal open class RangeChunkedDataSource(
     }
 
     private fun cancelCalls() {
-        val snapshot: List<Call>
-        synchronized(activeCalls) {
-            snapshot = activeCalls.toList()
-            activeCalls.clear()
-        }
+        val snapshot = activeCalls.toList()
         for (call in snapshot) {
+            activeCalls.remove(call)
+            runCatching { call.cancel() }
+        }
+    }
+
+    /**
+     * Registers [call] so [close] aborts it even mid-body. Races cleanly
+     * with [cancelCalls]: a call created after `close()` already ran cancels
+     * itself immediately instead of leaking past the snapshot; a call added
+     * before the snapshot is cancelled by it. Either way no tracked call
+     * survives `close()`. Lock-free (no `synchronized` inside `try/catch`).
+     *
+     * [originGen] is the window generation captured when the caller built
+     * the request: registration after a close()/reopen() cycle (which
+     * resets closed=false) is still rejected, so a stale window can never
+     * register — or execute — calls into the new window. Null keeps the
+     * legacy closed/factory check for external callers.
+     */
+    internal fun trackCall(call: Call, originGen: Long? = null) {
+        activeCalls.add(call)
+        // Reject when closed, when this window's generation moved on
+        // (close()/reopen() or closeAll() on a video/quality switch), or
+        // when [originGen] no longer matches: a stale window must never
+        // register — or execute — new in-flight calls. Lock-free, no
+        // `synchronized` inside `try/catch`.
+        val stale = synchronized(lock) {
+            closed || (originGen != null && generation != originGen) ||
+                (sharedOwner != null &&
+                    sharedOwner.currentFactoryGeneration() != sharedGen)
+        }
+        if (stale) {
+            activeCalls.remove(call)
             runCatching { call.cancel() }
         }
     }
@@ -1073,22 +1574,36 @@ internal open class RangeChunkedDataSource(
         end: Long,
     ): ChunkFetch? {
         if (start != 0L || index != 0L) return null
-        val effective = synchronized(lock) {
-            runCatching { currentRequestUrlLocked() }.getOrNull()
-        } ?: return null
+        val entry = synchronized(lock) {
+            Pair(generation, runCatching { currentRequestUrlLocked() }.getOrNull())
+        }
+        val entryGen = entry.first
+        val effective = entry.second ?: return null
         if (relayDirectUrl(effective) != null) return null
         val originHost = hostOf(effective) ?: return null
         if (!isIwaraHost(originHost) || !isIwaraViewUrl(effective)) return null
         if (failoverSession.override() != null) return null
         if (!failoverSession.hasUntriedFallback()) return null
         val configured = sharedOwner?.cdnFallbackHosts ?: IWARA_FALLBACK_HOSTS
+        // Stall-excluded mirrors never race: re-probing an abandoned route
+        // wastes the budget and risks re-pinning it.
         val ordered = (listOf(originHost) + configured
             .map { it.trim().lowercase() }
             .filter { it.isNotEmpty() && it != originHost }
             .sortedBy { if (it == "mikoto.iwara.tv") 0 else 1 })
-            .distinct().take(PRE_RACE_MAX_HOSTS)
+            .distinct()
+            .filter { !failoverSession.isExcluded(it) }
+            .take(PRE_RACE_MAX_HOSTS)
         if (ordered.size < 2) return null
-        val win = runPreRace(effective, ordered, headers) ?: return null
+        val win = runPreRace(effective, ordered, headers, entryGen) ?: return null
+        // A teardown (seek/close raced the race), a window reopen, or an
+        // interrupt must never pin the winner: the next window would inherit
+        // a route pinned by a dead generation.
+        if (Thread.currentThread().isInterrupted ||
+            synchronized(lock) { closed || generation != entryGen }
+        ) {
+            return null
+        }
         failoverSession.pinOverride(win.host)
         // Only failed non-origin probe hosts are marked tried: the origin
         // stays eligible for the normal fetch/failover path, while refused
@@ -1098,11 +1613,15 @@ internal open class RangeChunkedDataSource(
         }
         // Seeded head: prefer the remainder-fetch so the probe bytes are
         // reused; a full re-fetch from the winner is the bounded fallback.
-        return assembleFirstChunk(effective, win, headers, end)
-            ?: runCatching { fetchChunk(headers, start, end, index, null) }.getOrNull()
+        // Teardown (seek/close) must propagate, never degrade to null.
+        return assembleFirstChunk(effective, win, headers, end, entryGen)
+            ?: runCatching { fetchChunk(headers, start, end, index, null) }.getOrElse { e ->
+                if (e is Exception && isTeardown(e)) throw e
+                null
+            }
     }
 
-    private data class PreRaceWin(
+    internal data class PreRaceWin(
         val host: String,
         val bytes: ByteArray,
         val total: Long?,
@@ -1123,6 +1642,7 @@ internal open class RangeChunkedDataSource(
         raceUrl: String,
         hosts: List<String>,
         headers: Map<String, String>,
+        originGen: Long,
     ): PreRaceWin? {
         // One object per candidate, shared by its probe thread (records) and
         // the main thread (joins, then scores). A copy here would freeze
@@ -1140,12 +1660,14 @@ internal open class RangeChunkedDataSource(
         }.build()
         val probes = hosts.map { host ->
             val url = withHost(raceUrl, host)
+            // Each probe goes to a different host: scope credentials per
+            // candidate origin, or a relay Cookie rides to every CDN node.
             val builder = Request.Builder().url(url)
-            for ((k, v) in headers) builder.header(k, v)
+            for ((k, v) in headersForUrl(headers, raceUrl, url)) builder.header(k, v)
             // 256 KiB probe: `bytes=0-262143`.
             builder.header("Range", "bytes=0-${PRE_RACE_BYTES - 1}")
             val call = probeClient.newCall(builder.build())
-            synchronized(activeCalls) { activeCalls.add(call) }
+            trackCall(call, originGen)
             val probe = Probe(host, call)
             val thread = Thread({
                 val t0 = System.nanoTime()
@@ -1185,10 +1707,15 @@ internal open class RangeChunkedDataSource(
                         probe.responseHeaders = multi
                         probe.elapsedMs = elapsed
                     }
-                } catch (_: Exception) {
+                } catch (e: InterruptedException) {
+                    // Teardown: restore the flag and stop probing now.
+                    Thread.currentThread().interrupt()
+                } catch (e: Exception) {
                     // Skip candidate: timeouts/5xx/429 on a probe never throw.
+                    // A torn-down probe cancels its call so nothing leaks.
+                    if (isTeardown(e)) runCatching { call.cancel() }
                 } finally {
-                    synchronized(activeCalls) { activeCalls.remove(call) }
+                    activeCalls.remove(call)
                 }
             }, "iwara-pre-race-$host").apply { isDaemon = true }
             probe.thread = thread
@@ -1217,7 +1744,12 @@ internal open class RangeChunkedDataSource(
         }
         for (probe in probes) {
             if (probe.thread?.isAlive == true) {
-                runCatching { probe.thread?.join(250L) }
+                try {
+                    probe.thread?.join(250L)
+                } catch (_: InterruptedException) {
+                    // Never swallow: restore the flag so teardown propagates.
+                    Thread.currentThread().interrupt()
+                }
             }
         }
         if (winner == null) {
@@ -1240,11 +1772,12 @@ internal open class RangeChunkedDataSource(
      * from the winner and concatenates. Any failure returns null so the
      * caller falls back to a full first-chunk fetch from the winner.
      */
-    private fun assembleFirstChunk(
+    internal fun assembleFirstChunk(
         raceUrl: String,
         win: PreRaceWin,
         headers: Map<String, String>,
         end: Long,
+        originGen: Long? = null,
     ): ChunkFetch? {
         try {
             val head = win.bytes
@@ -1255,33 +1788,42 @@ internal open class RangeChunkedDataSource(
             val from = head.size.toLong()
             if (from <= 0L) return null
             val winnerUrl = withHost(raceUrl, win.host)
-            val call = newRangeCall(headers, winnerUrl, from, end)
-            synchronized(activeCalls) { activeCalls.add(call) }
-            try {
+            // The winner may differ from the raced origin: re-scope before
+            // the remainder fetch instead of reusing ambient headers.
+            val call = newRangeCall(headersForUrl(headers, raceUrl, winnerUrl), winnerUrl, from, end)
+            trackCall(call, originGen)
+            return try {
                 call.execute().use { resp ->
-                    if (resp.code != 206) return null
-                    if (parseRangeStart(resp.header("Content-Range")) != from) return null
-                    val t = parseTotalLength(resp.header("Content-Range")) ?: total ?: return null
-                    if (t <= 0L) return null
-                    val expectedTail = min(end, t - 1) - from + 1
-                    if (expectedTail <= 0L) return null
-                    val tail = readCapped(resp.body, expectedTail, slowThreshold(), null)
-                    if (tail.size.toLong() != expectedTail) return null
-                    val multi = mutableMapOf<String, MutableList<String>>()
-                    for (name in resp.headers.names()) {
-                        multi[name] = resp.headers.values(name).toMutableList()
+                    val rangeStart = parseRangeStart(resp.header("Content-Range"))
+                    val t = parseTotalLength(resp.header("Content-Range")) ?: total
+                    val expectedTail = if (t != null && t > 0L) min(end, t - 1) - from + 1 else 0L
+                    if (resp.code != 206 || rangeStart != from || t == null || t <= 0L || expectedTail <= 0L) {
+                        null
+                    } else {
+                        val tail = readCapped(resp.body, expectedTail, slowThreshold(), null)
+                        if (tail.size.toLong() != expectedTail) {
+                            null
+                        } else {
+                            val multi = mutableMapOf<String, MutableList<String>>()
+                            for (name in resp.headers.names()) {
+                                multi[name] = resp.headers.values(name).toMutableList()
+                            }
+                            ChunkFetch(
+                                resp.header("Content-Range"),
+                                multi,
+                                head + tail,
+                                t,
+                            )
+                        }
                     }
-                    return ChunkFetch(
-                        resp.header("Content-Range"),
-                        multi,
-                        head + tail,
-                        t,
-                    )
                 }
             } finally {
-                synchronized(activeCalls) { activeCalls.remove(call) }
+                activeCalls.remove(call)
             }
-        } catch (_: Exception) {
+        } catch (e: Exception) {
+            // Seek/close teardown propagates without burning relay fallback;
+            // anything else degrades to a full first-chunk fetch.
+            if (isTeardown(e)) throw e
             return null
         }
     }
@@ -1302,12 +1844,24 @@ internal open class RangeChunkedDataSource(
      * every slow 8 KiB step inside [readCapped], so no point aborting when
      * there is nowhere to go.
      */
-    private fun isSlowAbortAvailable(url: String, attemptedHost: String?): Boolean {
+    internal fun isSlowAbortAvailable(url: String, attemptedHost: String?): Boolean {
+        // A relayed URL dripping below threshold must abort fast into
+        // SlowHostException (then the bounded relay retry), not stall out
+        // the read timeout — but only while no direct override is pinned.
+        if (relayDirectUrl(url) != null) return failoverSession.directOverride() == null
         if (attemptedHost == null || !isIwaraHost(attemptedHost)) return false
         if (!url.contains("/view")) return false
         return failoverSession.hasUntriedFallback()
     }
 
+    /**
+     * Builds one Range GET. Contract: [headers] must already be
+     * origin-scoped for [url] ([headersForUrl]) — this helper attaches
+     * headers verbatim and never re-scopes, so every caller must scope
+     * first. Redirect hops are re-scoped by the shared
+     * [VideoHttpClient][id.nhasix.kuron_native.kuron_native.download.VideoHttpClient]
+     * interceptor, never here.
+     */
     private fun newRangeCall(
         headers: Map<String, String>,
         url: String,
@@ -1404,6 +1958,13 @@ internal class RangeChunkedDataSourceFactory(
      * default (`mikoto`/`hime`).
      */
     fallbackHosts: List<String> = RangeChunkedDataSource.IWARA_FALLBACK_HOSTS,
+    /**
+     * Stall exclusions carried across an in-session recovery reload: hosts
+     * the watchdog already attributed a stall to. Seeded into the new
+     * session so the refreshed source never re-selects or re-pins them.
+     * Empty on every genuinely new video/session — never persisted.
+     */
+    excludedHosts: Set<String> = emptySet(),
 ) : DataSource.Factory {
 
     internal val cdnFallbackHosts: List<String> =
@@ -1414,7 +1975,20 @@ internal class RangeChunkedDataSourceFactory(
     private val live: MutableSet<RangeChunkedDataSource> =
         Collections.synchronizedSet(mutableSetOf())
 
-    internal val failoverSession = IwaraFailoverSession(cdnFallbackHosts)
+    internal val failoverSession = IwaraFailoverSession(cdnFallbackHosts).also {
+        it.seedExcluded(excludedHosts)
+    }
+
+    /**
+     * Immediate stall failover for the active route: unpins the slow mirror
+     * and records it in the session exclusion set. Call [closeAll] right
+     * after (or rely on the activity's source replace) to cancel the
+     * blocked request without waiting for the old chunk to finish; stale
+     * in-flight failures can no longer re-pin the abandoned host.
+     * Returns the abandoned host for the activity to carry across the
+     * recovery reload, or null when no route was active.
+     */
+    fun excludeSlowRoute(): String? = failoverSession.abandonSlowRoute()
 
     private val genLock = Any()
     private var factoryGeneration = 0L

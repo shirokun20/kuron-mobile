@@ -6,9 +6,12 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.launch
 import okhttp3.ConnectionPool
 import okhttp3.Dns
+import okhttp3.Interceptor
+import okhttp3.Protocol
 import okhttp3.HttpUrl.Companion.toHttpUrl
 import okhttp3.OkHttpClient
 import okhttp3.Request
+import okhttp3.Response
 import okhttp3.dnsoverhttps.DnsOverHttps
 import java.net.InetAddress
 import java.util.concurrent.TimeUnit
@@ -18,7 +21,11 @@ import java.util.concurrent.atomic.AtomicBoolean
  * Shared OkHttp client for video streaming and progressive MP4 downloads.
  *
  * Uses Cloudflare DoH + a warm connection pool to bypass slow ISP DNS
- * resolution and reuse TLS/HTTP2 sockets across seeks and chunk reads.
+ * resolution and reuse TLS sockets across seeks and chunk reads.
+ *
+ * Streaming pins HTTP/1.1: Cloudflare Worker relays (`ss.ixq.pp.ua`)
+ * reset multiplexed HTTP/2 Range GETs with
+ * `StreamResetException: stream was reset: INTERNAL_ERROR`.
  */
 internal object VideoHttpClient {
     private val pool = ConnectionPool(8, 5, TimeUnit.MINUTES)
@@ -97,17 +104,86 @@ internal object VideoHttpClient {
         }
     }
 
+    /**
+     * Original request origin for credentialed requests, attached by
+     * [CredentialScopeTaggingInterceptor] and read on every redirect hop by
+     * [CredentialScopeStrippingInterceptor]. OkHttp copies tags to
+     * follow-up requests, so each hop can be checked against the origin
+     * that authorized the credentials.
+     */
+    internal class CredentialScopeTag(
+        val original: RangeChunkedDataSource.Companion.Origin,
+    )
+
+    /**
+     * Application interceptor: tags every request with its own origin.
+     * Constant work per request (one URL parse); never blocks, retries, or
+     * loops. Runs once per call — redirect hops are handled by
+     * [CredentialScopeStrippingInterceptor].
+     */
+    internal object CredentialScopeTaggingInterceptor : Interceptor {
+        override fun intercept(chain: Interceptor.Chain): Response {
+            val request = chain.request()
+            val origin = RangeChunkedDataSource.originOf(request.url.toString())
+                ?: return chain.proceed(request)
+            return chain.proceed(
+                request.newBuilder()
+                    .tag(CredentialScopeTag::class.java, CredentialScopeTag(origin))
+                    .build(),
+            )
+        }
+    }
+
+    /**
+     * Network interceptor: runs on the initial request AND every redirect
+     * hop. When the request carries credentials, they survive only to a
+     * permitted destination under the shared
+     * [RangeChunkedDataSource.originsAllowCredentials] policy (same origin,
+     * or the same-scheme Iwara CDN family); any other hop — cross-host,
+     * scheme downgrade, port change, or an unparseable URL (fail-closed) —
+     * is stripped of `Cookie`/`Authorization`-class headers before it hits
+     * the wire. Requests without credentials or without a tag pass through
+     * untouched, so normal redirects and non-sensitive headers are
+     * preserved. Constant work per hop; no retries or loops of its own.
+     */
+    internal object CredentialScopeStrippingInterceptor : Interceptor {
+        override fun intercept(chain: Interceptor.Chain): Response {
+            val request = chain.request()
+            val scope = request.tag(CredentialScopeTag::class.java)
+                ?: return chain.proceed(request)
+            if (request.headers.names().none { RangeChunkedDataSource.isCredentialHeader(it) }) {
+                return chain.proceed(request)
+            }
+            val current = RangeChunkedDataSource.originOf(request.url.toString())
+            if (current != null &&
+                RangeChunkedDataSource.originsAllowCredentials(scope.original, current)
+            ) {
+                return chain.proceed(request)
+            }
+            val stripped = request.newBuilder()
+            for (name in request.headers.names()) {
+                if (RangeChunkedDataSource.isCredentialHeader(name)) {
+                    stripped.removeHeader(name)
+                }
+            }
+            return chain.proceed(stripped.build())
+        }
+    }
+
     fun create(
         connectTimeoutSeconds: Long = 15,
         readTimeoutSeconds: Long = 30,
     ): OkHttpClient {
         return OkHttpClient.Builder()
             .connectionPool(pool)
+            .protocols(listOf(Protocol.HTTP_1_1))
             .connectTimeout(connectTimeoutSeconds, TimeUnit.SECONDS)
             .readTimeout(readTimeoutSeconds, TimeUnit.SECONDS)
             .followRedirects(true)
             .followSslRedirects(true)
             .retryOnConnectionFailure(true)
+            .addInterceptor(CredentialScopeTaggingInterceptor)
+            .addNetworkInterceptor(CredentialScopeStrippingInterceptor)
             .apply {
                 dns(fallbackDns)
             }

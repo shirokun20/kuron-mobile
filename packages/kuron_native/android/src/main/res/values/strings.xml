@@ -3,4 +3,6 @@
     <string name="video_quality">Quality</string>
     <string name="video_quality_auto">Auto</string>
     <string name="video_quality_height_format">%1$dp</string>
+    <string name="video_stall_reconnecting">Reconnecting…</string>
+    <string name="video_stall_manual_retry">Playback stalled — pick another source to retry</string>
 </resources>

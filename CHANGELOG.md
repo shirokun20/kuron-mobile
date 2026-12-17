@@ -7,6 +7,11 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 ---
 
 ## [Unreleased]
+ - 🐛 (kuron_native): recover stalled native playback automatically once buffering shows no meaningful buffered progress (single-flight watchdog with startup/seek grace, pause/background reset, cooldown and a 3-recovery session budget with manual Sources-dialog retry when exhausted), failing over immediately by unpinning and excluding the slow mirror for the session, cancelling the blocked load and resuming at the anchored position on an eligible replacement with intent and quality preserved, refreshing once per route then hopping to the next native source, the web fallback (which now cancels blocked native chunk calls first), or manual retry; the derived direct URL and every other candidate are filtered against the same per-session exclusion set, and an all-excluded route list throws instead of looping the abandoned mirror.
+ - 🐛 (kuron_native): strip `Cookie`/`Authorization`-class headers on cross-origin redirect hops via tag + network interceptors in `VideoHttpClient` under the shared same-scheme Iwara-family origin policy, and scope pre-race probe and remainder-fetch headers per candidate origin in `RangeChunkedDataSource`.
+ - 🐛 (kuron_native): scope video credential forwarding to `scheme://host:effective-port` origin in `RangeChunkedDataSource.headersForUrl` and `KuronNativePlugin.shouldSendCookieToUrl` so relay cookies never cross origins on Iwara fallback, with same-scheme CDN family sharing preserved.
+ - 🐛 (kuron_native): guard chunked fallback delegate install and call registration against close/reopen races via entry-window generation (`openFallback`, `trackCall` origin gen) and block winner pins after interruption, closure, or stale generation (fallback + pre-race).
+ - 🐛 (kuron_native): validate resumed `Content-Range` start, end, and total against the expected offset and file length, and show the player buffering spinner only during `STATE_BUFFERING` with hide on error, WebView fallback, and release plus listener detachment.
 
 ## [0.11.0+41] - 2026-12-13
 

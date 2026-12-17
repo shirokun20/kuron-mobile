@@ -125,4 +125,170 @@ internal class KuronNativePluginTest {
         Mockito.verify(mockResult).success(null)
         assertNull(VideoPlaylistSessionStore.get(token))
     }
+
+
+    /**
+     * Full-file download response validation: the OkHttp downloader never
+     * sends `Range` (no resume support), so an unsolicited `206` is a
+     * truncated partial that must throw instead of being saved as complete.
+     */
+    @Test
+    fun unsolicited206OnFullDownloadThrows() {
+        try {
+            KuronNativePlugin.validateFullDownloadResponseCode(206, resuming = false)
+            throw AssertionError("expected IOException")
+        } catch (_: java.io.IOException) {
+        }
+    }
+
+    @Test
+    fun resume206RequiresStrictContentRangeStart() {
+        // No Content-Range at all.
+        try {
+            KuronNativePlugin.validateFullDownloadResponseCode(206, resuming = true)
+            throw AssertionError("expected IOException")
+        } catch (_: java.io.IOException) {
+        }
+        // Malformed / blank values never validate.
+        for (bad in listOf("  ", "bytes ", "bytes abc-def/1000", "0-99/1000")) {
+            try {
+                KuronNativePlugin.validateFullDownloadResponseCode(
+                    206, resuming = true, expectedStart = 0L, contentRange = bad,
+                )
+                throw AssertionError("expected IOException for $bad")
+            } catch (_: java.io.IOException) {
+            }
+        }
+        // Wrong start offset never validates, even when well-formed.
+        try {
+            KuronNativePlugin.validateFullDownloadResponseCode(
+                206, resuming = true, expectedStart = 0L,
+                contentRange = "bytes 100-199/1000",
+            )
+            throw AssertionError("expected IOException")
+        } catch (_: java.io.IOException) {
+        }
+        // Only a matching start validates.
+        KuronNativePlugin.validateFullDownloadResponseCode(
+            206, resuming = true, expectedStart = 100L,
+            contentRange = "bytes 100-199/1000",
+        )
+    }
+
+    @Test
+    fun resume206ValidatesEndAndTotal() {
+        // End before start, end past the total, an unknown (`*`) total, and
+        // a total mismatch against the expected file length all throw — only
+        // a fully consistent triple validates.
+        for (bad in listOf(
+            "bytes 199-100/1000",
+            "bytes 100-1000/1000",
+            "bytes 100-199/*",
+        )) {
+            try {
+                KuronNativePlugin.validateFullDownloadResponseCode(
+                    206, resuming = true, expectedStart = 100L,
+                    contentRange = bad, expectedTotal = 1000L,
+                )
+                throw AssertionError("expected IOException for $bad")
+            } catch (_: java.io.IOException) {
+            }
+        }
+        // Total mismatch against the expected file length throws even when
+        // start/end are self-consistent.
+        try {
+            KuronNativePlugin.validateFullDownloadResponseCode(
+                206, resuming = true, expectedStart = 100L,
+                contentRange = "bytes 100-199/1000", expectedTotal = 900L,
+            )
+            throw AssertionError("expected IOException for total mismatch")
+        } catch (_: java.io.IOException) {
+        }
+        // A fully consistent triple validates, with or without expectedTotal.
+        KuronNativePlugin.validateFullDownloadResponseCode(
+            206, resuming = true, expectedStart = 100L,
+            contentRange = "bytes 100-199/1000", expectedTotal = 1000L,
+        )
+        KuronNativePlugin.validateFullDownloadResponseCode(
+            206, resuming = true, expectedStart = 100L,
+            contentRange = "bytes 100-199/1000",
+        )
+    }
+
+    @Test
+    fun cookieScopedToOrigin() {
+        // Same origin keeps the relay cookie; a scheme downgrade, a port
+        // change, and relay -> direct hops drop it. Same-scheme Iwara CDN
+        // hops share the signed-URL session; garbage fails closed.
+        assertEquals(
+            true,
+            KuronNativePlugin.shouldSendCookieToUrl(
+                "https://ss.ixq.pp.ua/v/1",
+                "https://ss.ixq.pp.ua/v/2",
+            ),
+        )
+        assertEquals(
+            false,
+            KuronNativePlugin.shouldSendCookieToUrl(
+                "http://ss.ixq.pp.ua/v/1",
+                "https://ss.ixq.pp.ua/v/2",
+            ),
+        )
+        assertEquals(
+            false,
+            KuronNativePlugin.shouldSendCookieToUrl(
+                "https://ss.ixq.pp.ua:8443/v/1",
+                "https://ss.ixq.pp.ua/v/2",
+            ),
+        )
+        assertEquals(
+            false,
+            KuronNativePlugin.shouldSendCookieToUrl(
+                "https://asta.iwara.tv/view?x=1",
+                "https://ss.ixq.pp.ua/v/2",
+            ),
+        )
+        assertEquals(
+            true,
+            KuronNativePlugin.shouldSendCookieToUrl(
+                "https://mikoto.iwara.tv/view?x=1",
+                "https://asta.iwara.tv/view?x=1",
+            ),
+        )
+        assertEquals(
+            false,
+            KuronNativePlugin.shouldSendCookieToUrl(
+                "not a url",
+                "https://ss.ixq.pp.ua/v/2",
+            ),
+        )
+        assertEquals(
+            false,
+            KuronNativePlugin.shouldSendCookieToUrl(null, "https://ss.ixq.pp.ua/v/2"),
+        )
+    }
+
+    @Test
+    fun okAndErrorCodesPassValidationThrough() {
+        // 200 flows to the body path; non-2xx flows to status handling —
+        // neither is the validator's rejection.
+        KuronNativePlugin.validateFullDownloadResponseCode(200, resuming = false)
+        KuronNativePlugin.validateFullDownloadResponseCode(404, resuming = false)
+        KuronNativePlugin.validateFullDownloadResponseCode(500, resuming = false)
+    }
+
+    @Test
+    fun relayCookieNeverSentToDirectHost() {
+        // Relay/page-scoped cookies stay on the original host; cross-host
+        // fallback (relay -> direct CDN) drops them.
+        assertEquals(
+            true,
+            KuronNativePlugin.shouldSendCookieToHost("ss.ixq.pp.ua", "ss.ixq.pp.ua"),
+        )
+        assertEquals(
+            false,
+            KuronNativePlugin.shouldSendCookieToHost("asta.iwara.tv", "ss.ixq.pp.ua"),
+        )
+        assertEquals(false, KuronNativePlugin.shouldSendCookieToHost(null, "ss.ixq.pp.ua"))
+    }
 }

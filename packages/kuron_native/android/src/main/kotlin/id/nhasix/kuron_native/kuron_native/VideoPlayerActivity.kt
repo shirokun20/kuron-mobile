@@ -102,6 +102,7 @@ class VideoPlayerActivity : AppCompatActivity() {
         private const val STATE_LAST_DUR_MS = "state_last_dur_ms"
         private const val STATE_LAST_COMPLETED = "state_last_completed"
         private const val STATE_NEXT_SEQ = "state_next_seq"
+        private const val STATE_STALL_EXCLUDED = "state_stall_excluded"
         private const val STATE_ORIENTATION_LOCKED = "state_orientation_locked"
         private const val PROGRESS_INTERVAL_MS = 15_000L
 
@@ -350,6 +351,8 @@ class VideoPlayerActivity : AppCompatActivity() {
     private lateinit var root: FrameLayout
     private lateinit var toolbar: Toolbar
     private var playerView: PlayerView? = null
+    private var bufferingSpinner: android.widget.ProgressBar? = null
+    private var playbackListener: Player.Listener? = null
     private var sourcesChip: android.widget.TextView? = null
     private var exoPlayer: ExoPlayer? = null
     private var webView: WebView? = null
@@ -409,6 +412,27 @@ class VideoPlayerActivity : AppCompatActivity() {
 
     private fun hasSelectableSources(): Boolean =
         sources.size > 1 || webSources.isNotEmpty() || !fallbackPageUrl.isNullOrBlank()
+
+    /** Centered indeterminate spinner shown while ExoPlayer is BUFFERING. */
+    private fun ensureBufferingSpinner(): android.widget.ProgressBar {
+        bufferingSpinner?.let { return it }
+        val size = (64 * resources.displayMetrics.density).toInt()
+        val spinner = android.widget.ProgressBar(this).apply {
+            layoutParams = FrameLayout.LayoutParams(size, size, Gravity.CENTER)
+            isIndeterminate = true
+            visibility = View.GONE
+        }
+        root.addView(spinner)
+        bufferingSpinner = spinner
+        return spinner
+    }
+
+    private fun setBufferingVisible(visible: Boolean) {
+        val spinner = if (visible) ensureBufferingSpinner() else bufferingSpinner ?: return
+        spinner.visibility = if (visible) View.VISIBLE else View.GONE
+        // Spinner sits above the video but never above the toolbar.
+        if (visible) toolbar.bringToFront()
+    }
 
     /** Reveal the toolbar (which carries [MENU_SOURCES]) and re-arm auto-hide in WebView mode. */
     private fun revealWebToolbar() {
@@ -479,6 +503,18 @@ class VideoPlayerActivity : AppCompatActivity() {
     private var qualityLevels: List<VideoQualityLevel> = emptyList()
     private var selectedQualityHeight: Int? = null
     private var nativeErrorStrikes = mutableMapOf<String, Int>()
+    private var stallWatchdog = StalledPlaybackWatchdog()
+    private var stallRecoveryInFlight = false
+    private var pendingQualityRestoreHeight: Int? = null
+    /**
+     * Lane B — mirrors the watchdog already attributed a stall to, carried
+     * across in-session recovery reloads and seeks. In-memory only, never
+     * persisted; reset on every genuinely new video/session (fresh activity
+     * fields, rotation restores them from the instance bundle).
+     */
+    private val stallExcludedHosts = LinkedHashSet<String>()
+    private val stallTickerHandler = Handler(Looper.getMainLooper())
+    private val stallTickerRunnable = Runnable { pollStallWatchdog() }
 
     private var orientationLocked: Boolean = false
 
@@ -584,6 +620,14 @@ class VideoPlayerActivity : AppCompatActivity() {
         supportActionBar?.setDisplayHomeAsUpEnabled(true)
 
         if (savedInstanceState != null) {
+            savedInstanceState.getStringArrayList(STATE_STALL_EXCLUDED)?.let { saved ->
+                stallExcludedHosts.clear()
+                stallExcludedHosts.addAll(
+                    saved.map { it.trim().lowercase() }
+                        .filter { it.isNotEmpty() }
+                        .take(RangeChunkedDataSource.MAX_EXCLUDED_HOSTS),
+                )
+            }
             orientationLocked = savedInstanceState.getBoolean(STATE_ORIENTATION_LOCKED, false)
             trackingSessionId = savedInstanceState.getString(STATE_SESSION_ID) ?: trackingSessionId
             pendingInitialSeekMs = savedInstanceState.getLong(STATE_INITIAL_SEEK_MS, pendingInitialSeekMs)
@@ -636,14 +680,22 @@ class VideoPlayerActivity : AppCompatActivity() {
         val player = ExoPlayer.Builder(this)
             .setLoadControl(loadControl)
             .build()
-            .apply {
-            addListener(object : Player.Listener {
+
+        val listener = object : Player.Listener {
                 override fun onTracksChanged(tracks: Tracks) {
                     refreshQualityMenu()
                 }
 
                 override fun onPlaybackStateChanged(playbackState: Int) {
                     val player = exoPlayer ?: return
+                    // Loading indicator: BUFFERING shows the spinner (the
+                    // player otherwise looks frozen while the stream loads);
+                    // every settled state hides it again.
+                    if (playbackState == Player.STATE_BUFFERING) {
+                        setBufferingVisible(true)
+                    } else {
+                        setBufferingVisible(false)
+                    }
                     if (playbackState == Player.STATE_READY) {
                         confirmedSource = currentSource
                         pendingRollback = false
@@ -661,11 +713,26 @@ class VideoPlayerActivity : AppCompatActivity() {
                             }
                             initialSeekApplied = true
                         }
-                        if (player.isPlaying) {
-                            hasStartedNativePlayback = true
-                            captureAndEmitProgress(completedOverride = false)
-                            startProgressTicker()
-                        }
+                            // Lane B — a stall refresh preserves the user's
+                            // manual quality pick across the re-prepare: the
+                            // override is re-applied once tracks exist.
+                            // Cleared on consume so a later track change
+                            // cannot resurrect a stale height.
+                            pendingQualityRestoreHeight?.let { height ->
+                                val live = VideoQualitySelector.collectLevels(player.currentTracks)
+                                    .firstOrNull { it.height == height }
+                                if (live != null) {
+                                    player.trackSelectionParameters = player.trackSelectionParameters.buildUpon()
+                                        .setOverrideForType(live.override)
+                                        .build()
+                                }
+                                pendingQualityRestoreHeight = null
+                            }
+                            if (player.isPlaying) {
+                                hasStartedNativePlayback = true
+                                captureAndEmitProgress(completedOverride = false)
+                                startProgressTicker()
+                            }
                     } else if (playbackState == Player.STATE_ENDED && !pendingRollback) {
                         stopProgressTicker()
                         hasStartedNativePlayback = true
@@ -694,6 +761,10 @@ class VideoPlayerActivity : AppCompatActivity() {
                 }
 
                 override fun onPlayerError(error: PlaybackException) {
+                    // The player surface is dead or leaving: never leave the
+                    // spinner up. Recovery paths below re-arm loading through
+                    // STATE_BUFFERING (or the Web fallback hides it too).
+                    setBufferingVisible(false)
                     val rollback = confirmedSource
                     if (pendingRollback && rollback != null && rollback.id != currentSource?.id) {
                         pendingRollback = false
@@ -766,8 +837,9 @@ class VideoPlayerActivity : AppCompatActivity() {
                         ).show()
                     }
                 }
-            })
-        }
+            }
+        player.addListener(listener)
+        playbackListener = listener
 
         val pv = PlayerView(this).apply {
             layoutParams = FrameLayout.LayoutParams(
@@ -793,6 +865,8 @@ class VideoPlayerActivity : AppCompatActivity() {
         }
         // Keep PlayerView underneath toolbar.
         root.addView(pv, 0)
+        ensureBufferingSpinner()
+        toolbar.bringToFront()
         if (hasSelectableSources()) {
             ensureSourcesChip()
         }
@@ -809,8 +883,16 @@ class VideoPlayerActivity : AppCompatActivity() {
         teardownWebView()
         val player = ensureNativePlayer()
         playerView?.visibility = View.VISIBLE
+        // No proactive show here: the spinner is strictly STATE_BUFFERING
+        // driven (the callback fires on prepare()), so it can never stick
+        // on an instant-READY source or a failed one.
         currentSource = entry
         activeWebPageUrl = null
+        // Fresh load, fresh episode: any error-path or watchdog recovery
+        // re-prepare lands here, so the next stall is judged from this
+        // rebuffer — never from a pre-recovery episode.
+        stallWatchdog.reset()
+        startStallTicker()
         // Leaving the WebView: its toolbar auto-hide must not survive into
         // Media3, which owns its own controller visibility.
         cancelWebToolbarAutoHide()
@@ -863,11 +945,15 @@ class VideoPlayerActivity : AppCompatActivity() {
             } else if (useChunked) {
                 // Item 120 — resolution-scaled slow threshold + per-source
                 // multi-CDN pre-race nodes ride the factory into the session.
+                // Lane B — exclusions carried from the previous load ride
+                // along, so a refreshed source never re-selects the mirror
+                // the stall was just attributed to.
                 val chunked = RangeChunkedDataSourceFactory(
                     okHttpClient,
                     headers,
                     qualityHeight = entry.qualityHeight,
                     fallbackHosts = entry.cdnFallbackHosts,
+                    excludedHosts = stallExcludedHosts.toSet(),
                 )
                 chunkedFactory = chunked
                 CacheDataSource.Factory()
@@ -944,6 +1030,10 @@ class VideoPlayerActivity : AppCompatActivity() {
         val wasPlaying = exoPlayer?.playWhenReady ?: true
         switchGeneration++
         pendingRollback = confirmedSource != null && target.isNativePlayable
+        pendingQualityRestoreHeight = null
+        // A user-driven route change resets per-route stall accounting
+        // (but keeps session totals and exclusions) for the new entry.
+        stallWatchdog.onRouteChanged(target.id)
 
         if (target.isNativePlayable) {
             playNativeSource(target, confirmedPositionMs, wasPlaying)
@@ -954,7 +1044,19 @@ class VideoPlayerActivity : AppCompatActivity() {
 
     @SuppressLint("SetJavaScriptEnabled", "ClickableViewAccessibility")
     private fun openWebFallback(url: String, ref: String?) {
+        // A stall HOP_FALLBACK (or any error/user hop to the WebView) must
+        // not leave the blocked native chunk calls running: cancel them now
+        // instead of dripping in the background while the WebView plays.
+        // closeAll also bumps the factory generation, so stale prefetch and
+        // read callbacks for the dead window fence out instead of
+        // repopulating or re-pinning it. Position was already captured by
+        // the caller / error path; exclusions carry in stallExcludedHosts.
+        chunkedFactory?.closeAll()
         stopProgressTicker()
+        stopStallTicker()
+        // The WebView has its own loading UX: drop the native episode, keep
+        // the session budget for a return to native playback.
+        stallWatchdog.reset()
         if (hasStartedNativePlayback && !pendingRollback) {
             captureAndEmitProgress(completedOverride = null)
         }
@@ -962,6 +1064,7 @@ class VideoPlayerActivity : AppCompatActivity() {
         exoPlayer?.let { clearVideoOverride(it) }
         selectedQualityHeight = null
         playerView?.visibility = View.GONE
+        setBufferingVisible(false)
         sourcesChip?.visibility = View.GONE
         webSources = emptyList()
         activeWebPageUrl = url
@@ -1812,11 +1915,17 @@ class VideoPlayerActivity : AppCompatActivity() {
         outState.putLong(STATE_LAST_DUR_MS, lastValidDurationMs ?: -1L)
         outState.putBoolean(STATE_LAST_COMPLETED, lastValidCompleted)
         outState.putLong(STATE_NEXT_SEQ, nextSequence)
+        outState.putStringArrayList(STATE_STALL_EXCLUDED, ArrayList(stallExcludedHosts))
     }
 
     override fun onPause() {
         super.onPause()
         stopProgressTicker()
+        // Background: no polling, no recovery. The episode drops; the
+        // exclusion record survives so a foreground return never retries a
+        // mirror the stall was already attributed to.
+        stopStallTicker()
+        stallWatchdog.reset()
         if (!isChangingConfigurations && hasStartedNativePlayback && !pendingRollback) {
             captureAndEmitProgress(completedOverride = null)
         }
@@ -1829,13 +1938,33 @@ class VideoPlayerActivity : AppCompatActivity() {
         super.finish()
     }
 
+    override fun onResume() {
+        super.onResume()
+        // Foreground again with the native surface alive: re-arm polling.
+        // A paused player reports not-intended, so the ticker self-gates.
+        if (exoPlayer != null && activeWebPageUrl == null &&
+            !isFinishing && !isDestroyed
+        ) {
+            startStallTicker()
+        }
+    }
+
     override fun onDestroy() {
         stopProgressTicker()
+        stopStallTicker()
+        stallWatchdog.release()
         cancelWebToolbarAutoHide()
         if (customView != null) {
             webView?.webChromeClient?.onHideCustomView()
         }
         teardownWebView()
+        // Detach the listener before release so a released player can never
+        // call back into a dead activity (anti-leak); the spinner dies with
+        // the player and the view releases its surface reference.
+        playbackListener?.let { exoPlayer?.removeListener(it) }
+        playbackListener = null
+        setBufferingVisible(false)
+        playerView?.player = null
         exoPlayer?.release()
         exoPlayer = null
         chunkedFactory?.closeAll()
@@ -1855,6 +1984,192 @@ class VideoPlayerActivity : AppCompatActivity() {
 
     private fun stopProgressTicker() {
         progressHandler.removeCallbacks(progressRunnable)
+    }
+
+    /**
+     * Lane B — stall poll. One cheap main-thread tick every
+     * [StalledPlaybackWatchdog.POLL_INTERVAL_MS] (three player getters, no
+     * allocation, no I/O): no new UI-thread bottleneck. Self-gates on
+     * pause, background, WebView, teardown, and live streams; only
+     * reschedules while the native surface is alive.
+     */
+    private fun startStallTicker() {
+        stallTickerHandler.removeCallbacks(stallTickerRunnable)
+        stallTickerHandler.postDelayed(
+            stallTickerRunnable,
+            StalledPlaybackWatchdog.POLL_INTERVAL_MS,
+        )
+    }
+
+    private fun stopStallTicker() {
+        stallTickerHandler.removeCallbacks(stallTickerRunnable)
+    }
+
+    private fun pollStallWatchdog() {
+        stallTickerHandler.removeCallbacks(stallTickerRunnable)
+        val player = exoPlayer
+        if (player == null || activeWebPageUrl != null ||
+            isFinishing || isDestroyed
+        ) {
+            return
+        }
+        if (player.playbackState == Player.STATE_IDLE ||
+            player.playbackState == Player.STATE_ENDED
+        ) {
+            return
+        }
+        if (stallWatchdog.update(
+                buffering = player.playbackState == Player.STATE_BUFFERING,
+                intended = player.playWhenReady,
+                positionMs = player.currentPosition,
+                bufferedMs = player.bufferedPosition,
+                isLive = player.isCurrentMediaItemLive,
+                armed = !stallRecoveryInFlight && !pendingRollback,
+            )
+        ) {
+            recoverFromStall()
+        }
+        stallTickerHandler.postDelayed(
+            stallTickerRunnable,
+            StalledPlaybackWatchdog.POLL_INTERVAL_MS,
+        )
+    }
+
+    /**
+     * Lane B — immediate failover for a confirmed meaningful-progress
+     * stall. Anchors resume at the pre-failover position (captured
+     * synchronously here — seeks run on the same thread, so the anchor is
+     * either pre- or post-seek, never torn), cancels the blocked load
+     * without waiting for the old chunk, and reuses the existing recovery
+     * order: refresh the same entry once (with its slow mirror excluded),
+     * then hop to the next native source, then the web fallback, then
+     * manual retry. No byte-range splicing across resources: every action
+     * swaps the whole media source at the anchored position.
+     */
+    private fun recoverFromStall() {
+        val player = exoPlayer
+        val entry = currentSource
+        if (player == null || entry == null) {
+            stallWatchdog.cancelPending()
+            return
+        }
+        if (stallWatchdog.isExhausted) {
+            stallWatchdog.cancelPending()
+            manualStallFallback()
+            return
+        }
+        // Anchor first: everything below is async, and a later seek must
+        // restart the episode rather than move this resume point.
+        val positionMs = player.currentPosition.coerceAtLeast(0L)
+        val wasPlaying = player.playWhenReady
+        val order = sources.indexOfFirst { it.id == entry.id }.takeIf { it >= 0 } ?: -1
+        val nextNative = sources.drop(order + 1).firstOrNull { it.isNativePlayable }
+        val fallback = fallbackPageUrl
+        when (
+            StalledPlaybackWatchdog.resolveStallAction(
+                routeRecoveries = stallWatchdog.recoveriesForRoute(entry.id),
+                hasNextNative = nextNative != null,
+                hasWebFallback = !fallback.isNullOrBlank(),
+            )
+        ) {
+            StalledPlaybackWatchdog.StallAction.REFRESH -> {
+                stallRecoveryInFlight = true
+                try {
+                    Toast.makeText(
+                        this,
+                        getString(R.string.video_stall_reconnecting),
+                        Toast.LENGTH_SHORT,
+                    ).show()
+                    // Unpin + record the attributable slow mirror first, so
+                    // the re-open below (and any stale in-flight failure)
+                    // cannot re-select it; the blocked request is cancelled
+                    // by the source replace, without waiting out the drip.
+                    chunkedFactory?.excludeSlowRoute()?.let { slowHost ->
+                        stallExcludedHosts.add(slowHost)
+                        while (stallExcludedHosts.size >
+                            RangeChunkedDataSource.MAX_EXCLUDED_HOSTS
+                        ) {
+                            val oldest = stallExcludedHosts.iterator()
+                            if (!oldest.hasNext()) break
+                            oldest.next()
+                            oldest.remove()
+                        }
+                    }
+                    refreshNativeSource(entry, positionMs, wasPlaying)
+                    stallWatchdog.onRecoveryIssued(entry.id)
+                } finally {
+                    stallRecoveryInFlight = false
+                }
+            }
+            StalledPlaybackWatchdog.StallAction.HOP_NEXT -> {
+                stallRecoveryInFlight = true
+                try {
+                    Toast.makeText(
+                        this,
+                        getString(R.string.video_stall_reconnecting),
+                        Toast.LENGTH_SHORT,
+                    ).show()
+                    // Error-recovery hop, not a user pick: never roll back
+                    // to the just-failed source.
+                    pendingRollback = false
+                    switchToSource(nextNative!!)
+                    stallWatchdog.onRecoveryIssued(nextNative.id)
+                } finally {
+                    stallRecoveryInFlight = false
+                }
+            }
+            StalledPlaybackWatchdog.StallAction.HOP_FALLBACK -> {
+                pendingRollback = false
+                Toast.makeText(
+                    this,
+                    getString(R.string.video_stall_reconnecting),
+                    Toast.LENGTH_SHORT,
+                ).show()
+                // The fallback page's own URL is the Referer: never leak
+                // another tab's referer into this request.
+                openWebFallback(fallback!!, fallback)
+                stallWatchdog.onRecoveryIssued(null)
+            }
+            StalledPlaybackWatchdog.StallAction.MANUAL -> {
+                stallWatchdog.cancelPending()
+                manualStallFallback()
+            }
+        }
+    }
+
+    /**
+     * Same-entry refresh at the anchored position: the load is cancelled
+     * and rebuilt (slow mirror excluded), while the user's intent
+     * (play/pause) and manual quality pick survive the re-prepare.
+     */
+    private fun refreshNativeSource(
+        entry: VideoStreamEntry,
+        positionMs: Long,
+        playWhenReady: Boolean,
+    ) {
+        pendingQualityRestoreHeight = selectedQualityHeight
+        switchGeneration++
+        playNativeSource(entry, positionMs, playWhenReady)
+        selectedQualityRestoreGuard()
+    }
+
+    /**
+     * Restores the Sources/Quality menu state cleared by the re-prepare;
+     * the track override itself is re-applied on the next READY.
+     */
+    private fun selectedQualityRestoreGuard() {
+        selectedQualityHeight = pendingQualityRestoreHeight
+    }
+
+    /** Session budget spent with no eligible route left: manual retry. */
+    private fun manualStallFallback() {
+        if (isFinishing || isDestroyed) return
+        Toast.makeText(
+            this,
+            getString(R.string.video_stall_manual_retry),
+            Toast.LENGTH_LONG,
+        ).show()
+        if (hasSelectableSources()) showSourcesDialog()
     }
 
     private fun captureAndEmitProgress(completedOverride: Boolean?): VideoProgressSnapshot? {
