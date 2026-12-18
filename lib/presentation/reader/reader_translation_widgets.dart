@@ -483,6 +483,8 @@ class ReaderTranslatedBubble extends StatelessWidget {
   /// Tap → edit translation bottom sheet (spec 9.2).
   void _showEditSheet(BuildContext context) {
     final controller = TextEditingController(text: bubble.translated);
+    // The sheet outlives this call: dispose the controller when the sheet
+    // future settles (pop or dismiss) instead of leaking it per edit.
     showModalBottomSheet<void>(
       context: context,
       isScrollControlled: true,
@@ -525,7 +527,7 @@ class ReaderTranslatedBubble extends StatelessWidget {
           ],
         ),
       ),
-    );
+    ).whenComplete(controller.dispose);
   }
 
   /// Long-press → "Save to Glossary" action sheet (spec 7.1).

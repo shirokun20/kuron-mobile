@@ -428,6 +428,118 @@ void main() {
     expect(notif.cancelledContentIds, contains('video_vid_boom'));
   });
 
+  test(
+    'route pop before first poll still persists HLS completion exactly once',
+    () async {
+      // Simulates an immediate route pop during `await service.start(...)`:
+      // `trackHls` was registered before the pop, but nobody ever subscribes
+      // to `watch(id)`. The coordinator-owned poller must still persist.
+      final repo = _FakeUserDataRepo();
+      fakePlatform.statuses['hls_popped'] = {
+        'status': 'running',
+        'bytesDownloaded': 10,
+        'totalBytes': 100,
+        'localUri': null,
+      };
+
+      final coordinator = VideoDownloadCoordinator(
+        userDataRepository: repo,
+        getCustomRootPath: () async => null,
+        pollInterval: const Duration(milliseconds: 1),
+      );
+      coordinator.trackHls(
+        downloadId: 'hls_popped',
+        fileName: 'popped.mp4',
+        displayTitle: 'Popped',
+      );
+
+      fakePlatform.statuses['hls_popped'] = {
+        'status': 'successful',
+        'bytesDownloaded': 100,
+        'totalBytes': 100,
+        'localUri': 'file:///dl/popped.mp4',
+      };
+      await Future<void>.delayed(const Duration(milliseconds: 30));
+
+      expect(repo.saved, hasLength(1));
+      expect(repo.saved.single.downloadPath, 'file:///dl/popped.mp4');
+    },
+  );
+
+  test(
+    'duplicate trackHls for the same id polls once and saves once',
+    () async {
+      final repo = _FakeUserDataRepo();
+      fakePlatform.statuses['hls_dup'] = {
+        'status': 'successful',
+        'bytesDownloaded': 50,
+        'totalBytes': 50,
+        'localUri': 'file:///dl/dup.mp4',
+      };
+
+      final coordinator = VideoDownloadCoordinator(
+        userDataRepository: repo,
+        getCustomRootPath: () async => null,
+        pollInterval: const Duration(milliseconds: 1),
+      );
+      coordinator.trackHls(
+        downloadId: 'hls_dup',
+        fileName: 'dup.mp4',
+        displayTitle: 'Dup',
+      );
+      coordinator.trackHls(
+        downloadId: 'hls_dup',
+        fileName: 'dup.mp4',
+        displayTitle: 'Dup',
+      );
+
+      await Future<void>.delayed(const Duration(milliseconds: 30));
+      expect(repo.saved, hasLength(1));
+    },
+  );
+
+  test(
+    'watch subscribed after trackHls receives the terminal update',
+    () async {
+      // `trackHls` is registered first, `watch(id)` right after (broadcast,
+      // non-replaying): the UI observes the terminal event and the row is
+      // persisted exactly once.
+      final repo = _FakeUserDataRepo();
+      fakePlatform.statuses['hls_watch'] = {
+        'status': 'running',
+        'bytesDownloaded': 10,
+        'totalBytes': 60,
+        'localUri': null,
+      };
+
+      final coordinator = VideoDownloadCoordinator(
+        userDataRepository: repo,
+        getCustomRootPath: () async => null,
+        pollInterval: const Duration(milliseconds: 1),
+      );
+      coordinator.trackHls(
+        downloadId: 'hls_watch',
+        fileName: 'watch.mp4',
+        displayTitle: 'Watch',
+      );
+
+      final seen = <VideoDownloadUpdate>[];
+      final sub = coordinator.watch('hls_watch').listen(seen.add);
+      fakePlatform.statuses['hls_watch'] = {
+        'status': 'successful',
+        'bytesDownloaded': 60,
+        'totalBytes': 60,
+        'localUri': 'file:///dl/watch.mp4',
+      };
+      await Future<void>.delayed(const Duration(milliseconds: 30));
+      await sub.cancel();
+
+      expect(seen.map((u) => u.status), contains('successful'));
+      expect(repo.saved, hasLength(1));
+      expect(repo.saved.single.downloadPath, 'file:///dl/watch.mp4');
+    },
+  );
+
   test('tick exhaustion cleans up the progress notification', () async {
     final repo = _FakeUserDataRepo();
     final notif = _FakeNotificationService();

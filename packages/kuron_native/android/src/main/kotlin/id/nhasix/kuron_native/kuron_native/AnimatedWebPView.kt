@@ -18,7 +18,6 @@ import io.flutter.plugin.platform.PlatformView
 import java.io.File
 import java.io.IOException
 import java.nio.ByteBuffer
-import kotlin.concurrent.thread
 import okhttp3.Call
 import okhttp3.OkHttpClient
 import okhttp3.Request
@@ -65,6 +64,11 @@ class AnimatedWebPView(
 
         private const val MAX_FAILED_KEYS = 500
 
+        // Bounded decode pool: concurrent animated decodes (each up to
+        // several full-res frames in memory) can never exceed 4 workers, and
+        // queued loads for a disposed/superseded view are skipped via epoch.
+        private val decodeExecutor = java.util.concurrent.Executors.newFixedThreadPool(4)
+
         fun rememberFailedKey(key: String) {
             failedAnimatedDecodeKeys.add(key)
             while (failedAnimatedDecodeKeys.size > MAX_FAILED_KEYS) {
@@ -104,6 +108,7 @@ class AnimatedWebPView(
     private var disposed = false
     @Volatile
     private var activeCall: Call? = null
+    private val loadEpoch = java.util.concurrent.atomic.AtomicInteger(0)
     private var animatedDrawable: AnimatedImageDrawable? = null
 
     /** Cache key: prefer URL (unique per image) over file path. */
@@ -185,7 +190,8 @@ class AnimatedWebPView(
         fallbackUrl: String? = null,
         fallbackHeaders: Map<String, String> = emptyMap(),
     ) {
-        thread(name = "AnimatedWebP-FileLoader", isDaemon = true) {
+        val epoch = loadEpoch.incrementAndGet()
+        decodeExecutor.execute {
             try {
                 if (!file.exists()) {
                     Log.w(TAG, "Cache file not found: ${file.path}")
@@ -195,9 +201,9 @@ class AnimatedWebPView(
                     } else if (!fallbackUrl.isNullOrEmpty()) {
                         Log.w(TAG, "Skipping network fallback for non-http URL: $fallbackUrl")
                     }
-                    return@thread
+                    return@execute
                 }
-                if (disposed) return@thread
+                if (disposed || epoch != loadEpoch.get()) return@execute
                 Log.i(
                     TAG,
                     "Decoding from disk source: ${file.path} (${file.length()} bytes)",
@@ -215,7 +221,7 @@ class AnimatedWebPView(
                 // from the same local cache file before retrying network.
                 if (renderStaticBitmapFromFile(file)) {
                     Log.w(TAG, "Rendered static fallback from disk after animated decode failure")
-                    return@thread
+                    return@execute
                 }
                 if (shouldFallbackToNetwork(fallbackUrl)) {
                     Log.i(TAG, "Falling back to network after error: $fallbackUrl")
@@ -249,11 +255,12 @@ class AnimatedWebPView(
     }
 
     private fun loadAsync(url: String, headers: Map<String, String>) {
-        thread(name = "AnimatedWebP-Loader", isDaemon = true) {
+        val epoch = loadEpoch.incrementAndGet()
+        decodeExecutor.execute {
             var downloadedBytes: ByteArray? = null
             try {
                 downloadedBytes = fetchBytes(url, headers)
-                if (disposed) return@thread
+                if (disposed || epoch != loadEpoch.get()) return@execute
                 renderBytes(downloadedBytes)
             } catch (e: Exception) {
                 cacheKey?.let {
@@ -263,7 +270,7 @@ class AnimatedWebPView(
                 }
                 if (renderStaticBitmapFromBytes(downloadedBytes)) {
                     Log.w(TAG, "Rendered static fallback from network bytes after animated decode failure")
-                    return@thread
+                    return@execute
                 }
                 // Silently swallow – Flutter's ExtendedImage error UI is shown on top
                 // if this widget never renders.
@@ -517,6 +524,9 @@ class AnimatedWebPView(
 
     override fun dispose() {
         disposed = true
+        // Supersede any load still queued on decodeExecutor so it skips
+        // decode + post instead of rendering into a dead view.
+        loadEpoch.incrementAndGet()
         activeCall?.cancel()
         activeCall = null
         animatedDrawable?.stop()

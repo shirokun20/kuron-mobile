@@ -596,6 +596,7 @@ class MethodChannelKuronNative extends KuronNativePlatform {
     String? filePath,
     Map<String, String> headers = const {},
     String? requestId,
+    int? targetWidth,
     Function(int receivedBytes, int? totalBytes)? onProgress,
   }) async {
     final resolvedRequestId =
@@ -615,6 +616,7 @@ class MethodChannelKuronNative extends KuronNativePlatform {
         ...?filePathPayload,
         if (headers.isNotEmpty) 'headers': headers,
         'requestId': resolvedRequestId,
+        if (targetWidth != null && targetWidth > 0) 'targetWidth': targetWidth,
       });
     } finally {
       _onWebPThumbnailProgress.remove(resolvedRequestId);

@@ -55,6 +55,27 @@ class WebViewActivity : AppCompatActivity() {
         const val RESULT_ERROR_MESSAGE = "result_error_message"
         const val ERROR_SSL_UNTRUSTED = "SSL_UNTRUSTED"
 
+        // Bounds for the Binder-thread capture path (Finding #9): a page
+        // that matches many request patterns must not grow memory without
+        // limit, and a huge DOM must not spool an unbounded file.
+        const val MAX_CAPTURED_IMAGE_URLS = 200
+        const val MAX_SPOOLED_HTML_CHARS = 2 * 1024 * 1024
+        const val STALE_SPOOL_AGE_MS = 24 * 60 * 60 * 1000L
+
+        // Spool policy: `raw` is the JSON-quoted outerHTML from
+        // evaluateJavascript, so truncation would corrupt the file the Dart
+        // side decodes — skip spooling oversized pages instead.
+        internal fun shouldSpoolCapturedHtml(
+            rawLength: Int,
+            maxChars: Int = MAX_SPOOLED_HTML_CHARS,
+        ): Boolean = rawLength in 1..maxChars
+
+        internal fun isStaleSpoolFile(
+            lastModified: Long,
+            now: Long,
+            maxAgeMs: Long = STALE_SPOOL_AGE_MS,
+        ): Boolean = now - lastModified > maxAgeMs
+
         // Last two labels of a host, e.g. sub.komiktap.info -> komiktap.info.
         // ponytail: naive last-two-labels; co.uk-type multi-label TLDs out of
         // scope per spec (no PublicSuffixDatabase) — add one if such hosts appear.
@@ -150,18 +171,26 @@ class WebViewActivity : AppCompatActivity() {
     private var allowRequestPatterns: List<String> = emptyList()
     private var pageFinishedScript: String? = null
     private var blockNetworkImages: Boolean = false
+    // Read on the Binder thread (shouldInterceptRequest) and written on the
+    // UI thread — volatile so a finished session is visible immediately.
+    @Volatile
     private var hasFinishedResult = false
     private var usedSslFallback = false
     private var pageFinishedScriptResult: String? = null
     private var capturedPageHtmlPath: String? = null
-    private val capturedImageUrls = mutableListOf<String>()
+    // Binder-thread capture; capped + synchronized (see collector).
+    private val captureCollector = WebViewCaptureCollector()
     private var sessionTargetHost: String? = null
 
 
     @SuppressLint("SetJavaScriptEnabled")
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        
+
+        // Drop spool files from sessions that never finished (crashes leave
+        // them behind; the success path hands its file to Dart instead).
+        pruneStaleSpoolFiles()
+
         // Enable Edge-to-Edge (like PdfReaderActivity)
         WindowCompat.setDecorFitsSystemWindows(window, false)
 
@@ -465,6 +494,7 @@ class WebViewActivity : AppCompatActivity() {
                 handler?.cancel()
                 if (!hasFinishedResult) {
                     hasFinishedResult = true
+                    captureCollector.finished = true
                     val resultIntent = Intent()
                     resultIntent.putExtra(RESULT_ERROR_CODE, ERROR_SSL_UNTRUSTED)
                     resultIntent.putExtra(
@@ -532,7 +562,7 @@ class WebViewActivity : AppCompatActivity() {
                         }
                         return emptyResponse()
                     }
-                    capturedImageUrls.add(requestUrl)
+                    captureCollector.tryAdd(requestUrl)
                     // Don't block – let the image load normally in WebView
                 }
 
@@ -630,6 +660,8 @@ class WebViewActivity : AppCompatActivity() {
             return
         }
         hasFinishedResult = true
+        // Stop the Binder thread from appending once the result is decided.
+        captureCollector.finished = true
 
         val fallbackCurrentUrl = if (currentUrl.isBlank()) webView.url ?: "" else currentUrl
 
@@ -648,13 +680,18 @@ class WebViewActivity : AppCompatActivity() {
                 // Capture HTML to file before finishing (avoids OOM in Intent)
                 if (capturedPageHtmlPath == null) {
                     try {
-                        val htmlFile = java.io.File(cacheDir, "captured_${System.currentTimeMillis()}.html")
                         webView.evaluateJavascript("document.documentElement.outerHTML") { raw ->
-                            if (raw != null) {
+                            if (raw != null && shouldSpoolCapturedHtml(raw.length)) {
                                 try {
+                                    val htmlFile = java.io.File(cacheDir, "captured_${System.currentTimeMillis()}.html")
                                     htmlFile.writeText(raw)
                                     capturedPageHtmlPath = htmlFile.absolutePath
                                 } catch (_: Exception) { }
+                            } else if (raw != null) {
+                                android.util.Log.w(
+                                    "KuronNative",
+                                    "Skipping HTML spool: page too large (chars=${raw.length}, cap=$MAX_SPOOLED_HTML_CHARS)",
+                                )
                             }
                             completeWithSuccessResult(
                                 currentUrl = extraction.currentUrl ?: fallbackCurrentUrl,
@@ -724,10 +761,11 @@ class WebViewActivity : AppCompatActivity() {
         if (capturedPageHtmlPath != null) {
             resultIntent.putExtra(RESULT_PAGE_HTML, capturedPageHtmlPath)
         }
-        // Pass captured image URLs (from shouldInterceptRequest)
-        if (capturedImageUrls.isNotEmpty()) {
+        // Pass captured image URLs (from shouldInterceptRequest, capped)
+        val capturedSnapshot = captureCollector.snapshot()
+        if (capturedSnapshot.isNotEmpty()) {
             resultIntent.putStringArrayListExtra(
-                RESULT_CAPTURED_IMAGE_URLS, ArrayList(capturedImageUrls))
+                RESULT_CAPTURED_IMAGE_URLS, ArrayList(capturedSnapshot))
         }
 
         if (!resolvedImageUrl.isNullOrBlank()) {
@@ -883,9 +921,30 @@ class WebViewActivity : AppCompatActivity() {
     }
 
     override fun onDestroy() {
+        // No more Binder callbacks after destroy; release the URLs so a
+        // retained activity cannot pin them.
+        captureCollector.finished = true
         webView.removeAllViews()
         webView.destroy()
         super.onDestroy()
+    }
+
+    private fun pruneStaleSpoolFiles() {
+        try {
+            val now = System.currentTimeMillis()
+            cacheDir.listFiles()?.forEach { file ->
+                if (file.name.startsWith("captured_") &&
+                    file.name.endsWith(".html") &&
+                    isStaleSpoolFile(file.lastModified(), now)
+                ) {
+                    try {
+                        file.delete()
+                    } catch (_: Exception) {
+                    }
+                }
+            }
+        } catch (_: Exception) {
+        }
     }
 
     private data class ImageExtractionResult(

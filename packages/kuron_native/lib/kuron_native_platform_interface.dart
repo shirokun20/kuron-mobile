@@ -319,6 +319,7 @@ abstract class KuronNativePlatform extends PlatformInterface {
     String? filePath,
     Map<String, String> headers = const {},
     String? requestId,
+    int? targetWidth,
     Function(int receivedBytes, int? totalBytes)? onProgress,
   }) {
     throw UnimplementedError('getThumbnailForWebP() has not been implemented.');

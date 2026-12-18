@@ -344,6 +344,7 @@ class KuronNative {
     String? filePath,
     Map<String, String> headers = const {},
     String? requestId,
+    int? targetWidth,
     Function(int receivedBytes, int? totalBytes)? onProgress,
   }) {
     return KuronNativePlatform.instance.getThumbnailForWebP(
@@ -351,6 +352,7 @@ class KuronNative {
       filePath: filePath,
       headers: headers,
       requestId: requestId,
+      targetWidth: targetWidth,
       onProgress: onProgress,
     );
   }

@@ -1050,16 +1050,27 @@ class _ReaderScreenState extends State<ReaderScreen>
     _currentMaxDecodePerFrame = isHeavySource
         ? _maxDecodePerFrameHeavy
         : _maxDecodePerFrame;
-    final decodeWidth =
-        (MediaQuery.of(context).size.width *
-                MediaQuery.of(context).devicePixelRatio)
-            .round();
+    // Shared sizing with the render path (_targetDecodeWidth): warm uses
+    // source-level heaviness + the URL animated hint, so a fallback-path
+    // precache warms the exact memory key the widget renders with.
+    final mediaQuery = MediaQuery.of(context);
+    final logicalWidth = mediaQuery.size.width;
+    final devicePixelRatio = mediaQuery.devicePixelRatio;
 
     for (final int targetPage in <int>{currentPage + 1, currentPage - 1}) {
       if (targetPage >= 1 && targetPage <= imageUrls.length) {
         final rawUrl = imageUrls[targetPage - 1];
         final url = rawUrl.split('|').first;
         if (!url.startsWith('http')) continue;
+        final decodeWidth = ExtendedImageReaderWidget.resolveReaderDecodeWidth(
+          logicalWidth: logicalWidth,
+          devicePixelRatio: devicePixelRatio,
+          heavy: isHeavySource,
+          animated: ExtendedImageReaderWidget.isLikelyAnimatedReaderUrl(
+            url,
+            isHeavy: isHeavySource,
+          ),
+        );
         final effectiveContentIdForDecode = contentId ?? widget.contentId;
         final decodeGen = _decodeQueue.generation;
         bool decodeStale() =>
@@ -1173,6 +1184,8 @@ class _ReaderScreenState extends State<ReaderScreen>
     if (!coordinator.isOverReaderBudget(_estimatedDecodedBytes)) return;
 
     // Budget exceeded: evict farthest pages until ≤ 80% of budget.
+    // [_evictFarthestBytes] reduces [_estimatedDecodedBytes] by the bytes
+    // actually evicted — never snapped to target when nothing was freed.
     final target = (budget * 0.8).round();
     _evictFarthestBytes(
       currentPage,
@@ -1181,7 +1194,6 @@ class _ReaderScreenState extends State<ReaderScreen>
       keepRadius: keepRadius,
       contentId: effectiveContentId,
     );
-    _estimatedDecodedBytes = target;
   }
 
   int _estimatePageBytes(int page) {
@@ -1213,30 +1225,23 @@ class _ReaderScreenState extends State<ReaderScreen>
     final total = imageUrls.length;
     if (total <= keepRadius * 2 + 1) return;
 
+    // Honest accounting: only bytes from pages that were actually evicted
+    // reduce the estimate. Misses (never rendered, already evicted) and
+    // zero-byte pages charge nothing — never fake 80% budget on no-ops.
+    final needToFree = _estimatedDecodedBytes - targetBytes;
+    if (needToFree <= 0) return;
+
     final effectiveContentId = contentId ?? widget.contentId;
-    final sorted = List.generate(total, (i) => i + 1);
-    sorted.sort(
-      (a, b) => (b - currentPage).abs().compareTo((a - currentPage).abs()),
+    final freed = ExtendedImageReaderWidget.evictFarthestPages(
+      contentId: effectiveContentId,
+      currentPage: currentPage,
+      keepRadius: keepRadius,
+      totalPages: total,
+      maxBytesToFree: needToFree,
+      estimateBytes: _estimatePageBytes,
     );
-
-    int accumulated = 0;
-    for (final page in sorted) {
-      if ((page - currentPage).abs() <= keepRadius) continue;
-      final url = imageUrls[page - 1];
-      if (!url.startsWith('http')) continue;
-
-      // Evict via the exact key the widget registered when it rendered
-      // this page (resize-wrapped file provider). A plain
-      // `NetworkImage(url)` never matches those entries, so it evicted
-      // nothing — pages that were never rendered simply have no key.
-      ExtendedImageReaderWidget.evictPageMemoryImage((
-        effectiveContentId,
-        page,
-        url,
-      ));
-      accumulated += _estimatePageBytes(page);
-      if (accumulated >= (_estimatedDecodedBytes - targetBytes)) break;
-    }
+    _estimatedDecodedBytes -= freed;
+    if (_estimatedDecodedBytes < 0) _estimatedDecodedBytes = 0;
   }
 
   bool _isHeavyPrefetchSource(String? sourceId) {

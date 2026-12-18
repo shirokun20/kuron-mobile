@@ -56,23 +56,29 @@ Future<void> showHlsVideoSave(
         allowLargeCellular: true,
       );
     }
+    // Route-independent tracking: register with the coordinator immediately —
+    // before any `mounted` guard — so an immediate route pop during the
+    // `await service.start(...)` above still persists completion. `watch(id)`
+    // is subscribed after (broadcast, non-replaying) for UI updates only.
+    final coordinator = service.coordinator;
+    final rawTitle = metadata?.title?.trim() ?? '';
+    final displayTitle =
+        (rawTitle.isNotEmpty && rawTitle.toLowerCase() != 'unknown')
+        ? rawTitle
+        : fileName;
+    coordinator?.trackHls(
+      downloadId: id,
+      fileName: fileName,
+      displayTitle: displayTitle,
+      metadata: metadata,
+    );
     if (!context.mounted) return;
+    // `service.cancel` only needs the id, so the cancel action stays valid
+    // even if the route pops before the user taps it.
     onCancelAvailable(() => unawaited(_cancel(service, id, context, l10n)));
     CoreSnackbar.show(context, l10n.downloading);
 
-    final coordinator = service.coordinator;
     if (coordinator != null) {
-      final rawTitle = metadata?.title?.trim() ?? '';
-      final displayTitle =
-          (rawTitle.isNotEmpty && rawTitle.toLowerCase() != 'unknown')
-          ? rawTitle
-          : fileName;
-      coordinator.trackHls(
-        downloadId: id,
-        fileName: fileName,
-        displayTitle: displayTitle,
-        metadata: metadata,
-      );
       await for (final update in coordinator.watch(id)) {
         if (!context.mounted) return;
         onProgress?.call(update.progress);
@@ -88,7 +94,9 @@ Future<void> showHlsVideoSave(
       return;
     }
 
-    await for (final update in service.updates(id, () => context.mounted)) {
+    // Coordinator-less fallback: never gate the poll loop on `mounted` (that
+    // dies on route pop); UI side-effects below still check `mounted`.
+    await for (final update in service.updates(id, () => true)) {
       if (!context.mounted) return;
       onProgress?.call(update.progress);
       switch (update.status) {

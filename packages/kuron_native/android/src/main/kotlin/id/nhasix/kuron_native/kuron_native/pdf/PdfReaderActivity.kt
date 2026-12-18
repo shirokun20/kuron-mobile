@@ -38,6 +38,52 @@ class PdfReaderActivity : AppCompatActivity() {
         const val EXTRA_BACKGROUND_COLOR = "background_color"
         const val EXTRA_TEXT_COLOR = "text_color"
 
+        /** Per-render pixel cap (P0 OOM guard for extreme aspect ratios). */
+        const val MAX_PDF_RENDER_PIXELS = 8L * 1024 * 1024
+
+        /** Per-side render cap in px. */
+        const val MAX_PDF_RENDER_SIDE = 4096
+
+        /**
+         * Bounded render size preserving aspect ratio, computed in
+         * `Double`/`Long` so extreme pages (e.g. `1440 x 60000`) or
+         * near-`Int.MAX_VALUE` dimensions can never overflow `Int`.
+         * Returns null on invalid input (recoverable page error).
+         */
+        @JvmStatic
+        fun computeBoundedRenderSize(
+            pageWidth: Int,
+            pageHeight: Int,
+            targetWidth: Int,
+            maxPixels: Long = MAX_PDF_RENDER_PIXELS,
+            maxSide: Int = MAX_PDF_RENDER_SIDE,
+        ): Pair<Int, Int>? {
+            if (pageWidth <= 0 || pageHeight <= 0 || targetWidth <= 0 ||
+                maxPixels <= 0 || maxSide <= 0
+            ) {
+                return null
+            }
+            val scale = targetWidth.toDouble() / pageWidth.toDouble()
+            var w = targetWidth.toLong()
+            var h = (pageHeight.toDouble() * scale).toLong().coerceAtLeast(1L)
+            if (w > maxSide) {
+                h = (h.toDouble() * maxSide / w.toDouble()).toLong().coerceAtLeast(1L)
+                w = maxSide.toLong()
+            }
+            if (h > maxSide) {
+                w = (w.toDouble() * maxSide / h.toDouble()).toLong().coerceAtLeast(1L)
+                h = maxSide.toLong()
+            }
+            val pixels = w * h
+            if (pixels > maxPixels) {
+                val s = kotlin.math.sqrt(maxPixels.toDouble() / pixels.toDouble())
+                w = (w * s).toLong().coerceAtLeast(1L)
+                h = (h * s).toLong().coerceAtLeast(1L)
+            }
+            if (w > Int.MAX_VALUE || h > Int.MAX_VALUE) return null
+            return w.toInt() to h.toInt()
+        }
+
         fun createIntent(activity: Activity, pdfPath: String, title: String = "", startPage: Int = 0, backgroundColor: String? = null, textColor: String? = null): Intent {
             return Intent(activity, PdfReaderActivity::class.java).apply {
                 putExtra(EXTRA_PDF_PATH, pdfPath)
@@ -177,8 +223,17 @@ class PdfReaderActivity : AppCompatActivity() {
                     for (i in 0 until totalPages) {
                         renderer.openPage(i).use { page ->
                             val srcW = page.width.coerceAtLeast(1)
-                            heights[i] =
-                                (page.height * (screenWidth.toFloat() / srcW)).toInt().coerceAtLeast(1)
+                            val srcH = page.height.coerceAtLeast(1)
+                            // Bounded render size first (no Int overflow on
+                            // extreme pages); layout height keeps the same
+                            // aspect at full screen width.
+                            val render = computeBoundedRenderSize(srcW, srcH, screenWidth)
+                            heights[i] = if (render != null && render.first > 0) {
+                                ((screenWidth.toLong() * render.second / render.first))
+                                    .coerceIn(1L, Int.MAX_VALUE.toLong()).toInt()
+                            } else {
+                                1
+                            }
                         }
                     }
                 }
@@ -286,14 +341,28 @@ class PdfReaderActivity : AppCompatActivity() {
     }
 
     override fun onDestroy() {
-        super.onDestroy()
+        // Single-owner lifecycle: detach the adapter, cancel all pending
+        // render jobs, then close PdfRenderer/ParcelFileDescriptor off the
+        // main thread (they may block on in-flight page reads).
+        val renderer = pdfRenderer
+        val fd = fileDescriptor
+        pdfRenderer = null
+        fileDescriptor = null
+        adapter = null
         scope.cancel() // Cancel all pending rendering jobs
-        try {
-            pdfRenderer?.close()
-            fileDescriptor?.close()
-        } catch (e: Exception) {
-            e.printStackTrace()
+        kotlin.concurrent.thread(start = true, isDaemon = true, name = "PdfReaderClose") {
+            try {
+                renderer?.close()
+            } catch (e: Exception) {
+                e.printStackTrace()
+            }
+            try {
+                fd?.close()
+            } catch (e: Exception) {
+                e.printStackTrace()
+            }
         }
+        super.onDestroy()
     }
 
     // --- Adapter ---
@@ -366,6 +435,9 @@ class PdfReaderActivity : AppCompatActivity() {
             holder.renderJob?.cancel()
             holder.renderJob = null
             holder.currentPosition = -1
+            // Release the recycled view's drawable reference (the bitmap
+            // itself stays GC-owned via the LruCache; never recycled here).
+            holder.imageView.setImageDrawable(null)
             super.onViewRecycled(holder)
         }
 
@@ -386,6 +458,11 @@ class PdfReaderActivity : AppCompatActivity() {
                         throw e
                     } catch (e: IllegalStateException) {
                         // Renderer closed while prefetching
+                    } catch (e: OutOfMemoryError) {
+                        try {
+                            memoryCache.evictAll()
+                        } catch (_: Exception) {
+                        }
                     } catch (e: Exception) {
                         e.printStackTrace()
                     } finally {
@@ -402,13 +479,14 @@ class PdfReaderActivity : AppCompatActivity() {
                 synchronized(renderer) {
                     if (index < count) {
                         renderer.openPage(index).use { page ->
-                            val srcW = page.width.coerceAtLeast(1)
-                            val srcH = page.height.coerceAtLeast(1)
-                            val renderWidth = screenWidth
-                            val renderHeight = (srcH * (screenWidth.toFloat() / srcW)).toInt().coerceAtLeast(1)
+                            val render = computeBoundedRenderSize(
+                                page.width.coerceAtLeast(1),
+                                page.height.coerceAtLeast(1),
+                                screenWidth,
+                            ) ?: return@use
                             val bmp = Bitmap.createBitmap(
-                                renderWidth,
-                                renderHeight,
+                                render.first,
+                                render.second,
                                 Bitmap.Config.ARGB_8888
                             )
                             page.render(bmp, null, null, PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY)
@@ -422,6 +500,17 @@ class PdfReaderActivity : AppCompatActivity() {
             } catch (e: CancellationException) {
                 throw e
             } catch (e: IllegalStateException) {
+                // Renderer closed mid-render during teardown.
+                null
+            } catch (e: OutOfMemoryError) {
+                // Extreme page slipped past the cap: drop cached bitmaps so
+                // the GC can reclaim, then report a recoverable page error.
+                try {
+                    memoryCache.evictAll()
+                } catch (_: Exception) {
+                }
+                null
+            } catch (e: Exception) {
                 null
             }
         }
@@ -444,6 +533,11 @@ class PdfReaderActivity : AppCompatActivity() {
                     // Normal during scroll/recycle/destroy
                 } catch (e: IllegalStateException) {
                     // Renderer closed or invalid state during teardown
+                } catch (e: OutOfMemoryError) {
+                    try {
+                        memoryCache.evictAll()
+                    } catch (_: Exception) {
+                    }
                 } catch (e: Exception) {
                     e.printStackTrace()
                 }

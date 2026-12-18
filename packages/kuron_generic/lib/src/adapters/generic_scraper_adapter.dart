@@ -64,6 +64,7 @@
 // `{page}`, `{query}` (URI-encoded), `{tag}` (first included tag, kebab-case).
 library;
 
+import 'dart:collection';
 import 'dart:convert';
 import 'dart:math' as math;
 
@@ -140,19 +141,41 @@ class GenericScraperAdapter implements GenericAdapter {
   late final SearchQueryRouting _searchRouting;
   final Future<void> Function()? _delayApplier;
   final RateLimiter? _rateLimiter;
-  final Map<String, String> _paginationCursorCache = <String, String>{};
+
+  /// Hard caps for the per-adapter query-history maps. Every filter query
+  /// widens the pagination/overlap/nonce key space, so without caps a long
+  /// session retains one entry per distinct query forever. Eviction only
+  /// costs a safe re-fetch (cursor re-prime, skipped overlap guard, nonce
+  /// bootstrap GET) — never wrong results.
+  static const int _maxPaginationCursorEntries = 256;
+  static const int _maxPrevPageIdEntries = 256;
+  static const int _maxSearchNonceEntries = 64;
+
+  final _BoundedLruMap<String, String> _paginationCursorCache =
+      _BoundedLruMap<String, String>(_maxPaginationCursorEntries);
 
   /// Previous-page item IDs per pagination scope, used by the overlap guard
   /// to stop fake pagination (server repeats page 1 with HTTP 200).
-  final Map<String, Set<String>> _prevPageIds = <String, Set<String>>{};
+  final _BoundedLruMap<String, Set<String>> _prevPageIds =
+      _BoundedLruMap<String, Set<String>>(_maxPrevPageIdEntries);
 
   /// In-memory cache of bootstrapped search nonces, keyed by bootstrap URL.
   /// Rawkuma-style `admin-ajax.php` search endpoints rotate the nonce roughly
   /// every 12h; entries older than [_searchNonceTtl] are re-fetched.
-  final Map<String, _SearchNonceEntry> _nonceCache =
-      <String, _SearchNonceEntry>{};
+  final _BoundedLruMap<String, _SearchNonceEntry> _nonceCache =
+      _BoundedLruMap<String, _SearchNonceEntry>(_maxSearchNonceEntries);
 
   static const Duration _searchNonceTtl = Duration(hours: 1);
+
+  /// Current query-history sizes, for tests and diagnostics.
+  int get paginationCursorCacheSizeForTesting => _paginationCursorCache.length;
+  int get prevPageIdsCacheSizeForTesting => _prevPageIds.length;
+  int get searchNonceCacheSizeForTesting => _nonceCache.length;
+
+  static int get maxPaginationCursorEntriesForTesting =>
+      _maxPaginationCursorEntries;
+  static int get maxPrevPageIdEntriesForTesting => _maxPrevPageIdEntries;
+  static int get maxSearchNonceEntriesForTesting => _maxSearchNonceEntries;
 
   /// Default extractor for WordPress `get_nonce` responses shaped like
   /// `<input ... name='search_nonce' value='…'>`. A pattern may override it
@@ -482,4 +505,37 @@ class _SearchNonceEntry {
   final DateTime fetchedAt;
 
   const _SearchNonceEntry({required this.value, required this.fetchedAt});
+}
+
+/// Insertion-ordered LRU map with a hard entry cap for adapter
+/// query-history caches. Reads refresh recency; writes evict the
+/// least-recently-used entries first. Key/value shapes are unchanged —
+/// callers keep using `[]`/`[]=`/`remove` — so eviction only causes a safe
+/// re-fetch in the cursor, overlap-guard, and nonce paths.
+class _BoundedLruMap<K, V> {
+  _BoundedLruMap(this.maxEntries);
+
+  final int maxEntries;
+  final LinkedHashMap<K, V> _map = LinkedHashMap<K, V>();
+
+  V? operator [](K key) {
+    final value = _map.remove(key);
+    if (value == null) return null;
+    _map[key] = value;
+    return value;
+  }
+
+  void operator []=(K key, V value) {
+    _map.remove(key);
+    _map[key] = value;
+    while (_map.length > maxEntries) {
+      _map.remove(_map.keys.first);
+    }
+  }
+
+  void remove(K key) {
+    _map.remove(key);
+  }
+
+  int get length => _map.length;
 }

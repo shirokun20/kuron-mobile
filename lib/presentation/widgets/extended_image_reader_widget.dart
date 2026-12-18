@@ -152,12 +152,7 @@ class ExtendedImageReaderWidget extends StatefulWidget {
     required String url,
     required bool isHeavy,
   }) {
-    return ReaderImagePipeline.decide(
-          url: url,
-          isHeavy: isHeavy,
-          nativeViewAvailable: true,
-        ) ==
-        ImageRouteOutcome.nativeAnimated;
+    return isLikelyAnimatedReaderUrl(url, isHeavy: isHeavy);
   }
 
   @visibleForTesting
@@ -245,6 +240,37 @@ class ExtendedImageReaderWidget extends StatefulWidget {
     return md5.convert(utf8.encode(canonical)).toString();
   }
 
+  /// Shared decode-width policy for the reader warm (precache) and render
+  /// paths, so `cacheWidth` — and therefore the `ExtendedResizeImage` memory
+  /// key — matches between `_prefetchImages` and `_targetDecodeWidth` for
+  /// normal, heavy, local, and rotated URLs.
+  ///
+  /// Factors mirror the render path exactly: animated pages of a heavy
+  /// source decode at 40%, other heavy pages at 75%, everything else at
+  /// full display width. Non-heavy animated pages stay full-width (same as
+  /// the render fast path, which returns before the animated check).
+  static int resolveReaderDecodeWidth({
+    required double logicalWidth,
+    required double devicePixelRatio,
+    required bool heavy,
+    required bool animated,
+  }) {
+    final factor = (animated && heavy) ? 0.40 : (heavy ? 0.75 : 1.0);
+    return ((logicalWidth * factor) * devicePixelRatio).round();
+  }
+
+  /// URL-only animated hint shared by the warm and render paths. Payload
+  /// bytes still win at runtime; this is only the pre-decode guess both
+  /// paths use to pick the same `cacheWidth`.
+  static bool isLikelyAnimatedReaderUrl(String url, {required bool isHeavy}) {
+    return ReaderImagePipeline.decide(
+          url: url,
+          isHeavy: isHeavy,
+          nativeViewAvailable: true,
+        ) ==
+        ImageRouteOutcome.nativeAnimated;
+  }
+
   @visibleForTesting
   static bool shouldClearMemoryCacheOnDisposeForTesting({
     required ReadingMode readingMode,
@@ -287,6 +313,80 @@ class ExtendedImageReaderWidget extends StatefulWidget {
   @visibleForTesting
   static bool hasMemoryKeyForTesting(PageImageTripleKey key) =>
       _ExtendedImageReaderWidgetState._memoryImageKeys.containsKey(key);
+
+  @visibleForTesting
+  static void registerMemoryKeyForTesting(
+    PageImageTripleKey key,
+    ImageProvider<Object> provider,
+  ) => _ExtendedImageReaderWidgetState._registerMemoryKey(key, provider);
+
+  @visibleForTesting
+  static void clearMemoryKeysForTesting() =>
+      _ExtendedImageReaderWidgetState._memoryImageKeys.clear();
+
+  @visibleForTesting
+  static int get memoryKeyCountForTesting =>
+      _ExtendedImageReaderWidgetState._memoryImageKeys.length;
+
+  /// Farthest-first eviction order over the currently registered memory
+  /// keys for [contentId]. Only iterates registered keys (bounded by
+  /// `_maxMemoryImageKeys`), never the full chapter index range: skips the
+  /// keep window, out-of-range pages, zero-byte/unrendered pages, and
+  /// duplicate page entries. Pure and allocation-light for tests.
+  @visibleForTesting
+  static List<PageImageTripleKey> farthestEvictionOrderForTesting({
+    required Iterable<PageImageTripleKey> registeredKeys,
+    required String contentId,
+    required int currentPage,
+    required int keepRadius,
+    required int totalPages,
+    required int Function(int page) estimateBytes,
+  }) {
+    final seenPages = <int>{};
+    final scored = <({PageImageTripleKey key, int distance})>[];
+    for (final key in registeredKeys) {
+      if (key.$1 != contentId) continue;
+      final page = key.$2;
+      if (page < 1 || page > totalPages || page == currentPage) continue;
+      final distance = (page - currentPage).abs();
+      if (distance <= keepRadius) continue;
+      if (!seenPages.add(page)) continue;
+      if (estimateBytes(page) <= 0) continue;
+      scored.add((key: key, distance: distance));
+    }
+    scored.sort((a, b) => b.distance.compareTo(a.distance));
+    return [for (final entry in scored) entry.key];
+  }
+
+  /// Evicts registered far pages until [maxBytesToFree] is freed.
+  /// Returns freed bytes, charging ONLY `true` evictions toward the
+  /// budget: misses and zero-byte pages never count. Bounded single pass
+  /// over registered keys — no full sort over the chapter index range.
+  static int evictFarthestPages({
+    required String contentId,
+    required int currentPage,
+    required int keepRadius,
+    required int totalPages,
+    required int maxBytesToFree,
+    required int Function(int page) estimateBytes,
+    bool Function(PageImageTripleKey key)? evictOne,
+  }) {
+    if (maxBytesToFree <= 0) return 0;
+    final evict = evictOne ?? evictPageMemoryImage;
+    var freed = 0;
+    for (final key in farthestEvictionOrderForTesting(
+      registeredKeys: _ExtendedImageReaderWidgetState._memoryImageKeys.keys,
+      contentId: contentId,
+      currentPage: currentPage,
+      keepRadius: keepRadius,
+      totalPages: totalPages,
+      estimateBytes: estimateBytes,
+    )) {
+      if (freed >= maxBytesToFree) break;
+      if (evict(key)) freed += estimateBytes(key.$2);
+    }
+    return freed;
+  }
 
   @visibleForTesting
   static int resolveNativeAnimatedDecodeWidthForTesting({
@@ -1876,14 +1976,20 @@ class _ExtendedImageReaderWidgetState extends State<ExtendedImageReaderWidget>
     String? imageUrl,
     bool? isLikelyAnimatedUrl,
   }) {
-    //  decode at display resolution — 25× less GPU texture upload
-    // for non-CS pages. Pinch-zoom: ExtendedImage reloads from cache.
-    if (!(_isHeavyReaderSource() || _isHeavyImage)) {
-      final mediaQuery = MediaQuery.of(context);
-      return (mediaQuery.size.width * mediaQuery.devicePixelRatio).round();
-    }
-
+    // Decode at display resolution — 25x less GPU texture upload for
+    // non-CS pages. Pinch-zoom: ExtendedImage reloads from cache.
+    // Shared policy with the warm path (see resolveReaderDecodeWidth):
+    // heavy-source animated 40%, other heavy 75%, normal 100%.
     final mediaQuery = MediaQuery.of(context);
+    final bool heavyImage = _isHeavyReaderSource() || _isHeavyImage;
+    if (!heavyImage) {
+      return ExtendedImageReaderWidget.resolveReaderDecodeWidth(
+        logicalWidth: mediaQuery.size.width,
+        devicePixelRatio: mediaQuery.devicePixelRatio,
+        heavy: false,
+        animated: false,
+      );
+    }
     // Animated WebP: 40% — each frame of a 45-frame 1416×1608 animation at
     // 75% would still be ~2.5 MB raw; at 40% it drops to ~700 KB per frame,
     // bringing the total decoded footprint from ~112 MB to ~31 MB.
@@ -1892,10 +1998,12 @@ class _ExtendedImageReaderWidgetState extends State<ExtendedImageReaderWidget>
     final bool animatedImage =
         isLikelyAnimatedUrl ??
         _isLikelyAnimatedUrl(imageUrl ?? widget.imageUrl);
-    final bool heavyImage = _isHeavyReaderSource() || _isHeavyImage;
-    final double factor = animatedImage ? 0.40 : (heavyImage ? 0.75 : 1.0);
-    return ((mediaQuery.size.width * factor) * mediaQuery.devicePixelRatio)
-        .round();
+    return ExtendedImageReaderWidget.resolveReaderDecodeWidth(
+      logicalWidth: mediaQuery.size.width,
+      devicePixelRatio: mediaQuery.devicePixelRatio,
+      heavy: true,
+      animated: animatedImage,
+    );
   }
 
   // Viewport-relative decode width with caps for very large offline animated WebP.

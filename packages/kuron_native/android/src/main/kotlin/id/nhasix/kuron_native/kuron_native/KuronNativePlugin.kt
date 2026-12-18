@@ -56,6 +56,86 @@ import okhttp3.RequestBody.Companion.toRequestBody
 import java.io.ByteArrayOutputStream
 import kotlin.math.min
 
+/**
+ * JVM-testable bounded streaming + atomic publish + sampled-decode helpers
+ * for WebP preview downloads (Phase B2). No Android dependencies: pure
+ * `java.io` math so `testDebugUnitTest` covers them without Robolectric.
+ */
+internal object WebPPreviewIO {
+    class CapExceededException(val received: Long, val cap: Long) :
+        java.io.IOException("WebP preview exceeded $cap bytes ($received received)")
+
+    /**
+     * Copies [input] → [output] enforcing [maxBytes] even when the remote
+     * length is missing/lying. Throws [CapExceededException] on overflow and
+     * [java.util.concurrent.CancellationException] when [isCancelled] fires —
+     * the caller must delete the partial tmp file on either outcome.
+     */
+    @JvmStatic
+    @Throws(java.io.IOException::class)
+    fun copyBounded(
+        input: java.io.InputStream,
+        output: java.io.OutputStream,
+        maxBytes: Long,
+        progressStep: Long = KuronNativePlugin.WEBP_THUMBNAIL_PROGRESS_STEP_BYTES,
+        onProgress: ((Long) -> Unit)? = null,
+        isCancelled: (() -> Boolean)? = null,
+    ): Long {
+        val buffer = ByteArray(DEFAULT_BUFFER_SIZE)
+        var received = 0L
+        var lastReported = 0L
+        while (true) {
+            if (isCancelled?.invoke() == true) {
+                throw java.util.concurrent.CancellationException("WebP thumbnail cancelled")
+            }
+            val read = input.read(buffer)
+            if (read == -1) break
+            if (received + read > maxBytes) {
+                throw CapExceededException(received + read, maxBytes)
+            }
+            output.write(buffer, 0, read)
+            received += read
+            if (onProgress != null && received - lastReported >= progressStep) {
+                onProgress(received)
+                lastReported = received
+            }
+        }
+        if (onProgress != null && received > lastReported) onProgress(received)
+        return received
+    }
+
+    /** Same-directory rename (atomic on ext4) with copy fallback; true on success. */
+    @JvmStatic
+    fun atomicPublish(tmp: java.io.File, dest: java.io.File): Boolean {
+        if (tmp.renameTo(dest)) return true
+        return try {
+            tmp.copyTo(dest, overwrite = true)
+            tmp.delete()
+            true
+        } catch (_: Exception) {
+            false
+        }
+    }
+
+    /**
+     * Power-of-two downsample factor so the decoded bitmap fits [targetWidth]
+     * and [maxPixels]; never upscales (returns 1 when already within bounds).
+     */
+    @JvmStatic
+    fun computePreviewSampleSize(srcW: Int, srcH: Int, targetWidth: Int, maxPixels: Long): Int {
+        if (srcW <= 0 || srcH <= 0 || maxPixels <= 0) return 1
+        val capW = if (targetWidth > 0) targetWidth else srcW
+        var sample = 1
+        while ((srcW / sample) > capW ||
+            (srcW.toLong() / sample) * (srcH / sample) > maxPixels
+        ) {
+            sample *= 2
+            if (sample > 128) break
+        }
+        return sample
+    }
+}
+
 /** KuronNativePlugin */
 class KuronNativePlugin :
     FlutterPlugin,
@@ -413,7 +493,80 @@ class KuronNativePlugin :
         private const val MAX_CHUNK_HEIGHT = 3000
 
         // Cancellation flags for in-flight getThumbnailForWebP requests.
-        val cancelledThumbnailRequests = mutableMapOf<String, Boolean>()
+        // Written on the platform thread (cancelWebPThumbnail) and read/written
+        // on conversionExecutor — hence ConcurrentHashMap, never plain mutableMapOf.
+        val cancelledThumbnailRequests = ConcurrentHashMap<String, Boolean>()
+
+        /** Hard cap for a streamed WebP preview download; exceeded → abort + delete tmp. */
+        const val MAX_WEBP_PREVIEW_BYTES = 32L * 1024 * 1024
+
+        /** Progress emission granularity for streamed thumbnail downloads. */
+        const val WEBP_THUMBNAIL_PROGRESS_STEP_BYTES = 128L * 1024
+
+        /** Pixel cap for a bounded WebP preview decode (extreme-aspect guard). */
+        const val MAX_WEBP_PREVIEW_PIXELS = 4L * 1024 * 1024
+
+        /** Per-emit coalescing for running video-download status snapshots. */
+        const val VIDEO_STATUS_EMIT_INTERVAL_MS = 500L
+        const val VIDEO_STATUS_EMIT_MIN_BYTES = 256L * 1024
+
+        /**
+         * Terminal download-status retention: entries must outlive active
+         * coordinator polling (worst case `_maxPollTicks * _pollInterval` ≈ 1h),
+         * so the TTL is 2h with a 100-entry cap; oldest-first eviction, active
+         * jobs are never evicted.
+         */
+        const val MAX_VIDEO_TERMINAL_STATES = 100
+        const val VIDEO_TERMINAL_TTL_MS = 2L * 60 * 60 * 1000
+
+        /** Mark [requestId] cancelled (platform thread). Job aborts at next checkpoint. */
+        @JvmStatic
+        fun markThumbnailCancelled(requestId: String) {
+            cancelledThumbnailRequests[requestId] = true
+        }
+
+        /**
+         * Atomically take a pending cancel flag. Returns true iff a cancel was
+         * pending; late cancels (completed or cache-hit jobs) return false and
+         * leave no residue, so dispose-after-completion is a safe no-op.
+         */
+        @JvmStatic
+        fun takeThumbnailCancelled(requestId: String?): Boolean {
+            if (requestId == null) return false
+            return cancelledThumbnailRequests.remove(requestId) != null
+        }
+
+        /**
+         * Pure terminal-retention policy shared by progressive + HLS status maps.
+         * Returns ids to evict: TTL-expired idle terminals plus oldest-first
+         * overflow beyond [maxCount]. Active jobs are never evicted.
+         */
+        @JvmStatic
+        fun selectTerminalEvictions(
+            timestamps: Map<String, Long>,
+            activeIds: Set<String>,
+            nowMs: Long,
+            maxCount: Int = MAX_VIDEO_TERMINAL_STATES,
+            ttlMs: Long = VIDEO_TERMINAL_TTL_MS,
+        ): List<String> {
+            val expired = timestamps
+                .filter { (id, at) -> id !in activeIds && nowMs - at >= ttlMs }
+                .keys
+                .toMutableList()
+            val over = timestamps.size - expired.size - maxCount
+            if (over > 0) {
+                val oldestFirst = (timestamps.keys - expired.toSet() - activeIds)
+                    .sortedBy { timestamps[it] ?: 0L }
+                expired.addAll(oldestFirst.take(over))
+            }
+            return expired
+        }
+
+        /** File-safe request-id fragment for per-request `.tmp` staging names. */
+        @JvmStatic
+        fun sanitizeRequestId(requestId: String?): String =
+            requestId?.replace(Regex("[^A-Za-z0-9_-]"), "_")?.take(48)?.takeIf { it.isNotEmpty() }
+                ?: "noid"
     }
 
     private val conversionExecutor = Executors.newSingleThreadExecutor() // CPU-bound AVIF→WebP + thumbnails (PDF has its own executor below)
@@ -429,7 +582,11 @@ class KuronNativePlugin :
     private val pdfCancelRequested = ConcurrentHashMap.newKeySet<String>()
     private lateinit var videoDownloadPublisher: VideoDownloadPublisher
     private lateinit var hlsDownloads: HlsDownloadHandler
-    private val videoDownloadStates = ConcurrentHashMap<String, MutableMap<String, Any?>>()
+    // Immutable per-download status snapshots: readers on the platform thread
+    // (handleGetDownloadStatus) always see an atomically published map, while
+    // writers on networkExecutor replace (never mutate) the entry.
+    private val videoDownloadStates = ConcurrentHashMap<String, Map<String, Any?>>()
+    private val videoDownloadTerminalAt = ConcurrentHashMap<String, Long>()
     private val videoDownloadCounter = java.util.concurrent.atomic.AtomicLong(1L)
     @Volatile
     private var pdfConvertEpoch = 0L
@@ -739,7 +896,15 @@ class KuronNativePlugin :
             "cancelWebPThumbnail" -> {
                 val requestId = call.argument<String>("requestId")
                 if (requestId != null) {
-                    cancelledThumbnailRequests[requestId] = true
+                    markThumbnailCancelled(requestId)
+                    // Best-effort: drop this request's staged tmp so no
+                    // partial file lingers for a later run to reuse.
+                    runCatching {
+                        val webpDir = File(context.cacheDir, "webp_cache")
+                        val suffix = ".${sanitizeRequestId(requestId)}.tmp"
+                        webpDir.listFiles { f -> f.name.endsWith(suffix) }
+                            ?.forEach { it.delete() }
+                    }
                     result.success(null)
                 } else {
                     result.error("INVALID_ARGS", "requestId required", null)
@@ -839,6 +1004,7 @@ class KuronNativePlugin :
 
         @Suppress("UNCHECKED_CAST")
         val headers = call.argument<Map<String, String>>("headers") ?: emptyMap()
+        val targetWidthPx = (call.argument<Number>("targetWidth"))?.toInt()?.takeIf { it > 0 }
 
         val cacheKey = filePath ?: url ?: run {
             result.success(null)
@@ -859,7 +1025,9 @@ class KuronNativePlugin :
         val preferredSourceFile = localSourceFile ?: cachedSourceFile
 
         // Fast-path: thumbnail already exists and we have a usable source file.
+        // Nothing in flight — a late cancel is a safe no-op.
         if (thumbFile.exists() && thumbFile.length() > 0 && preferredSourceFile != null) {
+            takeThumbnailCancelled(requestId)
             result.success(
                 mapOf(
                     "thumbnailPath" to thumbFile.absolutePath,
@@ -871,9 +1039,8 @@ class KuronNativePlugin :
 
         conversionExecutor.execute {
             try {
-                // Early exit if cancelled before download starts
-                if (requestId != null && cancelledThumbnailRequests[requestId] == true) {
-                    cancelledThumbnailRequests.remove(requestId)
+                // Early exit if cancelled before download starts.
+                if (takeThumbnailCancelled(requestId)) {
                     mainThread { result.success(null) }
                     return@execute
                 }
@@ -882,15 +1049,35 @@ class KuronNativePlugin :
                     localSourceFile != null -> localSourceFile
                     cachedSourceFile != null -> cachedSourceFile
                     url != null -> {
-                        val bytes = downloadBytesForThumbnail(url, headers, requestId)
-                        if (requestId != null && cancelledThumbnailRequests[requestId] == true) {
-                            // Cancelled mid-download — skip write + decode.
-                            cancelledThumbnailRequests.remove(requestId)
+                        // Stage to a per-request `.tmp` and atomically publish
+                        // only on success — a killed process can never leave a
+                        // nonzero partial `.webp` that gets reused forever.
+                        val tmpFile = File(
+                            webpDir,
+                            "${Math.abs(cacheKey.hashCode())}.${sanitizeRequestId(requestId)}.tmp",
+                        )
+                        try {
+                            downloadThumbnailToFile(
+                                url, headers, requestId, tmpFile, MAX_WEBP_PREVIEW_BYTES,
+                            )
+                        } catch (e: java.util.concurrent.CancellationException) {
+                            // Cancelled mid-download — drop the partial tmp.
+                            tmpFile.delete()
                             mainThread { result.success(null) }
                             return@execute
+                        } catch (e: WebPPreviewIO.CapExceededException) {
+                            tmpFile.delete()
+                            android.util.Log.w(TAG, "WebP preview over byte cap, aborted: $url")
+                            mainThread { result.success(null) }
+                            return@execute
+                        } catch (e: Exception) {
+                            tmpFile.delete()
+                            throw e
                         }
-                        if (!webpFile.exists() || webpFile.length() == 0L) {
-                            webpFile.writeBytes(bytes)
+                        if (!WebPPreviewIO.atomicPublish(tmpFile, webpFile)) {
+                            tmpFile.delete()
+                            mainThread { result.success(null) }
+                            return@execute
                         }
                         webpFile
                     }
@@ -900,9 +1087,14 @@ class KuronNativePlugin :
                     }
                 }
 
+                if (takeThumbnailCancelled(requestId)) {
+                    mainThread { result.success(null) }
+                    return@execute
+                }
+
                 // Decode first frame directly from file so large offline WebP files
                 // do not need to be copied into a giant ByteArray just to build the preview.
-                val bitmap = decodeWebPPreviewBitmap(sourceFile)
+                val bitmap = decodeWebPPreviewBitmap(sourceFile, targetWidthPx)
                 if (bitmap == null) { mainThread { result.success(null) }; return@execute }
 
                 FileOutputStream(thumbFile).use { fos ->
@@ -921,20 +1113,52 @@ class KuronNativePlugin :
             } catch (e: Exception) {
                 android.util.Log.e(TAG, "getThumbnailForWebP failed: ${e.message}")
                 mainThread { result.success(null) }
+            } finally {
+                // Job settled: clear the ID so late cancels are no-ops and the
+                // registry returns to empty (no leak across create/dispose cycles).
+                takeThumbnailCancelled(requestId)
             }
         }
     }
 
-    private fun decodeWebPPreviewBitmap(file: File): Bitmap? {
-        return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+    private fun decodeWebPPreviewBitmap(file: File, targetWidth: Int? = null): Bitmap? {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
             try {
                 val source = ImageDecoder.createSource(file)
-                ImageDecoder.decodeBitmap(source)
+                return ImageDecoder.decodeBitmap(source) { decoder, info, _ ->
+                    val tw = targetWidth?.takeIf { it > 0 && it < info.size.width }
+                    if (tw != null) {
+                        val scale = tw.toDouble() / info.size.width
+                        val th = (info.size.height * scale).toInt().coerceAtLeast(1)
+                        // Extreme-aspect guard: never decode past the preview pixel cap.
+                        val cappedH = if (tw.toLong() * th > MAX_WEBP_PREVIEW_PIXELS) {
+                            (MAX_WEBP_PREVIEW_PIXELS / tw).toInt().coerceAtLeast(1)
+                        } else {
+                            th
+                        }
+                        decoder.setTargetSize(tw, cappedH)
+                    }
+                }
             } catch (_: Exception) {
-                BitmapFactory.decodeFile(file.absolutePath)
+                // Fall through to the sampled BitmapFactory path below.
             }
+        }
+        val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        BitmapFactory.decodeFile(file.absolutePath, bounds)
+        val sample = if (targetWidth != null && targetWidth > 0 && bounds.outWidth > 0) {
+            WebPPreviewIO.computePreviewSampleSize(
+                bounds.outWidth, bounds.outHeight, targetWidth, MAX_WEBP_PREVIEW_PIXELS,
+            )
         } else {
-            BitmapFactory.decodeFile(file.absolutePath)
+            1
+        }
+        return try {
+            BitmapFactory.decodeFile(
+                file.absolutePath,
+                BitmapFactory.Options().apply { inSampleSize = sample },
+            )
+        } catch (_: Exception) {
+            null
         }
     }
 
@@ -959,13 +1183,22 @@ class KuronNativePlugin :
         }
     }
 
-    private fun downloadBytesForThumbnail(
+    /**
+     * Streams a WebP preview to [tmpFile] with a hard [maxBytes] cap,
+     * cancelling via [requestId] and emitting progress every 128 KiB.
+     * Returns bytes written; throws `CancellationException` on cancel and
+     * [WebPPreviewIO.CapExceededException] when the cap is exceeded — both
+     * leave a partial tmp the caller must delete (never published).
+     */
+    private fun downloadThumbnailToFile(
         url: String,
         headers: Map<String, String>,
         requestId: String?,
-    ): ByteArray {
+        tmpFile: File,
+        maxBytes: Long,
+    ): Long {
         val conn = java.net.URL(url).openConnection() as java.net.HttpURLConnection
-        return try {
+        try {
             conn.connectTimeout = 15_000
             conn.readTimeout = 90_000
             conn.requestMethod = "GET"
@@ -976,39 +1209,20 @@ class KuronNativePlugin :
 
             val totalBytes = conn.contentLengthLong.takeIf { it > 0L }
 
-            conn.inputStream.use { input ->
-                val output = java.io.ByteArrayOutputStream()
-                val buffer = ByteArray(DEFAULT_BUFFER_SIZE)
-                var receivedBytes = 0L
-                var lastReportedBytes = 0L
-
-                while (true) {
-                    // Check cancellation before each read chunk
-                    if (requestId != null && cancelledThumbnailRequests[requestId] == true) {
-                        cancelledThumbnailRequests.remove(requestId)
-                        break
-                    }
-
-                    val read = input.read(buffer)
-                    if (read == -1) break
-
-                    output.write(buffer, 0, read)
-                    receivedBytes += read
-
-                    if (requestId != null &&
-                        (receivedBytes - lastReportedBytes >= 128 * 1024 ||
-                            (totalBytes != null && receivedBytes >= totalBytes))
-                    ) {
-                        emitWebPThumbnailProgress(requestId, receivedBytes, totalBytes)
-                        lastReportedBytes = receivedBytes
-                    }
+            FileOutputStream(tmpFile).use { out ->
+                conn.inputStream.use { input ->
+                    return WebPPreviewIO.copyBounded(
+                        input,
+                        out,
+                        maxBytes,
+                        onProgress = { received ->
+                            if (requestId != null) {
+                                emitWebPThumbnailProgress(requestId, received, totalBytes)
+                            }
+                        },
+                        isCancelled = { takeThumbnailCancelled(requestId) },
+                    )
                 }
-
-                if (requestId != null && receivedBytes > lastReportedBytes) {
-                    emitWebPThumbnailProgress(requestId, receivedBytes, totalBytes)
-                }
-
-                output.toByteArray()
             }
         } finally {
             conn.disconnect()
@@ -1035,13 +1249,15 @@ class KuronNativePlugin :
             }
 
             val downloadId = "vid_${videoDownloadCounter.getAndIncrement()}"
-            videoDownloadStates[downloadId] = mutableMapOf(
+            videoDownloadStates[downloadId] = mapOf(
                 "status" to "pending",
                 "bytesDownloaded" to 0L,
                 "totalBytes" to -1L,
                 "reason" to 0,
                 "localUri" to null,
             )
+            // A restarted download must not inherit the previous terminal entry.
+            videoDownloadTerminalAt.remove(downloadId)
             result.success(downloadId)
 
             val effectiveCookie = if (!cookie.isNullOrBlank()) {
@@ -1145,7 +1361,7 @@ class KuronNativePlugin :
         userAgent: String?,
         referer: String?,
     ) {
-        val state = videoDownloadStates[downloadId] ?: return
+        if (!videoDownloadStates.containsKey(downloadId)) return
         // Inherits HTTP/1.1 from VideoHttpClient.create: Cloudflare Worker
         // relays reset multiplexed HTTP/2 streams with INTERNAL_ERROR. The
         // 60s read timeout plus 10m call timeout turn a dead mid-stream
@@ -1160,7 +1376,7 @@ class KuronNativePlugin :
                 destinationDir, outputDir, downloadId, context.cacheDir,
             )
         } catch (e: Exception) {
-            failVideoDownload(state, downloadId, e)
+            failVideoDownload(downloadId, e)
             return
         }
         var bytesWritten = if (staging.exists()) staging.length() else 0L
@@ -1172,8 +1388,28 @@ class KuronNativePlugin :
         var terminalError: String? = null
         val routes = buildVideoDownloadRoutes(url)
         val buffer = ByteArray(64 * 1024)
-        state["status"] = "running"
-        state["bytesDownloaded"] = bytesWritten
+        // Coalesced running emits: headers publish the total immediately,
+        // body bytes publish at most every 500ms / 256 KiB instead of every
+        // 64 KiB chunk — readers still see atomic immutable snapshots.
+        var lastEmitMs = android.os.SystemClock.uptimeMillis()
+        var lastEmitBytes = bytesWritten
+        fun emitRunning(force: Boolean = false) {
+            val now = android.os.SystemClock.uptimeMillis()
+            if (!force &&
+                now - lastEmitMs < VIDEO_STATUS_EMIT_INTERVAL_MS &&
+                bytesWritten - lastEmitBytes < VIDEO_STATUS_EMIT_MIN_BYTES
+            ) {
+                return
+            }
+            updateVideoState(downloadId) {
+                it["status"] = "running"
+                it["bytesDownloaded"] = bytesWritten
+                it["totalBytes"] = totalBytes ?: -1L
+            }
+            lastEmitMs = now
+            lastEmitBytes = bytesWritten
+        }
+        emitRunning(force = true)
 
         outer@ for ((routeIndex, routeUrl) in routes.withIndex()) {
             val maxAttempts = if (routeIndex == 0) 3 else 1
@@ -1219,12 +1455,11 @@ class KuronNativePlugin :
                             // Server ignored Range: discard the partial prefix
                             // and take the full body from 0. Counts as the one
                             // restart, so a flapping route still terminates.
-                            runCatching { FileOutputStream(staging).close() }
-                            bytesWritten = 0L
-                            totalBytes = null
-                            restartedOnce = true
-                            state["bytesDownloaded"] = 0L
-                            state["totalBytes"] = -1L
+                        runCatching { FileOutputStream(staging).close() }
+                        bytesWritten = 0L
+                        totalBytes = null
+                        restartedOnce = true
+                        emitRunning(force = true)
                         }
                         if (bytesWritten == 0L) {
                             validateFullDownloadResponseCode(response.code, resuming = false)
@@ -1256,7 +1491,9 @@ class KuronNativePlugin :
                             contentRange = response.header("Content-Range"),
                             carriedTotal = totalBytes,
                         )
-                        state["totalBytes"] = totalBytes ?: -1L
+                        updateVideoState(downloadId) {
+                            it["totalBytes"] = totalBytes ?: -1L
+                        }
                         FileOutputStream(staging, true).use { out ->
                             body.byteStream().use { input ->
                                 while (true) {
@@ -1267,7 +1504,7 @@ class KuronNativePlugin :
                                     if (read == -1) break
                                     out.write(buffer, 0, read)
                                     bytesWritten += read
-                                    state["bytesDownloaded"] = bytesWritten
+                                    emitRunning()
                                 }
                             }
                         }
@@ -1277,12 +1514,15 @@ class KuronNativePlugin :
                                 "truncated body: $bytesWritten/$total",
                             )
                         }
-                        state["bytesDownloaded"] = bytesWritten
-                        state["totalBytes"] = totalBytes ?: bytesWritten
-                        state["localUri"] = videoDownloadPublisher.commitResumableStage(
-                            staging, fileName, mimeType, destinationDir, outputDir,
+                        publishVideoTerminal(
+                            downloadId = downloadId,
+                            status = "successful",
+                            bytes = bytesWritten,
+                            total = totalBytes ?: bytesWritten,
+                            localUri = videoDownloadPublisher.commitResumableStage(
+                                staging, fileName, mimeType, destinationDir, outputDir,
+                            ),
                         )
-                        state["status"] = "successful"
                         return
                     }
                 } catch (e: Exception) {
@@ -1302,8 +1542,7 @@ class KuronNativePlugin :
                         runCatching { FileOutputStream(staging).close() }
                         bytesWritten = 0L
                         totalBytes = null
-                        state["bytesDownloaded"] = 0L
-                        state["totalBytes"] = -1L
+                        emitRunning(force = true)
                         android.util.Log.w(
                             TAG,
                             "downloadVideo retry ($downloadId): Content-Range mismatch, restarting from 0",
@@ -1336,31 +1575,91 @@ class KuronNativePlugin :
         }
         if (canceled) {
             videoDownloadPublisher.discardResumableStage(staging)
-            state["status"] = "failed"
-            state["reason"] = 1
-            state["error"] = "InterruptedException: canceled"
+            publishVideoTerminal(
+                downloadId = downloadId,
+                status = "failed",
+                bytes = bytesWritten,
+                total = totalBytes ?: -1L,
+                error = "InterruptedException: canceled",
+                reason = 1,
+            )
             return
         }
         if (terminalError == null) terminalError = "IOException: retry budget exhausted"
         videoDownloadPublisher.discardResumableStage(staging)
-        state["status"] = "failed"
-        state["reason"] = reason
-        state["error"] = terminalError
+        publishVideoTerminal(
+            downloadId = downloadId,
+            status = "failed",
+            bytes = bytesWritten,
+            total = totalBytes ?: -1L,
+            error = terminalError,
+            reason = reason,
+        )
     }
 
-    private fun failVideoDownload(
-        state: MutableMap<String, Any?>,
-        downloadId: String,
-        e: Exception,
-    ) {
+    private fun failVideoDownload(downloadId: String, e: Exception) {
         android.util.Log.w(
             TAG,
             "downloadVideoWithOkHttp failed ($downloadId): ${e::class.java.simpleName}: ${e.message}",
             e,
         )
-        state["status"] = "failed"
-        state["reason"] = 1
-        state["error"] = "${e::class.java.simpleName}: ${e.message ?: "unknown"}"
+        publishVideoTerminal(
+            downloadId = downloadId,
+            status = "failed",
+            bytes = (videoDownloadStates[downloadId]?.get("bytesDownloaded") as? Long) ?: 0L,
+            total = -1L,
+            error = "${e::class.java.simpleName}: ${e.message ?: "unknown"}",
+            reason = 1,
+        )
+    }
+
+    /**
+     * Atomically replaces the status snapshot for [downloadId] (immutable
+     * `mapOf` copy, never in-place mutation) so platform-thread readers in
+     * `handleGetDownloadStatus` never observe a torn running update.
+     * Terminal statuses stamp [videoDownloadTerminalAt] and prune.
+     */
+    private fun updateVideoState(downloadId: String, mutate: (MutableMap<String, Any?>) -> Unit) {
+        videoDownloadStates.compute(downloadId) { _, cur ->
+            val next = cur?.toMutableMap() ?: mutableMapOf()
+            mutate(next)
+            next.toMap()
+        }
+        val status = videoDownloadStates[downloadId]?.get("status")
+        if (status == "successful" || status == "failed" || status == "cancelled") {
+            videoDownloadTerminalAt[downloadId] = System.currentTimeMillis()
+            pruneVideoTerminalStates()
+        }
+    }
+
+    private fun publishVideoTerminal(
+        downloadId: String,
+        status: String,
+        bytes: Long,
+        total: Long,
+        localUri: String? = null,
+        error: String? = null,
+        reason: Int = 0,
+    ) {
+        updateVideoState(downloadId) {
+            it["status"] = status
+            it["bytesDownloaded"] = bytes
+            it["totalBytes"] = total
+            it["reason"] = reason
+            it["localUri"] = localUri
+            if (error != null) it["error"] = error
+        }
+    }
+
+    private fun pruneVideoTerminalStates(nowMs: Long = System.currentTimeMillis()) {
+        val active = videoDownloadStates.entries.mapNotNullTo(mutableSetOf()) { (id, state) ->
+            val s = state["status"]
+            if (s == "running" || s == "pending" || s == "paused") id else null
+        }
+        selectTerminalEvictions(videoDownloadTerminalAt, active, nowMs).forEach { id ->
+            videoDownloadTerminalAt.remove(id)
+            videoDownloadStates.remove(id)
+        }
     }
 
     private fun handleDeleteContentUri(call: MethodCall, result: Result) {

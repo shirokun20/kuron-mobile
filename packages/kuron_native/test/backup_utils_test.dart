@@ -272,6 +272,7 @@ class MockKuronNativePlatform extends KuronNativePlatform {
     String? filePath,
     Map<String, String> headers = const {},
     String? requestId,
+    int? targetWidth,
     Function(int receivedBytes, int? totalBytes)? onProgress,
   }) async {
     onProgress?.call(0, null);

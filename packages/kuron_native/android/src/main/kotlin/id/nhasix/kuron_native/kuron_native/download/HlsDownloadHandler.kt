@@ -12,6 +12,7 @@ import android.os.Build
 import android.os.Environment
 import android.os.StatFs
 import android.webkit.CookieManager
+import id.nhasix.kuron_native.kuron_native.KuronNativePlugin
 import id.nhasix.kuron_native.kuron_native.R
 import id.nhasix.kuron_native.kuron_native.VideoPlayerActivity
 import id.nhasix.kuron_native.kuron_native.VideoPlaylistSession
@@ -35,6 +36,10 @@ internal class HlsDownloadHandler(
     private val connectivity = context.getSystemService(ConnectivityManager::class.java)
     private val jobs = ConcurrentHashMap<String, HlsJob>()
     private val states = ConcurrentHashMap<String, Map<String, Any?>>()
+    // Terminal-entry timestamps for bounded retention (count cap + TTL).
+    private val terminalAt = ConcurrentHashMap<String, Long>()
+    // Last coalesced running emit per id: (uptimeMs, bytes).
+    private val lastRunningEmit = ConcurrentHashMap<String, Pair<Long, Long>>()
     private val executor = Executors.newFixedThreadPool(2)
 
     private val downloader = HlsChunkDownloader(
@@ -94,6 +99,9 @@ internal class HlsDownloadHandler(
             val estimated = call.argument<Number>("estimatedBytes")?.toLong()?.takeIf { it > 0 }
             jobs[id] = job
             states[id] = status("pending", 0, estimated)
+            // A restarted id must not inherit the previous terminal entry.
+            terminalAt.remove(id)
+            lastRunningEmit.remove(id)
             executor.execute {
                 runDownload(id, job, video, audio, fileName, outputDir, requestHeaders, unmeteredOnly, estimated, notify)
             }
@@ -133,7 +141,17 @@ internal class HlsDownloadHandler(
                 checkSpace = { temp, output -> checkSpace(outputDir, temp, output) },
                 onProgress = {
                     received = it
-                    states[id] = status("running", received, estimated)
+                    // Coalesce running snapshots by time/byte threshold instead
+                    // of publishing every chunk — same policy as progressive.
+                    val now = android.os.SystemClock.uptimeMillis()
+                    val prev = lastRunningEmit[id]
+                    if (prev == null ||
+                        now - prev.first >= KuronNativePlugin.VIDEO_STATUS_EMIT_INTERVAL_MS ||
+                        it - prev.second >= KuronNativePlugin.VIDEO_STATUS_EMIT_MIN_BYTES
+                    ) {
+                        states[id] = status("running", received, estimated)
+                        lastRunningEmit[id] = now to it
+                    }
                 },
             ) { file ->
                 outputBytes = file.length()
@@ -149,7 +167,7 @@ internal class HlsDownloadHandler(
                     }
                 }
             }
-            states[id] = status("successful", outputBytes, outputBytes, uri)
+            publishTerminal(id, status("successful", outputBytes, outputBytes, uri))
             if (notify) notifyTerminal(id, successful = true, publishedUri = uri, title = fileName)
         } catch (error: Exception) {
             fail(id, job, received, estimated, notify, (error as? HlsFailure)?.code ?: "HLS_FAILED")
@@ -163,9 +181,37 @@ internal class HlsDownloadHandler(
 
     private fun fail(id: String, job: HlsJob, received: Long, estimated: Long?, notify: Boolean, code: String) {
         val cancelled = job.cancelled
-        states[id] = status(if (cancelled) "cancelled" else "failed", received, estimated,
-            errorCode = if (cancelled) null else code)
+        publishTerminal(
+            id,
+            status(
+                if (cancelled) "cancelled" else "failed", received, estimated,
+                errorCode = if (cancelled) null else code,
+            ),
+        )
         if (notify && !cancelled) notifyTerminal(id, successful = false)
+    }
+
+    /**
+     * Atomically replaces the status snapshot and stamps terminal retention,
+     * evicting oldest/TTL-expired idle terminals (active jobs preserved).
+     */
+    private fun publishTerminal(id: String, entry: Map<String, Any?>) {
+        states[id] = entry
+        terminalAt[id] = System.currentTimeMillis()
+        lastRunningEmit.remove(id)
+        pruneTerminals()
+    }
+
+    private fun pruneTerminals(nowMs: Long = System.currentTimeMillis()) {
+        val active = jobs.keys + states.entries.mapNotNullTo(mutableSetOf()) { (id, state) ->
+            val s = state["status"]
+            if (s == "running" || s == "pending") id else null
+        }
+        KuronNativePlugin.selectTerminalEvictions(terminalAt, active, nowMs).forEach { evicted ->
+            terminalAt.remove(evicted)
+            states.remove(evicted)
+            lastRunningEmit.remove(evicted)
+        }
     }
 
     private fun status(

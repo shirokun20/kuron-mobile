@@ -130,6 +130,10 @@ class AnimatedWebPView extends StatefulWidget {
       !staticOnly;
 
   @visibleForTesting
+  static int get inflightRequestCountForTesting =>
+      _AnimatedWebPViewState.inflightRequestCountForTesting;
+
+  @visibleForTesting
   static bool shouldSkipThumbnailForTesting({
     required bool shouldAutoPlay,
     int? fileBytes,
@@ -186,6 +190,13 @@ class _AnimatedWebPViewState extends State<AnimatedWebPView>
 
   // Next counter for generating unique request IDs.
   static int _nextRequestId = 0;
+
+  // In-flight thumbnail request IDs across all widget instances. A settled
+  // job removes its ID in `finally`, so after N create/dispose cycles
+  // (including cache hits) this set must be empty — no retained IDs.
+  static final Set<String> _inflightRequestIds = <String>{};
+
+  static int get inflightRequestCountForTesting => _inflightRequestIds.length;
 
   bool get _shouldAutoPlay => AnimatedWebPView.shouldAutoPlayForTesting(
     autoPlay: widget.autoPlay,
@@ -373,11 +384,13 @@ class _AnimatedWebPViewState extends State<AnimatedWebPView>
     }
   }
 
-  // Cancel the in-flight thumbnail request, if any.
+  // Cancel the in-flight thumbnail request, if any. Already-settled or
+  // cache-hit IDs were removed from [_inflightRequestIds] in `finally`, so
+  // cancelling them is a safe no-op with no platform call.
   void _cancelThumbnailRequest() {
     final rid = _requestId;
     _requestId = null;
-    if (rid != null) {
+    if (rid != null && _inflightRequestIds.remove(rid)) {
       KuronNative.instance.cancelWebPThumbnail(rid);
     }
   }
@@ -388,7 +401,9 @@ class _AnimatedWebPViewState extends State<AnimatedWebPView>
     _isLoadingThumbnail = true;
 
     // Generate unique request ID for cancellation on dispose.
-    _requestId = 'awpv_${_nextRequestId++}';
+    final rid = 'awpv_${_nextRequestId++}';
+    _requestId = rid;
+    _inflightRequestIds.add(rid);
     final existingFileBytes = _resolveExistingFileBytes();
 
     if (mounted) {
@@ -406,7 +421,8 @@ class _AnimatedWebPViewState extends State<AnimatedWebPView>
         url: widget.url,
         filePath: widget.filePath,
         headers: widget.headers,
-        requestId: _requestId,
+        requestId: rid,
+        targetWidth: widget.targetWidth,
         onProgress: (receivedBytes, totalBytes) {
           if (!mounted) return;
           if (_thumbnailDownloadedBytes == receivedBytes &&
@@ -453,6 +469,11 @@ class _AnimatedWebPViewState extends State<AnimatedWebPView>
           _isPlaying = _shouldAutoPlay;
         });
       }
+    } finally {
+      // Settle the request ID even when dispose() already ran mid-flight:
+      // only clear our own generation so a replacement load is untouched.
+      _inflightRequestIds.remove(rid);
+      if (_requestId == rid) _requestId = null;
     }
   }
 
