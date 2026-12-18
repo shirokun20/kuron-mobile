@@ -848,6 +848,100 @@ void main() {
     });
   });
 
+  group('nhentai mirror rotation keeps one disk cache key', () {
+    String key(String url) =>
+        ExtendedImageReaderWidget.stableReaderCacheKey(url);
+
+    test('i/i2/i3/i5/i7 collapse to the same key', () {
+      const page = '/galleries/12345/7.jpg';
+      final keys = [
+        'https://i.nhentai.net',
+        'https://i2.nhentai.net',
+        'https://i3.nhentai.net',
+        'https://i5.nhentai.net',
+        'https://i7.nhentai.net',
+      ].map((host) => key('$host$page')).toSet();
+      expect(keys, hasLength(1));
+    });
+
+    test('rotated primaries share the pre-warm/render key', () {
+      // buildAllPageUrls rotates per page; the render path and the
+      // pre-warm path must resolve the same disk key for a page.
+      const primary = 'https://i.nhentai.net/galleries/12345/7.jpg';
+      const rotated = 'https://i3.nhentai.net/galleries/12345/7.jpg';
+      expect(key(rotated), equals(key(primary)));
+    });
+
+    test('thumbnail host is not collapsed into image host', () {
+      expect(
+        key('https://t.nhentai.net/galleries/12345/7t.jpg'),
+        isNot(equals(key('https://i.nhentai.net/galleries/12345/7.jpg'))),
+      );
+    });
+
+    test('query strings still fork the key on nhentai hosts', () {
+      const base = 'https://i2.nhentai.net/galleries/12345/7.jpg';
+      expect(key('$base?x=1'), isNot(equals(key(base))));
+    });
+  });
+
+  group('mirrorFailoverForceUrl (bounded nhentai failover)', () {
+    String? hop(String origin, String failed, [String? fallback]) =>
+        ExtendedImageReaderWidget.mirrorFailoverForceUrl(
+          originUrl: origin,
+          failedUrl: failed,
+          fallbackUrl: fallback,
+        );
+
+    test('first failure steps to the next mirror', () {
+      expect(
+        hop(
+          'https://i.nhentai.net/galleries/12345/7.jpg',
+          'https://i.nhentai.net/galleries/12345/7.jpg',
+        ),
+        'https://i2.nhentai.net/galleries/12345/7.jpg',
+      );
+    });
+
+    test('mid-chain failure advances one hop and preserves fallback', () {
+      expect(
+        hop(
+          'https://i.nhentai.net/galleries/12345/7.jpg',
+          'https://i2.nhentai.net/galleries/12345/7.jpg',
+          'https://fallback.example.com/7.jpg',
+        ),
+        'https://i3.nhentai.net/galleries/12345/7.jpg|'
+        'https://fallback.example.com/7.jpg',
+      );
+    });
+
+    test('exhausted chain returns null so the caller falls through', () {
+      expect(
+        hop(
+          'https://i.nhentai.net/galleries/12345/7.jpg',
+          'https://i7.nhentai.net/galleries/12345/7.jpg',
+          'https://fallback.example.com/7.jpg',
+        ),
+        isNull,
+      );
+    });
+
+    test('foreign hosts return null (other sources untouched)', () {
+      const url = 'https://cdn.example.com/manga/12.jpg';
+      expect(hop(url, url), isNull);
+    });
+
+    test('unknown failed URL returns null (never loops)', () {
+      expect(
+        hop(
+          'https://i.nhentai.net/galleries/12345/7.jpg',
+          'https://i9.nhentai.net/galleries/12345/7.jpg',
+        ),
+        isNull,
+      );
+    });
+  });
+
   group('evictPageMemoryImage', () {
     test('unknown triple returns false', () {
       expect(

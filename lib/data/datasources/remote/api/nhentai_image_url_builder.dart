@@ -26,7 +26,10 @@ class NhentaiImageUrlBuilder {
   }
 
   static String buildPageThumbnailUrl(
-      String mediaId, int pageNumber, String type) {
+    String mediaId,
+    int pageNumber,
+    String type,
+  ) {
     final ext = getImageExtension(type);
     return '$thumbnailBaseUrl/$mediaId/${pageNumber}t.$ext';
   }
@@ -42,6 +45,17 @@ class NhentaiImageUrlBuilder {
     return '$baseUrl/$mediaId/$pageNumber.$ext';
   }
 
+  /// Deterministic mirror slot for a 1-indexed [pageNumber].
+  ///
+  /// Spreads consecutive pages across [imageServers] round-robin so a
+  /// gallery does not hammer a single CDN host. [baseServerIndex] shifts
+  /// the rotation (keeps the legacy `serverIndex` offset semantics).
+  static int serverIndexForPage(int pageNumber, {int baseServerIndex = 0}) {
+    if (imageServers.isEmpty) return 0;
+    final base = baseServerIndex.clamp(0, imageServers.length - 1);
+    return (base + (pageNumber - 1)) % imageServers.length;
+  }
+
   static List<String> buildAllPageUrls(
     String mediaId,
     List<NhentaiImageInfo> pages, {
@@ -50,8 +64,15 @@ class NhentaiImageUrlBuilder {
     return pages.asMap().entries.map((entry) {
       final pageNumber = entry.key + 1; // 1-indexed
       final pageInfo = entry.value;
-      return buildPageUrl(mediaId, pageNumber, pageInfo.type,
-          serverIndex: serverIndex);
+      return buildPageUrl(
+        mediaId,
+        pageNumber,
+        pageInfo.type,
+        serverIndex: serverIndexForPage(
+          pageNumber,
+          baseServerIndex: serverIndex,
+        ),
+      );
     }).toList();
   }
 
@@ -67,10 +88,7 @@ class NhentaiImageUrlBuilder {
   }
 
   static Map<String, int> getPageDimensions(NhentaiImageInfo pageInfo) {
-    return {
-      'width': pageInfo.width ?? 0,
-      'height': pageInfo.height ?? 0,
-    };
+    return {'width': pageInfo.width ?? 0, 'height': pageInfo.height ?? 0};
   }
 
   static double calculateAspectRatio(NhentaiImageInfo pageInfo) {
@@ -84,12 +102,26 @@ class NhentaiImageUrlBuilder {
     return height / width;
   }
 
-  static String? tryNextServer(String currentUrl) {
-    for (int i = 0; i < imageServers.length - 1; i++) {
-      if (currentUrl.startsWith(imageServers[i])) {
-        return currentUrl.replaceFirst(imageServers[i], imageServers[i + 1]);
-      }
+  /// Every untried mirror URL for [currentUrl], next mirrors first and
+  /// wrapping past the end of [imageServers].
+  ///
+  /// Empty for foreign hosts. Length is at most `imageServers.length - 1`,
+  /// so walking the list always terminates — no infinite retry loop.
+  static List<String> failoverUrls(String currentUrl) {
+    final currentIndex = imageServers.indexWhere(
+      (server) => currentUrl.startsWith(server),
+    );
+    if (currentIndex == -1) return const [];
+    final failovers = <String>[];
+    for (int step = 1; step < imageServers.length; step++) {
+      final next = imageServers[(currentIndex + step) % imageServers.length];
+      failovers.add(currentUrl.replaceFirst(imageServers[currentIndex], next));
     }
-    return null; // All servers exhausted
+    return failovers;
+  }
+
+  static String? tryNextServer(String currentUrl) {
+    final rest = failoverUrls(currentUrl);
+    return rest.isEmpty ? null : rest.first;
   }
 }

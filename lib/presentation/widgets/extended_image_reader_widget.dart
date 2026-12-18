@@ -11,6 +11,7 @@ import 'package:kuron_native/kuron_native.dart';
 import 'package:nhasixapp/core/utils/native_theme_helper.dart';
 
 import '../../data/datasources/reader_image_pipeline.dart';
+import '../../data/datasources/remote/api/nhentai_image_url_builder.dart';
 import '../../core/utils/reader_image_repair_utils.dart';
 import '../../core/utils/header_inspector.dart';
 import '../../../domain/entities/page_image_result.dart';
@@ -229,7 +230,38 @@ class ExtendedImageReaderWidget extends StatefulWidget {
     if (host.endsWith('gold-usergeneratedcontent.net')) {
       host = 'hitomi.gold-usergeneratedcontent.net';
     }
+    // nhentai rotates its image CDN subdomain (i/i2/i3/i5/i7) across reloads
+    // and now per page, while the path already identifies the bytes.
+    // Thumbnail host (t.*) is intentionally left alone: `7t.jpg` and `7.jpg`
+    // are different payloads.
+    if (RegExp(r'^i\d*\.nhentai\.net$').hasMatch(host)) {
+      host = 'i.nhentai.net';
+    }
     return uri.replace(scheme: uri.scheme.toLowerCase(), host: host).toString();
+  }
+
+  /// Bounded nhentai mirror failover for a failed reader image load.
+  ///
+  /// Returns the `forceUrl` to retry with: the next untried mirror after
+  /// [failedUrl] in the rotation starting at [originUrl] (the pipe-stripped
+  /// primary), preserving [fallbackUrl] at the end of the chain. Returns
+  /// null when [originUrl] is not a mirrored host, [failedUrl] is unknown,
+  /// or every mirror is exhausted — the caller then falls through to the
+  /// explicit fallback / error widget. At most
+  /// `imageServers.length - 1` hops: never an infinite retry loop.
+  static String? mirrorFailoverForceUrl({
+    required String originUrl,
+    required String failedUrl,
+    required String? fallbackUrl,
+  }) {
+    final remaining = NhentaiImageUrlBuilder.failoverUrls(originUrl);
+    if (remaining.isEmpty) return null;
+    final chain = <String>[originUrl, ...remaining];
+    final nextPos = chain.indexOf(failedUrl) + 1;
+    if (nextPos <= 0 || nextPos >= chain.length) return null;
+    final next = chain[nextPos];
+    if (fallbackUrl == null || fallbackUrl.isEmpty) return next;
+    return '$next|$fallbackUrl';
   }
 
   /// Filesystem-safe disk `cacheKey` for a reader image URL: md5 of the
@@ -1746,6 +1778,24 @@ class _ExtendedImageReaderWidgetState extends State<ExtendedImageReaderWidget>
             }
             if (_tryNativeAnimatedFallback(url)) {
               return _buildLoadingIndicator(context);
+            }
+            final mirrorForceUrl =
+                ExtendedImageReaderWidget.mirrorFailoverForceUrl(
+                  originUrl: rawUrl.split('|').first,
+                  failedUrl: url,
+                  fallbackUrl: fallbackUrl,
+                );
+            if (mirrorForceUrl != null) {
+              _logger.w(
+                '🔄 Reader trying next nhentai mirror '
+                '(page ${widget.pageNumber})',
+              );
+              return _buildNetworkImage(
+                context,
+                rawUrl,
+                headers: headers,
+                forceUrl: mirrorForceUrl,
+              );
             }
             if (fallbackUrl != null) {
               _logger.w(

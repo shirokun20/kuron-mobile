@@ -1,7 +1,7 @@
 {
     "source": "nhentai",
     "schemaVersion": 3,
-    "version": "1.0.12",
+    "version": "1.0.13",
     "enabled": true,
     "defaultLanguage": "english",
     "idType": "real",
@@ -10,7 +10,12 @@
     "avatarBaseUrl": "https://i3.nhentai.net",
     "assetHosts": {
         "image": "https://i.nhentai.net",
-        "thumbnail": "https://t.nhentai.net"
+        "thumbnail": "https://t.nhentai.net",
+        "imageMirrors": [
+            "https://i.nhentai.net",
+            "https://i2.nhentai.net",
+            "https://i3.nhentai.net"
+        ]
     },
     "languageTagMap": {
         "6346": "japanese",
