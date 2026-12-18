@@ -2,6 +2,7 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 
 import 'kuron_native_platform_interface.dart';
+import 'src/jni/kuron_jni_bridge.dart';
 
 // An implementation of [KuronNativePlatform] that uses method channels.
 class MethodChannelKuronNative extends KuronNativePlatform {
@@ -129,6 +130,18 @@ class MethodChannelKuronNative extends KuronNativePlatform {
 
   @override
   Future<Map<Object?, Object?>?> getSystemInfo(String type) async {
+    // Fase 1.1: seam evaluated BEFORE any JNI symbol is touched so host
+    // tests fall back to the channel instead of crashing.
+    if (KuronJniBridge.useJni) {
+      try {
+        return await KuronJniBridge.getSystemInfo(type);
+      } on PlatformException {
+        rethrow;
+      } catch (_) {
+        // JNI unavailable (host test) or unexpected native failure:
+        // fall through to the MethodChannel path.
+      }
+    }
     final result = await methodChannel.invokeMethod('getSystemInfo', {
       'type': type,
     });
@@ -719,6 +732,16 @@ class MethodChannelKuronNative extends KuronNativePlatform {
     required String url,
     required String cookies,
   }) async {
+    // Fase 1.2: Isolate.run keeps flush() off the UI isolate.
+    if (KuronJniBridge.useJni) {
+      try {
+        return await KuronJniBridge.setCookies(url: url, cookies: cookies);
+      } on PlatformException {
+        rethrow;
+      } catch (_) {
+        // Fall through to the MethodChannel path.
+      }
+    }
     return await methodChannel.invokeMethod<bool>('setCookies', {
       'url': url,
       'cookies': cookies,
@@ -727,6 +750,15 @@ class MethodChannelKuronNative extends KuronNativePlatform {
 
   @override
   Future<String?> getCookies({required String url}) async {
+    if (KuronJniBridge.useJni) {
+      try {
+        return await KuronJniBridge.getCookies(url: url);
+      } on PlatformException {
+        rethrow;
+      } catch (_) {
+        // Fall through to the MethodChannel path.
+      }
+    }
     return await methodChannel.invokeMethod<String>('getCookies', {'url': url});
   }
 
@@ -879,6 +911,20 @@ class MethodChannelKuronNative extends KuronNativePlatform {
     required int imageWidth,
     required int imageHeight,
   }) async {
+    // Fase 2.2: heavy inference stays off the UI isolate via Isolate.run.
+    if (KuronJniBridge.useJni) {
+      try {
+        return await KuronJniBridge.detectBubbles(
+          imageBytes: imageBytes,
+          imageWidth: imageWidth,
+          imageHeight: imageHeight,
+        );
+      } on PlatformException {
+        rethrow;
+      } catch (_) {
+        // Fall through to the MethodChannel path.
+      }
+    }
     final raw = await methodChannel.invokeMethod('detectBubbles', {
       'imageBytes': imageBytes,
       'imageWidth': imageWidth,

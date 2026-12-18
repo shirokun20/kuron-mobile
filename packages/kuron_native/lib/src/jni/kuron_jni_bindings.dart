@@ -83,6 +83,181 @@ extension type JniBridge._(jni$_.JObject _$this) implements jni$_.JObject {
     final _$$classRef = _class.reference;
     return _ping(_$$classRef.pointer, _id_ping.pointer).object<jni$_.JString>();
   }
+
+  static final _id_getSystemInfoJson = _class.staticMethodId(
+    r'getSystemInfoJson',
+    r'(Landroid/content/Context;Ljava/lang/String;)Ljava/lang/String;',
+  );
+
+  static final _getSystemInfoJson =
+      jni$_.ProtectedJniExtensions.lookup<
+            jni$_.NativeFunction<
+              jni$_.JniResult Function(
+                jni$_.Pointer<jni$_.Void>,
+                jni$_.JMethodIDPtr,
+                jni$_.VarArgs<
+                  (jni$_.Pointer<jni$_.Void>, jni$_.Pointer<jni$_.Void>)
+                >,
+              )
+            >
+          >('globalEnv_CallStaticObjectMethod')
+          .asFunction<
+            jni$_.JniResult Function(
+              jni$_.Pointer<jni$_.Void>,
+              jni$_.JMethodIDPtr,
+              jni$_.Pointer<jni$_.Void>,
+              jni$_.Pointer<jni$_.Void>,
+            )
+          >();
+
+  /// from: `public fun getSystemInfoJson(context: android.content.Context, type: kotlin.String): kotlin.String`
+  /// The returned object must be released after use, by calling the [release] method.
+  static jni$_.JString getSystemInfoJson(
+    Context context,
+    jni$_.JString string,
+  ) {
+    final _$$classRef = _class.reference;
+    final _$context = context.reference;
+    final _$string = string.reference;
+    return _getSystemInfoJson(
+      _$$classRef.pointer,
+      _id_getSystemInfoJson.pointer,
+      _$context.pointer,
+      _$string.pointer,
+    ).object<jni$_.JString>();
+  }
+
+  static final _id_setCookiesJson = _class.staticMethodId(
+    r'setCookiesJson',
+    r'(Ljava/lang/String;Ljava/lang/String;)Ljava/lang/String;',
+  );
+
+  static final _setCookiesJson =
+      jni$_.ProtectedJniExtensions.lookup<
+            jni$_.NativeFunction<
+              jni$_.JniResult Function(
+                jni$_.Pointer<jni$_.Void>,
+                jni$_.JMethodIDPtr,
+                jni$_.VarArgs<
+                  (jni$_.Pointer<jni$_.Void>, jni$_.Pointer<jni$_.Void>)
+                >,
+              )
+            >
+          >('globalEnv_CallStaticObjectMethod')
+          .asFunction<
+            jni$_.JniResult Function(
+              jni$_.Pointer<jni$_.Void>,
+              jni$_.JMethodIDPtr,
+              jni$_.Pointer<jni$_.Void>,
+              jni$_.Pointer<jni$_.Void>,
+            )
+          >();
+
+  /// from: `public fun setCookiesJson(url: kotlin.String, cookies: kotlin.String): kotlin.String`
+  /// The returned object must be released after use, by calling the [release] method.
+  static jni$_.JString setCookiesJson(
+    jni$_.JString string,
+    jni$_.JString string1,
+  ) {
+    final _$$classRef = _class.reference;
+    final _$string = string.reference;
+    final _$string1 = string1.reference;
+    return _setCookiesJson(
+      _$$classRef.pointer,
+      _id_setCookiesJson.pointer,
+      _$string.pointer,
+      _$string1.pointer,
+    ).object<jni$_.JString>();
+  }
+
+  static final _id_getCookiesJson = _class.staticMethodId(
+    r'getCookiesJson',
+    r'(Ljava/lang/String;)Ljava/lang/String;',
+  );
+
+  static final _getCookiesJson =
+      jni$_.ProtectedJniExtensions.lookup<
+            jni$_.NativeFunction<
+              jni$_.JniResult Function(
+                jni$_.Pointer<jni$_.Void>,
+                jni$_.JMethodIDPtr,
+                jni$_.VarArgs<(jni$_.Pointer<jni$_.Void>,)>,
+              )
+            >
+          >('globalEnv_CallStaticObjectMethod')
+          .asFunction<
+            jni$_.JniResult Function(
+              jni$_.Pointer<jni$_.Void>,
+              jni$_.JMethodIDPtr,
+              jni$_.Pointer<jni$_.Void>,
+            )
+          >();
+
+  /// from: `public fun getCookiesJson(url: kotlin.String): kotlin.String`
+  /// The returned object must be released after use, by calling the [release] method.
+  static jni$_.JString getCookiesJson(jni$_.JString string) {
+    final _$$classRef = _class.reference;
+    final _$string = string.reference;
+    return _getCookiesJson(
+      _$$classRef.pointer,
+      _id_getCookiesJson.pointer,
+      _$string.pointer,
+    ).object<jni$_.JString>();
+  }
+
+  static final _id_detectBubblesJson = _class.staticMethodId(
+    r'detectBubblesJson',
+    r'(Landroid/content/Context;[BII)Ljava/lang/String;',
+  );
+
+  static final _detectBubblesJson =
+      jni$_.ProtectedJniExtensions.lookup<
+            jni$_.NativeFunction<
+              jni$_.JniResult Function(
+                jni$_.Pointer<jni$_.Void>,
+                jni$_.JMethodIDPtr,
+                jni$_.VarArgs<
+                  (
+                    jni$_.Pointer<jni$_.Void>,
+                    jni$_.Pointer<jni$_.Void>,
+                    jni$_.Int32,
+                    jni$_.Int32,
+                  )
+                >,
+              )
+            >
+          >('globalEnv_CallStaticObjectMethod')
+          .asFunction<
+            jni$_.JniResult Function(
+              jni$_.Pointer<jni$_.Void>,
+              jni$_.JMethodIDPtr,
+              jni$_.Pointer<jni$_.Void>,
+              jni$_.Pointer<jni$_.Void>,
+              core$_.int,
+              core$_.int,
+            )
+          >();
+
+  /// from: `public fun detectBubblesJson(context: android.content.Context, imageBytes: kotlin.ByteArray, origWidth: kotlin.Int, origHeight: kotlin.Int): kotlin.String`
+  /// The returned object must be released after use, by calling the [release] method.
+  static jni$_.JString detectBubblesJson(
+    Context context,
+    jni$_.JByteArray bs,
+    core$_.int i,
+    core$_.int i1,
+  ) {
+    final _$$classRef = _class.reference;
+    final _$context = context.reference;
+    final _$bs = bs.reference;
+    return _detectBubblesJson(
+      _$$classRef.pointer,
+      _id_detectBubblesJson.pointer,
+      _$context.pointer,
+      _$bs.pointer,
+      i,
+      i1,
+    ).object<jni$_.JString>();
+  }
 }
 
 final class $JniBridge$Type$ extends jni$_.JType<JniBridge> {
@@ -93,4 +268,22 @@ final class $JniBridge$Type$ extends jni$_.JType<JniBridge> {
   @core$_.override
   String get signature =>
       r'Lid/nhasix/kuron_native/kuron_native/jni/JniBridge;';
+}
+
+/// from: `android.content.Context`
+///
+/// WARNING: Context is a stub. To generate bindings for this class, include
+/// android.content.Context in your config's classes list.
+///
+extension type Context._(jni$_.JObject _$this) implements jni$_.JObject {
+  static const jni$_.JType<Context> type = $Context$Type$();
+}
+
+final class $Context$Type$ extends jni$_.JType<Context> {
+  @jni$_.internal
+  const $Context$Type$();
+
+  @jni$_.internal
+  @core$_.override
+  String get signature => r'Landroid/content/Context;';
 }

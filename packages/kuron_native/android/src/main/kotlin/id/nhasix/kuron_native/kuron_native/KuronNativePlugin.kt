@@ -48,6 +48,8 @@ import android.widget.LinearLayout
 import android.widget.TextView
 import java.util.concurrent.atomic.AtomicBoolean
 import okhttp3.MediaType.Companion.toMediaType
+import id.nhasix.kuron_native.kuron_native.bubble.BubbleDetectorManager
+import id.nhasix.kuron_native.kuron_native.bubble.ModelNotDownloadedException
 import id.nhasix.kuron_native.kuron_native.download.HlsDownloadHandler
 import id.nhasix.kuron_native.kuron_native.download.VideoDownloadPublisher
 import okhttp3.OkHttpClient
@@ -156,7 +158,7 @@ class KuronNativePlugin :
     private var zipImportHandler: ZipImportHandler? = null
     private lateinit var dnsResolver: id.nhasix.kuron_native.kuron_native.network.DnsResolver
     private val avifConverter = AvifConverter()
-    private var bubbleDetector: BubbleDetector? = null
+    private var bubbleManager: BubbleDetectorManager? = null
     private var onnxModelManager: OnnxModelManager? = null
     private val imageOpsHandler = ImageOpsHandler()
     // Single ProxyWebViewHandler so cancelProxyWebView reaches the same
@@ -169,8 +171,21 @@ class KuronNativePlugin :
             val dir = BubbleDetector.modelFile(context).parentFile
                 ?: java.io.File(context.filesDir, "models")
             onnxModelManager = OnnxModelManager(dir)
+            // Fase 2.1: model delete drops the cached OrtSession via the
+            // shared owner (no stale session after re-download).
+            onnxModelManager!!.onDeleted = { bubbleManager().invalidate() }
         }
         return onnxModelManager!!
+    }
+
+    /** Shared ORT session owner (Fase 2.1): one instance per models dir. */
+    private fun bubbleManager(): BubbleDetectorManager {
+        if (bubbleManager == null) {
+            val dir = BubbleDetector.modelFile(context).parentFile
+                ?: java.io.File(context.filesDir, "models")
+            bubbleManager = BubbleDetectorManager.shared(dir)
+        }
+        return bubbleManager!!
     }
 
     private val WEBVIEW_REQUEST_CODE = 1001
@@ -600,6 +615,9 @@ class KuronNativePlugin :
         channel = MethodChannel(flutterPluginBinding.binaryMessenger, "kuron_native")
         channel.setMethodCallHandler(this)
         context = flutterPluginBinding.applicationContext
+        // Fase 2.1: track live engines so detaching one never closes the
+        // OrtSession while another engine is active.
+        bubbleManager().onEngineAttached()
         videoDownloadPublisher = VideoDownloadPublisher(context)
         hlsDownloads = HlsDownloadHandler(context, videoDownloadPublisher, networkExecutor)
 
@@ -848,6 +866,9 @@ class KuronNativePlugin :
             "getCookies" -> {
                 handleGetCookies(call, result)
             }
+            "clearCookies" -> {
+                handleClearCookies(result)
+            }
             "clearAnimatedWebPCache" -> {
                 AnimatedWebPView.clearCaches()
                 result.success(true)
@@ -955,14 +976,12 @@ class KuronNativePlugin :
                 result.success(true)
             }
             "deleteModel" -> {
-                val removed = modelManager().delete()
-                if (removed) {
-                    // Drop the cached detector so the next detect re-checks
-                    // the file instead of using a stale session.
-                    bubbleDetector?.close()
-                    bubbleDetector = null
+                // Fase 2.1: deletion + invalidation share the manager lock;
+                // blocking file I/O stays off the Main Thread.
+                conversionExecutor.execute {
+                    val removed = bubbleManager().deleteModel(modelManager())
+                    mainThread { result.success(removed) }
                 }
-                result.success(removed)
             }
             "compressImageFile" -> {
                 imageOpsHandler.handleCompressImageFile(call, result)
@@ -2552,6 +2571,7 @@ class KuronNativePlugin :
     }
 
     override fun onDetachedFromEngine(binding: FlutterPlugin.FlutterPluginBinding) {
+        bubbleManager?.onEngineDetached()
         channel.setMethodCallHandler(null)
         videoProgressEventChannel.setStreamHandler(null)
         VideoProgressDispatcher.setSink(null)
@@ -3236,25 +3256,17 @@ class KuronNativePlugin :
             return
         }
 
-        if (!BubbleDetector.modelFile(context).exists()) {
-            // Honest status: model is a runtime download, not an APK asset.
-            // Dart treats this as "not downloaded" → full-image fallback.
-            result.error("MODEL_NOT_DOWNLOADED", "bubble_detector.onnx not downloaded", null)
-            return
-        }
-
         conversionExecutor.execute {
             try {
-                if (bubbleDetector == null) {
-                    bubbleDetector = BubbleDetector(context)
-                }
-                val detections = bubbleDetector!!.detect(imageBytes, imageWidth, imageHeight)
+                val detections = bubbleManager().detect(context, imageBytes, imageWidth, imageHeight)
                 mainThread { result.success(detections) }
+            } catch (e: ModelNotDownloadedException) {
+                // Honest status: model is a runtime download, not an APK asset.
+                // Dart treats this as "not downloaded" → full-image fallback.
+                mainThread { result.error("MODEL_NOT_DOWNLOADED", e.message, null) }
+            } catch (e: IllegalArgumentException) {
+                mainThread { result.error("INVALID_ARGS", e.message, null) }
             } catch (e: Exception) {
-                // Stale detector (model deleted after load): drop it so the
-                // next call re-checks the file above instead of crashing.
-                bubbleDetector?.close()
-                bubbleDetector = null
                 android.util.Log.e(TAG, "detectBubbles failed: ${e.message}")
                 mainThread { result.error("DETECTION_FAILED", e.message, null) }
             }

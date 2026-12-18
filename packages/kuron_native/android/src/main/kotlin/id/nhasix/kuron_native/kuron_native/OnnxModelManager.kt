@@ -203,6 +203,13 @@ class OnnxModelManager(
         client.dispatcher.cancelAll()
     }
 
+    /**
+     * Invoked on the caller's thread when [delete] removes the model file.
+     * The plugin sets this to the shared BubbleDetectorManager invalidate
+     * hook so a stale OrtSession never survives a model delete (Fase 2.1).
+     */
+    var onDeleted: (() -> Unit)? = null
+
     /** @return true when a model file was removed. */
     fun delete(): Boolean {
         cancel()
@@ -214,6 +221,10 @@ class OnnxModelManager(
             lastErrorMessage = null
             bytesReceived = 0L
             totalBytes = null
+            try {
+                onDeleted?.invoke()
+            } catch (_: Exception) {
+            }
         }
         return removed
     }
