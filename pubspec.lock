@@ -796,6 +796,14 @@ packages:
       url: "https://pub.dev"
     source: hosted
     version: "1.0.0"
+  jnigen:
+    dependency: transitive
+    description:
+      name: jnigen
+      sha256: b5aa94a8dc30616ee0c22dc44af3681f067dd0cb565f46f5f7b9890cc4b962c3
+      url: "https://pub.dev"
+    source: hosted
+    version: "1.1.1"
   js:
     dependency: transitive
     description:

@@ -34,6 +34,7 @@ import 'package:nhasixapp/core/utils/notification_localizer.dart';
 import 'package:nhasixapp/core/utils/performance_monitor.dart';
 import 'package:logger/logger.dart';
 import 'package:window_manager/window_manager.dart';
+import 'package:kuron_native/kuron_native.dart';
 
 // Stored cold-start notification payload, read from
 // NotificationAppLaunchDetails before runApp().
@@ -41,6 +42,17 @@ String? _pendingNotifPayload;
 
 void main() async {
   WidgetsFlutterBinding.ensureInitialized();
+  // Fase 0 JNIgen runtime smoke (opt-in, default off — zero cost otherwise).
+  // Build with `--dart-define=JNI_PING_SMOKE=true`, launch, and check logcat
+  // for `JNI_PING_SMOKE result: ok` to prove the R8-kept JNI lookup works
+  // in the minified release APK.
+  if (const bool.fromEnvironment('JNI_PING_SMOKE')) {
+    try {
+      Logger().i('JNI_PING_SMOKE result: ${runJniPing()}');
+    } catch (e) {
+      Logger().e('JNI_PING_SMOKE failed: $e');
+    }
+  }
   // Desktop (macOS/Windows/Linux): ukuran awal 1440x900 sesuai frame design
   // FigCraft, min 1024 agar layout mobile tidak remuk. Judul window TIDAK
   // di-set di sini — ikut PRODUCT_NAME native (Kuron / Kuron Dev per flavor).

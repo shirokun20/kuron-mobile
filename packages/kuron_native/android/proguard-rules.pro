@@ -14,3 +14,8 @@
 # consumerProguardFiles merge these into the app release build automatically.
 -keep class ai.onnxruntime.** { *; }
 -dontwarn ai.onnxruntime.**
+
+# JNIgen Fase 0 — facade looked up by generated Dart bindings via JNI at
+# runtime (Class.forName/GetStaticMethodID). R8 must not strip, rename, or
+# inline these entry points in minified release builds.
+-keep class id.nhasix.kuron_native.kuron_native.jni.** { *; }

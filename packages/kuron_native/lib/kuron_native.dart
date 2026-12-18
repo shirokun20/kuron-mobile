@@ -11,6 +11,7 @@ export 'src/doh_provider.dart'; // Export DoH provider constants
 export 'src/native_download_payload.dart'; // v2 download payload model (§7)
 export 'src/bubble_box.dart'; // Export BubbleBox model
 export 'src/onnx_model_pin.dart'; // Export ONNX runtime-download pin loader
+export 'src/jni/jni_ping_smoke.dart'; // Fase 0 JNIgen runtime smoke (opt-in)
 
 class KuronNative {
   // Singleton instance

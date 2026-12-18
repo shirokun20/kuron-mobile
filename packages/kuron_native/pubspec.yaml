@@ -15,11 +15,17 @@ dependencies:
   permission_handler: ^13.0.1
   path_provider: ^2.1.2
   material_ui: ^1.11.1
+  # Fase 0 JNIgen migration: direct JNI runtime (aligned with cronet_http's
+  # transitive jni 1.2.1 / jni_flutter 1.1.0 in the workspace lock).
+  jni: ^1.2.1
+  jni_flutter: ^1.1.0
 
 dev_dependencies:
   flutter_test:
     sdk: flutter
   flutter_lints: ^6.0.0
+  # Pinned generator for reproducible bindings (see tool/jnigen.dart).
+  jnigen: 1.1.1
 
 # For information on the generic Dart part of this file, see the
 # following page: https://dart.dev/tools/pub/pubspec
