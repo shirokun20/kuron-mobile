@@ -1,3 +1,4 @@
+import 'package:dio/dio.dart';
 import 'package:kuron_core/kuron_core.dart';
 import 'package:logger/logger.dart';
 
@@ -133,9 +134,11 @@ class WebViewDomReaderSource implements ContentSource {
       // detector + health gate decide anomaly vs network, same as HTTP.
       return data;
     } catch (e) {
-      // Challenge walls and platform failures propagate so the
+      // User cancel returns quietly (the reader restores the previous
+      // chapter); challenge walls and platform failures propagate so the
       // repository records them via the error log instead of
       // misreporting an empty chapter.
+      if (e is DioException && e.type == DioExceptionType.cancel) rethrow;
       _logger.w('WebViewDomReader failed for $chapterId: $e');
       rethrow;
     }

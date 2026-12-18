@@ -966,6 +966,10 @@ void _setupDataSources() {
               allowedHosts: allowedHosts ?? const [],
             )
           : null,
+      // Keep multi-page webviewDom extraction disabled by default until
+      // single-session native pagination is complete; ordinary visible
+      // WebView reading + quiet Back remain active via WebViewDomReaderSource.
+      webViewDomPageExtractor: null,
     ),
   );
 
@@ -1277,6 +1281,8 @@ void _setupDataSources() {
             logger: getIt<Logger>(),
             videoStreamSniffer:
                 getIt<GenericSourceFactory>().videoStreamSniffer,
+            webViewDomPageExtractor:
+                getIt<GenericSourceFactory>().webViewDomPageExtractor,
           );
           registry.register(bypassFactory.create(config));
         } else {

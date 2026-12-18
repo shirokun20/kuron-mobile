@@ -18,6 +18,7 @@ import '../../../domain/usecases/reader/save_reader_settings_usecase.dart';
 import '../../../domain/usecases/reader/save_reader_position_usecase.dart';
 import '../../../domain/usecases/reader/clear_all_reader_positions_usecase.dart';
 import '../../../domain/usecases/reader/get_reader_position_usecase.dart';
+import '../../../domain/usecases/base_usecase.dart';
 import '../../../domain/usecases/content/get_content_detail_usecase.dart';
 import '../../../domain/usecases/content/get_chapter_images_usecase.dart';
 import '../../../domain/usecases/history/add_to_history_usecase.dart';
@@ -190,6 +191,32 @@ class ReaderCubit extends BaseCubit<ReaderState> {
 
   List<Chapter>? get allChapters => _allChapters;
 
+  /// Monotonic id of the latest [loadContent] call. A settle (cancel, error,
+  /// or loaded) from an older call is dropped so a late result can never
+  /// clobber — or pop — a newer chapter.
+  int _loadGeneration = 0;
+
+  /// Quiet return after the user backs out of the visible webviewDom
+  /// fallback: no error status, no toast — the reader screen pops when there
+  /// is no chapter to restore, otherwise the loaded chapter stays put.
+  /// Stale settles (a newer load started since) are dropped silently.
+  void _emitQuietWebViewDomCancel(
+    ReaderState? previousLoadedState,
+    int requestGeneration,
+  ) {
+    if (isClosed || requestGeneration != _loadGeneration) return;
+    _logger.i('Reader WebView DOM cancelled by user');
+    _stopAutoHideTimer();
+    if (previousLoadedState != null) {
+      emit(previousLoadedState);
+    } else {
+      emit(
+        _withStatus(ReaderStatus.initial)
+            .copyWithMessage('webview_dom_user_cancelled'),
+      );
+    }
+  }
+
   Future<void> loadContent(
     String contentId, {
     int initialPage = 1,
@@ -201,6 +228,11 @@ class ReaderCubit extends BaseCubit<ReaderState> {
     List<Chapter>? allChapters,
     Chapter? currentChapter,
   }) async {
+    final previousLoadedState =
+        (state.status == ReaderStatus.loaded && state.content != null)
+        ? state
+        : null;
+    final int requestGeneration = ++_loadGeneration;
     try {
       _stopAutoHideTimer();
       emit(_withStatus(ReaderStatus.loading));
@@ -529,11 +561,19 @@ class ReaderCubit extends BaseCubit<ReaderState> {
             }
           }
         } catch (e) {
+          // User Back out of the visible fallback must reach the outer
+          // cancel handler (quiet return, previous chapter restored) instead
+          // of settling as a loaded-but-empty chapter.
+          if (e is DioException && e.type == DioExceptionType.cancel) {
+            rethrow;
+          }
+          if (e is OperationCancelledException) rethrow;
           _logger.w('Fallback chapter image fetch failed for $contentId: $e');
         }
       }
 
       if (isClosed) return;
+      if (requestGeneration != _loadGeneration) return;
 
       // Emit Loaded State
       emit(
@@ -559,7 +599,36 @@ class ReaderCubit extends BaseCubit<ReaderState> {
 
       unawaited(_recordReadingStreak(content.id));
       await _handlePostLoadSetup(savedSettings);
+    } on DioException catch (e, stackTrace) {
+      if (requestGeneration != _loadGeneration) return;
+      final isWebViewDomUserCancel =
+          e.type == DioExceptionType.cancel &&
+          ((e.error?.toString().contains('webview_dom_user_cancelled') ??
+                  false) ||
+              (e.message?.contains('webview_dom_user_cancelled') ?? false));
+      if (isWebViewDomUserCancel) {
+        _emitQuietWebViewDomCancel(previousLoadedState, requestGeneration);
+        return;
+      }
+      _logger.e('Reader Cubit Error: $e', error: e, stackTrace: stackTrace);
+      _stopAutoHideTimer();
+      if (!isClosed) {
+        emit(
+          _withStatus(ReaderStatus.error)
+              .copyWithMessage('failedLoadContentError'),
+        );
+      }
     } catch (e, stackTrace) {
+      if (requestGeneration != _loadGeneration) return;
+      // The repository converts the decorator's typed Dio cancel into an
+      // [OperationCancelledException] that preserves the reason: an explicit
+      // user Back returns quietly (previous chapter restored), every other
+      // cancellation keeps the existing error path untouched.
+      if (e is OperationCancelledException &&
+          e.message.contains('webview_dom_user_cancelled')) {
+        _emitQuietWebViewDomCancel(previousLoadedState, requestGeneration);
+        return;
+      }
       _logger.e('Reader Cubit Error: $e', error: e, stackTrace: stackTrace);
       _stopAutoHideTimer();
       if (!isClosed) {

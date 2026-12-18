@@ -234,6 +234,7 @@ class MockKuronNativePlatform extends KuronNativePlatform {
     List<String>? allowRequestPatterns,
     String? pageFinishedScript,
     bool blockNetworkImages = false,
+    bool readerSession = false,
     bool enableAdBlock = false,
     bool clearCookies = false,
     String? backgroundColor,

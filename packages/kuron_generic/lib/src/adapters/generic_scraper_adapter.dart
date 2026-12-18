@@ -125,6 +125,47 @@ typedef VideoStreamSniffer = Future<List<Map<String, dynamic>>> Function({
   List<String>? allowedHosts,
 });
 
+/// Result of extracting a single page's DOM via [WebViewDomPageExtractor].
+class WebViewDomPageResult {
+  const WebViewDomPageResult({
+    required this.images,
+    this.nextHref,
+    this.lastHref,
+    this.resolvedUrl,
+    this.cancelled = false,
+  });
+
+  const WebViewDomPageResult.cancelled()
+    : images = const [],
+      nextHref = null,
+      lastHref = null,
+      resolvedUrl = null,
+      cancelled = true;
+
+  final List<String> images;
+  final String? nextHref;
+  final String? lastHref;
+  final String? resolvedUrl;
+  final bool cancelled;
+}
+
+/// Narrow DOM extractor for `reader.mode: "webviewDom"` pages.
+///
+/// Loads [url] in an ordinary user-visible authorized WebView, validates
+/// same-origin, queries [imageSelector] for [imageAttribute] (plus optional
+/// [nextSelector] / [lastSelector] hrefs), and returns extracted values
+/// without exposing a general-purpose JS bridge or credentials.
+typedef WebViewDomPageExtractor = Future<WebViewDomPageResult?> Function({
+  required String url,
+  required String imageSelector,
+  required String imageAttribute,
+  String? nextSelector,
+  String? lastSelector,
+  Map<String, String>? headers,
+  Duration timeout,
+  CancelToken? cancelToken,
+});
+
 class GenericScraperAdapter implements GenericAdapter {
   @override
   Duration get detailTimeout => const Duration(seconds: 30);
@@ -135,6 +176,7 @@ class GenericScraperAdapter implements GenericAdapter {
   final Logger _logger;
   final String _sourceId;
   final VideoStreamSniffer? videoStreamSniffer;
+  final WebViewDomPageExtractor? webViewDomPageExtractor;
   late final ReaderImageResolver _readerImages;
   late final ChapterProtectorDecoder _chapterProtector;
 
@@ -192,6 +234,7 @@ class GenericScraperAdapter implements GenericAdapter {
     this._delayApplier,
     this._rateLimiter,
     this.videoStreamSniffer,
+    this.webViewDomPageExtractor,
   }) : _urlBuilder = urlBuilder,
        _parser = parser,
        _logger = logger,

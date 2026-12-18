@@ -169,4 +169,30 @@ void main() {
     expect(headlessCalls, 1);
     expect(interactiveCalls, 2);
   });
+
+  test(
+    'typed user cancel from interactive collect propagates quietly',
+    () async {
+      // Out-of-band cancel (thrown by the session adapter on native
+      // `cancelled`), never a magic value parsed from the page DOM.
+      final s = _source(
+        fetch: () async => const ChapterData(images: []),
+        interactiveCollect: (_, _) async =>
+            throw DioException.requestCancelled(
+              requestOptions: RequestOptions(path: 'https://x/y'),
+              reason: 'webview_dom_user_cancelled',
+            ),
+      );
+      await expectLater(
+        () => s.getChapterImages('/series/s/chapter/1'),
+        throwsA(
+          isA<DioException>().having(
+            (e) => e.type,
+            'type',
+            DioExceptionType.cancel,
+          ),
+        ),
+      );
+    },
+  );
 }

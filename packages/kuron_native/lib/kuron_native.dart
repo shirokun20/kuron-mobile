@@ -371,6 +371,7 @@ class KuronNative {
     List<String>? allowRequestPatterns,
     String? pageFinishedScript,
     bool blockNetworkImages = false,
+    bool readerSession = false,
     bool enableAdBlock = false,
     bool clearCookies = false,
     String? backgroundColor,
@@ -390,6 +391,7 @@ class KuronNative {
       allowRequestPatterns: allowRequestPatterns,
       pageFinishedScript: pageFinishedScript,
       blockNetworkImages: blockNetworkImages,
+      readerSession: readerSession,
       enableAdBlock: enableAdBlock,
       clearCookies: clearCookies,
       backgroundColor: backgroundColor,
@@ -702,6 +704,35 @@ class KuronNative {
       inputPath: inputPath,
       outputPath: outputPath,
       quality: quality,
+    );
+  }
+
+  /// Narrow, origin-scoped DOM image + pagination link extractor using the
+  /// existing authorized user-visible WebView (`showLoginWebView`).
+  ///
+  /// [readerSession] marks a visible-reader session: Back/Up with no history
+  /// reports `cancelled` out-of-band (quiet reader return) instead of
+  /// finishing with an empty success payload. Stays off until single-session
+  /// native pagination is finished; login/repair flows leave it off.
+  Future<Map<String, dynamic>?> extractDomImages({
+    required String url,
+    required String imageSelector,
+    required String imageAttribute,
+    String? nextSelector,
+    String? lastSelector,
+    bool readerSession = false,
+  }) async {
+    final linkSelectors = <String>[
+      if (nextSelector != null && nextSelector.isNotEmpty) nextSelector,
+      if (lastSelector != null && lastSelector.isNotEmpty) lastSelector,
+    ];
+    return showLoginWebView(
+      url: url,
+      domImageSelectors: [imageSelector],
+      domImageAttributes: [imageAttribute],
+      domLinkSelectors: linkSelectors.isEmpty ? null : linkSelectors,
+      readerSession: readerSession,
+      enableAdBlock: true,
     );
   }
 }

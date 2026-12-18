@@ -54,4 +54,35 @@ void main() {
     expect(source, isA<WebViewDomReaderSource>());
     expect(source.id, 'komikcast');
   });
+
+  test('reader with mode webviewDom and injected webViewDomPageExtractor stays GenericHttpSource', () {
+    final factory = GenericBypassSourceFactory(
+      sourceId: 'mangago',
+      dio: Dio(),
+      sessionAdapter: WebViewSessionAdapter(
+        dio: Dio(),
+        cookieJar: PersistCookieJar(
+          storage: FileStorage(
+            Directory.systemTemp.createTempSync('webview_dom_factory_ext').path,
+          ),
+        ),
+        config: const WebViewSessionConfig(bypassEnabled: true),
+        baseUrl: 'https://www.mangago.me',
+      ),
+      logger: Logger(level: Level.off),
+      webViewDomPageExtractor: ({
+        required url,
+        required imageSelector,
+        required imageAttribute,
+        nextSelector,
+        lastSelector,
+        headers,
+        timeout = const Duration(seconds: 20),
+        cancelToken,
+      }) async => null,
+    );
+    final source = factory.create(_config(webviewDom: true));
+    expect(source, isA<GenericHttpSource>());
+    expect(source, isNot(isA<WebViewDomReaderSource>()));
+  });
 }

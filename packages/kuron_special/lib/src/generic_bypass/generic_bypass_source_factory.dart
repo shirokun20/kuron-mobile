@@ -20,6 +20,7 @@ class GenericBypassSourceFactory implements SourceFactory {
   final WebViewSessionAdapter _sessionAdapter;
   final Logger _logger;
   final VideoStreamSniffer? videoStreamSniffer;
+  final WebViewDomPageExtractor? webViewDomPageExtractor;
 
   GenericBypassSourceFactory({
     required this._sourceId,
@@ -27,6 +28,7 @@ class GenericBypassSourceFactory implements SourceFactory {
     required this._sessionAdapter,
     required this._logger,
     this.videoStreamSniffer,
+    this.webViewDomPageExtractor,
   });
 
   @override
@@ -57,6 +59,7 @@ class GenericBypassSourceFactory implements SourceFactory {
       bypassCookieProvider: WebViewSessionAdapter.getCachedCookieHeaderForUrl,
       bypassUaProvider: WebViewSessionAdapter.getCachedUserAgentForUrl,
       videoStreamSniffer: videoStreamSniffer,
+      webViewDomPageExtractor: webViewDomPageExtractor,
     );
     return _maybeWrapWebViewDom(inner, config);
   }
@@ -72,6 +75,7 @@ class GenericBypassSourceFactory implements SourceFactory {
     final scraper = config['scraper'] as Map?;
     final selectors = scraper?['selectors'] as Map?;
     final reader = selectors?['reader'] as Map?;
+    if (webViewDomPageExtractor != null) return inner;
     if (reader?['mode'] != 'webviewDom') return inner;
     final images = reader?['images'] as Map?;
     final selectorValue = images?['selector'];

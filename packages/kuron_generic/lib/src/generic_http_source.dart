@@ -58,6 +58,7 @@ class GenericHttpSource implements ContentSource {
     RateLimiter? rateLimiter,
     GenericAdapter? adapterOverride,
     VideoStreamSniffer? videoStreamSniffer,
+    WebViewDomPageExtractor? webViewDomPageExtractor,
     this._bypassCookieProvider,
     this._bypassUaProvider,
   }) : _rawConfig = rawConfig,
@@ -90,6 +91,7 @@ class GenericHttpSource implements ContentSource {
              delayApplier,
              rateLimiter,
              videoStreamSniffer,
+             webViewDomPageExtractor,
            ) {
     _detailAdapter =
         adapterOverride ??
@@ -101,6 +103,7 @@ class GenericHttpSource implements ContentSource {
           delayApplier,
           rateLimiter,
           videoStreamSniffer,
+          webViewDomPageExtractor,
         );
   }
 
@@ -844,6 +847,7 @@ class GenericHttpSource implements ContentSource {
     DelayApplier? delayApplier,
     RateLimiter? rateLimiter,
     VideoStreamSniffer? videoStreamSniffer,
+    WebViewDomPageExtractor? webViewDomPageExtractor,
   ) {
     final sourceId = rawConfig['source'] as String? ?? 'unknown';
     final api = rawConfig['api'] as Map<String, dynamic>?;
@@ -877,6 +881,7 @@ class GenericHttpSource implements ContentSource {
         delayApplier: delayApplier,
         rateLimiter: rateLimiter,
         videoStreamSniffer: videoStreamSniffer,
+        webViewDomPageExtractor: webViewDomPageExtractor,
       );
     } else {
       // REST / JSON API path — uses JSONPath selectors from config's `api` block.
@@ -903,6 +908,7 @@ class GenericHttpSource implements ContentSource {
     DelayApplier? delayApplier,
     RateLimiter? rateLimiter,
     VideoStreamSniffer? videoStreamSniffer,
+    WebViewDomPageExtractor? webViewDomPageExtractor,
   ) {
     if (primaryAdapter is! GenericRestAdapter) return primaryAdapter;
     final api = rawConfig['api'] as Map<String, dynamic>?;
@@ -924,6 +930,7 @@ class GenericHttpSource implements ContentSource {
         delayApplier: delayApplier,
         rateLimiter: rateLimiter,
         videoStreamSniffer: videoStreamSniffer,
+        webViewDomPageExtractor: webViewDomPageExtractor,
       );
     }
     return primaryAdapter;

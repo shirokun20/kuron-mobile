@@ -101,6 +101,13 @@ class ReaderScreen extends StatefulWidget {
   final String? activeChapterLanguage;
   final bool fromOffline;
 
+  /// Explicit user Back out of the manual-repair browser (`cancelled: true`,
+  /// no error) is a deliberate dismiss, not a launch failure: the caller
+  /// must return quietly without the `failedToOpenBrowser` toast. Real
+  /// failures (`success != true` without cancellation) keep the toast.
+  static bool isRepairBrowserBackCancel(Map<String, dynamic>? webViewResult) =>
+      webViewResult?['cancelled'] == true;
+
   /// Whether a heavy animated page must NOT auto-switch the reader out of
   /// continuous scroll.
   ///
@@ -797,6 +804,9 @@ class _ReaderScreenState extends State<ReaderScreen>
 
     if (!mounted) return false;
 
+    // Explicit Back out of the repair browser: quiet dismiss, no toast.
+    if (ReaderScreen.isRepairBrowserBackCancel(webViewResult)) return false;
+
     final launched = (webViewResult?['success'] as bool?) == true;
     if (!launched) {
       final messenger = ScaffoldMessenger.maybeOf(context);
@@ -1441,9 +1451,16 @@ class _ReaderScreenState extends State<ReaderScreen>
               previous.showUI != current.showUI ||
               previous.isOfflineMode != current.isOfflineMode ||
               prevContentId != currContentId ||
-              prevImageCount != currImageCount;
+              prevImageCount != currImageCount ||
+              (previous.message != current.message &&
+                  current.message == 'webview_dom_user_cancelled');
         },
         listener: (context, state) {
+          if (state.status == ReaderStatus.initial &&
+              state.message == 'webview_dom_user_cancelled') {
+            Navigator.of(context).maybePop();
+            return;
+          }
           if (state.isOfflineMode != null) {
             final isOffline =
                 state.isOfflineMode! ||

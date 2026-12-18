@@ -60,7 +60,13 @@ class ContentRepositoryImpl implements ContentRepository {
       return await run();
     } on DioException catch (e) {
       if (e.type == DioExceptionType.cancel) {
-        throw const OperationCancelledException();
+        // Preserve the cancellation reason (e.g. `webview_dom_user_cancelled`
+        // from the interactive reader fallback) so blocs can tell an
+        // explicit user Back apart from a superseded fetch. Plain token
+        // cancels keep the default message.
+        throw OperationCancelledException(
+          e.error?.toString() ?? e.message ?? 'Operation cancelled by caller',
+        );
       }
       rethrow;
     }

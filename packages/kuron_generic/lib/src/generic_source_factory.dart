@@ -75,9 +75,11 @@ class GenericSourceFactory implements SourceFactory {
     required this._logger,
     this.scopedClientProvider,
     this.videoStreamSniffer,
+    this.webViewDomPageExtractor,
   });
 
   final VideoStreamSniffer? videoStreamSniffer;
+  final WebViewDomPageExtractor? webViewDomPageExtractor;
 
   // Returns true for any source that does NOT require a custom Dart adapter
   // (i.e., any source whose config is a plain JSON map).
@@ -104,6 +106,7 @@ class GenericSourceFactory implements SourceFactory {
       logger: _logger,
       rateLimiter: rateLimiter,
       videoStreamSniffer: videoStreamSniffer,
+      webViewDomPageExtractor: webViewDomPageExtractor,
     );
   }
 

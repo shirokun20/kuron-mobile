@@ -1554,6 +1554,7 @@ class SourceInstallerService {
       sessionAdapter: sessionAdapter,
       logger: _logger,
       videoStreamSniffer: _genericFactory.videoStreamSniffer,
+      webViewDomPageExtractor: _genericFactory.webViewDomPageExtractor,
     ).create(raw);
   }
 

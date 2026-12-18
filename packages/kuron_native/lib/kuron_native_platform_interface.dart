@@ -373,6 +373,10 @@ abstract class KuronNativePlatform extends PlatformInterface {
   /// Returns a Map with `cookies` (List< String >), `userAgent` (String),
   /// optional DOM-derived fields like `currentUrl` / `resolvedImageUrl`,
   /// and `success` (bool).
+  ///
+  /// [readerSession] marks a visible-reader session (default off): Back/Up
+  /// with no history reports `cancelled` instead of finishing with an empty
+  /// success payload. Login/repair flows leave it off.
   Future<Map<String, dynamic>?> showLoginWebView({
     required String url,
     List<String>? successUrlFilters,
@@ -387,6 +391,7 @@ abstract class KuronNativePlatform extends PlatformInterface {
     List<String>? allowRequestPatterns,
     String? pageFinishedScript,
     bool blockNetworkImages = false,
+    bool readerSession = false,
     bool enableAdBlock = false, // NEW
     bool clearCookies = false,
     String? backgroundColor,

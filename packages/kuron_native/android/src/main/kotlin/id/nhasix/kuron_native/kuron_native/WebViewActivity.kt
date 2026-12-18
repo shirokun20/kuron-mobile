@@ -42,12 +42,15 @@ class WebViewActivity : AppCompatActivity() {
         const val EXTRA_BLOCK_NETWORK_IMAGES = "extra_block_network_images"
         const val EXTRA_BACKGROUND_COLOR = "extra_background_color"
         const val EXTRA_TEXT_COLOR = "extra_text_color"
+        const val EXTRA_READER_SESSION = "extra_reader_session"
 
         const val RESULT_USED_SSL_FALLBACK = "result_used_ssl_fallback"
         const val RESULT_COOKIES = "result_cookies" // ArrayList<String>
         const val RESULT_USER_AGENT = "result_user_agent"
         const val RESULT_CURRENT_URL = "result_current_url"
         const val RESULT_RESOLVED_IMAGE_URL = "result_resolved_image_url"
+        const val RESULT_RESOLVED_IMAGE_URLS = "result_resolved_image_urls"
+        const val RESULT_DOM_LINKS = "result_dom_links"
         const val RESULT_CAPTURED_REQUEST_URL = "result_captured_request_url"
         const val RESULT_PAGE_HTML = "result_page_html"
         const val RESULT_CAPTURED_IMAGE_URLS = "result_captured_image_urls"
@@ -135,7 +138,8 @@ class WebViewActivity : AppCompatActivity() {
             enableAdBlock: Boolean = false,
             clearCookies: Boolean = false,
             backgroundColor: String? = null,
-            textColor: String? = null
+            textColor: String? = null,
+            readerSession: Boolean = false
         ): Intent {
             return Intent(context, WebViewActivity::class.java).apply {
                 putExtra(EXTRA_URL, url)
@@ -155,8 +159,20 @@ class WebViewActivity : AppCompatActivity() {
                 if (clearCookies) putExtra(EXTRA_CLEAR_COOKIES, true)
                 if (backgroundColor != null) putExtra(EXTRA_BACKGROUND_COLOR, backgroundColor)
                 if (textColor != null) putExtra(EXTRA_TEXT_COLOR, textColor)
+                if (readerSession) putExtra(EXTRA_READER_SESSION, true)
             }
         }
+
+        // Visible-reader sessions carry no DOM selectors of their own, so
+        // Back/Up with no history must report cancellation (quiet reader
+        // return) instead of finishing with an empty success payload.
+        // Default-off: login/challenge flows keep finishWithSuccess.
+        // Pure decision for JVM unit tests (no Activity needed).
+        fun backPressCancels(
+            canGoBack: Boolean,
+            hasDomSelectors: Boolean,
+            isReaderSession: Boolean,
+        ): Boolean = !canGoBack && (hasDomSelectors || isReaderSession)
     }
 
     private lateinit var webView: WebView
@@ -171,6 +187,7 @@ class WebViewActivity : AppCompatActivity() {
     private var allowRequestPatterns: List<String> = emptyList()
     private var pageFinishedScript: String? = null
     private var blockNetworkImages: Boolean = false
+    private var isReaderSession: Boolean = false
     // Read on the Binder thread (shouldInterceptRequest) and written on the
     // UI thread — volatile so a finished session is visible immediately.
     @Volatile
@@ -295,6 +312,7 @@ class WebViewActivity : AppCompatActivity() {
         allowRequestPatterns = intent.getStringArrayListExtra(EXTRA_ALLOW_REQUEST_PATTERNS) ?: emptyList()
         pageFinishedScript = intent.getStringExtra(EXTRA_PAGE_FINISHED_SCRIPT)
         blockNetworkImages = intent.getBooleanExtra(EXTRA_BLOCK_NETWORK_IMAGES, false)
+        isReaderSession = intent.getBooleanExtra(EXTRA_READER_SESSION, false)
         sessionTargetHost = intent.getStringExtra(EXTRA_URL)?.let { getDomainFromUrl(it) }
 
         // Sync Initial Cookies if provided
@@ -696,6 +714,8 @@ class WebViewActivity : AppCompatActivity() {
                             completeWithSuccessResult(
                                 currentUrl = extraction.currentUrl ?: fallbackCurrentUrl,
                                 resolvedImageUrl = extraction.imageUrl,
+                                resolvedImageUrls = extraction.imageUrls,
+                                domLinks = extraction.domLinks,
                                 capturedRequestUrl = null,
                             )
                         }
@@ -723,7 +743,13 @@ class WebViewActivity : AppCompatActivity() {
         }
     }
 
-    private fun completeWithSuccessResult(currentUrl: String, resolvedImageUrl: String?, capturedRequestUrl: String?) {
+    private fun completeWithSuccessResult(
+        currentUrl: String,
+        resolvedImageUrl: String?,
+        capturedRequestUrl: String?,
+        resolvedImageUrls: List<String> = emptyList(),
+        domLinks: List<String> = emptyList(),
+    ) {
         val cookieManager = CookieManager.getInstance()
         cookieManager.flush() // Ensure sync
         
@@ -768,6 +794,23 @@ class WebViewActivity : AppCompatActivity() {
                 RESULT_CAPTURED_IMAGE_URLS, ArrayList(capturedSnapshot))
         }
 
+        if (resolvedImageUrls.isNotEmpty()) {
+            resultIntent.putStringArrayListExtra(
+                RESULT_RESOLVED_IMAGE_URLS,
+                ArrayList(resolvedImageUrls),
+            )
+        } else if (!resolvedImageUrl.isNullOrBlank()) {
+            resultIntent.putStringArrayListExtra(
+                RESULT_RESOLVED_IMAGE_URLS,
+                arrayListOf(resolvedImageUrl),
+            )
+        }
+        if (domLinks.isNotEmpty()) {
+            resultIntent.putStringArrayListExtra(
+                RESULT_DOM_LINKS,
+                ArrayList(domLinks),
+            )
+        }
         if (!resolvedImageUrl.isNullOrBlank()) {
             resultIntent.putExtra(RESULT_RESOLVED_IMAGE_URL, resolvedImageUrl)
         }
@@ -849,32 +892,45 @@ class WebViewActivity : AppCompatActivity() {
               };
 
               let imageUrl = '';
+              const imageUrls = [];
+              const seenImages = new Set();
               for (const selector of imageSelectors) {
                 try {
-                  const node = document.querySelector(selector);
-                  imageUrl = extractFromNode(node);
-                  if (imageUrl) break;
+                  const nodes = document.querySelectorAll(selector);
+                  for (const node of nodes) {
+                    const extracted = extractFromNode(node);
+                    if (extracted && !seenImages.has(extracted)) {
+                      seenImages.add(extracted);
+                      imageUrls.push(extracted);
+                      if (!imageUrl) imageUrl = extracted;
+                      if (imageUrls.length >= 500) break;
+                    }
+                  }
+                  if (imageUrls.length >= 500) break;
                 } catch (_) {}
               }
 
-              if (!imageUrl) {
-                for (const selector of linkSelectors) {
-                  try {
-                    const node = document.querySelector(selector);
-                    const href = node && typeof node.getAttribute === 'function'
-                      ? node.getAttribute('href')
-                      : '';
-                    if (href) {
-                      imageUrl = toAbsolute(href.trim());
-                      break;
-                    }
-                  } catch (_) {}
-                }
+              const domLinks = [];
+              for (const selector of linkSelectors) {
+                let linkVal = '';
+                try {
+                  const node = document.querySelector(selector);
+                  const href = node && typeof node.getAttribute === 'function'
+                    ? node.getAttribute('href')
+                    : '';
+                  if (href) {
+                    linkVal = toAbsolute(href.trim());
+                    if (!imageUrl) imageUrl = linkVal;
+                  }
+                } catch (_) {}
+                domLinks.push(linkVal);
               }
 
               return {
                 currentUrl: window.location.href || '',
                 imageUrl: imageUrl || '',
+                imageUrls: imageUrls,
+                domLinks: domLinks,
               };
             })();
         """.trimIndent()
@@ -892,9 +948,26 @@ class WebViewActivity : AppCompatActivity() {
                 rawResult
             }
             val json = JSONObject(normalized)
+            val imageUrlsArr = json.optJSONArray("imageUrls")
+            val imageUrls = mutableListOf<String>()
+            if (imageUrlsArr != null) {
+                for (i in 0 until minOf(imageUrlsArr.length(), 500)) {
+                    val v = imageUrlsArr.optString(i).trim()
+                    if (v.isNotEmpty()) imageUrls.add(v)
+                }
+            }
+            val domLinksArr = json.optJSONArray("domLinks")
+            val domLinks = mutableListOf<String>()
+            if (domLinksArr != null) {
+                for (i in 0 until minOf(domLinksArr.length(), 20)) {
+                    domLinks.add(domLinksArr.optString(i).trim())
+                }
+            }
             ImageExtractionResult(
                 currentUrl = json.optString("currentUrl").takeIf { it.isNotBlank() },
                 imageUrl = json.optString("imageUrl").takeIf { it.isNotBlank() },
+                imageUrls = imageUrls,
+                domLinks = domLinks,
             )
         } catch (_: Exception) {
             ImageExtractionResult()
@@ -903,6 +976,11 @@ class WebViewActivity : AppCompatActivity() {
 
     override fun onOptionsItemSelected(item: MenuItem): Boolean {
         if (item.itemId == android.R.id.home) {
+            if (backPressCancels(webView.canGoBack(), domImageSelectors.isNotEmpty(), isReaderSession)) {
+                setResult(Activity.RESULT_CANCELED)
+                finish()
+                return true
+            }
             // Check for cookies even on manual close, 
             // incase user logged in but didn't trigger a specific URL filter
             finishWithSuccess(webView.url ?: "")
@@ -914,13 +992,20 @@ class WebViewActivity : AppCompatActivity() {
     override fun onBackPressed() {
         if (webView.canGoBack()) {
             webView.goBack()
+        } else if (backPressCancels(webView.canGoBack(), domImageSelectors.isNotEmpty(), isReaderSession)) {
+            setResult(Activity.RESULT_CANCELED)
+            finish()
         } else {
             // Return validation on back press too
             finishWithSuccess(webView.url ?: "")
         }
     }
 
+    private var domExtractionTimeoutRunnable: Runnable? = null
+
     override fun onDestroy() {
+        domExtractionTimeoutRunnable?.let { webView.removeCallbacks(it) }
+        domExtractionTimeoutRunnable = null
         // No more Binder callbacks after destroy; release the URLs so a
         // retained activity cannot pin them.
         captureCollector.finished = true
@@ -950,5 +1035,7 @@ class WebViewActivity : AppCompatActivity() {
     private data class ImageExtractionResult(
         val currentUrl: String? = null,
         val imageUrl: String? = null,
+        val imageUrls: List<String> = emptyList(),
+        val domLinks: List<String> = emptyList(),
     )
 }

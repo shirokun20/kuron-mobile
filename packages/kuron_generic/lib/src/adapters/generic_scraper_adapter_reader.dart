@@ -4,6 +4,159 @@ part of 'generic_scraper_adapter.dart';
 extension _GenericScraperReader on GenericScraperAdapter {
   // ── fetchChapterImages ─────────────────────────────────────────────────────
 
+  Future<ChapterData?> _fetchWebViewDomChapterImages({
+    required String startUrl,
+    required Map<String, dynamic> rawConfig,
+    required Map<String, dynamic> readerConfig,
+    required Map<String, String> headers,
+    CancelToken? cancelToken,
+  }) async {
+    final extractor = webViewDomPageExtractor;
+    if (extractor == null) {
+      _logger.w(
+        '$_sourceId webviewDom reader requested but no WebViewDomPageExtractor is configured',
+      );
+      return null;
+    }
+
+    final baseUri = Uri.tryParse(rawConfig['baseUrl'] as String? ?? '');
+    final startUri = Uri.tryParse(startUrl);
+    if (baseUri == null ||
+        startUri == null ||
+        startUri.host.isEmpty ||
+        startUri.host != baseUri.host) {
+      _logger.w('$_sourceId webviewDom: origin mismatch for $startUrl');
+      return null;
+    }
+
+    final imagesDef = _toDefMap(readerConfig['images']);
+    final imageSelector = (imagesDef?['selector'] as String?)?.trim() ?? '';
+    final imageAttribute =
+        (imagesDef?['attribute'] as String?)?.trim() ?? 'src';
+    if (imageSelector.isEmpty) {
+      _logger.w('$_sourceId webviewDom: reader.images.selector is missing');
+      return null;
+    }
+
+    final paginationCfg = readerConfig['pagination'] as Map<String, dynamic>?;
+    final nextSelector = (paginationCfg?['next'] as String?)?.trim();
+    final lastSelector = (paginationCfg?['last'] as String?)?.trim();
+    final pagePathSuffixRaw = (paginationCfg?['pagePathSuffix'] as String?)
+        ?.trim();
+    final maxPagesRaw = paginationCfg?['maxPages'];
+    final maxPages =
+        (maxPagesRaw is int
+                ? maxPagesRaw
+                : int.tryParse(maxPagesRaw?.toString() ?? '') ?? 200)
+            .clamp(1, 200);
+
+    final orderedImages = <String>{};
+    final visited = <String>{};
+    final queue = <String>[startUrl];
+
+    for (
+      var cursor = 0;
+      cursor < queue.length && visited.length < maxPages;
+      cursor++
+    ) {
+      if (cancelToken?.isCancelled ?? false) {
+        throw DioException.requestCancelled(
+          requestOptions: RequestOptions(path: queue[cursor]),
+          reason: 'webviewDom cancelled',
+        );
+      }
+
+      final pageUrl = queue[cursor];
+      if (!visited.add(pageUrl)) continue;
+
+      final pageUri = Uri.tryParse(pageUrl);
+      if (pageUri == null || pageUri.host != baseUri.host) {
+        _logger.w('$_sourceId webviewDom: skipping off-origin URL $pageUrl');
+        continue;
+      }
+
+      final result = await extractor(
+        url: pageUrl,
+        imageSelector: imageSelector,
+        imageAttribute: imageAttribute,
+        nextSelector: (nextSelector != null && nextSelector.isNotEmpty)
+            ? nextSelector
+            : null,
+        lastSelector: (lastSelector != null && lastSelector.isNotEmpty)
+            ? lastSelector
+            : null,
+        headers: headers,
+        timeout: const Duration(seconds: 20),
+        cancelToken: cancelToken,
+      );
+
+      if (result == null) continue;
+      if (result.cancelled) {
+        throw DioException.requestCancelled(
+          requestOptions: RequestOptions(path: pageUrl),
+          reason: 'webview_dom_user_cancelled',
+        );
+      }
+      if (result.resolvedUrl != null) {
+        final resolvedUri = Uri.tryParse(result.resolvedUrl!);
+        if (resolvedUri == null || resolvedUri.host != baseUri.host) {
+          _logger.w(
+            '$_sourceId webviewDom: resolvedUrl origin mismatch ${result.resolvedUrl}',
+          );
+          continue;
+        }
+      }
+
+      for (final img in result.images) {
+        final trimmed = img.trim();
+        if (trimmed.isNotEmpty) orderedImages.add(trimmed);
+      }
+
+      // Enqueue numeric /pg-N pages if lastHref + pagePathSuffix are present on page 1.
+      if (cursor == 0 &&
+          result.lastHref != null &&
+          result.lastHref!.isNotEmpty &&
+          pagePathSuffixRaw != null &&
+          pagePathSuffixRaw.isNotEmpty) {
+        final suffixRx = RegExp(pagePathSuffixRaw);
+        final lastMatch = suffixRx.firstMatch(result.lastHref!);
+        final lastNum = int.tryParse(lastMatch?.group(1) ?? '');
+        if (lastNum != null && lastNum > 1) {
+          final cappedLast = lastNum.clamp(1, maxPages);
+          final basePath = pageUri.path.replaceFirst(suffixRx, '');
+          final trailingSlash = pageUri.path.endsWith('/') ? '/' : '';
+          for (var n = 2; n <= cappedLast; n++) {
+            final nextUri = pageUri.replace(
+              path: '$basePath/pg-$n$trailingSlash',
+            );
+            final nextUrl = nextUri.toString();
+            if (!visited.contains(nextUrl) && !queue.contains(nextUrl)) {
+              queue.add(nextUrl);
+            }
+          }
+          continue;
+        }
+      }
+
+      // Fallback: follow nextHref one page at a time.
+      final nextHref = result.nextHref?.trim();
+      if (nextHref != null && nextHref.isNotEmpty && nextHref != '#') {
+        final nextUri = pageUri.resolve(nextHref);
+        if (nextUri.host == baseUri.host) {
+          final nextUrl = nextUri.toString();
+          if (!visited.contains(nextUrl) && !queue.contains(nextUrl)) {
+            queue.add(nextUrl);
+          }
+        }
+      }
+    }
+
+    if (orderedImages.isEmpty) return null;
+    return ChapterData(
+      images: _readerImages.normalizeChapterImageUrls(orderedImages.toList()),
+    );
+  }
+
   Future<ChapterData?> _fetchChapterImagesImpl(
     String chapterId,
     Map<String, dynamic> rawConfig, {
@@ -83,6 +236,18 @@ extension _GenericScraperReader on GenericScraperAdapter {
       readerConfig: readerConfig,
       cookieId: normalizedId,
     );
+
+    if (readerConfig?['mode'] == 'webviewDom') {
+      return _fetchWebViewDomChapterImages(
+        startUrl: url,
+        rawConfig: rawConfig,
+        readerConfig: readerConfig!,
+        headers: chapterRequestHeaders.map(
+          (key, value) => MapEntry(key, value.toString()),
+        ),
+        cancelToken: cancelToken,
+      );
+    }
 
     try {
       final response = await _executeRequest<Response<String>>(

@@ -2626,6 +2626,7 @@ class KuronNativePlugin :
         val allowRequestPatterns = call.argument<List<String>>("allowRequestPatterns")
         val pageFinishedScript = call.argument<String>("pageFinishedScript")
         val blockNetworkImages = call.argument<Boolean>("blockNetworkImages") ?: false
+        val readerSession = call.argument<Boolean>("readerSession") ?: false
         val enableAdBlock = call.argument<Boolean>("enableAdBlock") ?: false
         val backgroundColor = call.argument<String>("backgroundColor")
         val textColor = call.argument<String>("textColor")
@@ -2667,7 +2668,8 @@ class KuronNativePlugin :
                 enableAdBlock,
                 call.argument<Boolean>("clearCookies") ?: false,
                 backgroundColor,
-                textColor
+                textColor,
+                readerSession
             )
             activity.startActivityForResult(intent, WEBVIEW_REQUEST_CODE)
         } catch (e: Exception) {
@@ -2768,6 +2770,8 @@ class KuronNativePlugin :
                     val userAgent = data.getStringExtra(WebViewActivity.RESULT_USER_AGENT)
                     val currentUrl = data.getStringExtra(WebViewActivity.RESULT_CURRENT_URL)
                     val resolvedImageUrl = data.getStringExtra(WebViewActivity.RESULT_RESOLVED_IMAGE_URL)
+                    val resolvedImageUrls = data.getStringArrayListExtra(WebViewActivity.RESULT_RESOLVED_IMAGE_URLS)
+                    val domLinks = data.getStringArrayListExtra(WebViewActivity.RESULT_DOM_LINKS)
                     val capturedRequestUrl = data.getStringExtra(WebViewActivity.RESULT_CAPTURED_REQUEST_URL)
                     val pageHtml = data.getStringExtra(WebViewActivity.RESULT_PAGE_HTML)
                     val capturedImageUrls = data.getStringArrayListExtra(WebViewActivity.RESULT_CAPTURED_IMAGE_URLS)
@@ -2779,6 +2783,8 @@ class KuronNativePlugin :
                     resultMap["userAgent"] = userAgent
                     resultMap["currentUrl"] = currentUrl
                     resultMap["resolvedImageUrl"] = resolvedImageUrl
+                    resultMap["resolvedImageUrls"] = resolvedImageUrls
+                    resultMap["domLinks"] = domLinks
                     resultMap["capturedRequestUrl"] = capturedRequestUrl
                     resultMap["pageHtml"] = pageHtml
                     resultMap["capturedImageUrls"] = capturedImageUrls
@@ -2812,6 +2818,8 @@ class KuronNativePlugin :
                 } else {
                     val resultMap = HashMap<String, Any?>()
                     resultMap["success"] = false
+                    resultMap["cancelled"] = (resultCode == Activity.RESULT_CANCELED &&
+                        data?.getStringExtra(WebViewActivity.RESULT_ERROR_CODE) == null)
                     // Forward fail-closed errors (e.g. SSL_UNTRUSTED from
                     // WebViewActivity.onReceivedSslError) so Dart can surface
                     // a recoverable error instead of a bare cancellation.

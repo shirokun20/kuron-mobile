@@ -652,9 +652,20 @@ class WebViewSessionAdapter {
       allowRequestPatterns: bypassOptions.allowRequestPatterns,
       pageFinishedScript: pageFinishedScript,
       blockNetworkImages: false,
+      // Visible-reader session: Back/Up with no history reports `cancelled`
+      // out-of-band (never a magic value in the page payload).
+      readerSession: true,
       clearCookies: false,
     );
-    if (result == null || result['success'] != true) return null;
+    if (result == null || result['success'] != true) {
+      if (result?['cancelled'] == true) {
+        throw DioException.requestCancelled(
+          requestOptions: RequestOptions(path: url),
+          reason: 'webview_dom_user_cancelled',
+        );
+      }
+      return null;
+    }
     final usedSslFallback = result['usedSslFallback'] as bool? ?? false;
     if (usedSslFallback) {
       // Fail closed: reject the captured result without persisting cookies
