@@ -11814,6 +11814,42 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Use public relay preset'**
   String get videoRelayUsePreset;
+
+  /// No description provided for @directoryTitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Directory'**
+  String get directoryTitle;
+
+  /// No description provided for @directoryEmpty.
+  ///
+  /// In en, this message translates to:
+  /// **'No entries found'**
+  String get directoryEmpty;
+
+  /// No description provided for @directoryLoadMore.
+  ///
+  /// In en, this message translates to:
+  /// **'Load more'**
+  String get directoryLoadMore;
+
+  /// No description provided for @directorySearchOnServer.
+  ///
+  /// In en, this message translates to:
+  /// **'Search on server'**
+  String get directorySearchOnServer;
+
+  /// No description provided for @directoryNotAvailable.
+  ///
+  /// In en, this message translates to:
+  /// **'Directory is not available for this source'**
+  String get directoryNotAvailable;
+
+  /// No description provided for @directorySourceNotAccessible.
+  ///
+  /// In en, this message translates to:
+  /// **'Source is not accessible'**
+  String get directorySourceNotAccessible;
 }
 
 class _AppLocalizationsDelegate

@@ -59,12 +59,13 @@ class VideoDownloadCoordinator {
     this._onDownloadRecorded,
     this._pollInterval = const Duration(milliseconds: 500),
     Logger? logger,
+    this._maxPollTicks = _defaultMaxPollTicks,
   }) : _getCustomRootPath =
            getCustomRootPath ?? StorageSettings.getCustomRootPath,
        _logger = logger ?? Logger();
 
   static const String videoOpenPrefix = 'video_open|';
-  static const int _maxPollTicks = 7200;
+  static const int _defaultMaxPollTicks = 7200;
 
   final KuronNative? _native;
   final UserDataRepository? _userDataRepository;
@@ -73,6 +74,7 @@ class VideoDownloadCoordinator {
   final void Function()? _onDownloadRecorded;
   final Duration _pollInterval;
   final Logger _logger;
+  final int _maxPollTicks;
 
   KuronNative get _platform => _native ?? KuronNative.instance;
 
@@ -230,6 +232,8 @@ class VideoDownloadCoordinator {
             downloadId,
             const VideoDownloadUpdate(status: 'failed', reason: 1),
           );
+          // Native entry vanished: drop the orphaned ONGOING progress card.
+          await notifService?.cancelDownloadNotification(notifId);
           return;
         }
 
@@ -247,16 +251,22 @@ class VideoDownloadCoordinator {
               startTime: startTime,
               metadata: metadata,
             );
+            // Completion posts under a different notification ID
+            // (video_open payload), so cancel the ONGOING progress card
+            // first — otherwise both linger as duplicates.
+            await notifService?.cancelDownloadNotification(notifId);
             await notifService?.showDownloadCompleted(
               contentId: buildVideoOpenPayload(localUri, displayTitle),
               title: displayTitle,
               downloadPath: localUri,
+              isVideo: true,
             );
           } else {
             await notifService?.showDownloadCompleted(
               contentId: notifId,
               title: displayTitle,
               downloadPath: 'Download/Kuron/$fileName',
+              isVideo: true,
             );
           }
           return;
@@ -280,7 +290,7 @@ class VideoDownloadCoordinator {
             update.status == 'pending' ||
             update.status == 'paused') {
           if (update.progress != null) {
-            final pct = (update.progress! * 100).round();
+            final pct = (update.progress! * 100).round().clamp(0, 100);
             if (lastNotifiedPct < 0 || pct - lastNotifiedPct >= 5) {
               lastNotifiedPct = pct;
               await notifService?.updateDownloadProgress(
@@ -290,25 +300,38 @@ class VideoDownloadCoordinator {
               );
             }
           } else if (update.bytesDownloaded > 0) {
-            final mbInt = (update.bytesDownloaded / (1024 * 1024)).floor();
+            // Total still unknown: report honest MB text instead of
+            // re-posting a fake 0% progress bar.
+            final mb = update.bytesDownloaded / (1024 * 1024);
+            final mbInt = mb.floor();
             if (mbInt > lastNotifiedMb &&
                 (mbInt % 2 == 0 || lastNotifiedMb < 0)) {
               lastNotifiedMb = mbInt;
               await notifService?.updateDownloadProgress(
                 contentId: notifId,
-                progress: 0,
+                progress: lastNotifiedPct >= 0 ? lastNotifiedPct : 0,
                 title: displayTitle,
+                mbDownloaded: mb,
+                activityText: '${mb.toStringAsFixed(1)} MB downloaded',
               );
             }
           }
         }
       }
+      // Poll budget exhausted without a terminal state: drop the orphaned
+      // ONGOING progress card instead of leaving it stuck.
+      _emitUpdate(
+        downloadId,
+        const VideoDownloadUpdate(status: 'failed', reason: 1),
+      );
+      await notifService?.cancelDownloadNotification(notifId);
     } catch (e) {
       _logger.w('VideoDownloadCoordinator progressive poll error: $e');
       _emitUpdate(
         downloadId,
         const VideoDownloadUpdate(status: 'failed', reason: 1),
       );
+      await notifService?.cancelDownloadNotification(notifId);
     } finally {
       _closeController(downloadId);
     }

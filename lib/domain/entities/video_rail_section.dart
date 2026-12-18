@@ -28,6 +28,35 @@ abstract class VideoRailSpec with _$VideoRailSpec {
       patternKey.trim().toLowerCase().startsWith('adapter:');
 }
 
+/// A searchable side-menu directory list: stable identity plus the exact
+/// immutable request routes (plain `urlPatterns` keys, never synthesized).
+///
+/// Mirrors `DirectoryConfigDto` (see `lib/core/config/config_models.dart`)
+/// in domain form so cubits stay off raw config JSON.
+@freezed
+abstract class DirectorySpec with _$DirectorySpec {
+  const DirectorySpec._();
+
+  const factory DirectorySpec({
+    required String sourceId,
+    @Default('') String title,
+    String? icon,
+    required String patternKey,
+    String? letterPatternKey,
+    @Default('azIndex') String mode,
+    @Default('text') String layout,
+    @Default(24) int cacheTtlHours,
+    @Default(<String>[]) List<String> letters,
+  }) = _DirectorySpec;
+
+  /// Whether per-letter fetches apply (`letter` mode with a letter key).
+  bool get isLetterMode =>
+      mode == 'letter' && (letterPatternKey ?? '').trim().isNotEmpty;
+
+  /// Whether server-side pagination applies.
+  bool get isPaginatedMode => mode == 'paginated';
+}
+
 /// One loaded video rail section: its [spec] plus the fetched page.
 @freezed
 abstract class VideoRailSection with _$VideoRailSection {

@@ -8,6 +8,7 @@ import 'package:nhasixapp/domain/repositories/user_data_repository.dart';
 class _FakeKuronNativePlatform extends KuronNativePlatform {
   String? capturedOutputDir;
   final Map<String, Map<String, dynamic>> statuses = {};
+  bool throwOnStatus = false;
 
   @override
   Future<String?> startDownload({
@@ -29,6 +30,7 @@ class _FakeKuronNativePlatform extends KuronNativePlatform {
 
   @override
   Future<Map<String, dynamic>?> getDownloadStatus(String downloadId) async {
+    if (throwOnStatus) throw Exception('status channel boom');
     return statuses[downloadId];
   }
 
@@ -45,10 +47,28 @@ class _FakeUserDataRepo extends Fake implements UserDataRepository {
   }
 }
 
+class _ProgressCall {
+  _ProgressCall(
+    this.contentId,
+    this.progress,
+    this.mbDownloaded,
+    this.activityText,
+  );
+
+  final String contentId;
+  final int progress;
+  final double? mbDownloaded;
+  final String? activityText;
+}
+
 class _FakeNotificationService extends Fake implements NotificationService {
   String? startedContentId;
   String? completedContentId;
   String? completedPath;
+  bool? completedIsVideo;
+  final List<String> orderedEvents = [];
+  final List<_ProgressCall> progressCalls = [];
+  final List<String> cancelledContentIds = [];
 
   @override
   Future<void> showDownloadStarted({
@@ -61,14 +81,45 @@ class _FakeNotificationService extends Fake implements NotificationService {
   }
 
   @override
+  Future<void> updateDownloadProgress({
+    required String contentId,
+    required int progress,
+    required String title,
+    bool isPaused = false,
+    int? pagesPacked,
+    int? totalPages,
+    double? mbDownloaded,
+    double? totalMb,
+    int? etaSeconds,
+    String? speedText,
+    String? activityText,
+  }) async {
+    progressCalls.add(
+      _ProgressCall(contentId, progress, mbDownloaded, activityText),
+    );
+  }
+
+  @override
+  Future<void> cancelDownloadNotification(String contentId) async {
+    cancelledContentIds.add(contentId);
+    orderedEvents.add('cancel:$contentId');
+  }
+
+  @override
   Future<void> showDownloadCompleted({
     required String contentId,
     required String title,
-    String? downloadPath,
+    required String downloadPath,
     String? sourceId,
+    bool isVideo = false,
+    String? speechText,
+    String? metaText,
+    String? actionLabel,
   }) async {
     completedContentId = contentId;
     completedPath = downloadPath;
+    completedIsVideo = isVideo;
+    orderedEvents.add('completed:$contentId');
   }
 }
 
@@ -92,7 +143,10 @@ void main() {
       'content://media/external/downloads/99',
       'Episode 1 | HD',
     );
-    expect(payload, 'video_open|content://media/external/downloads/99|Episode 1   HD');
+    expect(
+      payload,
+      'video_open|content://media/external/downloads/99|Episode 1   HD',
+    );
     final parsed = VideoDownloadCoordinator.parseVideoOpenPayload(payload);
     expect(parsed, isNotNull);
     expect(parsed!.uri, 'content://media/external/downloads/99');
@@ -235,5 +289,169 @@ void main() {
     expect(row.fileSize, 987654);
     expect(refreshed, 1);
     expect(notif.completedContentId, isNull);
+  });
+
+  test(
+    'unknown totalBytes posts MB progress, known totalBytes posts real %',
+    () async {
+      final repo = _FakeUserDataRepo();
+      final notif = _FakeNotificationService();
+      fakePlatform.statuses['vid_mb'] = {
+        'status': 'running',
+        'bytesDownloaded': 3 * 1024 * 1024,
+        'totalBytes': -1,
+      };
+
+      final coordinator = VideoDownloadCoordinator(
+        userDataRepository: repo,
+        notificationService: notif,
+        getCustomRootPath: () async => null,
+        pollInterval: const Duration(milliseconds: 1),
+      );
+      coordinator.trackProgressive(
+        downloadId: 'vid_mb',
+        fileName: 'a.mp4',
+        displayTitle: 'A',
+      );
+
+      await Future<void>.delayed(const Duration(milliseconds: 20));
+      expect(notif.progressCalls, isNotEmpty);
+      // No fake bare-0% updates: every 0-progress call carries honest MB text.
+      for (final c in notif.progressCalls) {
+        expect(c.contentId, 'video_vid_mb');
+        if (c.progress == 0) {
+          expect(c.mbDownloaded, isNotNull);
+          expect(c.activityText, contains('MB'));
+        }
+      }
+
+      // Total revealed mid-run: real % posts from then on.
+      notif.progressCalls.clear();
+      fakePlatform.statuses['vid_mb'] = {
+        'status': 'running',
+        'bytesDownloaded': 50,
+        'totalBytes': 100,
+      };
+      await Future<void>.delayed(const Duration(milliseconds: 20));
+      expect(notif.progressCalls.any((c) => c.progress == 50), isTrue);
+
+      // Finish cleanly so no poller leaks into other tests.
+      fakePlatform.statuses['vid_mb'] = {
+        'status': 'successful',
+        'bytesDownloaded': 100,
+        'totalBytes': 100,
+        'localUri': 'file:///dl/a.mp4',
+      };
+      await Future<void>.delayed(const Duration(milliseconds: 30));
+      expect(notif.completedContentId, startsWith('video_open|'));
+    },
+  );
+
+  test(
+    'completion cancels video_<id> progress card before video_open card',
+    () async {
+      final repo = _FakeUserDataRepo();
+      final notif = _FakeNotificationService();
+      fakePlatform.statuses['vid_done'] = {
+        'status': 'successful',
+        'bytesDownloaded': 10,
+        'totalBytes': 10,
+        'localUri': 'file:///dl/b.mp4',
+      };
+
+      final coordinator = VideoDownloadCoordinator(
+        userDataRepository: repo,
+        notificationService: notif,
+        getCustomRootPath: () async => null,
+        pollInterval: const Duration(milliseconds: 1),
+      );
+      coordinator.trackProgressive(
+        downloadId: 'vid_done',
+        fileName: 'b.mp4',
+        displayTitle: 'B',
+      );
+
+      await Future<void>.delayed(const Duration(milliseconds: 30));
+      expect(notif.completedContentId, startsWith('video_open|'));
+      expect(notif.completedIsVideo, isTrue);
+      expect(notif.cancelledContentIds, contains('video_vid_done'));
+      // Cancel lands before the completion card: no duplicate ONGOING card.
+      expect(
+        notif.orderedEvents.indexOf('cancel:video_vid_done'),
+        lessThan(notif.orderedEvents.indexOf(notif.orderedEvents.last)),
+      );
+      expect(notif.orderedEvents.last, startsWith('completed:video_open|'));
+    },
+  );
+
+  test('null status cleans up the progress notification', () async {
+    final repo = _FakeUserDataRepo();
+    final notif = _FakeNotificationService();
+
+    final coordinator = VideoDownloadCoordinator(
+      userDataRepository: repo,
+      notificationService: notif,
+      getCustomRootPath: () async => null,
+      pollInterval: const Duration(milliseconds: 1),
+    );
+    coordinator.trackProgressive(
+      downloadId: 'vid_gone',
+      fileName: 'c.mp4',
+      displayTitle: 'C',
+    );
+
+    await Future<void>.delayed(const Duration(milliseconds: 30));
+    expect(notif.completedContentId, isNull);
+    expect(notif.cancelledContentIds, contains('video_vid_gone'));
+  });
+
+  test('status exception cleans up the progress notification', () async {
+    final repo = _FakeUserDataRepo();
+    final notif = _FakeNotificationService();
+    fakePlatform.throwOnStatus = true;
+
+    final coordinator = VideoDownloadCoordinator(
+      userDataRepository: repo,
+      notificationService: notif,
+      getCustomRootPath: () async => null,
+      pollInterval: const Duration(milliseconds: 1),
+    );
+    coordinator.trackProgressive(
+      downloadId: 'vid_boom',
+      fileName: 'd.mp4',
+      displayTitle: 'D',
+    );
+
+    await Future<void>.delayed(const Duration(milliseconds: 30));
+    fakePlatform.throwOnStatus = false;
+    expect(notif.completedContentId, isNull);
+    expect(notif.cancelledContentIds, contains('video_vid_boom'));
+  });
+
+  test('tick exhaustion cleans up the progress notification', () async {
+    final repo = _FakeUserDataRepo();
+    final notif = _FakeNotificationService();
+    fakePlatform.statuses['vid_stuck'] = {
+      'status': 'running',
+      'bytesDownloaded': 0,
+      'totalBytes': -1,
+    };
+
+    final coordinator = VideoDownloadCoordinator(
+      userDataRepository: repo,
+      notificationService: notif,
+      getCustomRootPath: () async => null,
+      pollInterval: const Duration(milliseconds: 1),
+      maxPollTicks: 3,
+    );
+    coordinator.trackProgressive(
+      downloadId: 'vid_stuck',
+      fileName: 'e.mp4',
+      displayTitle: 'E',
+    );
+
+    await Future<void>.delayed(const Duration(milliseconds: 100));
+    expect(notif.completedContentId, isNull);
+    expect(notif.cancelledContentIds, contains('video_vid_stuck'));
   });
 }

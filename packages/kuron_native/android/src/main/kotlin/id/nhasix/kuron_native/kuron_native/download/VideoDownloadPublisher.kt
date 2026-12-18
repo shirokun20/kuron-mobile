@@ -35,6 +35,80 @@ internal class VideoDownloadPublisher(
         }
     }
 
+    /**
+     * Opens the stable `.part` staging file for a resumable download, keyed
+     * by [downloadKey] (the plugin's `downloadId`). The file is created on
+     * first byte written and kept across retry attempts: transient mid-stream
+     * failures append to it via `Range` resume, and only terminal failure or
+     * user cancellation removes it through [discardResumableStage].
+     *
+     * File-backed destinations stage inside the target directory; MediaStore
+     * destinations (Android 10+, no `outputDir`) stage under [cacheDir] and
+     * are copied into the pending row once by [commitResumableStage].
+     */
+    fun openResumableStage(
+        destinationDir: String?,
+        outputDir: File? = null,
+        downloadKey: String,
+        cacheDir: File,
+    ): File {
+        val relativeDir = destinationDir.orEmpty().trim('/')
+        require(relativeDir.split('/').none { it == "." || it == ".." })
+        val dir = fileDestinationDir(relativeDir, outputDir)
+            ?: File(cacheDir, "kuron-video-staging")
+        if (!dir.isDirectory && !dir.mkdirs()) throw IOException("Cannot create output directory")
+        return stagingFileFor(dir, downloadKey)
+    }
+
+    /**
+     * Publishes a fully downloaded [staging] file produced by
+     * [openResumableStage]: atomic unique rename (+ media scan) for
+     * file-backed destinations, single copy into a new MediaStore pending row
+     * otherwise. Consumes the staging file (renamed or deleted).
+     */
+    fun commitResumableStage(
+        staging: File,
+        fileName: String,
+        mimeType: String,
+        destinationDir: String?,
+        outputDir: File? = null,
+    ): String {
+        require(fileName.isNotBlank() && File(fileName).name == fileName &&
+            fileName != "." && fileName != ".." && '\\' !in fileName)
+        val relativeDir = destinationDir.orEmpty().trim('/')
+        require(relativeDir.split('/').none { it == "." || it == ".." })
+        val dir = fileDestinationDir(relativeDir, outputDir)
+        if (dir != null) {
+            return commitStagedFile(dir, fileName, mimeType, staging)
+        }
+        try {
+            return publish(fileName, mimeType, destinationDir, outputDir) { out ->
+                staging.inputStream().use { it.copyTo(out) }
+            }
+        } finally {
+            runCatching { staging.delete() }
+        }
+    }
+
+    /** Drops a [staging] file from [openResumableStage] after terminal failure or cancel. */
+    fun discardResumableStage(staging: File) {
+        runCatching { staging.delete() }
+    }
+
+    /** Stable staging name inside [directory]; the key is sanitized so it can never traverse. */
+    internal fun stagingFileFor(directory: File, downloadKey: String): File {
+        val safe = downloadKey.filter { it.isLetterOrDigit() || it == '-' || it == '_' }
+            .take(64).ifEmpty { "dl" }
+        return File(directory, ".kuron-video-$safe.part")
+    }
+
+    /** File-backed destination for [relativeDir], or null when MediaStore publishing applies. */
+    internal fun fileDestinationDir(relativeDir: String, outputDir: File?): File? {
+        if (outputDir != null) return outputDir
+        if (sdkInt < Build.VERSION_CODES.Q) return File(publicDownloads(), relativeDir)
+        return null
+    }
+
     private fun publishPending(
         fileName: String,
         mimeType: String,
@@ -84,27 +158,49 @@ internal class VideoDownloadPublisher(
         try {
             partial.outputStream().use(write)
             return commit {
-                val file = synchronized(filePublishLock) {
-                    var target = File(directory, fileName)
-                    val stem = fileName.substringBeforeLast('.')
-                    val extension = fileName.substringAfterLast('.', "")
-                        .takeIf { '.' in fileName && it.isNotEmpty() }?.let { ".$it" }.orEmpty()
-                    var suffix = 1
-                    while (target.exists()) {
-                        target = File(directory, "$stem ($suffix)$extension")
-                        suffix++
-                    }
-                    if (!partial.renameTo(target)) throw IOException("Cannot publish download")
-                    target
-                }
-                runCatching {
-                    MediaScannerConnection.scanFile(context, arrayOf(file.absolutePath), arrayOf(mimeType), null)
-                }
-                Uri.fromFile(file).toString()
+                commitStagedFile(directory, fileName, mimeType, partial)
             }
         } finally {
             partial.delete()
         }
+    }
+
+    /**
+     * Moves a fully written [staged] file into [directory] under a unique
+     * name (existing files are never overwritten) and triggers a media scan.
+     * Falls back to a stream copy when the rename crosses volumes.
+     */
+    private fun commitStagedFile(
+        directory: File,
+        fileName: String,
+        mimeType: String,
+        staged: File,
+    ): String {
+        if (!staged.isFile) throw IOException("Missing staged download")
+        val file = synchronized(filePublishLock) {
+            var target = File(directory, fileName)
+            val stem = fileName.substringBeforeLast('.')
+            val extension = fileName.substringAfterLast('.', "")
+                .takeIf { '.' in fileName && it.isNotEmpty() }?.let { ".$it" }.orEmpty()
+            var suffix = 1
+            while (target.exists()) {
+                target = File(directory, "$stem ($suffix)$extension")
+                suffix++
+            }
+            if (staged.renameTo(target)) {
+                target
+            } else {
+                staged.inputStream().use { ins ->
+                    target.outputStream().use { outs -> ins.copyTo(outs) }
+                }
+                runCatching { staged.delete() }
+                target
+            }
+        }
+        runCatching {
+            MediaScannerConnection.scanFile(context, arrayOf(file.absolutePath), arrayOf(mimeType), null)
+        }
+        return Uri.fromFile(file).toString()
     }
 
     @Suppress("DEPRECATION")

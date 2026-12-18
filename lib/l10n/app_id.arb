@@ -3921,5 +3921,11 @@
   "videoRelayEnabledDescription": "Arahkan stream Iwara lewat URL relay milikmu (Cloudflare Worker sendiri atau instance publik).",
   "videoRelayUrlTemplate": "Template URL relay",
   "videoRelayUrlTemplateHint": "Tempel URL template lengkap, atau cukup domainnya — domain saja otomatis menjadi bentuk /view.",
-  "videoRelayUsePreset": "Pakai preset relay publik"
+  "videoRelayUsePreset": "Pakai preset relay publik",
+  "directoryTitle": "Direktori",
+  "directoryEmpty": "Tidak ada entri",
+  "directoryLoadMore": "Muat lagi",
+  "directorySearchOnServer": "Cari di server",
+  "directoryNotAvailable": "Direktori tidak tersedia untuk sumber ini",
+  "directorySourceNotAccessible": "Sumber tidak dapat diakses"
 }

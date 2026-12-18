@@ -1100,11 +1100,17 @@ class NotificationService {
     }
   }
 
-  // Show download completed
+  // Show download completed. Video callers pass [isVideo] (or explicit
+  // [speechText]/[metaText]/[actionLabel]) for video-appropriate copy and a
+  // "Watch Now" button; manga callers keep the manga defaults unchanged.
   Future<void> showDownloadCompleted({
     required String contentId,
     required String title,
     required String downloadPath,
+    bool isVideo = false,
+    String? speechText,
+    String? metaText,
+    String? actionLabel,
   }) async {
     if (!isEnabled) {
       _logger.d(
@@ -1126,14 +1132,34 @@ class NotificationService {
           notificationId: notificationId,
           title: title,
           contentId: contentId,
-          speechText: _getLocalized(
-            'kuronNotifDownloadArrived',
-            fallback: '🐾 Kuron: Delivery arrived! Ready to read~ 🎉',
-          ),
-          metaText: _getLocalized(
-            'kuronNotifDownloadAllPackedMeta',
-            fallback: 'All pages packed! • 100% Complete • Ready offline',
-          ),
+          speechText:
+              speechText ??
+              (isVideo
+                  ? _getLocalized(
+                      'kuronNotifVideoArrived',
+                      fallback: '🐾 Kuron: Video arrived! Ready to watch~ 🎬',
+                    )
+                  : _getLocalized(
+                      'kuronNotifDownloadArrived',
+                      fallback: '🐾 Kuron: Delivery arrived! Ready to read~ 🎉',
+                    )),
+          metaText:
+              metaText ??
+              (isVideo
+                  ? _getLocalized(
+                      'kuronNotifVideoAllPackedMeta',
+                      fallback: 'Video saved • 100% Complete • Ready offline',
+                    )
+                  : _getLocalized(
+                      'kuronNotifDownloadAllPackedMeta',
+                      fallback:
+                          'All pages packed! • 100% Complete • Ready offline',
+                    )),
+          actionLabel:
+              actionLabel ??
+              (isVideo
+                  ? _getLocalized('watchNow', fallback: 'Watch Now')
+                  : null),
         );
         _logger.i(
           'Kuron mascot download completed notification shown for: $contentId',

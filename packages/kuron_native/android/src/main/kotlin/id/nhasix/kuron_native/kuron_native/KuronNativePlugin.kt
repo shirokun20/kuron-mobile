@@ -15,10 +15,13 @@ import android.net.ConnectivityManager
 import android.net.Uri
 import android.os.Environment
 import android.provider.Settings
+import android.net.wifi.WifiManager
 import android.os.Handler
 import android.os.Looper
+import android.os.PowerManager
 import java.io.File
 import java.io.FileOutputStream
+import java.io.InterruptedIOException
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.ConcurrentHashMap
@@ -322,6 +325,84 @@ class KuronNativePlugin :
                 }
             }
         }
+
+        /**
+         * Total file length from a `Content-Range` header
+         * (`bytes <start>-<end>/<total>`), or null when absent, `*`, or
+         * garbage. Pure — unit-testable.
+         */
+        internal fun parseContentRangeTotal(contentRange: String?): Long? {
+            val match = contentRange?.trim()?.let { CONTENT_RANGE_RE.matchEntire(it) }
+                ?: return null
+            return match.groupValues[3].takeIf { it != "*" }?.toLongOrNull()
+        }
+
+        /**
+         * Total file length for a progressive video response, resolved the
+         * same way [downloadVideoResumable] does when headers arrive: fresh
+         * (`200`) reads `Content-Length`, resume (`206`) parses it from
+         * `Content-Range` unless a previous attempt already carried a total.
+         * Pure — unit-testable. Returns null while the total is unknown so
+         * pollers see `totalBytes = -1` instead of a fake length.
+         */
+        internal fun resolveVideoTotalBytes(
+            bytesWritten: Long,
+            contentLength: Long,
+            contentRange: String?,
+            carriedTotal: Long?,
+        ): Long? {
+            if (bytesWritten == 0L) {
+                return contentLength.takeIf { it > 0 } ?: carriedTotal
+            }
+            return carriedTotal ?: parseContentRangeTotal(contentRange)
+        }
+
+        /**
+         * Whether a download failure may resume from [bytesWritten] instead
+         * of failing terminally. Mid-stream drops (`SocketException`,
+         * `EOFException`, `ProtocolException`) and timeouts
+         * (`SocketTimeoutException`) are resumable; a plain
+         * `InterruptedIOException` signals thread interrupt (user cancel /
+         * engine detach) and every non-`IOException` is a programming or
+         * validation error — both terminal. Pure — unit-testable.
+         */
+        internal fun isResumableDownloadFailure(e: Exception): Boolean =
+            e is java.io.IOException &&
+                (e !is InterruptedIOException || e is java.net.SocketTimeoutException)
+
+        /**
+         * Bounded route sequence for one progressive download: the original
+         * (relay) URL first, then the direct Iwara URL when the original is
+         * a relay, then untried Iwara CDN hosts rewritten with
+         * [RangeChunkedDataSource.withHost] — never duplicating the current
+         * host and capped at [maxRoutes]. The caller retries the first route
+         * up to 3 times and every later route once (6 attempts max, zero
+         * unbounded loops). Non-Iwara URLs yield just the original URL.
+         * Pure — unit-testable.
+         */
+        internal fun buildVideoDownloadRoutes(url: String, maxRoutes: Int = 4): List<String> {
+            val routes = mutableListOf(url)
+            val direct =
+                id.nhasix.kuron_native.kuron_native.download.RangeChunkedDataSource.relayDirectUrl(url)
+            if (direct != null && direct != url) routes.add(direct)
+            val base = direct ?: url
+            if (id.nhasix.kuron_native.kuron_native.download.RangeChunkedDataSource.isIwaraViewUrl(base)) {
+                val tried = routes.mapNotNull {
+                    id.nhasix.kuron_native.kuron_native.download.RangeChunkedDataSource.hostOf(it)
+                }.toMutableSet()
+                for (host in id.nhasix.kuron_native.kuron_native.download.RangeChunkedDataSource.IWARA_FALLBACK_HOSTS) {
+                    if (routes.size >= maxRoutes) break
+                    if (!tried.add(host.lowercase())) continue
+                    val rewritten =
+                        id.nhasix.kuron_native.kuron_native.download.RangeChunkedDataSource.withHost(base, host)
+                    if (rewritten != base && rewritten !in routes) routes.add(rewritten)
+                }
+            }
+            return routes
+        }
+
+        /** Total socket attempts across all routes for one progressive download. */
+        const val MAX_VIDEO_DOWNLOAD_ATTEMPTS = 6
 
         const val TAG = "KuronNativePlugin"
 
@@ -1002,149 +1083,284 @@ class KuronNativePlugin :
         userAgent: String?,
         referer: String?,
     ) {
+        // Held for the whole transfer so MIUI/Android doze cannot kill the
+        // socket mid-stream (ECONNABORTED). Both locks always release in
+        // `finally`, even on error or cancel — a null lock (service lookup
+        // failed) simply skips acquisition, never the download.
+        val wakeLock = runCatching {
+            val power = context.getSystemService(Context.POWER_SERVICE) as PowerManager
+            power.newWakeLock(
+                PowerManager.PARTIAL_WAKE_LOCK,
+                "KuronNative:VideoDownload:$downloadId",
+            ).apply {
+                setReferenceCounted(false)
+                acquire(15 * 60 * 1000L)
+            }
+        }.getOrNull()
+        val wifiLock = runCatching {
+            val wifi = context.getSystemService(Context.WIFI_SERVICE) as WifiManager
+            wifi.createWifiLock(
+                WifiManager.WIFI_MODE_FULL_HIGH_PERF,
+                "KuronNative:VideoDownload:$downloadId",
+            ).apply {
+                setReferenceCounted(false)
+                acquire()
+            }
+        }.getOrNull()
+        try {
+            downloadVideoResumable(
+                downloadId = downloadId,
+                url = url,
+                fileName = fileName,
+                destinationDir = destinationDir,
+                outputDir = outputDir,
+                mimeType = mimeType,
+                cookie = cookie,
+                userAgent = userAgent,
+                referer = referer,
+            )
+        } finally {
+            runCatching { if (wakeLock?.isHeld == true) wakeLock.release() }
+            runCatching { if (wifiLock?.isHeld == true) wifiLock.release() }
+        }
+    }
+
+    /**
+     * Progressive download with mid-stream resume. The `.part` staging file
+     * survives retries: a `SocketException`/`EOFException` mid-body resumes
+     * from `bytesWritten` with `Range` (strict `Content-Range` validation,
+     * append on `206`, truncate on `200`), and only terminal failure or user
+     * cancellation discards it. Routes are bounded (relay x3 -> direct ->
+     * Iwara CDNs, 6 attempts max); `VideoDownloadPublisher` commits the file
+     * only after the final byte lands cleanly.
+     */
+    private fun downloadVideoResumable(
+        downloadId: String,
+        url: String,
+        fileName: String,
+        destinationDir: String?,
+        outputDir: java.io.File?,
+        mimeType: String,
+        cookie: String?,
+        userAgent: String?,
+        referer: String?,
+    ) {
         val state = videoDownloadStates[downloadId] ?: return
         // Inherits HTTP/1.1 from VideoHttpClient.create: Cloudflare Worker
-        // relays reset multiplexed HTTP/2 streams with INTERNAL_ERROR.
+        // relays reset multiplexed HTTP/2 streams with INTERNAL_ERROR. The
+        // 60s read timeout plus 10m call timeout turn a dead mid-stream
+        // socket into a retryable timeout instead of hanging forever.
         val client = id.nhasix.kuron_native.kuron_native.download.VideoHttpClient.create(
             connectTimeoutSeconds = 30,
-            readTimeoutSeconds = 120,
+            readTimeoutSeconds = 60,
+            callTimeoutMinutes = 10,
         )
-
-        val reqBuilder = okhttp3.Request.Builder()
-            .header(
-                "User-Agent",
-                if (!userAgent.isNullOrBlank()) userAgent
-                else "Mozilla/5.0 (Linux; Android 13) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/123.0.0.0 Mobile Safari/537.36",
+        val staging = try {
+            videoDownloadPublisher.openResumableStage(
+                destinationDir, outputDir, downloadId, context.cacheDir,
             )
-        if (!referer.isNullOrBlank()) {
-            reqBuilder.header("Referer", referer)
+        } catch (e: Exception) {
+            failVideoDownload(state, downloadId, e)
+            return
         }
-        // Cookie is relay/page-scoped: attach per attempt only on the same
-        // origin (`scheme://host:effective-port`). On cross-origin fallback
-        // (relay -> direct CDN, scheme downgrade, port change) the relay
-        // cookie is dropped, never forwarded.
-        // Bounded retry (max 3 attempts): a transient relay refusal/error
-        // retries the fast relay URL once first, and only on the subsequent
-        // failure falls back cleanly to the direct `?url=` Iwara URL. Each
-        // attempt re-publishes from scratch with no Range resume —
-        // VideoDownloadPublisher deletes the temp `.part` file / pending
-        // MediaStore row on failure — so a partial write can never corrupt
-        // the final file with concatenated bytes.
-        var downloadUrl = url
-        val directFallback =
-            id.nhasix.kuron_native.kuron_native.download.RangeChunkedDataSource.relayDirectUrl(url)
-        var relayFailures = 0
-        var useDirect = false
-        for (attempt in 1..3) {
-            try {
-                var retry = false
-                val attemptBuilder = reqBuilder.url(downloadUrl)
-                if (!cookie.isNullOrBlank()) {
-                    if (shouldSendCookieToUrl(downloadUrl, url)) {
-                        attemptBuilder.header("Cookie", cookie)
-                    } else {
-                        android.util.Log.d(
-                            "KuronNative",
-                            "dropping relay-scoped Cookie on cross-origin fallback to $downloadUrl",
-                        )
-                    }
-                }
-                client.newCall(attemptBuilder.build()).execute().use { response ->
-                    // The downloader never sends Range (no resume): only 200
-                    // is a complete file. A 206 here is a truncated partial
-                    // that must never be saved as complete — treat it as a
-                    // retryable failure so relay-retry/direct-fallback apply.
-                    validateFullDownloadResponseCode(response.code, resuming = false)
-                    if (!response.isSuccessful) {
-                        if (!useDirect && directFallback != null &&
-                            (response.code in 500..599 || response.code == 429)
-                        ) {
-                            if (relayFailures < 1) {
-                                // First transient failure: retry the relay.
-                                relayFailures++
-                                state["bytesDownloaded"] = 0L
-                                retry = true
-                                return@use
-                            }
-                            useDirect = true
-                            downloadUrl = directFallback
-                            state["bytesDownloaded"] = 0L
-                            retry = true
-                            return@use
-                        }
-                        state["status"] = "failed"
-                        state["reason"] = response.code
-                        state["error"] = "HttpException: HTTP ${response.code}"
-                        return
-                    }
-                    val body = response.body ?: run {
-                        state["status"] = "failed"
-                        state["reason"] = 1
-                        state["error"] = "IOException: empty response body"
-                        return
-                    }
-                    val totalBytes = body.contentLength()
-                    state["status"] = "running"
-                    state["totalBytes"] = totalBytes
+        var bytesWritten = if (staging.exists()) staging.length() else 0L
+        var totalBytes: Long? = null
+        var restartedOnce = false
+        var attempts = 0
+        var canceled = false
+        var reason = 1
+        var terminalError: String? = null
+        val routes = buildVideoDownloadRoutes(url)
+        val buffer = ByteArray(64 * 1024)
+        state["status"] = "running"
+        state["bytesDownloaded"] = bytesWritten
 
-                    var downloaded = 0L
-                    val buffer = ByteArray(64 * 1024)
-                    state["localUri"] = videoDownloadPublisher.publish(
-                        fileName = fileName,
-                        mimeType = mimeType,
-                        destinationDir = destinationDir,
-                        outputDir = outputDir,
-                    ) { out ->
-                        body.byteStream().use { input ->
-                            while (true) {
-                                val read = input.read(buffer)
-                                if (read == -1) break
-                                out.write(buffer, 0, read)
-                                downloaded += read
-                                state["bytesDownloaded"] = downloaded
-                            }
+        outer@ for ((routeIndex, routeUrl) in routes.withIndex()) {
+            val maxAttempts = if (routeIndex == 0) 3 else 1
+            for (attemptInRoute in 1..maxAttempts) {
+                if (attempts >= MAX_VIDEO_DOWNLOAD_ATTEMPTS) break@outer
+                if (Thread.currentThread().isInterrupted) {
+                    canceled = true
+                    break@outer
+                }
+                attempts++
+                val routeHost =
+                    id.nhasix.kuron_native.kuron_native.download.RangeChunkedDataSource.hostOf(routeUrl)
+                        ?: "unparseable-url"
+                try {
+                    val attemptBuilder = okhttp3.Request.Builder()
+                        .url(routeUrl)
+                        .header(
+                            "User-Agent",
+                            if (!userAgent.isNullOrBlank()) userAgent
+                            else "Mozilla/5.0 (Linux; Android 13) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/123.0.0.0 Mobile Safari/537.36",
+                        )
+                    if (!referer.isNullOrBlank()) {
+                        attemptBuilder.header("Referer", referer)
+                    }
+                    // Resume offset. The relay Cookie rides along only on the
+                    // same origin (or the same-scheme Iwara CDN family) and
+                    // is dropped, never forwarded, on cross-origin fallback.
+                    if (bytesWritten > 0) {
+                        attemptBuilder.header("Range", "bytes=$bytesWritten-")
+                    }
+                    if (!cookie.isNullOrBlank()) {
+                        if (shouldSendCookieToUrl(routeUrl, url)) {
+                            attemptBuilder.header("Cookie", cookie)
+                        } else {
+                            android.util.Log.d(
+                                TAG,
+                                "dropping relay-scoped Cookie on cross-origin fallback to $routeHost",
+                            )
                         }
                     }
-                    state["bytesDownloaded"] = downloaded
-                    if (totalBytes <= 0L) {
-                        state["totalBytes"] = downloaded
+                    client.newCall(attemptBuilder.build()).execute().use { response ->
+                        if (bytesWritten > 0 && response.code == 200) {
+                            // Server ignored Range: discard the partial prefix
+                            // and take the full body from 0. Counts as the one
+                            // restart, so a flapping route still terminates.
+                            runCatching { FileOutputStream(staging).close() }
+                            bytesWritten = 0L
+                            totalBytes = null
+                            restartedOnce = true
+                            state["bytesDownloaded"] = 0L
+                            state["totalBytes"] = -1L
+                        }
+                        if (bytesWritten == 0L) {
+                            validateFullDownloadResponseCode(response.code, resuming = false)
+                        } else {
+                            validateFullDownloadResponseCode(
+                                response.code,
+                                resuming = true,
+                                expectedStart = bytesWritten,
+                                contentRange = response.header("Content-Range"),
+                                expectedTotal = totalBytes,
+                            )
+                        }
+                        if (!response.isSuccessful) {
+                            if (response.code == 408 || response.code == 429 || response.code >= 500) {
+                                throw java.io.IOException("HttpException: HTTP ${response.code}")
+                            }
+                            reason = response.code
+                            terminalError = "HttpException: HTTP ${response.code}"
+                            break@outer
+                        }
+                        val body = response.body
+                            ?: throw java.io.IOException("empty response body")
+                        // Publish the total as soon as headers arrive so
+                        // Dart polling sees real totalBytes mid-run instead
+                        // of -1 (stuck at 0%).
+                        totalBytes = resolveVideoTotalBytes(
+                            bytesWritten = bytesWritten,
+                            contentLength = body.contentLength(),
+                            contentRange = response.header("Content-Range"),
+                            carriedTotal = totalBytes,
+                        )
+                        state["totalBytes"] = totalBytes ?: -1L
+                        FileOutputStream(staging, true).use { out ->
+                            body.byteStream().use { input ->
+                                while (true) {
+                                    if (Thread.currentThread().isInterrupted) {
+                                        throw InterruptedIOException("download canceled")
+                                    }
+                                    val read = input.read(buffer)
+                                    if (read == -1) break
+                                    out.write(buffer, 0, read)
+                                    bytesWritten += read
+                                    state["bytesDownloaded"] = bytesWritten
+                                }
+                            }
+                        }
+                        val total = totalBytes
+                        if (total != null && bytesWritten < total) {
+                            throw java.io.IOException(
+                                "truncated body: $bytesWritten/$total",
+                            )
+                        }
+                        state["bytesDownloaded"] = bytesWritten
+                        state["totalBytes"] = totalBytes ?: bytesWritten
+                        state["localUri"] = videoDownloadPublisher.commitResumableStage(
+                            staging, fileName, mimeType, destinationDir, outputDir,
+                        )
+                        state["status"] = "successful"
+                        return
                     }
-                    state["status"] = "successful"
-                }
-                if (!retry) return
-            } catch (e: Exception) {
-                val transient = e is java.io.IOException &&
-                    (e !is java.io.InterruptedIOException || e is java.net.SocketTimeoutException)
-                if (!useDirect && directFallback != null && transient) {
-                    if (relayFailures < 1) {
-                        // First transient error: retry the relay once.
-                        relayFailures++
+                } catch (e: Exception) {
+                    if (e is InterruptedException ||
+                        (e is InterruptedIOException && e.message == "download canceled") ||
+                        Thread.currentThread().isInterrupted
+                    ) {
+                        canceled = true
+                        break@outer
+                    }
+                    val mismatch = e is java.io.IOException &&
+                        (e.message?.startsWith("206 resume Content-Range") == true)
+                    if (mismatch && !restartedOnce) {
+                        // Route serves different bytes than the staged prefix:
+                        // one clean restart from 0, then the budget applies.
+                        restartedOnce = true
+                        runCatching { FileOutputStream(staging).close() }
+                        bytesWritten = 0L
+                        totalBytes = null
                         state["bytesDownloaded"] = 0L
+                        state["totalBytes"] = -1L
+                        android.util.Log.w(
+                            TAG,
+                            "downloadVideo retry ($downloadId): Content-Range mismatch, restarting from 0",
+                        )
                         continue
                     }
-                    useDirect = true
-                    downloadUrl = directFallback
-                    state["bytesDownloaded"] = 0L
-                    continue
+                    terminalError = "${e::class.java.simpleName}: ${e.message ?: "unknown"}"
+                    android.util.Log.w(
+                        TAG,
+                        "downloadVideo retry ($downloadId): route=$routeHost " +
+                            "attempt=$attempts/$MAX_VIDEO_DOWNLOAD_ATTEMPTS " +
+                            "bytesWritten=$bytesWritten ${e::class.java.simpleName}: ${e.message}",
+                    )
+                    if (!isResumableDownloadFailure(e)) break@outer
+                    if (attempts < MAX_VIDEO_DOWNLOAD_ATTEMPTS &&
+                        (routeIndex < routes.lastIndex || attemptInRoute < maxAttempts)
+                    ) {
+                        // Short backoff before the next attempt; interrupt-aware.
+                        try {
+                            Thread.sleep(500)
+                        } catch (_: InterruptedException) {
+                            Thread.currentThread().interrupt()
+                            canceled = true
+                            terminalError = null
+                            break@outer
+                        }
+                    }
                 }
-                android.util.Log.w(
-                    "KuronNative",
-                    "downloadVideoWithOkHttp failed ($downloadId): ${e::class.java.simpleName}: ${e.message}",
-                    e,
-                )
-                state["status"] = "failed"
-                state["reason"] = 1
-                state["error"] = "${e::class.java.simpleName}: ${e.message ?: "unknown"}"
-                return
             }
         }
-        // Loop exhausted without a terminal state (defensive: the one-shot
-        // flag above normally returns first).
-        if (state["status"] != "successful") {
+        if (canceled) {
+            videoDownloadPublisher.discardResumableStage(staging)
             state["status"] = "failed"
             state["reason"] = 1
-            state["error"] = "IOException: retry budget exhausted"
+            state["error"] = "InterruptedException: canceled"
+            return
         }
+        if (terminalError == null) terminalError = "IOException: retry budget exhausted"
+        videoDownloadPublisher.discardResumableStage(staging)
+        state["status"] = "failed"
+        state["reason"] = reason
+        state["error"] = terminalError
+    }
+
+    private fun failVideoDownload(
+        state: MutableMap<String, Any?>,
+        downloadId: String,
+        e: Exception,
+    ) {
+        android.util.Log.w(
+            TAG,
+            "downloadVideoWithOkHttp failed ($downloadId): ${e::class.java.simpleName}: ${e.message}",
+            e,
+        )
+        state["status"] = "failed"
+        state["reason"] = 1
+        state["error"] = "${e::class.java.simpleName}: ${e.message ?: "unknown"}"
     }
 
     private fun handleDeleteContentUri(call: MethodCall, result: Result) {

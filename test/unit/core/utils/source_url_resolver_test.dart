@@ -151,5 +151,120 @@ void main() {
 
       expect(baseUrl, 'https://be.komikcast.cc');
     });
+
+    test('buildContentUrl maps iwara video id to public www.iwara.tv', () {
+      when(() => remoteConfigService.getRawConfig('iwara')).thenReturn({
+        'source': 'iwara',
+        'baseUrl': 'https://api.iwara.tv',
+        'ui': {'openInBrowserUrl': 'https://www.iwara.tv/'},
+        'api': {
+          'endpoints': {
+            'detail': '/{id0}/{id1}',
+            'contentUrl': '/{contentId}',
+            'images': '/{id0}/{id1}',
+          },
+        },
+      });
+
+      final url = SourceUrlResolver.buildContentUrl(
+        remoteConfigService: remoteConfigService,
+        sourceId: 'iwara',
+        contentId: 'video/abc123',
+      );
+
+      expect(url, 'https://www.iwara.tv/video/abc123');
+      expect(url.contains('api.iwara.tv'), isFalse);
+      expect(url.contains('{'), isFalse);
+    });
+
+    test('buildContentUrl maps iwaraai video id to public www.iwara.ai', () {
+      when(() => remoteConfigService.getRawConfig('iwaraai')).thenReturn({
+        'source': 'iwaraai',
+        'baseUrl': 'https://api.iwara.tv',
+        'ui': {'openInBrowserUrl': 'https://www.iwara.ai/'},
+        'api': {
+          'endpoints': {
+            'detail': '/{id0}/{id1}',
+            'contentUrl': '/{contentId}',
+            'images': '/{id0}/{id1}',
+          },
+        },
+      });
+
+      final url = SourceUrlResolver.buildContentUrl(
+        remoteConfigService: remoteConfigService,
+        sourceId: 'iwaraai',
+        contentId: 'video/abc123',
+      );
+
+      expect(url, 'https://www.iwara.ai/video/abc123');
+      expect(url.contains('api.iwara.tv'), isFalse);
+      expect(url.contains('{'), isFalse);
+    });
+
+    test('buildContentUrl maps iwara image id to public www.iwara.tv', () {
+      when(() => remoteConfigService.getRawConfig('iwara')).thenReturn({
+        'source': 'iwara',
+        'baseUrl': 'https://api.iwara.tv',
+        'ui': {'openInBrowserUrl': 'https://www.iwara.tv/'},
+        'api': {
+          'endpoints': {
+            'detail': '/{id0}/{id1}',
+            'contentUrl': '/{contentId}',
+            'images': '/{id0}/{id1}',
+          },
+        },
+      });
+
+      final url = SourceUrlResolver.buildContentUrl(
+        remoteConfigService: remoteConfigService,
+        sourceId: 'iwara',
+        contentId: 'image/abc123',
+      );
+
+      expect(url, 'https://www.iwara.tv/image/abc123');
+      expect(url.contains('api.iwara.tv'), isFalse);
+      expect(url.contains('{'), isFalse);
+    });
+
+    test('buildContentUrl maps iwaraai image id to public www.iwara.ai', () {
+      when(() => remoteConfigService.getRawConfig('iwaraai')).thenReturn({
+        'source': 'iwaraai',
+        'baseUrl': 'https://api.iwara.tv',
+        'ui': {'openInBrowserUrl': 'https://www.iwara.ai/'},
+        'api': {
+          'endpoints': {
+            'detail': '/{id0}/{id1}',
+            'contentUrl': '/{contentId}',
+            'images': '/{id0}/{id1}',
+          },
+        },
+      });
+
+      final url = SourceUrlResolver.buildContentUrl(
+        remoteConfigService: remoteConfigService,
+        sourceId: 'iwaraai',
+        contentId: 'image/abc123',
+      );
+
+      expect(url, 'https://www.iwara.ai/image/abc123');
+      expect(url.contains('api.iwara.tv'), isFalse);
+      expect(url.contains('{'), isFalse);
+    });
+
+    test('resolveBaseUrl stays on shared api host for iwaraai', () {
+      when(() => remoteConfigService.getRawConfig('iwaraai')).thenReturn({
+        'source': 'iwaraai',
+        'baseUrl': 'https://api.iwara.tv',
+        'ui': {'openInBrowserUrl': 'https://www.iwara.ai/'},
+      });
+
+      final baseUrl = SourceUrlResolver.resolveBaseUrl(
+        remoteConfigService: remoteConfigService,
+        sourceId: 'iwaraai',
+      );
+
+      expect(baseUrl, 'https://api.iwara.tv');
+    });
   });
 }

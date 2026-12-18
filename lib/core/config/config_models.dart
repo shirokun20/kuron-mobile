@@ -416,6 +416,9 @@ class FeatureConfig {
   final bool generatePdf;
   final bool offlineMode;
 
+  /// Searchable side-menu directory list (`ui.directory`).
+  final bool directory;
+
   // Per-feature maintenance info keyed by feature name (e.g. `"comments"`).
   // When a key is present and its `active` flag is `true`, the feature is
   // shown as under maintenance instead of being fully hidden.
@@ -433,6 +436,7 @@ class FeatureConfig {
     this.supportsAdvancedSearch = false,
     this.generatePdf = false,
     this.offlineMode = false,
+    this.directory = false,
     this.maintenanceFeatures,
   });
 
@@ -475,6 +479,89 @@ class VideoRailConfigDto {
       patternKey.trim().isNotEmpty;
 }
 
+/// Searchable side-menu directory list declared by a source config.
+///
+/// [patternKey] is an exact `scraper.urlPatterns` key holding the full
+/// A–Z list (`azIndex` mode) or the landing page (`letter`/`paginated`
+/// modes). [letterPatternKey] is the per-letter `urlPatterns` key used
+/// only in `letter` mode (supports a `{letter}` placeholder plus an
+/// optional `letterTransform: upper|lower`). [mode] selects the fetch
+/// strategy, [layout] the row presentation. [cacheTtlHours] scopes the
+/// local JSON cache (`0` disables it); [letters] overrides the default
+/// `# A–Z` strip in `letter` mode.
+@freezed
+abstract class DirectoryConfigDto with _$DirectoryConfigDto {
+  const DirectoryConfigDto._();
+
+  const factory DirectoryConfigDto({
+    @Default(true) bool enabled,
+    @Default('') String title,
+    String? icon,
+    @Default('') String patternKey,
+    String? letterPatternKey,
+    @Default('azIndex') String mode,
+    @Default('text') String layout,
+    @Default(24) int cacheTtlHours,
+    List<String>? letters,
+  }) = _DirectoryConfigDto;
+
+  factory DirectoryConfigDto.fromJson(Map<String, dynamic> json) =>
+      _$DirectoryConfigDtoFromJson(json);
+
+  /// Whether this DTO carries the minimum fields to build a directory spec.
+  bool get isValid => enabled && patternKey.trim().isNotEmpty;
+
+  /// Directory fetch strategy (`azIndex` | `letter` | `paginated`).
+  /// Unknown values fall back to `azIndex` (fetch-all + local filter).
+  String get effectiveMode => switch (mode.trim()) {
+    'letter' => 'letter',
+    'paginated' => 'paginated',
+    _ => 'azIndex',
+  };
+
+  /// Directory row presentation (`text` | `card`). Unknown values
+  /// fall back to `text`.
+  String get effectiveLayout => layout.trim() == 'card' ? 'card' : 'text';
+
+  /// Letter strip for `letter` mode (defaults to `#` + `A–Z`).
+  List<String> get effectiveLetters {
+    final custom = letters
+        ?.map((l) => l.trim())
+        .where((l) => l.isNotEmpty)
+        .toList(growable: false);
+    if (custom != null && custom.isNotEmpty) return custom;
+    return const [
+      '#',
+      'A',
+      'B',
+      'C',
+      'D',
+      'E',
+      'F',
+      'G',
+      'H',
+      'I',
+      'J',
+      'K',
+      'L',
+      'M',
+      'N',
+      'O',
+      'P',
+      'Q',
+      'R',
+      'S',
+      'T',
+      'U',
+      'V',
+      'W',
+      'X',
+      'Y',
+      'Z',
+    ];
+  }
+}
+
 @JsonSerializable(explicitToJson: true)
 class UiConfig {
   final String displayName;
@@ -503,6 +590,9 @@ class UiConfig {
   @JsonKey(defaultValue: [])
   final List<VideoRailConfigDto> homeRails;
 
+  /// Searchable side-menu directory list. Absent means no directory entry.
+  final DirectoryConfigDto? directory;
+
   UiConfig({
     required this.displayName,
     required this.iconPath,
@@ -513,6 +603,7 @@ class UiConfig {
     this.watchRole,
     this.exposure,
     this.homeRails = const [],
+    this.directory,
   });
 
   String get activeColor => themeColor ?? brandColor ?? '#000000';

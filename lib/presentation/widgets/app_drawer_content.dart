@@ -23,6 +23,7 @@ import 'common/source_selector.dart';
 
 import 'package:nhasixapp/core/config/remote_config_service.dart';
 import 'package:nhasixapp/core/config/source_video_profile_resolver.dart';
+import 'package:nhasixapp/domain/entities/video_rail_section.dart';
 import 'package:nhasixapp/core/constants/design_tokens.dart';
 
 import 'reader_avatar.dart';
@@ -520,6 +521,37 @@ class _AppDrawerContentState extends State<AppDrawerContent>
                               isSelected: isSelected(AppRoute.history),
                               theme: theme,
                             ),
+
+                            // Source directory list (`ui.directory`) — only
+                            // when the active source declares one. Offline
+                            // still works when the cubit finds fresh cache.
+                            Builder(
+                              builder: (context) {
+                                DirectorySpec? spec;
+                                try {
+                                  spec = resolver.directoryFor(sourceId);
+                                } catch (_) {
+                                  spec = null;
+                                }
+                                if (spec == null) {
+                                  return const SizedBox.shrink();
+                                }
+                                final label = spec.title.trim().isEmpty
+                                    ? l10n.directoryTitle
+                                    : spec.title.trim();
+                                return _buildNavItem(
+                                  context,
+                                  icon: _directoryIconFor(spec.icon),
+                                  label: label,
+                                  route:
+                                      '${AppRoute.sourceDirectory}?sourceId=${Uri.encodeComponent(sourceId)}',
+                                  isSelected: isSelected(
+                                    AppRoute.sourceDirectory,
+                                  ),
+                                  theme: theme,
+                                );
+                              },
+                            ),
                             if (isVideoSource)
                               _buildVideoGenresAndTagsSection(
                                 context,
@@ -593,8 +625,7 @@ class _AppDrawerContentState extends State<AppDrawerContent>
     final searchForm =
         (rawConfig?['searchForm'] as Map<String, dynamic>?) ??
         (scraper?['searchForm'] as Map<String, dynamic>?);
-    final params =
-        (searchForm?['params'] as Map<String, dynamic>?) ?? const {};
+    final params = (searchForm?['params'] as Map<String, dynamic>?) ?? const {};
 
     final genreEntries = <({String label, String tagQuery})>[];
     final seenLabels = <String>{};
@@ -637,7 +668,8 @@ class _AppDrawerContentState extends State<AppDrawerContent>
       if (patternKey.isEmpty || patternKey == 'home') continue;
       if (!seenLabels.add(rail.title.toLowerCase())) continue;
 
-      final tagVal = rail.params['genre']?.firstOrNull?.trim() ??
+      final tagVal =
+          rail.params['genre']?.firstOrNull?.trim() ??
           rail.params['tag']?.firstOrNull?.trim() ??
           '';
       if (patternKey == 'genreSearch' && tagVal.isNotEmpty) {
@@ -649,7 +681,9 @@ class _AppDrawerContentState extends State<AppDrawerContent>
         for (final entry in rail.params.entries) {
           for (final v in entry.value) {
             if (v.trim().isNotEmpty) {
-              parts.add('${Uri.encodeComponent(entry.key)}=${Uri.encodeComponent(v.trim())}');
+              parts.add(
+                '${Uri.encodeComponent(entry.key)}=${Uri.encodeComponent(v.trim())}',
+              );
             }
           }
         }
@@ -696,10 +730,7 @@ class _AppDrawerContentState extends State<AppDrawerContent>
               children: [
                 for (final item in genreEntries)
                   ActionChip(
-                    label: Text(
-                      item.label,
-                      style: theme.textTheme.labelMedium,
-                    ),
+                    label: Text(item.label, style: theme.textTheme.labelMedium),
                     visualDensity: VisualDensity.compact,
                     onPressed: () {
                       if (widget.isDrawer) Navigator.pop(context);
@@ -715,6 +746,16 @@ class _AppDrawerContentState extends State<AppDrawerContent>
           ),
       ],
     );
+  }
+
+  IconData _directoryIconFor(String? raw) {
+    return switch (raw?.trim()) {
+      'menu_book' => Icons.menu_book_rounded,
+      'sort_by_alpha' => Icons.sort_by_alpha_rounded,
+      'grid_view' => Icons.grid_view_rounded,
+      'library_books' => Icons.library_books_rounded,
+      _ => Icons.list_alt_rounded,
+    };
   }
 
   Widget _buildSectionLabel(String label, ThemeData theme) {

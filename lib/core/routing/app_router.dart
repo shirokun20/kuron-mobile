@@ -29,6 +29,7 @@ import 'package:nhasixapp/presentation/cubits/offline_search/offline_search_cubi
 import 'package:nhasixapp/presentation/downloads/state/download_bloc.dart';
 import 'package:nhasixapp/presentation/cubits/source_auth/source_auth_cubit.dart';
 import 'package:nhasixapp/presentation/pages/history/history_screen.dart';
+import 'package:nhasixapp/presentation/cubits/source_directory/source_directory_cubit.dart';
 import 'package:nhasixapp/presentation/cubits/watch_hub/watch_hub_cubit.dart';
 import 'package:nhasixapp/core/config/source_video_profile_resolver.dart';
 import 'package:nhasixapp/presentation/cubits/source/source_cubit.dart';
@@ -46,6 +47,7 @@ import 'package:nhasixapp/presentation/models/content_group.dart';
 import 'package:nhasixapp/presentation/pages/crotpedia/genre_list_screen.dart'; // NEW
 import 'package:nhasixapp/presentation/pages/crotpedia/doujin_list_screen.dart'; // NEW
 import 'package:nhasixapp/presentation/pages/crotpedia/request_list_screen.dart'; // NEW
+import 'package:nhasixapp/presentation/pages/source_directory/source_directory_screen.dart';
 import 'package:nhasixapp/presentation/pages/tag_detail/tag_detail_screen.dart';
 import 'package:url_launcher/url_launcher.dart';
 import 'package:nhasixapp/presentation/pages/settings/doh_test_page.dart';
@@ -630,6 +632,60 @@ class AppRouter {
         },
       ),
 
+      // Source directory list (`ui.directory` side-menu entry).
+      GoRoute(
+        path: AppRoute.sourceDirectory,
+        name: AppRoute.sourceDirectoryName,
+        pageBuilder: (context, state) {
+          final sourceId = state.uri.queryParameters['sourceId']?.trim() ?? '';
+          if (sourceId.isEmpty || !isSourceAccessible(sourceId)) {
+            return AppAnimations.animatedPageBuilder(
+              context,
+              state,
+              _SourceUnavailableScreen(
+                messageKey: AppLocalizations.of(context)!
+                    .directorySourceNotAccessible,
+              ),
+              kind: RouteKind.forward,
+            );
+          }
+          DirectorySpec? spec;
+          try {
+            spec = getIt<SourceVideoProfileResolver>().directoryFor(sourceId);
+          } catch (_) {
+            spec = null;
+          }
+          if (spec == null) {
+            return AppAnimations.animatedPageBuilder(
+              context,
+              state,
+              _SourceUnavailableScreen(
+                messageKey: AppLocalizations.of(context)!.directoryNotAvailable,
+              ),
+              kind: RouteKind.forward,
+            );
+          }
+          // Route-owned cubit: created once per navigation and closed
+          // with the route, so screen rebuilds can never leak
+          // or recreate it. Copied to a non-nullable local so the
+          // provider closure captures a promoted value.
+          final directorySpec = spec;
+          return AppAnimations.animatedPageBuilder(
+            context,
+            state,
+            BlocProvider(
+              create: (_) {
+                final cubit = getIt<SourceDirectoryCubit>();
+                cubit.load(directorySpec);
+                return cubit;
+              },
+              child: SourceDirectoryScreen(spec: directorySpec),
+            ),
+            kind: RouteKind.forward,
+          );
+        },
+      ),
+
       // Crotpedia Genre List
       GoRoute(
         path: AppRoute.crotpediaGenreList,
@@ -832,6 +888,24 @@ class AppRouter {
     context.go(AppRoute.downloads);
   }
 
+  /// Opens the searchable side-menu directory list for [sourceId].
+  /// No-op when the source is gated (locked watch role, unknown id).
+  static void goToSourceDirectory(BuildContext context, String sourceId) {
+    if (!isSourceAccessible(sourceId)) return;
+    try {
+      final spec = getIt<SourceVideoProfileResolver>().directoryFor(sourceId);
+      if (spec == null) return;
+    } catch (_) {
+      return;
+    }
+    context.push(
+      Uri(
+        path: AppRoute.sourceDirectory,
+        queryParameters: {'sourceId': sourceId},
+      ).toString(),
+    );
+  }
+
   static Future<(int, int)?> goToDownloadRange(
     BuildContext context, {
     required int totalPages,
@@ -991,6 +1065,49 @@ class AppRouter {
   // Navigation method for canceling FilterDataScreen
   static void cancelFilterData(BuildContext context) {
     context.pop();
+  }
+}
+
+/// Generic unavailable notice for guarded routes (e.g. the `/directory`
+/// route when the source is locked or has no `ui.directory` entry).
+class _SourceUnavailableScreen extends StatelessWidget {
+  const _SourceUnavailableScreen({required this.messageKey});
+
+  final String messageKey;
+
+  @override
+  Widget build(BuildContext context) {
+    final l10n = AppLocalizations.of(context)!;
+    final colorScheme = Theme.of(context).colorScheme;
+    return Scaffold(
+      appBar: AppBar(),
+      body: Center(
+        child: Padding(
+          padding: const EdgeInsets.all(32),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Icon(
+                Icons.list_alt_rounded,
+                size: 64,
+                color: colorScheme.onSurfaceVariant,
+              ),
+              const SizedBox(height: 16),
+              Text(
+                messageKey,
+                textAlign: TextAlign.center,
+                style: Theme.of(context).textTheme.titleMedium,
+              ),
+              const SizedBox(height: 16),
+              FilledButton(
+                onPressed: () => context.go(AppRoute.home),
+                child: Text(l10n.goHome),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
   }
 }
 

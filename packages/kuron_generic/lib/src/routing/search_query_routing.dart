@@ -15,10 +15,7 @@ class SearchQueryRouting {
   final Logger _logger;
   final String _sourceId;
 
-  SearchQueryRouting({
-    required this._logger,
-    required this._sourceId,
-  });
+  SearchQueryRouting({required this._logger, required this._sourceId});
 
   String encodeRawQueryValue(String key, String value) {
     // HentaiNexus query grammar treats '+' as word separator in q values.
@@ -31,7 +28,6 @@ class SearchQueryRouting {
 
     return Uri.encodeComponent(value);
   }
-
 
   String resolvePageParamName({
     required Map<String, dynamic> rawConfig,
@@ -163,7 +159,7 @@ class SearchQueryRouting {
     final routing = (scraper['routing'] as Map?)?.cast<String, dynamic>();
     final categoryPatterns =
         (routing?['categoryPatterns'] as Map?)?.cast<String, dynamic>() ??
-            const <String, dynamic>{};
+        const <String, dynamic>{};
     if (categoryPatterns.isEmpty) return fallback;
 
     var selectedCategory = (filter.category ?? '').trim();
@@ -215,9 +211,7 @@ class SearchQueryRouting {
       final route = parseCategoryRoute(entry.value);
       if (route == null) continue;
 
-      final aliases = <String>{
-        ...splitCategoryAliasTokens(entry.key),
-      };
+      final aliases = <String>{...splitCategoryAliasTokens(entry.key)};
 
       final raw = entry.value;
       if (raw is Map) {
@@ -257,12 +251,14 @@ class SearchQueryRouting {
     if (raw is! Map) return null;
     final map = raw.cast<String, dynamic>();
 
-    final firstPage = (map['firstPage'] as String?)?.trim() ??
+    final firstPage =
+        (map['firstPage'] as String?)?.trim() ??
         (map['first'] as String?)?.trim() ??
         (map['pattern'] as String?)?.trim() ??
         (map['key'] as String?)?.trim() ??
         '';
-    final paged = (map['paged'] as String?)?.trim() ??
+    final paged =
+        (map['paged'] as String?)?.trim() ??
         (map['page'] as String?)?.trim() ??
         (map['pagedPattern'] as String?)?.trim() ??
         '';
@@ -289,6 +285,16 @@ class SearchQueryRouting {
     return value.toLowerCase().replaceAll(RegExp(r'\s+'), ' ').trim();
   }
 
+  /// Applies a config `letterTransform` (`upper` | `lower`) to a raw
+  /// `{letter}` value for directory `letterSearch` patterns. Unknown or
+  /// absent transforms return [letter] unchanged.
+  String applyLetterTransform(String letter, Object? transform) {
+    final mode = transform?.toString().trim().toLowerCase();
+    if (mode == 'upper') return letter.toUpperCase();
+    if (mode == 'lower') return letter.toLowerCase();
+    return letter;
+  }
+
   String homeFallbackPatternKey({
     required int page,
     required Map<String, dynamic> urlPatternsCfg,
@@ -305,7 +311,6 @@ class SearchQueryRouting {
     if (val is Map<String, dynamic>) return val['url'] as String? ?? '';
     return '';
   }
-
 
   String safeDecodeComponent(String value) {
     if (value.isEmpty || !value.contains('%')) {

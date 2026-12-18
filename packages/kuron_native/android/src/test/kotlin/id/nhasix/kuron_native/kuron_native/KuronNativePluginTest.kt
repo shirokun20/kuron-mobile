@@ -4,7 +4,9 @@ import io.flutter.plugin.common.MethodCall
 import io.flutter.plugin.common.MethodChannel
 import org.mockito.Mockito
 import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertNull
+import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import id.nhasix.kuron_native.kuron_native.network.DnsResolver
 
@@ -269,12 +271,154 @@ internal class KuronNativePluginTest {
     }
 
     @Test
+    fun resumableFailureMatrixCoversMidStreamDropsAndCancel() {
+        assertTrue(
+            KuronNativePlugin.isResumableDownloadFailure(
+                java.net.SocketException("Software caused connection abort"),
+            ),
+        )
+        assertTrue(
+            KuronNativePlugin.isResumableDownloadFailure(java.io.EOFException("closed")),
+        )
+        assertTrue(
+            KuronNativePlugin.isResumableDownloadFailure(java.net.ProtocolException("unexpected end")),
+        )
+        assertTrue(
+            KuronNativePlugin.isResumableDownloadFailure(java.net.SocketTimeoutException("Read timed out")),
+        )
+        assertTrue(
+            KuronNativePlugin.isResumableDownloadFailure(java.io.IOException("empty response body")),
+        )
+        // Plain interrupt = user cancel / engine detach: terminal, never resumed.
+        assertFalse(
+            KuronNativePlugin.isResumableDownloadFailure(java.io.InterruptedIOException("interrupted")),
+        )
+        // Programming errors are terminal too.
+        assertFalse(
+            KuronNativePlugin.isResumableDownloadFailure(IllegalStateException("bug")),
+        )
+    }
+
+    @Test
+    fun contentRangeTotalParsesStrictly() {
+        assertEquals(1000L, KuronNativePlugin.parseContentRangeTotal("bytes 100-199/1000"))
+        assertNull(KuronNativePlugin.parseContentRangeTotal("bytes 0-99/*"))
+        assertNull(KuronNativePlugin.parseContentRangeTotal("garbage"))
+        assertNull(KuronNativePlugin.parseContentRangeTotal(null))
+    }
+
+    @Test
+    fun downloadRoutesRelayDirectThenCdnBounded() {
+        val direct = "https://mikoto.iwara.tv/abc/view"
+        val relay = "https://relay.example/r?v=1&url=" +
+            java.net.URLEncoder.encode(direct, "UTF-8")
+        val routes = KuronNativePlugin.buildVideoDownloadRoutes(relay)
+        assertEquals(
+            listOf(relay, direct, "https://hime.iwara.tv/abc/view"),
+            routes,
+        )
+        assertTrue(routes.size <= KuronNativePlugin.MAX_VIDEO_DOWNLOAD_ATTEMPTS)
+    }
+
+    @Test
+    fun downloadRoutesExpandCdnForDirectIwaraWithoutRelay() {
+        val direct = "https://asta.iwara.tv/xyz/view?token=signed"
+        val routes = KuronNativePlugin.buildVideoDownloadRoutes(direct)
+        assertEquals(3, routes.size)
+        assertEquals(direct, routes[0])
+        assertEquals("https://mikoto.iwara.tv/xyz/view?token=signed", routes[1])
+        assertEquals("https://hime.iwara.tv/xyz/view?token=signed", routes[2])
+    }
+
+    @Test
+    fun downloadRoutesStaySingleForNonIwara() {
+        val url = "https://cdn.example.com/v.mp4"
+        assertEquals(listOf(url), KuronNativePlugin.buildVideoDownloadRoutes(url))
+    }
+
+    @Test
+    fun downloadRoutesNeverDuplicateCurrentHost() {
+        val url = "https://mikoto.iwara.tv/a/view"
+        val routes = KuronNativePlugin.buildVideoDownloadRoutes(url)
+        assertEquals(listOf(url, "https://hime.iwara.tv/a/view"), routes)
+    }
+
+    @Test
+    fun cookieNeverSentToDirectOrCdnButSharedInsideIwaraFamily() {
+        val direct = "https://asta.iwara.tv/f/view"
+        val relay = "https://ss.ixq.pp.ua/v/2?url=" +
+            java.net.URLEncoder.encode(direct, "UTF-8")
+        assertFalse(KuronNativePlugin.shouldSendCookieToUrl(direct, relay))
+        assertFalse(
+            KuronNativePlugin.shouldSendCookieToUrl("https://mikoto.iwara.tv/f/view", relay),
+        )
+        assertTrue(
+            KuronNativePlugin.shouldSendCookieToUrl(
+                "https://hime.iwara.tv/f/view",
+                "https://mikoto.iwara.tv/f/view",
+            ),
+        )
+        assertTrue(KuronNativePlugin.shouldSendCookieToUrl(relay, relay))
+    }
+
+    @Test
     fun okAndErrorCodesPassValidationThrough() {
         // 200 flows to the body path; non-2xx flows to status handling —
         // neither is the validator's rejection.
         KuronNativePlugin.validateFullDownloadResponseCode(200, resuming = false)
         KuronNativePlugin.validateFullDownloadResponseCode(404, resuming = false)
         KuronNativePlugin.validateFullDownloadResponseCode(500, resuming = false)
+    }
+
+    @Test
+    fun videoTotalBytesResolvesLikeHeaderArrival() {
+        // Fresh 200 reads Content-Length; unknown length keeps a null total
+        // (pollers see -1) instead of a fake length.
+        assertEquals(
+            1000L,
+            KuronNativePlugin.resolveVideoTotalBytes(
+                bytesWritten = 0L,
+                contentLength = 1000L,
+                contentRange = null,
+                carriedTotal = null,
+            ),
+        )
+        assertNull(
+            KuronNativePlugin.resolveVideoTotalBytes(
+                bytesWritten = 0L,
+                contentLength = -1L,
+                contentRange = null,
+                carriedTotal = null,
+            ),
+        )
+        // Resume 206 parses Content-Range unless a total was already carried.
+        assertEquals(
+            1000L,
+            KuronNativePlugin.resolveVideoTotalBytes(
+                bytesWritten = 100L,
+                contentLength = -1L,
+                contentRange = "bytes 100-199/1000",
+                carriedTotal = null,
+            ),
+        )
+        assertEquals(
+            900L,
+            KuronNativePlugin.resolveVideoTotalBytes(
+                bytesWritten = 100L,
+                contentLength = -1L,
+                contentRange = "bytes 100-199/1000",
+                carriedTotal = 900L,
+            ),
+        )
+        // Unknown resume range with no carried total stays unknown.
+        assertNull(
+            KuronNativePlugin.resolveVideoTotalBytes(
+                bytesWritten = 100L,
+                contentLength = -1L,
+                contentRange = "bytes 100-199/*",
+                carriedTotal = null,
+            ),
+        )
     }
 
     @Test

@@ -6924,4 +6924,23 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get videoRelayUsePreset => 'Use public relay preset';
+
+  @override
+  String get directoryTitle => 'Directory';
+
+  @override
+  String get directoryEmpty => 'No entries found';
+
+  @override
+  String get directoryLoadMore => 'Load more';
+
+  @override
+  String get directorySearchOnServer => 'Search on server';
+
+  @override
+  String get directoryNotAvailable =>
+      'Directory is not available for this source';
+
+  @override
+  String get directorySourceNotAccessible => 'Source is not accessible';
 }

@@ -163,6 +163,7 @@ import 'package:nhasixapp/core/services/history_cleanup_service.dart';
 import 'package:nhasixapp/core/services/preferences_service.dart';
 import 'package:nhasixapp/core/services/analytics_service.dart';
 import 'package:nhasixapp/core/services/detail_cache_service.dart';
+import 'package:nhasixapp/core/services/source_directory_cache_service.dart';
 import 'package:nhasixapp/core/services/request_deduplication_service.dart';
 import 'package:nhasixapp/core/services/app_update_service.dart';
 import 'package:nhasixapp/core/services/image_cache_service.dart';
@@ -2124,6 +2125,22 @@ void _setupCubits() {
     () => VideoHomeRailsCubit(
       contentRepository: getIt<ContentRepository>(),
       profileResolver: getIt<SourceVideoProfileResolver>(),
+      logger: getIt<Logger>(),
+    ),
+  );
+
+  // SourceDirectoryCacheService — file-backed JSON cache for `ui.directory`
+  // lists (per source + pattern + letter, TTL from the directory spec).
+  getIt.registerLazySingleton<SourceDirectoryCacheService>(
+    () => SourceDirectoryCacheService(logger: getIt<Logger>()),
+  );
+
+  // SourceDirectoryCubit — one per directory screen (route-owned, disposed
+  // with the screen) so stale generations die with the route.
+  getIt.registerFactory<SourceDirectoryCubit>(
+    () => SourceDirectoryCubit(
+      contentRepository: getIt<ContentRepository>(),
+      cacheService: getIt<SourceDirectoryCacheService>(),
       logger: getIt<Logger>(),
     ),
   );

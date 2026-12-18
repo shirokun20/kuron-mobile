@@ -370,6 +370,9 @@ extension _GenericScraperRawSearch on GenericScraperAdapter {
     final rawCategoryValue =
         firstRawValue(categoryParamName) ?? firstRawValue('category');
 
+    // Directory `letterSearch` (e.g. `raw:patternKey=letterSearch&letter=S`).
+    final rawLetterValue = firstRawValue('letter');
+
     // Prefer category browse routing when form sends only category in raw mode,
     // e.g. "raw:type=Doujinshi" with empty text query.
     String patternKey;
@@ -395,6 +398,16 @@ extension _GenericScraperRawSearch on GenericScraperAdapter {
       _logger.w('$_sourceId: raw search — URL pattern "$patternKey" not found');
       return const AdapterSearchResult(items: [], hasNextPage: false);
     }
+
+    // Optional per-pattern `letterTransform` (`upper` | `lower`) for
+    // directory `letterSearch` patterns.
+    final patternEntry = urlPatternsCfg[patternKey];
+    final Object? letterTransform = patternEntry is Map<String, dynamic>
+        ? patternEntry['letterTransform']
+        : null;
+    final resolvedLetterValue = rawLetterValue == null
+        ? null
+        : _searchRouting.applyLetterTransform(rawLetterValue, letterTransform);
 
     // POST-only patterns (Rawkuma `?action=advanced_search`, …): a GET
     // renders an empty form, so route the raw params straight into the
@@ -491,6 +504,14 @@ extension _GenericScraperRawSearch on GenericScraperAdapter {
       );
     }
 
+    final letterInPathTemplate = basePath.contains('{letter}');
+    if (resolvedLetterValue != null) {
+      basePath = basePath.replaceAll(
+        '{letter}',
+        Uri.encodeQueryComponent(resolvedLetterValue),
+      );
+    }
+
     if (queryInPathTemplate) {
       rawMap.remove(queryParamName);
       rawMap.remove('query');
@@ -499,6 +520,9 @@ extension _GenericScraperRawSearch on GenericScraperAdapter {
     if (tagInPathTemplate) {
       rawMap.remove(tagParamName);
       rawMap.remove('tag');
+    }
+    if (letterInPathTemplate) {
+      rawMap.remove('letter');
     }
     // The routing field's value now lives in the path — drop it from the
     // query string so `/genres/{tag}/` is not fetched with a stray
@@ -525,6 +549,7 @@ extension _GenericScraperRawSearch on GenericScraperAdapter {
     // Clean unreplaced placeholders in path to avoid `%7Bquery%7D` leak.
     basePath = basePath.replaceAll('{query}', '');
     basePath = basePath.replaceAll('{tag}', '');
+    basePath = basePath.replaceAll('{letter}', '');
 
     final isAbsolutePath = Uri.tryParse(basePath)?.hasScheme ?? false;
     if (!isAbsolutePath) {
@@ -551,18 +576,23 @@ extension _GenericScraperRawSearch on GenericScraperAdapter {
         if (key.isEmpty) continue;
         var value = idx < 0 ? '' : pair.substring(idx + 1);
         final decodedValue = _searchRouting.safeDecodeComponent(value);
-        if (decodedValue == '{query}' || decodedValue == '{tag}') {
+        if (decodedValue == '{query}' ||
+            decodedValue == '{tag}' ||
+            decodedValue == '{letter}') {
           // Template key (e.g. `q={query}`) may differ from the raw form key
           // (`query=...`). Re-key the matching raw param onto the template
           // slot so it flows through the normal merge + encoding path below
           // (leaving `?q=&query=maid` makes sites ignore the search text).
           final isQuery = decodedValue == '{query}';
+          final isLetter = decodedValue == '{letter}';
           final sourceKeys = isQuery
               ? <String>{
                   queryParamName,
                   'query',
                   if (formParamsCfg.isEmpty) 'q',
                 }
+              : isLetter
+              ? <String>{'letter'}
               : <String>{tagParamName, 'tag'};
           final rawValues = <String>[];
           for (final k in sourceKeys) {
@@ -572,9 +602,18 @@ extension _GenericScraperRawSearch on GenericScraperAdapter {
             }
           }
           var resolved = rawValues.isEmpty
-              ? (isQuery ? rawQueryValue : rawTagValue)
+              ? (isQuery
+                    ? rawQueryValue
+                    : isLetter
+                    ? rawLetterValue
+                    : rawTagValue)
               : rawValues.first;
-          if (!isQuery && resolved != null) {
+          if (isLetter && resolved != null) {
+            resolved = _searchRouting.applyLetterTransform(
+              resolved,
+              letterTransform,
+            );
+          } else if (!isQuery && resolved != null) {
             resolved = resolved.toLowerCase().replaceAll(' ', '-');
           }
           value = resolved ?? '';
@@ -595,6 +634,12 @@ extension _GenericScraperRawSearch on GenericScraperAdapter {
     final pageKeys = <String>{pageParam, 'page', 'paged', 'p'};
     for (final key in pageKeys) {
       rawMap.remove(key);
+    }
+
+    // A stray `letter=` must never leak when neither the path nor the
+    // template query declares `{letter}`.
+    if (!letterInPathTemplate && !templateQuery.contains('{letter}')) {
+      rawMap.remove('letter');
     }
 
     // Only add raw params with non-empty values

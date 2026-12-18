@@ -6953,4 +6953,23 @@ class AppLocalizationsId extends AppLocalizations {
 
   @override
   String get videoRelayUsePreset => 'Pakai preset relay publik';
+
+  @override
+  String get directoryTitle => 'Direktori';
+
+  @override
+  String get directoryEmpty => 'Tidak ada entri';
+
+  @override
+  String get directoryLoadMore => 'Muat lagi';
+
+  @override
+  String get directorySearchOnServer => 'Cari di server';
+
+  @override
+  String get directoryNotAvailable =>
+      'Direktori tidak tersedia untuk sumber ini';
+
+  @override
+  String get directorySourceNotAccessible => 'Sumber tidak dapat diakses';
 }

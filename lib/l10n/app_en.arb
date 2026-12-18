@@ -5075,5 +5075,11 @@
   "videoRelayEnabledDescription": "Route Iwara streams through your own relay URL (BYO Cloudflare Worker or public instance).",
   "videoRelayUrlTemplate": "Relay URL template",
   "videoRelayUrlTemplateHint": "Paste the full template URL, or just the domain — a bare domain is auto-expanded to its /view form.",
-  "videoRelayUsePreset": "Use public relay preset"
+  "videoRelayUsePreset": "Use public relay preset",
+  "directoryTitle": "Directory",
+  "directoryEmpty": "No entries found",
+  "directoryLoadMore": "Load more",
+  "directorySearchOnServer": "Search on server",
+  "directoryNotAvailable": "Directory is not available for this source",
+  "directorySourceNotAccessible": "Source is not accessible"
 }

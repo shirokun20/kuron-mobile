@@ -6731,4 +6731,22 @@ class AppLocalizationsZh extends AppLocalizations {
 
   @override
   String get videoRelayUsePreset => '使用公共中继预设';
+
+  @override
+  String get directoryTitle => '目录';
+
+  @override
+  String get directoryEmpty => '没有条目';
+
+  @override
+  String get directoryLoadMore => '加载更多';
+
+  @override
+  String get directorySearchOnServer => '在服务器上搜索';
+
+  @override
+  String get directoryNotAvailable => '此来源没有目录';
+
+  @override
+  String get directorySourceNotAccessible => '来源不可访问';
 }

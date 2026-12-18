@@ -173,12 +173,18 @@ internal object VideoHttpClient {
     fun create(
         connectTimeoutSeconds: Long = 15,
         readTimeoutSeconds: Long = 30,
+        // Minutes for the whole call (connect + redirects + body). Zero
+        // disables the timeout and preserves the historical default; the
+        // resumable video downloader passes 10 so a dead mid-stream socket
+        // surfaces as a retryable timeout instead of hanging forever.
+        callTimeoutMinutes: Long = 0,
     ): OkHttpClient {
         return OkHttpClient.Builder()
             .connectionPool(pool)
             .protocols(listOf(Protocol.HTTP_1_1))
             .connectTimeout(connectTimeoutSeconds, TimeUnit.SECONDS)
             .readTimeout(readTimeoutSeconds, TimeUnit.SECONDS)
+            .callTimeout(callTimeoutMinutes, TimeUnit.MINUTES)
             .followRedirects(true)
             .followSslRedirects(true)
             .retryOnConnectionFailure(true)

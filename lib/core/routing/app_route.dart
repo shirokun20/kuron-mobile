@@ -32,6 +32,9 @@ class AppRoute {
   static const String captchaSolver = '/captcha-solver';
   static const String dohTest = '/doh-test';
 
+  // Source directory (searchable side-menu list from `ui.directory`)
+  static const String sourceDirectory = '/directory';
+
   // Crotpedia Routes
   static const String crotpediaGenreList = '/crotpedia/genres';
   static const String crotpediaDoujinList = '/crotpedia/doujins';
@@ -67,6 +70,8 @@ class AppRoute {
   static const String captchaSolverName = 'captcha-solver';
   static const String mainName = 'main';
   static const String dohTestName = 'doh-test';
+
+  static const String sourceDirectoryName = 'source-directory';
 
   static const String crotpediaGenreListName = 'crotpedia-genres';
   static const String crotpediaDoujinListName = 'crotpedia-doujins';

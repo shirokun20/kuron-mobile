@@ -400,19 +400,22 @@ class PdfReaderActivity : AppCompatActivity() {
             return try {
                 var bitmap: Bitmap? = null
                 synchronized(renderer) {
-                    if (index >= count) return null
-                    renderer.openPage(index).use { page ->
-                        val srcW = page.width.coerceAtLeast(1)
-                        val srcH = page.height.coerceAtLeast(1)
-                        val renderWidth = screenWidth
-                        val renderHeight = (srcH * (screenWidth.toFloat() / srcW)).toInt().coerceAtLeast(1)
-                        val bmp = Bitmap.createBitmap(
-                            renderWidth,
-                            renderHeight,
-                            Bitmap.Config.ARGB_8888
-                        )
-                        page.render(bmp, null, null, PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY)
-                        bitmap = bmp
+                    if (index < count) {
+                        renderer.openPage(index).use { page ->
+                            val srcW = page.width.coerceAtLeast(1)
+                            val srcH = page.height.coerceAtLeast(1)
+                            val renderWidth = screenWidth
+                            val renderHeight = (srcH * (screenWidth.toFloat() / srcW)).toInt().coerceAtLeast(1)
+                            val bmp = Bitmap.createBitmap(
+                                renderWidth,
+                                renderHeight,
+                                Bitmap.Config.ARGB_8888
+                            )
+                            page.render(bmp, null, null, PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY)
+                            bitmap = bmp
+                        }
+                    } else {
+                        bitmap = null
                     }
                 }
                 bitmap

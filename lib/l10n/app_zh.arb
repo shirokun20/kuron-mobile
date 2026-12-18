@@ -4517,5 +4517,11 @@
   "videoRelayEnabledDescription": "通过你的中继 URL（自建 Cloudflare Worker 或公共实例）播放 Iwara 串流。",
   "videoRelayUrlTemplate": "中继 URL 模板",
   "videoRelayUrlTemplateHint": "粘贴完整模板 URL，或仅填域名——纯域名会自动补全为 /view 形式。",
-  "videoRelayUsePreset": "使用公共中继预设"
+  "videoRelayUsePreset": "使用公共中继预设",
+  "directoryTitle": "目录",
+  "directoryEmpty": "没有条目",
+  "directoryLoadMore": "加载更多",
+  "directorySearchOnServer": "在服务器上搜索",
+  "directoryNotAvailable": "此来源没有目录",
+  "directorySourceNotAccessible": "来源不可访问"
 }

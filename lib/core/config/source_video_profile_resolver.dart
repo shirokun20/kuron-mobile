@@ -416,6 +416,63 @@ class SourceVideoProfileResolver {
     return WebPlayerConfig.fromRawConfig(rawConfig);
   }
 
+  /// Searchable side-menu directory list for [sourceId], read from the
+  /// installed config's `ui.directory` only (typed DTO first, then raw
+  /// JSON). Returns `null` when absent, disabled, or missing a usable
+  /// `patternKey` — callers treat `null` as "no directory entry".
+  /// Never synthesized: the config must declare it.
+  DirectorySpec? directoryFor(String sourceId) {
+    final normalizedId = sourceId.trim().toLowerCase();
+    if (normalizedId.isEmpty) return null;
+
+    final config =
+        _remoteConfigService.getConfig(sourceId) ??
+        _remoteConfigService.getConfig(normalizedId);
+    final typed = config?.ui?.directory;
+    if (typed != null) {
+      if (!typed.isValid) return null;
+      return DirectorySpec(
+        sourceId: normalizedId,
+        title: typed.title.trim(),
+        icon: typed.icon?.trim(),
+        patternKey: typed.patternKey.trim(),
+        letterPatternKey: typed.letterPatternKey?.trim(),
+        mode: typed.effectiveMode,
+        layout: typed.effectiveLayout,
+        cacheTtlHours: typed.cacheTtlHours,
+        letters: typed.effectiveLetters,
+      );
+    }
+
+    final rawConfig =
+        _remoteConfigService.getRawConfig(sourceId) ??
+        _remoteConfigService.getRawConfig(normalizedId);
+    final rawUi = rawConfig?['ui'];
+    if (rawUi is Map) {
+      final rawDir = rawUi['directory'];
+      if (rawDir is Map<String, dynamic>) {
+        try {
+          final dto = DirectoryConfigDto.fromJson(rawDir);
+          if (!dto.isValid) return null;
+          return DirectorySpec(
+            sourceId: normalizedId,
+            title: dto.title.trim(),
+            icon: dto.icon?.trim(),
+            patternKey: dto.patternKey.trim(),
+            letterPatternKey: dto.letterPatternKey?.trim(),
+            mode: dto.effectiveMode,
+            layout: dto.effectiveLayout,
+            cacheTtlHours: dto.cacheTtlHours,
+            letters: dto.effectiveLetters,
+          );
+        } catch (_) {
+          return null;
+        }
+      }
+    }
+    return null;
+  }
+
   SourceManifestEntry? _findManifestEntry(String normalizedId) {
     final sources = _remoteConfigService.manifest?.installableSources;
     if (sources == null) return null;
