@@ -248,13 +248,18 @@ class VideoPlayerActivity : AppCompatActivity() {
         /**
          * Item 151 — single Sources control rule. The toolbar [MENU_SOURCES]
          * owns Sources whenever it is visible; the floating chip only
-         * surfaces when the toolbar is GONE (fullscreen/landscape) and
-         * there is actually a choice to offer. Pure so it is unit-testable.
+         * surfaces when the toolbar is GONE and there is a choice to offer.
+         * Item 154 — in native mode a hidden Media3 controller means one tap
+         * restores that header (and its Sources button), so the chip must stay
+         * hidden too. WebView mode passes the default [controllerVisible] = true
+         * and keeps its original tap-toggle + auto-hide lifecycle untouched.
+         * Pure so it is unit-testable.
          */
         internal fun shouldShowSourcesChip(
             toolbarVisible: Boolean,
             hasSelectable: Boolean,
-        ): Boolean = !toolbarVisible && hasSelectable
+            controllerVisible: Boolean = true,
+        ): Boolean = !toolbarVisible && hasSelectable && controllerVisible
 
         /**
          * Native Media3 chrome is driven by the PlayerView controller so one
@@ -439,6 +444,9 @@ class VideoPlayerActivity : AppCompatActivity() {
     private var customView: View? = null
     private var customViewCallback: WebChromeClient.CustomViewCallback? = null
     private var isNativeFullscreen = false
+    // Item 154 — last native Media3 controller state, mirrored into the Sources
+    // chip rule so a hidden header never leaves a sticky floating pill behind.
+    private var nativeControllerVisible = true
 
     private val barPadding = intArrayOf(0, 0, 0, 0)
 
@@ -495,11 +503,16 @@ class VideoPlayerActivity : AppCompatActivity() {
     /** Enforce the single-Sources-control rule on the floating chip. */
     private fun updateSourcesChipVisibility() {
         val chip = sourcesChip ?: return
+        // WebView mode has no Media3 controller and keeps its own lifecycle;
+        // native mode must not show the chip while the controller/header is
+        // hidden (one tap brings back the toolbar Sources button instead).
+        val controllerVisible = activeWebPageUrl != null || nativeControllerVisible
         chip.visibility =
             if (
                 shouldShowSourcesChip(
                     toolbarVisible = toolbar.visibility == View.VISIBLE,
                     hasSelectable = hasSelectableSources(),
+                    controllerVisible = controllerVisible,
                 )
             ) {
                 View.VISIBLE
@@ -1125,9 +1138,14 @@ class VideoPlayerActivity : AppCompatActivity() {
             .setUri(entry.url)
             .apply {
                 resolveMimeType(entry)?.let { setMimeType(it) }
-                if (entry.subtitles.isNotEmpty()) {
+                // Item 154 — defense-in-depth: cached/Dart-supplied sprite VTTs
+                // must never reach Media3 either.
+                val dialogueSubtitles = entry.subtitles.filterNot { sub ->
+                    SubtitleUrlFilter.isThumbnailSpriteSubtitleUrl(sub.url)
+                }
+                if (dialogueSubtitles.isNotEmpty()) {
                     setSubtitleConfigurations(
-                        entry.subtitles.map { sub ->
+                        dialogueSubtitles.map { sub ->
                             MediaItem.SubtitleConfiguration.Builder(Uri.parse(sub.url))
                                 .setMimeType(sub.mimeType ?: inferSubtitleMime(sub.url))
                                 .apply {
@@ -1474,6 +1492,9 @@ class VideoPlayerActivity : AppCompatActivity() {
 
     private fun toggleNativeFullscreen(enter: Boolean) {
         isNativeFullscreen = enter
+        // Item 154 — fullscreen hides the header/controller together; keep the
+        // floating Sources pill hidden until a tap restores both.
+        nativeControllerVisible = !enter
         if (enter) {
             toolbar.visibility = View.GONE
             applyImmersiveChrome()
@@ -1523,9 +1544,11 @@ class VideoPlayerActivity : AppCompatActivity() {
      * app header. Showing the controller restores the header, the status bar
      * and the system-bar insets so nothing draws over it; hiding it re-applies
      * immersive chrome only where that is the steady state. Sources is always
-     * derived from the resulting toolbar visibility, never set on its own.
+     * derived from the resulting toolbar/controller visibility, never set on
+     * its own — a hidden controller keeps the floating chip hidden too.
      */
     private fun applyNativeControllerChrome(controllerVisible: Boolean) {
+        nativeControllerVisible = controllerVisible
         toolbar.visibility = if (controllerVisible) View.VISIBLE else View.GONE
         if (controllerVisible) {
             toolbar.bringToFront()
@@ -1548,10 +1571,12 @@ class VideoPlayerActivity : AppCompatActivity() {
      */
     private fun applyOrientationChrome(isLandscape: Boolean) {
         if (isLandscape) {
+            if (activeWebPageUrl == null) nativeControllerVisible = false
             toolbar.visibility = View.GONE
             applyImmersiveChrome()
             updateSourcesChipVisibility()
         } else if (!isNativeFullscreen) {
+            if (activeWebPageUrl == null) nativeControllerVisible = true
             toolbar.visibility = View.VISIBLE
             if (activeWebPageUrl != null) revealWebToolbar()
             applyVisibleChrome()

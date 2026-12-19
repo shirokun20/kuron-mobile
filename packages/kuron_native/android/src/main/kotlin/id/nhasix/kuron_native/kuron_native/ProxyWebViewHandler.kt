@@ -702,7 +702,13 @@ class ProxyWebViewHandler(
         private val HANIME_HLS_REGEX = Regex("""^https?://[^/]*hanime\.tv/hls/[^/?#]+/[^?#]+""", RegexOption.IGNORE_CASE)
         private val EXTENSIONLESS_SUB_REGEX = Regex("""/(?:sub|subs|subtitle|subtitles|caption|captions|vtt)/[^/?#]+""", RegexOption.IGNORE_CASE)
 
-        private fun isSubtitleCandidate(url: String): Boolean =
-            SUBTITLE_URL_REGEX.containsMatchIn(url) || EXTENSIONLESS_SUB_REGEX.containsMatchIn(url)
+        private fun isSubtitleCandidate(url: String): Boolean {
+            // Item 154 — sprite/thumbnail preview VTTs are not dialogue tracks;
+            // collecting them attaches a bogus "thumbnail.jpg#xywh=..." caption
+            // to every stream.
+            if (SubtitleUrlFilter.isThumbnailSpriteSubtitleUrl(url)) return false
+            return SUBTITLE_URL_REGEX.containsMatchIn(url) ||
+                EXTENSIONLESS_SUB_REGEX.containsMatchIn(url)
+        }
     }
 }
