@@ -77,6 +77,13 @@ class GenericBypassSourceFactory implements SourceFactory {
     final reader = selectors?['reader'] as Map?;
     if (webViewDomPageExtractor != null) return inner;
     if (reader?['mode'] != 'webviewDom') return inner;
+    // Explicit opt-in for the direct visible-WebView route. Strict boolean:
+    // only literal `true` opts in; missing, null, or non-boolean values
+    // stay on the original fetch path. `reader.mode` semantics unchanged.
+    final visibleOnly = reader?['visibleOnly'] == true;
+    // Declarative ad-slot filter, enforced on the visible route only.
+    // Absent or invalid config parses to null (no filtering).
+    final contentFilter = ReaderContentFilter.parse(reader?['contentFilter']);
     final images = reader?['images'] as Map?;
     final selectorValue = images?['selector'];
     final selectors_ = selectorValue is List
@@ -93,6 +100,8 @@ class GenericBypassSourceFactory implements SourceFactory {
       inner: inner,
       extractor: WebViewChapterExtractor(),
       baseUrl: (config['baseUrl'] ?? inner.baseUrl).toString(),
+      visibleOnly: visibleOnly,
+      contentFilter: contentFilter,
       imageSelectors: selectors_,
       pagination: next is String && pagePathSuffix is String
           ? (

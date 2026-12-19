@@ -17,6 +17,8 @@ export 'src/doujindesu/doujindesu_source_factory.dart';
 export 'src/doujindesuxxx/doujindesuxxx_source_factory.dart';
 export 'src/komiktap/komiktap_source_factory.dart';
 export 'src/generic_bypass/generic_bypass_source_factory.dart';
+export 'src/webview_dom/webview_chapter_extractor.dart';
+export 'src/webview_dom/webview_dom_reader_source.dart';
 export 'src/hentairead/hentairead_source_factory.dart'
     show WebViewReaderSourceFactory;
 export 'src/vihentai/vihentai_source_factory.dart';

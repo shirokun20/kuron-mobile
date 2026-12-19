@@ -7,6 +7,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 ---
 
 ## [Unreleased]
+ - 🐛 (reader,detail): open webviewDom chapters with explicit `visibleOnly` opt-in directly in the ordinary visible WebView (no fetch job, no native reader route) so Back or dismiss closes silently back to detail with the exact chapter URL preserved; genuine launch failures stay distinguishable, offline copies and legacy webviewDom configs without the flag keep their original behavior, and a fetch Back-cancel stays silent for all sources.
+ - 🆕 (reader,detail): declarative `contentFilter.hideSelectors` opt-in for the visible route only (bounded exact-slot grammar, fail closed): hides only the listed ad slots (e.g. `.chapter_top_adv`, `ins.pubadx-slot`) on the session origin and denies foreign popup/redirect hops in place instead of opening an external browser; unconfigured sources and login/repair/challenge flows unchanged.
  - 🐛 (reader): drop late settles from a superseded chapter load via a generation fence, so a Back-cancel or error arriving after a newer request can no longer clobber the current chapter or pop the reader; fresh errors still report and the loaded chapter is preserved.
  - 🐛 (reader,repair): treat an explicit Back out of the manual-repair browser (`cancelled`, no error) as a quiet dismiss instead of showing the `failedToOpenBrowser` toast; real launch failures still toast.
  - ⚙️ (kuron_native): add an opt-in `readerSession` flag to `extractDomImages` (default off) so future single-session native pagination can report Back/Up as out-of-band cancellation like the interactive fallback; login/repair flows unchanged.

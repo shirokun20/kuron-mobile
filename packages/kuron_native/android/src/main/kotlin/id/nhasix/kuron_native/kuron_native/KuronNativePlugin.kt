@@ -2627,6 +2627,7 @@ class KuronNativePlugin :
         val pageFinishedScript = call.argument<String>("pageFinishedScript")
         val blockNetworkImages = call.argument<Boolean>("blockNetworkImages") ?: false
         val readerSession = call.argument<Boolean>("readerSession") ?: false
+        val contentHideSelectors = call.argument<List<String>>("contentHideSelectors")
         val enableAdBlock = call.argument<Boolean>("enableAdBlock") ?: false
         val backgroundColor = call.argument<String>("backgroundColor")
         val textColor = call.argument<String>("textColor")
@@ -2669,7 +2670,8 @@ class KuronNativePlugin :
                 call.argument<Boolean>("clearCookies") ?: false,
                 backgroundColor,
                 textColor,
-                readerSession
+                readerSession,
+                contentHideSelectors
             )
             activity.startActivityForResult(intent, WEBVIEW_REQUEST_CODE)
         } catch (e: Exception) {

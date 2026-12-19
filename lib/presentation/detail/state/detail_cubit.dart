@@ -1,11 +1,14 @@
 import 'dart:async';
 
+import 'package:dio/dio.dart';
 import 'package:flutter/services.dart';
+import 'package:kuron_native/kuron_native.dart';
 import 'package:kuron_special/kuron_special.dart';
 import 'package:url_launcher/url_launcher.dart';
 
 import '../../../domain/value_objects/source_video_layout.dart';
 import '../../../domain/value_objects/value_objects.dart';
+import '../../../domain/usecases/base_usecase.dart';
 import '../../../domain/usecases/content/content_usecases.dart';
 import '../../../domain/usecases/content/get_chapter_images_usecase.dart';
 import '../../../domain/usecases/favorites/favorites_usecases.dart';
@@ -41,6 +44,31 @@ part 'detail_state.dart';
 /// whether cached [ChapterData] is still usable. Expired Iwara URLs answer
 /// 403, so reuse within this margin must trigger a fresh fetch instead.
 const kChapterDataExpiryMargin = Duration(seconds: 60);
+
+/// Opens [url] in the ordinary authorized in-app browser for visible
+/// reading. Returns the native result map (`cancelled: true` on explicit
+/// user Back with no history when `readerSession` is set). [hideSelectors]
+/// carries validated declarative ad-slot tokens only; empty disables
+/// filtering.
+typedef VisibleReaderLauncher = Future<Map<String, dynamic>?> Function({
+  required String url,
+  required bool readerSession,
+  List<String>? hideSelectors,
+});
+
+/// Default [VisibleReaderLauncher]: plain visible WebView with no extraction
+/// scripts or DOM selectors, so closing it can never seed a chapter load.
+Future<Map<String, dynamic>?> _openVisibleReader({
+  required String url,
+  required bool readerSession,
+  List<String>? hideSelectors,
+}) => KuronNative.instance.showLoginWebView(
+  url: url,
+  readerSession: readerSession,
+  contentHideSelectors: (hideSelectors == null || hideSelectors.isEmpty)
+      ? null
+      : hideSelectors,
+);
 
 /// True when [data] carries playable content whose signed URLs (if any) stay
 /// valid beyond [kChapterDataExpiryMargin]. Stream-only data with empty
@@ -116,6 +144,7 @@ class DetailCubit extends BaseCubit<DetailState> {
     this._getChapterImagesUseCase,
     this._notificationService,
     this.hlsDownloads = const HlsDownloadService(),
+    this._visibleReaderLauncher = _openVisibleReader,
     required super.logger,
   }) : super(initialState: const DetailInitial());
 
@@ -137,6 +166,7 @@ class DetailCubit extends BaseCubit<DetailState> {
   final GetChapterImagesUseCase? _getChapterImagesUseCase;
   final NotificationService? _notificationService;
   final HlsDownloadService hlsDownloads;
+  final VisibleReaderLauncher _visibleReaderLauncher;
 
   String? _lastSourceId;
   int _loadGeneration = 0;
@@ -1279,6 +1309,46 @@ class DetailCubit extends BaseCubit<DetailState> {
       // Stream-only reuse (images empty, video sources present) skips the
       // image fetch: there is nothing to fetch for a pure stream chapter.
       if (images.isEmpty && !(chapterData?.hasVideo ?? false)) {
+        // Explicit opt-in only (`scraper.selectors.reader.visibleOnly:
+        // true`, served here by [WebViewDomReaderSource]): open the exact
+        // chapter page in the ordinary visible WebView and return — never a
+        // fetch job, never a native reader route. Any close outcome (Back
+        // cancel or plain dismiss) is silent; only a genuine launch failure
+        // surfaces. Plain webviewDom sources (e.g. legacy configs without
+        // the flag) and offline copies above keep their original behavior.
+        final visibleReader = source is WebViewDomReaderSource ? source : null;
+        if (visibleReader != null && visibleReader.visibleOnly) {
+          try {
+            await _visibleReaderLauncher(
+              url: visibleReader.pageUrlFor(chapter.id),
+              readerSession: true,
+              hideSelectors:
+                  visibleReader.contentFilter?.hideSelectors ?? const [],
+            );
+          } catch (e) {
+            logger.e('Failed to open visible reader: $e');
+            emit(
+              DetailActionFailure(
+                message: 'failedOpenBrowser',
+                content: currentState.content,
+                isFavorited: currentState.isFavorited,
+                lastUpdated: currentState.lastUpdated,
+                imageMetadata: currentState.imageMetadata,
+                chapterHistory: currentState.chapterHistory,
+                relatedContent: currentState.relatedContent,
+                comments: currentState.comments,
+                videoState: currentState.videoState,
+                error: e,
+              ),
+            );
+
+            // Return to clean state so subsequent clicks work even if
+            // error repeats
+            emit(currentState);
+          }
+          if (!isClosed) emit(currentState);
+          return;
+        }
         logInfo('📡 Fetching chapter from online API');
 
         if (source != null) {
@@ -1362,6 +1432,13 @@ class DetailCubit extends BaseCubit<DetailState> {
         ),
       );
     } catch (e) {
+      // Explicit Back / superseded fetch: stay silent (cancellation is
+      // never UI state). Genuine errors keep the failure path below.
+      if (e is OperationCancelledException ||
+          (e is DioException && e.type == DioExceptionType.cancel)) {
+        if (!isClosed) emit(currentState);
+        return;
+      }
       logger.e('Failed to open chapter: $e');
       ErrorMessageUtils.getFriendlyErrorMessage(e);
 

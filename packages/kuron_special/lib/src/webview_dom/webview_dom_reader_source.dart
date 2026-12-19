@@ -1,5 +1,6 @@
 import 'package:dio/dio.dart';
 import 'package:kuron_core/kuron_core.dart';
+import 'package:kuron_generic/kuron_generic.dart';
 import 'package:logger/logger.dart';
 
 import 'webview_chapter_extractor.dart';
@@ -30,6 +31,8 @@ class WebViewDomReaderSource implements ContentSource {
     this._pagination,
     InteractivePageCollector? interactiveCollect,
     Logger? logger,
+    this.visibleOnly = false,
+    this.contentFilter,
   }) : _baseUrl = baseUrl.endsWith('/')
            ? baseUrl.substring(0, baseUrl.length - 1)
            : baseUrl,
@@ -47,6 +50,17 @@ class WebViewDomReaderSource implements ContentSource {
   final WebViewReaderPagination? _pagination;
   final InteractivePageCollector? _interactiveCollect;
   final Logger _logger;
+
+  /// Explicit per-source opt-in for the direct visible-WebView route
+  /// (`scraper.selectors.reader.visibleOnly: true`, strict boolean, default
+  /// false). `reader.mode` semantics are unchanged: the decorator still
+  /// wraps by mode, but only opted-in sources skip the fetch job and the
+  /// native reader route.
+  final bool visibleOnly;
+
+  /// Optional declarative ad-slot filter, enforced on the visible route
+  /// only. Null (absent or invalid config) means no filtering.
+  final ReaderContentFilter? contentFilter;
   // ponytails: in-memory chapter cache (capped at 20) + host latch so
   // re-opening/downloading a chapter or moving to the next chapter doesn't
   // re-wait 10s on headless Turnstile once interactive mode was needed.

@@ -25,6 +25,7 @@ class _FakeKuronNative extends KuronNative {
     String? pageFinishedScript,
     bool blockNetworkImages = false,
     bool readerSession = false,
+    List<String>? contentHideSelectors,
     bool enableAdBlock = false,
     bool clearCookies = false,
     String? backgroundColor,

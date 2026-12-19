@@ -377,6 +377,10 @@ abstract class KuronNativePlatform extends PlatformInterface {
   /// [readerSession] marks a visible-reader session (default off): Back/Up
   /// with no history reports `cancelled` instead of finishing with an empty
   /// success payload. Login/repair flows leave it off.
+  ///
+  /// [contentHideSelectors] carries validated declarative ad-slot tokens
+  /// (see `ReaderContentFilter`); null/empty disables filtering. Enforced
+  /// on the visible route only, never for login/repair/challenge flows.
   Future<Map<String, dynamic>?> showLoginWebView({
     required String url,
     List<String>? successUrlFilters,
@@ -392,6 +396,7 @@ abstract class KuronNativePlatform extends PlatformInterface {
     String? pageFinishedScript,
     bool blockNetworkImages = false,
     bool readerSession = false,
+    List<String>? contentHideSelectors,
     bool enableAdBlock = false, // NEW
     bool clearCookies = false,
     String? backgroundColor,

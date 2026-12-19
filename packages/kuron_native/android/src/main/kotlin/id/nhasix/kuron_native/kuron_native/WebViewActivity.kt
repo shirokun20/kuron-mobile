@@ -43,6 +43,13 @@ class WebViewActivity : AppCompatActivity() {
         const val EXTRA_BACKGROUND_COLOR = "extra_background_color"
         const val EXTRA_TEXT_COLOR = "extra_text_color"
         const val EXTRA_READER_SESSION = "extra_reader_session"
+        const val EXTRA_CONTENT_HIDE_SELECTORS = "extra_content_hide_selectors"
+
+        // Bounds for declarative ad-slot hiding (visible route only):
+        // small fixed caps keep IPC, script size and per-page work tiny.
+        const val MAX_HIDE_SELECTORS = 8
+        const val MAX_HIDE_SELECTOR_LENGTH = 64
+        const val MAX_HIDE_SCRIPT_LENGTH = 2048
 
         const val RESULT_USED_SSL_FALLBACK = "result_used_ssl_fallback"
         const val RESULT_COOKIES = "result_cookies" // ArrayList<String>
@@ -139,7 +146,8 @@ class WebViewActivity : AppCompatActivity() {
             clearCookies: Boolean = false,
             backgroundColor: String? = null,
             textColor: String? = null,
-            readerSession: Boolean = false
+            readerSession: Boolean = false,
+            contentHideSelectors: List<String>? = null
         ): Intent {
             return Intent(context, WebViewActivity::class.java).apply {
                 putExtra(EXTRA_URL, url)
@@ -160,6 +168,7 @@ class WebViewActivity : AppCompatActivity() {
                 if (backgroundColor != null) putExtra(EXTRA_BACKGROUND_COLOR, backgroundColor)
                 if (textColor != null) putExtra(EXTRA_TEXT_COLOR, textColor)
                 if (readerSession) putExtra(EXTRA_READER_SESSION, true)
+                if (!contentHideSelectors.isNullOrEmpty()) putStringArrayListExtra(EXTRA_CONTENT_HIDE_SELECTORS, ArrayList(contentHideSelectors))
             }
         }
 
@@ -173,6 +182,51 @@ class WebViewActivity : AppCompatActivity() {
             hasDomSelectors: Boolean,
             isReaderSession: Boolean,
         ): Boolean = !canGoBack && (hasDomSelectors || isReaderSession)
+
+        // Declarative ad-slot grammar: a lone class (`.chapter_top_adv`)
+        // or a tag plus one class (`ins.pubadx-slot`). Ids, combinators,
+        // pseudo-classes and bare tags are rejected — fail closed.
+        // Pure decision for JVM unit tests (no Activity needed).
+        fun sanitizeHideSelectors(raw: List<String>?): List<String> {
+            if (raw.isNullOrEmpty() || raw.size > MAX_HIDE_SELECTORS) {
+                return emptyList()
+            }
+            val grammar = Regex("^(\\.[A-Za-z][A-Za-z0-9_-]+|[A-Za-z][A-Za-z0-9_-]*\\.[A-Za-z][A-Za-z0-9_-]+)$")
+            for (entry in raw) {
+                if (entry.isEmpty() ||
+                    entry.length > MAX_HIDE_SELECTOR_LENGTH ||
+                    !grammar.matches(entry)
+                ) {
+                    return emptyList()
+                }
+            }
+            return raw.toList()
+        }
+
+        // Filtering is active only for opted-in visible-reader sessions
+        // with at least one validated selector. Every other flow —
+        // login, repair, challenge, unconfigured sources — is untouched.
+        fun readerFilteringActive(
+            isReaderSession: Boolean,
+            selectors: List<String>,
+        ): Boolean = isReaderSession && selectors.isNotEmpty()
+
+        // Fixed removal program over validated tokens only: no caller
+        // input ever becomes code (each token is JSON-quoted). Returns
+        // null when there is nothing to hide or the program would exceed
+        // the size cap — the page then loads unfiltered, never broken.
+        fun buildHideScript(selectors: List<String>): String? {
+            if (selectors.isEmpty()) return null
+            val quoted = selectors.map { JSONObject.quote(it) }
+            val body =
+                "(function(){var s=[${quoted.joinToString(",")}];" +
+                    "for(var i=0;i<s.length;i++){try{" +
+                    "var n=document.querySelectorAll(s[i]);" +
+                    "for(var j=0;j<n.length;j++){n[j].remove();}" +
+                    "}catch(_){}}})();"
+            if (body.length > MAX_HIDE_SCRIPT_LENGTH) return null
+            return body
+        }
     }
 
     private lateinit var webView: WebView
@@ -188,6 +242,7 @@ class WebViewActivity : AppCompatActivity() {
     private var pageFinishedScript: String? = null
     private var blockNetworkImages: Boolean = false
     private var isReaderSession: Boolean = false
+    private var contentHideSelectors: List<String> = emptyList()
     // Read on the Binder thread (shouldInterceptRequest) and written on the
     // UI thread — volatile so a finished session is visible immediately.
     @Volatile
@@ -313,6 +368,11 @@ class WebViewActivity : AppCompatActivity() {
         pageFinishedScript = intent.getStringExtra(EXTRA_PAGE_FINISHED_SCRIPT)
         blockNetworkImages = intent.getBooleanExtra(EXTRA_BLOCK_NETWORK_IMAGES, false)
         isReaderSession = intent.getBooleanExtra(EXTRA_READER_SESSION, false)
+        // Re-validated here: fail closed on anything the Dart side let
+        // through. Empty (absent/invalid config) disables filtering.
+        contentHideSelectors = sanitizeHideSelectors(
+            intent.getStringArrayListExtra(EXTRA_CONTENT_HIDE_SELECTORS),
+        )
         sessionTargetHost = intent.getStringExtra(EXTRA_URL)?.let { getDomainFromUrl(it) }
 
         // Sync Initial Cookies if provided
@@ -479,6 +539,21 @@ class WebViewActivity : AppCompatActivity() {
                 // Force sync cookies on page finish
                 CookieManager.getInstance().flush()
 
+                // Declarative ad-slot hiding (visible route only): fixed
+                // removal program over validated tokens, session origin
+                // only. Foreign origins (challenge pages/iframes), login,
+                // repair and unconfigured flows never reach this branch.
+                if (readerFilteringActive(isReaderSession, contentHideSelectors)) {
+                    val pageUrl = view?.url
+                    if (pageUrl != null &&
+                        isTrustedSessionUrl(pageUrl, sessionTargetHost)
+                    ) {
+                        buildHideScript(contentHideSelectors)?.let { script ->
+                            view?.evaluateJavascript(script, null)
+                        }
+                    }
+                }
+
                 // Check for Auto-Close Cookie (Generic)
                 if (autoCloseOnCookie != null) {
                     val cookies = CookieManager.getInstance().getCookie(url)
@@ -615,6 +690,17 @@ class WebViewActivity : AppCompatActivity() {
                 if (isMainFrame && isHttp && url != null &&
                     !isTrustedSessionUrl(url, sessionTargetHost)
                 ) {
+                    if (readerFilteringActive(isReaderSession, contentHideSelectors)) {
+                        // Visible-reader ad boundary: deny the popup /
+                        // redirect in place (log host only, never the URL)
+                        // instead of yanking the user to an external browser.
+                        android.util.Log.w(
+                            "KuronNative",
+                            "Denying foreign navigation in filtered reader: " +
+                                (request?.url?.host ?: "unknown"),
+                        )
+                        return true
+                    }
                     android.util.Log.w("KuronNative", "Blocking untrusted WebView navigation: $url")
                     openUntrustedExternally(url)
                     return true
