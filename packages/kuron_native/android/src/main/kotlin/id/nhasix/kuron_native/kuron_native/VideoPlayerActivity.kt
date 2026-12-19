@@ -9,6 +9,7 @@ import android.content.Intent
 import android.content.pm.ActivityInfo
 import android.content.res.Configuration
 import android.graphics.Color
+import android.graphics.PorterDuff
 import android.graphics.drawable.ColorDrawable
 import android.graphics.drawable.GradientDrawable
 import android.net.Uri
@@ -110,13 +111,14 @@ class VideoPlayerActivity : AppCompatActivity() {
         private const val STATE_NEXT_SEQ = "state_next_seq"
         private const val STATE_STALL_EXCLUDED = "state_stall_excluded"
         private const val STATE_ORIENTATION_LOCKED = "state_orientation_locked"
+        private const val STATE_ORIENTATION_MODE_OVERRIDE = "state_orientation_mode_override"
         private const val PROGRESS_INTERVAL_MS = 15_000L
 
         const val MENU_SOURCES = 1
         const val MENU_QUALITY = 4
         const val MENU_OPEN_IN_BROWSER = 2
         const val MENU_COPY_LINK = 3
-        const val MENU_ORIENTATION_LOCK = 5
+        const val MENU_ORIENTATION = 5
 
         internal const val WEB_TOOLBAR_AUTO_HIDE_MS = 3_500L
         internal const val DEFAULT_WEB_SOURCE_STRIP_SELECTOR = "#kp-bar, ul.muvipro-player-tabs"
@@ -218,6 +220,41 @@ class VideoPlayerActivity : AppCompatActivity() {
             ORIENTATION_MODE_LANDSCAPE -> ORIENTATION_MODE_LANDSCAPE
             else -> ORIENTATION_MODE_AUTO
         }
+
+        /**
+         * Item 151 — restore the in-player orientation pick across activity
+         * recreation (a mode switch itself recreates the activity). Null or
+         * blank stays null (fall back to the launch intent); anything else
+         * goes through [normalizeOrientationMode] so invalid strings land
+         * safely on `auto`. Pure so it is unit-testable.
+         */
+        internal fun restoreOrientationModeOverride(saved: String?): String? =
+            saved?.takeIf { it.isNotBlank() }?.let { normalizeOrientationMode(it) }
+
+        /**
+         * Item 151 — display name + overflow label for the 3-way in-player
+         * orientation picker. Pure so it is unit-testable.
+         */
+        internal fun orientationDisplayName(mode: String): String =
+            when (normalizeOrientationMode(mode)) {
+                ORIENTATION_MODE_PORTRAIT -> "Portrait"
+                ORIENTATION_MODE_LANDSCAPE -> "Landscape"
+                else -> "Auto"
+            }
+
+        internal fun orientationMenuLabel(mode: String): String =
+            "Orientation: ${orientationDisplayName(mode)}"
+
+        /**
+         * Item 151 — single Sources control rule. The toolbar [MENU_SOURCES]
+         * owns Sources whenever it is visible; the floating chip only
+         * surfaces when the toolbar is GONE (fullscreen/landscape) and
+         * there is actually a choice to offer. Pure so it is unit-testable.
+         */
+        internal fun shouldShowSourcesChip(
+            toolbarVisible: Boolean,
+            hasSelectable: Boolean,
+        ): Boolean = !toolbarVisible && hasSelectable
 
         /**
          * True for retryable transport failures: connection loss/timeout.
@@ -414,6 +451,7 @@ class VideoPlayerActivity : AppCompatActivity() {
         sourcesChip?.let { return it }
         val chip = TextView(this).apply {
             text = intent.getStringExtra(EXTRA_SOURCES_LABEL) ?: "Sources"
+            visibility = View.GONE
             setTextColor(Color.WHITE)
             background = GradientDrawable().apply {
                 setColor(Color.argb(195, 24, 24, 32))
@@ -441,6 +479,33 @@ class VideoPlayerActivity : AppCompatActivity() {
 
     private fun hasSelectableSources(): Boolean =
         sources.size > 1 || webSources.isNotEmpty() || !fallbackPageUrl.isNullOrBlank()
+
+    /** Enforce the single-Sources-control rule on the floating chip. */
+    private fun updateSourcesChipVisibility() {
+        val chip = sourcesChip ?: return
+        chip.visibility =
+            if (
+                shouldShowSourcesChip(
+                    toolbarVisible = toolbar.visibility == View.VISIBLE,
+                    hasSelectable = hasSelectableSources(),
+                )
+            ) {
+                View.VISIBLE
+            } else {
+                View.GONE
+            }
+        if (chip.visibility == View.VISIBLE) chip.bringToFront()
+    }
+
+    /** Create the chip if Sources are on offer, then enforce the single-control rule. */
+    private fun syncSourcesChip() {
+        if (hasSelectableSources()) {
+            ensureSourcesChip()
+            updateSourcesChipVisibility()
+        } else {
+            sourcesChip?.visibility = View.GONE
+        }
+    }
 
     /** Centered indeterminate spinner shown while ExoPlayer is BUFFERING. */
     private fun ensureBufferingSpinner(): android.widget.ProgressBar {
@@ -553,10 +618,16 @@ class VideoPlayerActivity : AppCompatActivity() {
      * consulted by [applyOrientationPreference] on every writer path
      * (onCreate, Media3 fullscreen toggle, WebView custom-view show/hide,
      * per-session lock toggle).
+     *
+     * Item 151 — the in-player Orientation picker overrides this for the
+     * current session only ([orientationModeOverride]); the saved default
+     * stays in Settings -> Video Relay, so no Flutter channel churn.
      */
-    private val orientationMode: String by lazy {
-        normalizeOrientationMode(intent.getStringExtra(EXTRA_ORIENTATION_MODE))
-    }
+    private var orientationModeOverride: String? = null
+
+    private fun currentOrientationMode(): String =
+        orientationModeOverride
+            ?: normalizeOrientationMode(intent.getStringExtra(EXTRA_ORIENTATION_MODE))
 
     private var trackingSessionId: String? = null
     private var pendingInitialSeekMs: Long = 0L
@@ -644,8 +715,20 @@ class VideoPlayerActivity : AppCompatActivity() {
         }
 
         toolbar = Toolbar(this).apply {
-            setBackgroundColor(Color.argb(180, 0, 0, 0))
-            setTitleTextColor(Color.WHITE)
+            // Item 151 — warm-dark vertical scrim (DESIGN.md tokens) instead
+            // of the flat template bar: #E61C1816 top -> #991C1816 mid ->
+            // transparent bottom.
+            background = GradientDrawable(
+                GradientDrawable.Orientation.TOP_BOTTOM,
+                intArrayOf(
+                    Color.parseColor("#E61C1816"),
+                    Color.parseColor("#991C1816"),
+                    Color.TRANSPARENT,
+                ),
+            )
+            popupTheme = R.style.Theme_KuronVideoPlayer_Popup
+            setTitleTextColor(Color.parseColor("#D4CCC4"))
+            setTitleTextAppearance(context, R.style.TextAppearance_KuronVideoPlayer_Title)
             title = intent.getStringExtra(EXTRA_TITLE).orEmpty()
         }
         root.addView(
@@ -658,6 +741,15 @@ class VideoPlayerActivity : AppCompatActivity() {
         setContentView(root)
         setSupportActionBar(toolbar)
         supportActionBar?.setDisplayHomeAsUpEnabled(true)
+        // Warm-dark icon tint so nav/overflow never render black-on-dark.
+        toolbar.navigationIcon?.setColorFilter(
+            Color.parseColor("#D4CCC4"),
+            PorterDuff.Mode.SRC_IN,
+        )
+        toolbar.overflowIcon?.setColorFilter(
+            Color.parseColor("#D4CCC4"),
+            PorterDuff.Mode.SRC_IN,
+        )
 
         if (savedInstanceState != null) {
             savedInstanceState.getStringArrayList(STATE_STALL_EXCLUDED)?.let { saved ->
@@ -669,6 +761,9 @@ class VideoPlayerActivity : AppCompatActivity() {
                 )
             }
             orientationLocked = savedInstanceState.getBoolean(STATE_ORIENTATION_LOCKED, false)
+            orientationModeOverride = restoreOrientationModeOverride(
+                savedInstanceState.getString(STATE_ORIENTATION_MODE_OVERRIDE),
+            )
             trackingSessionId = savedInstanceState.getString(STATE_SESSION_ID) ?: trackingSessionId
             pendingInitialSeekMs = savedInstanceState.getLong(STATE_INITIAL_SEEK_MS, pendingInitialSeekMs)
             initialSeekApplied = savedInstanceState.getBoolean(STATE_INITIAL_SEEK_APPLIED, false)
@@ -894,12 +989,10 @@ class VideoPlayerActivity : AppCompatActivity() {
             }
             setControllerVisibilityListener(
                 PlayerView.ControllerVisibilityListener { visibility ->
-                    sourcesChip?.visibility =
-                        if (visibility == View.VISIBLE && hasSelectableSources()) {
-                            View.VISIBLE
-                        } else {
-                            View.GONE
-                        }
+                    // The toolbar owns Sources while visible; the chip only
+                    // surfaces when the toolbar is GONE (fullscreen/landscape).
+                    if (visibility == View.VISIBLE) updateSourcesChipVisibility()
+                    else sourcesChip?.visibility = View.GONE
                 }
             )
         }
@@ -907,9 +1000,7 @@ class VideoPlayerActivity : AppCompatActivity() {
         root.addView(pv, 0)
         ensureBufferingSpinner()
         toolbar.bringToFront()
-        if (hasSelectableSources()) {
-            ensureSourcesChip()
-        }
+        syncSourcesChip()
         playerView = pv
         exoPlayer = player
         return player
@@ -937,6 +1028,7 @@ class VideoPlayerActivity : AppCompatActivity() {
         // Media3, which owns its own controller visibility.
         cancelWebToolbarAutoHide()
         if (!isNativeFullscreen) toolbar.visibility = View.VISIBLE
+        updateSourcesChipVisibility()
         // A new URL starts from Auto: drop any stale manual height override.
         selectedQualityHeight = null
         clearVideoOverride(player)
@@ -1127,12 +1219,7 @@ class VideoPlayerActivity : AppCompatActivity() {
                             if (activeWebPageUrl == null) return@runOnUiThread
                             webSources = parsed
                             invalidateOptionsMenu()
-                            if (toolbar.visibility == View.VISIBLE && hasSelectableSources()) {
-                                ensureSourcesChip().apply {
-                                    visibility = View.VISIBLE
-                                    bringToFront()
-                                }
-                            }
+                            syncSourcesChip()
                         }
                     }
                 },
@@ -1373,6 +1460,7 @@ class VideoPlayerActivity : AppCompatActivity() {
             toolbar.visibility = View.GONE
             root.setPadding(0, 0, 0, 0)
             applyOrientationPreference()
+            updateSourcesChipVisibility()
             @Suppress("DEPRECATION")
             window.decorView.systemUiVisibility = (
                 View.SYSTEM_UI_FLAG_LAYOUT_STABLE
@@ -1387,6 +1475,7 @@ class VideoPlayerActivity : AppCompatActivity() {
             if (activeWebPageUrl != null) revealWebToolbar()
             root.setPadding(barPadding[0], barPadding[1], barPadding[2], barPadding[3])
             applyOrientationPreference()
+            updateSourcesChipVisibility()
             @Suppress("DEPRECATION")
             window.decorView.systemUiVisibility = View.SYSTEM_UI_FLAG_VISIBLE
         }
@@ -1397,7 +1486,7 @@ class VideoPlayerActivity : AppCompatActivity() {
         requestedOrientation = resolveRequestedOrientation(
             orientationLocked = orientationLocked,
             fullscreenVideoActive = isNativeFullscreen || customView != null,
-            orientationMode = orientationMode,
+            orientationMode = currentOrientationMode(),
         )
     }
 
@@ -1412,6 +1501,7 @@ class VideoPlayerActivity : AppCompatActivity() {
         if (isLandscape) {
             toolbar.visibility = View.GONE
             root.setPadding(0, 0, 0, 0)
+            updateSourcesChipVisibility()
             @Suppress("DEPRECATION")
             window.decorView.systemUiVisibility = (
                 View.SYSTEM_UI_FLAG_LAYOUT_STABLE
@@ -1425,6 +1515,7 @@ class VideoPlayerActivity : AppCompatActivity() {
             toolbar.visibility = View.VISIBLE
             if (activeWebPageUrl != null) revealWebToolbar()
             root.setPadding(barPadding[0], barPadding[1], barPadding[2], barPadding[3])
+            updateSourcesChipVisibility()
             @Suppress("DEPRECATION")
             window.decorView.systemUiVisibility = View.SYSTEM_UI_FLAG_VISIBLE
         }
@@ -1674,6 +1765,27 @@ class VideoPlayerActivity : AppCompatActivity() {
         )
     }
 
+    /**
+     * Item 151 — in-player Auto / Portrait / Landscape picker. The pick
+     * applies to this session immediately (clearing any conflicting
+     * per-session lock); the saved default stays in Settings -> Video Relay.
+     */
+    private fun showOrientationPickerSheet() {
+        val modes = listOf(ORIENTATION_MODE_AUTO, ORIENTATION_MODE_PORTRAIT, ORIENTATION_MODE_LANDSCAPE)
+        showDarkPickerSheet(
+            title = "Orientation",
+            options = modes.map { mode ->
+                orientationDisplayName(mode) to {
+                    orientationLocked = false
+                    orientationModeOverride = mode
+                    applyOrientationPreference()
+                    invalidateOptionsMenu()
+                }
+            },
+            checkedIndex = modes.indexOf(currentOrientationMode()).coerceAtLeast(0),
+        )
+    }
+
     private fun showDarkPickerSheet(
         title: String,
         options: List<Pair<String, () -> Unit>>,
@@ -1691,7 +1803,7 @@ class VideoPlayerActivity : AppCompatActivity() {
             val padBot = (18 * d).toInt()
             setPadding(padH, padTop, padH, padBot)
             background = GradientDrawable().apply {
-                setColor(Color.parseColor("#181820"))
+                setColor(Color.parseColor("#1C1816"))
                 val r = 20f * d
                 cornerRadii = floatArrayOf(r, r, r, r, 0f, 0f, 0f, 0f)
             }
@@ -1704,14 +1816,14 @@ class VideoPlayerActivity : AppCompatActivity() {
         }
         val titleView = TextView(this).apply {
             text = title
-            setTextColor(Color.WHITE)
+            setTextColor(Color.parseColor("#D4CCC4"))
             textSize = 16f
             setTypeface(typeface, android.graphics.Typeface.BOLD)
             layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
         }
         val closeBtn = TextView(this).apply {
             text = "✕"
-            setTextColor(Color.parseColor("#B0B0C0"))
+            setTextColor(Color.parseColor("#8A7F78"))
             textSize = 16f
             setPadding((10 * d).toInt(), (4 * d).toInt(), (6 * d).toInt(), (4 * d).toInt())
             setOnClickListener { dialog.dismiss() }
@@ -1739,12 +1851,14 @@ class VideoPlayerActivity : AppCompatActivity() {
                 }
                 background = GradientDrawable().apply {
                     setColor(
-                        if (selected) Color.parseColor("#2A2226")
-                        else Color.parseColor("#23232E"),
+                        if (selected) Color.parseColor("#2A2522")
+                        else Color.parseColor("#221E1C"),
                     )
                     cornerRadius = 12f * d
                     if (selected) {
-                        setStroke((1.5f * d).toInt(), Color.parseColor("#FF7043"))
+                        setStroke((1.5f * d).toInt(), Color.parseColor("#F1958E"))
+                    } else {
+                        setStroke((1 * d).toInt(), Color.parseColor("#4A3D36"))
                     }
                 }
                 setOnClickListener {
@@ -1754,7 +1868,7 @@ class VideoPlayerActivity : AppCompatActivity() {
             }
             val labelView = TextView(this).apply {
                 text = label
-                setTextColor(if (selected) Color.parseColor("#FFAB91") else Color.WHITE)
+                setTextColor(if (selected) Color.parseColor("#F1958E") else Color.parseColor("#D4CCC4"))
                 textSize = 14f
                 layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
             }
@@ -1762,7 +1876,7 @@ class VideoPlayerActivity : AppCompatActivity() {
             if (selected) {
                 val check = TextView(this).apply {
                     text = "✓"
-                    setTextColor(Color.parseColor("#FF7043"))
+                    setTextColor(Color.parseColor("#F1958E"))
                     textSize = 15f
                     setTypeface(typeface, android.graphics.Typeface.BOLD)
                 }
@@ -1869,9 +1983,9 @@ class VideoPlayerActivity : AppCompatActivity() {
         }
         menu.add(
             0,
-            MENU_ORIENTATION_LOCK,
+            MENU_ORIENTATION,
             4,
-            if (orientationLocked) "Unlock Orientation" else "Lock Orientation",
+            orientationMenuLabel(currentOrientationMode()),
         ).setShowAsAction(MenuItem.SHOW_AS_ACTION_NEVER)
         return true
     }
@@ -1881,8 +1995,8 @@ class VideoPlayerActivity : AppCompatActivity() {
         menu.findItem(MENU_QUALITY)?.isVisible =
             VideoQualitySelector.hasMultipleHeights(qualityLevels) ||
                 progressiveQualityOptions().isNotEmpty()
-        menu.findItem(MENU_ORIENTATION_LOCK)?.title =
-            if (orientationLocked) "Unlock Orientation" else "Lock Orientation"
+        menu.findItem(MENU_ORIENTATION)?.title =
+            orientationMenuLabel(currentOrientationMode())
         return super.onPrepareOptionsMenu(menu)
     }
 
@@ -1900,10 +2014,8 @@ class VideoPlayerActivity : AppCompatActivity() {
                 showQualityDialog()
                 true
             }
-            MENU_ORIENTATION_LOCK -> {
-                orientationLocked = !orientationLocked
-                applyOrientationPreference()
-                invalidateOptionsMenu()
+            MENU_ORIENTATION -> {
+                showOrientationPickerSheet()
                 true
             }
             MENU_COPY_LINK -> {
@@ -1948,6 +2060,7 @@ class VideoPlayerActivity : AppCompatActivity() {
     override fun onSaveInstanceState(outState: Bundle) {
         super.onSaveInstanceState(outState)
         outState.putBoolean(STATE_ORIENTATION_LOCKED, orientationLocked)
+        orientationModeOverride?.let { outState.putString(STATE_ORIENTATION_MODE_OVERRIDE, it) }
         outState.putString(STATE_SESSION_ID, trackingSessionId)
         outState.putLong(STATE_INITIAL_SEEK_MS, pendingInitialSeekMs)
         outState.putBoolean(STATE_INITIAL_SEEK_APPLIED, initialSeekApplied)

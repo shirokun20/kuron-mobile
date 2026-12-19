@@ -5,14 +5,50 @@
 
       `Theme.AppCompat.NoActionBar` is a *light* theme, so it tints the
       navigation icon and the overflow dots with `colorControlNormal` (dark
-      grey). On this activity's black toolbar those icons render as black on
+      grey). On this activity's dark toolbar those icons render as black on
       black and the header reads as missing entirely, which is exactly what
       it did before this style existed. Only the player uses it; the login
       and CAPTCHA activities stay on the light themes they already had.
+
+      Item 151 — the overflow popup fell back to the light theme on dark
+      video, rendering "Copy Link" and orientation entries dim/washed out.
+      The popup + action-menu styles below keep everything warm-dark
+      (DESIGN.md: surface #221E1C, border #4A3D36, text #D4CCC4, coral
+      accent #F1958E) and disable AppCompat's default action-button
+      allCaps so "Sources" keeps clean title-case.
     -->
     <style name="Theme.KuronVideoPlayer" parent="Theme.AppCompat.NoActionBar">
         <item name="android:windowBackground">@android:color/black</item>
         <item name="colorControlNormal">@android:color/white</item>
         <item name="android:textColorPrimary">@android:color/white</item>
+        <item name="popupTheme">@style/Theme.KuronVideoPlayer.Popup</item>
+        <item name="actionBarPopupTheme">@style/Theme.KuronVideoPlayer.Popup</item>
+        <item name="actionMenuTextAppearance">@style/TextAppearance.KuronVideoPlayer.ActionMenu</item>
+        <item name="android:popupMenuStyle">@style/Widget.KuronVideoPlayer.PopupMenu</item>
+        <item name="popupMenuStyle">@style/Widget.KuronVideoPlayer.PopupMenu</item>
+    </style>
+
+    <!-- Dark overflow popup: warm-dark surface, crisp enabled text, coral accent. -->
+    <style name="Theme.KuronVideoPlayer.Popup" parent="ThemeOverlay.AppCompat.Dark">
+        <item name="android:textColor">#D4CCC4</item>
+        <item name="android:colorBackground">#221E1C</item>
+        <item name="android:colorAccent">#F1958E</item>
+        <item name="colorAccent">#F1958E</item>
+    </style>
+
+    <style name="Widget.KuronVideoPlayer.PopupMenu" parent="Widget.AppCompat.PopupMenu">
+        <item name="android:popupBackground">@drawable/video_player_popup_bg</item>
+    </style>
+
+    <!-- Title-case action buttons (SHOW_AS_ACTION_IF_ROOM) + warm-dark text. -->
+    <style name="TextAppearance.KuronVideoPlayer.ActionMenu" parent="TextAppearance.AppCompat.Widget.ActionBar.Menu">
+        <item name="android:textAllCaps">false</item>
+        <item name="android:textColor">#D4CCC4</item>
+    </style>
+
+    <!-- Header title: slightly refined size, warm-dark text (DESIGN.md). -->
+    <style name="TextAppearance.KuronVideoPlayer.Title" parent="TextAppearance.Widget.AppCompat.Toolbar.Title">
+        <item name="android:textColor">#D4CCC4</item>
+        <item name="android:textSize">17sp</item>
     </style>
 </resources>
