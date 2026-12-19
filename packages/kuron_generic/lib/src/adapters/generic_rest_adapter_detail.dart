@@ -527,11 +527,15 @@ extension _GenericRestDetail on GenericRestAdapter {
               rawConfig,
             );
           }
+          result[fieldName] = _applyRestSplitDelimiterIfConfigured(
+            result[fieldName],
+            def,
+          );
 
           // Support field composition: compose `id` from `$.id` + `$.key`.
           // Config: `"id": { "selector": "$.id", "composeWith": { "field": "key", "joiner": "/" } }`
           final composeWith = def['composeWith'] as Map<String, dynamic>?;
-          if (composeWith != null) {
+          if (composeWith != null && result[fieldName] is! List) {
             final sourceField = composeWith['field'] as String? ?? '';
             final joiner = composeWith['joiner'] as String? ?? '/';
             if (sourceField.isNotEmpty) {
@@ -555,7 +559,9 @@ extension _GenericRestDetail on GenericRestAdapter {
           // `service`/`user` defs in the same `fields` map. Any missing or
           // empty part keeps the plain extracted value.
           final composeTemplate = def['composeTemplate'] as String?;
-          if (composeTemplate != null && composeTemplate.isNotEmpty) {
+          if (composeTemplate != null &&
+              composeTemplate.isNotEmpty &&
+              result[fieldName] is! List) {
             final composed = _composeIdTemplate(
               composeTemplate,
               fieldName,
@@ -1056,4 +1062,54 @@ extension _GenericRestDetail on GenericRestAdapter {
     );
     return const [];
   }
+}
+
+const int _maxRestSplitDelimiterItems = 128;
+
+/// Splits an extracted scalar string or iterable of strings on a configured
+/// `splitDelimiter` (e.g. `","`), trimming each part, dropping empty items,
+/// and deduplicating while preserving first-seen order.
+///
+/// Leaves [value] untouched when `splitDelimiter` is absent or empty, or when
+/// [value] is `null`. Output length is capped at [_maxRestSplitDelimiterItems].
+dynamic _applyRestSplitDelimiterIfConfigured(
+  dynamic value,
+  Map<String, dynamic> def,
+) {
+  final rawDelimiter = def['splitDelimiter'];
+  if (rawDelimiter is! String || rawDelimiter.isEmpty) return value;
+  if (value == null) return null;
+
+  final seen = <String>{};
+  final out = <String>[];
+
+  void appendSplit(String input) {
+    var start = 0;
+    while (out.length < _maxRestSplitDelimiterItems) {
+      final idx = input.indexOf(rawDelimiter, start);
+      final part = idx == -1
+          ? input.substring(start)
+          : input.substring(start, idx);
+      final trimmed = part.trim();
+      if (trimmed.isNotEmpty && seen.add(trimmed)) {
+        out.add(trimmed);
+      }
+      if (idx == -1) break;
+      start = idx + rawDelimiter.length;
+    }
+  }
+
+  if (value is String) {
+    appendSplit(value);
+    return out;
+  }
+  if (value is Iterable) {
+    for (final item in value) {
+      if (out.length >= _maxRestSplitDelimiterItems) break;
+      if (item == null) continue;
+      appendSplit(item.toString());
+    }
+    return out;
+  }
+  return value;
 }
