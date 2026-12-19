@@ -9,6 +9,7 @@ class ChapterData extends Equatable {
     this.videoUrls = const [],
     this.videoSources = const [],
     this.fallbackPageUrl,
+    this.textPageUrl,
     this.videoIndex,
     this.videoReferer,
     this.videoSubtitles = const [],
@@ -32,6 +33,11 @@ class ChapterData extends Equatable {
   /// Canonical episode/movie page URL used when native extraction fails or the
   /// user explicitly falls back to the webpage.
   final String? fallbackPageUrl;
+
+  /// Canonical same-origin chapter URL for explicitly marked text-only
+  /// chapters (e.g., prose novels on mixed comic/novel sources). Keeps
+  /// [hasVideo] false so text chapters never enter the video player UI.
+  final String? textPageUrl;
 
   /// Where the stream sits in the chapter's own order: how many pages come
   /// before it, counted with the chapter's own image selector.
@@ -60,6 +66,11 @@ class ChapterData extends Equatable {
       videoSources.isNotEmpty ||
       videoUrls.isNotEmpty ||
       (fallbackPageUrl?.trim().isNotEmpty ?? false);
+
+  /// True only when the chapter carries no images and no playable video, and
+  /// an explicit per-chapter rule verified a text-only chapter URL.
+  bool get isTextChapter =>
+      images.isEmpty && !hasVideo && (textPageUrl?.trim().isNotEmpty ?? false);
 
   int get videoCount => effectiveVideoSources.length;
 
@@ -112,6 +123,7 @@ class ChapterData extends Equatable {
     videoUrls,
     videoSources,
     fallbackPageUrl,
+    textPageUrl,
     videoIndex,
     videoReferer,
     videoSubtitles,

@@ -1,4 +1,7 @@
+import 'dart:io';
+
 import 'package:bloc_test/bloc_test.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:kuron_core/kuron_core.dart' as core;
@@ -580,6 +583,87 @@ void main() {
 
         expect(find.byType(DetailContentView), findsOneWidget);
         expect(find.byType(VideoDetailView), findsNothing);
+      },
+    );
+  });
+
+  group('DetailScreen.resolveActionFailureMessageForTesting', () {
+    Content sampleContent() => Content(
+      id: 'sample-1',
+      sourceId: 'enthunderscanscom',
+      title: 'Sample',
+      coverUrl: 'https://example.invalid/c.jpg',
+      tags: const [],
+      artists: const [],
+      characters: const [],
+      parodies: const [],
+      groups: const [],
+      language: 'en',
+      pageCount: 0,
+      imageUrls: const [],
+      uploadDate: DateTime(2026),
+    );
+
+    testWidgets(
+      'distinguishes empty chapter, browser launch failure, and network error',
+      (tester) async {
+        late AppLocalizations l10n;
+        await tester.pumpWidget(
+          MaterialApp(
+            localizationsDelegates: AppLocalizations.localizationsDelegates,
+            supportedLocales: AppLocalizations.supportedLocales,
+            home: Builder(
+              builder: (context) {
+                l10n = AppLocalizations.of(context)!;
+                return const SizedBox.shrink();
+              },
+            ),
+          ),
+        );
+
+        final emptyFailure = DetailActionFailure(
+          message: 'Failed to load chapter images',
+          content: sampleContent(),
+          isFavorited: false,
+          lastUpdated: DateTime(2026),
+        );
+        expect(
+          DetailScreen.resolveActionFailureMessageForTesting(
+            emptyFailure,
+            l10n,
+          ),
+          l10n.failedLoadChapterImages,
+        );
+
+        final browserFailure = DetailActionFailure(
+          message: 'failedOpenBrowser',
+          content: sampleContent(),
+          isFavorited: false,
+          lastUpdated: DateTime(2026),
+          error: MissingPluginException('No native bridge'),
+        );
+        expect(
+          DetailScreen.resolveActionFailureMessageForTesting(
+            browserFailure,
+            l10n,
+          ),
+          l10n.failedToOpenBrowser,
+        );
+
+        final networkFailure = DetailActionFailure(
+          message: 'failedOpenChapter',
+          content: sampleContent(),
+          isFavorited: false,
+          lastUpdated: DateTime(2026),
+          error: const SocketException('offline'),
+        );
+        expect(
+          DetailScreen.resolveActionFailureMessageForTesting(
+            networkFailure,
+            l10n,
+          ),
+          l10n.errorNetwork,
+        );
       },
     );
   });

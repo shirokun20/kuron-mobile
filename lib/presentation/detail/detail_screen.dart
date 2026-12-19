@@ -212,6 +212,30 @@ class DetailScreen extends StatefulWidget {
     return (content.subTitle ?? '').trim();
   }
 
+  /// Resolves a user-facing message for [DetailActionFailure], keeping empty
+  /// non-exception chapter loads and browser launch failures distinct from
+  /// unknown errors.
+  @visibleForTesting
+  static String resolveActionFailureMessageForTesting(
+    DetailActionFailure state,
+    AppLocalizations l10n,
+  ) {
+    if (state.needsLogin) {
+      return l10n.loginRequiredForAction;
+    }
+    if (state.message == 'failedOpenBrowser') {
+      return l10n.failedToOpenBrowser;
+    }
+    if (state.error == null) {
+      if (state.message == 'Failed to load chapter images' ||
+          state.message == 'failedLoadChapterImages') {
+        return l10n.failedLoadChapterImages;
+      }
+      return l10n.errorUnknown;
+    }
+    return ErrorMessageUtils.getFriendlyErrorMessage(state.error, l10n);
+  }
+
   /// First requested chapter language normalized for chip matching
   /// (e.g. `Indonesian` → `id`). Skips blanks, `unknown`, and the `all`
   /// sentinel. Null means "no preference": the chapter section keeps its
@@ -330,8 +354,8 @@ class _DetailScreenState extends State<DetailScreen> {
       return;
     }
 
-    final message = ErrorMessageUtils.getFriendlyErrorMessage(
-      state.error,
+    final message = DetailScreen.resolveActionFailureMessageForTesting(
+      state,
       l10n,
     );
     final messenger = ScaffoldMessenger.of(context);

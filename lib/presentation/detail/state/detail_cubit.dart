@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:dio/dio.dart';
 import 'package:flutter/services.dart';
+import 'package:kuron_generic/kuron_generic.dart' show ReaderContentFilter;
 import 'package:kuron_native/kuron_native.dart';
 import 'package:kuron_special/kuron_special.dart';
 import 'package:url_launcher/url_launcher.dart';
@@ -107,6 +108,28 @@ bool isChapterReadable({
   required List<String> images,
   required int streamCount,
 }) => images.isNotEmpty || streamCount > 0;
+
+/// Returns the normalized HTTP(S) URL for an explicitly verified text-only
+/// chapter only when it has no images or video and matches [sourceBaseUrl]'s
+/// exact origin. Fails closed (returns null) for any foreign, unsafe, or
+/// malformed URL.
+String? authorizedTextChapterUrl(ChapterData? data, {String? sourceBaseUrl}) {
+  if (data == null || !data.isTextChapter) return null;
+  final rawUrl = data.textPageUrl?.trim() ?? '';
+  final targetUri = Uri.tryParse(rawUrl);
+  final baseUri = Uri.tryParse(sourceBaseUrl?.trim() ?? '');
+  if (baseUri == null ||
+      targetUri == null ||
+      (baseUri.scheme != 'http' && baseUri.scheme != 'https') ||
+      (targetUri.scheme != 'http' && targetUri.scheme != 'https') ||
+      baseUri.host.isEmpty ||
+      targetUri.host.isEmpty ||
+      targetUri.userInfo.isNotEmpty ||
+      targetUri.origin != baseUri.origin) {
+    return null;
+  }
+  return targetUri.toString();
+}
 
 List<Chapter> mergeChaptersById(
   List<Chapter> existing,
@@ -1318,35 +1341,11 @@ class DetailCubit extends BaseCubit<DetailState> {
         // the flag) and offline copies above keep their original behavior.
         final visibleReader = source is WebViewDomReaderSource ? source : null;
         if (visibleReader != null && visibleReader.visibleOnly) {
-          try {
-            await _visibleReaderLauncher(
-              url: visibleReader.pageUrlFor(chapter.id),
-              readerSession: true,
-              hideSelectors:
-                  visibleReader.contentFilter?.hideSelectors ?? const [],
-            );
-          } catch (e) {
-            logger.e('Failed to open visible reader: $e');
-            emit(
-              DetailActionFailure(
-                message: 'failedOpenBrowser',
-                content: currentState.content,
-                isFavorited: currentState.isFavorited,
-                lastUpdated: currentState.lastUpdated,
-                imageMetadata: currentState.imageMetadata,
-                chapterHistory: currentState.chapterHistory,
-                relatedContent: currentState.relatedContent,
-                comments: currentState.comments,
-                videoState: currentState.videoState,
-                error: e,
-              ),
-            );
-
-            // Return to clean state so subsequent clicks work even if
-            // error repeats
-            emit(currentState);
-          }
-          if (!isClosed) emit(currentState);
+          await _launchVisibleReaderSession(
+            currentState,
+            url: visibleReader.pageUrlFor(chapter.id),
+            hideSelectors: visibleReader.contentFilter?.hideSelectors,
+          );
           return;
         }
         logInfo('📡 Fetching chapter from online API');
@@ -1366,6 +1365,25 @@ class DetailCubit extends BaseCubit<DetailState> {
       }
 
       if (isClosed) return;
+
+      if (chapterData != null && chapterData.isTextChapter) {
+        final rawConfig = _remoteConfigService?.getRawConfig(
+          currentState.content.sourceId,
+        );
+        final textUrl = authorizedTextChapterUrl(
+          chapterData,
+          sourceBaseUrl: source?.baseUrl ?? rawConfig?['baseUrl']?.toString(),
+        );
+        if (textUrl != null) {
+          final selectors = _resolveReaderHideSelectors(rawConfig);
+          await _launchVisibleReaderSession(
+            currentState,
+            url: textUrl,
+            hideSelectors: selectors,
+          );
+          return;
+        }
+      }
 
       // A stream-only chapter (video/HLS, issue #68) has no pages at all and
       // is still perfectly readable — the reader plays it. Reject only when
@@ -1457,6 +1475,57 @@ class DetailCubit extends BaseCubit<DetailState> {
         ),
       );
     }
+  }
+
+  List<String> _resolveReaderHideSelectors(Map<String, dynamic>? rawConfig) {
+    final scraper = rawConfig?['scraper'];
+    if (scraper is! Map) return const [];
+    final selectors = scraper['selectors'];
+    if (selectors is! Map) return const [];
+    final reader = selectors['reader'];
+    if (reader is! Map) return const [];
+    return ReaderContentFilter.parse(reader['contentFilter'])?.hideSelectors ??
+        const [];
+  }
+
+  Future<void> _launchVisibleReaderSession(
+    DetailLoaded currentState, {
+    required String url,
+    List<String>? hideSelectors,
+  }) async {
+    try {
+      await _visibleReaderLauncher(
+        url: url,
+        readerSession: true,
+        hideSelectors: hideSelectors ?? const [],
+      );
+    } catch (e) {
+      if (e is OperationCancelledException ||
+          (e is DioException && e.type == DioExceptionType.cancel)) {
+        if (!isClosed) emit(currentState);
+        return;
+      }
+      logger.e('Failed to open visible reader: $e');
+      if (!isClosed) {
+        emit(
+          DetailActionFailure(
+            message: 'failedOpenBrowser',
+            content: currentState.content,
+            isFavorited: currentState.isFavorited,
+            lastUpdated: currentState.lastUpdated,
+            imageMetadata: currentState.imageMetadata,
+            chapterHistory: currentState.chapterHistory,
+            relatedContent: currentState.relatedContent,
+            comments: currentState.comments,
+            videoState: currentState.videoState,
+            error: e,
+          ),
+        );
+        emit(currentState);
+      }
+      return;
+    }
+    if (!isClosed) emit(currentState);
   }
 
   // Reset state after navigation

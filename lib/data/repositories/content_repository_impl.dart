@@ -931,7 +931,9 @@ class ContentRepositoryImpl implements ContentRepository {
     required ChapterData result,
   }) async {
     try {
-      if (result.images.isNotEmpty || result.videoUrls.isNotEmpty) {
+      if (result.images.isNotEmpty ||
+          result.videoUrls.isNotEmpty ||
+          result.isTextChapter) {
         _healthTracker.markSuccess(sourceId, 'reader');
         await _anomalyStore.resetFeature(sourceId, 'reader-empty');
         return;

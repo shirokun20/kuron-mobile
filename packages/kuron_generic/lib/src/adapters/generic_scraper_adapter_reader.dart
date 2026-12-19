@@ -402,6 +402,7 @@ extension _GenericScraperReader on GenericScraperAdapter {
       }
 
       var workingUrl = url;
+      Uri? workingRealUri = response.realUri;
       // ponytail: mangareader themes stash chapter <img> inside
       // <noscript> (JS swaps them in). The HTML parser treats noscript
       // content as text, so unwrap the tags to expose the images.
@@ -463,6 +464,7 @@ extension _GenericScraperReader on GenericScraperAdapter {
             ),
           );
           workingUrl = resolvedReaderPageUrl;
+          workingRealUri = readerPageResponse.realUri;
           workingHtmlContent = readerPageResponse.data ?? '';
           workingDoc = _parser.parse(workingHtmlContent);
         }
@@ -471,6 +473,7 @@ extension _GenericScraperReader on GenericScraperAdapter {
       List<String> imageUrls = [];
       String? nextId;
       String? prevId;
+      Map<String, dynamic>? tsReaderData;
 
       // 1. Try ts_reader regex extraction first.
       final regexStr = readerConfig['tsReaderRegex'] as String?;
@@ -487,6 +490,7 @@ extension _GenericScraperReader on GenericScraperAdapter {
                 .replaceAll(r'\"', '"');
             try {
               final data = json.decode(cleanJson) as Map<String, dynamic>;
+              tsReaderData = data;
               final sources = data['sources'] as List<dynamic>?;
               if (sources != null && sources.isNotEmpty) {
                 final first = sources[0] as Map<String, dynamic>;
@@ -1704,11 +1708,35 @@ extension _GenericScraperReader on GenericScraperAdapter {
         readerConfig['imageHostRewrite'],
       );
 
+      String? textPageUrl;
+      if (imageUrls.isEmpty &&
+          videoUrls.isEmpty &&
+          videoSources.isEmpty &&
+          (fallbackPage == null || fallbackPage.isEmpty)) {
+        final textRule = ReaderTextChapterRule.tryParse(
+          readerConfig['textChapter'],
+        );
+        if (textRule != null &&
+            textRule.matches(doc: workingDoc, tsReaderData: tsReaderData)) {
+          textPageUrl = _resolveAuthorizedTextChapterUrl(
+            workingUrl: workingUrl,
+            rawConfig: rawConfig,
+            responseRealUri: workingRealUri,
+          );
+          if (textPageUrl != null) {
+            _logger.i(
+              '$_sourceId text-only chapter verified via declarative marker',
+            );
+          }
+        }
+      }
+
       return ChapterData(
         images: imageUrls,
         videoUrls: videoUrls,
         videoSources: videoSources,
         fallbackPageUrl: fallbackPage,
+        textPageUrl: textPageUrl,
         videoIndex: videoIndex,
         videoReferer: videoReferer,
         videoSubtitles: videoSubtitles,
@@ -1753,6 +1781,34 @@ extension _GenericScraperReader on GenericScraperAdapter {
       );
       return null;
     }
+  }
+
+  String? _resolveAuthorizedTextChapterUrl({
+    required String workingUrl,
+    required Map<String, dynamic> rawConfig,
+    Uri? responseRealUri,
+  }) {
+    final baseRaw =
+        rawConfig['baseUrl']?.toString().trim() ?? _urlBuilder.baseUrl.trim();
+    final baseUri = Uri.tryParse(baseRaw);
+    final targetUri = Uri.tryParse(workingUrl.trim());
+    if (baseUri == null ||
+        targetUri == null ||
+        (baseUri.scheme != 'http' && baseUri.scheme != 'https') ||
+        (targetUri.scheme != 'http' && targetUri.scheme != 'https') ||
+        baseUri.host.isEmpty ||
+        targetUri.host.isEmpty ||
+        targetUri.userInfo.isNotEmpty ||
+        targetUri.origin != baseUri.origin) {
+      return null;
+    }
+    if (responseRealUri != null &&
+        responseRealUri.hasAuthority &&
+        responseRealUri.host.isNotEmpty &&
+        responseRealUri.origin != targetUri.origin) {
+      return null;
+    }
+    return targetUri.toString();
   }
 
   /// Rewrite image hostnames declared in `reader.imageHostRewrite`
