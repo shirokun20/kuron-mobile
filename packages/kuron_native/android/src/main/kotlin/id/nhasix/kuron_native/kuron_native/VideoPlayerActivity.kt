@@ -257,6 +257,18 @@ class VideoPlayerActivity : AppCompatActivity() {
         ): Boolean = !toolbarVisible && hasSelectable
 
         /**
+         * Native Media3 chrome is driven by the PlayerView controller so one
+         * tap toggles the app header and the player controls together in
+         * portrait, landscape and fullscreen. WebView mode (including its
+         * custom-view fullscreen) keeps its own tap-to-toggle + 3.5s auto-hide
+         * lifecycle and must be left untouched by controller callbacks.
+         */
+        internal fun shouldMirrorControllerToToolbar(
+            webViewMode: Boolean,
+            customViewActive: Boolean,
+        ): Boolean = !webViewMode && !customViewActive
+
+        /**
          * True for retryable transport failures: connection loss/timeout.
          * Decode, DRM, and 4xx-style errors are not retried in place — they
          * fall through to the next source or the web fallback.
@@ -989,10 +1001,15 @@ class VideoPlayerActivity : AppCompatActivity() {
             }
             setControllerVisibilityListener(
                 PlayerView.ControllerVisibilityListener { visibility ->
-                    // The toolbar owns Sources while visible; the chip only
-                    // surfaces when the toolbar is GONE (fullscreen/landscape).
-                    if (visibility == View.VISIBLE) updateSourcesChipVisibility()
-                    else sourcesChip?.visibility = View.GONE
+                    // WebView owns its own chrome (tap toggle + 3.5s timer);
+                    // only native Media3 mirrors the controller into the header.
+                    if (shouldMirrorControllerToToolbar(
+                            webViewMode = activeWebPageUrl != null,
+                            customViewActive = customView != null,
+                        )
+                    ) {
+                        applyNativeControllerChrome(controllerVisible = visibility == View.VISIBLE)
+                    }
                 }
             )
         }
@@ -1027,8 +1044,9 @@ class VideoPlayerActivity : AppCompatActivity() {
         // Leaving the WebView: its toolbar auto-hide must not survive into
         // Media3, which owns its own controller visibility.
         cancelWebToolbarAutoHide()
-        if (!isNativeFullscreen) toolbar.visibility = View.VISIBLE
-        updateSourcesChipVisibility()
+        // Same chrome path as the controller listener: header, insets and the
+        // Sources chip start consistent in portrait, landscape and fullscreen.
+        applyNativeControllerChrome(controllerVisible = !isNativeFullscreen)
         // A new URL starts from Auto: drop any stale manual height override.
         selectedQualityHeight = null
         clearVideoOverride(player)
@@ -1458,26 +1476,15 @@ class VideoPlayerActivity : AppCompatActivity() {
         isNativeFullscreen = enter
         if (enter) {
             toolbar.visibility = View.GONE
-            root.setPadding(0, 0, 0, 0)
+            applyImmersiveChrome()
             applyOrientationPreference()
             updateSourcesChipVisibility()
-            @Suppress("DEPRECATION")
-            window.decorView.systemUiVisibility = (
-                View.SYSTEM_UI_FLAG_LAYOUT_STABLE
-                    or View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION
-                    or View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN
-                    or View.SYSTEM_UI_FLAG_HIDE_NAVIGATION
-                    or View.SYSTEM_UI_FLAG_FULLSCREEN
-                    or View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY
-                )
         } else {
             toolbar.visibility = View.VISIBLE
             if (activeWebPageUrl != null) revealWebToolbar()
-            root.setPadding(barPadding[0], barPadding[1], barPadding[2], barPadding[3])
+            applyVisibleChrome()
             applyOrientationPreference()
             updateSourcesChipVisibility()
-            @Suppress("DEPRECATION")
-            window.decorView.systemUiVisibility = View.SYSTEM_UI_FLAG_VISIBLE
         }
     }
 
@@ -1490,6 +1497,48 @@ class VideoPlayerActivity : AppCompatActivity() {
         )
     }
 
+    /** Immersive chrome: no system bars, video content runs edge-to-edge. */
+    private fun applyImmersiveChrome() {
+        root.setPadding(0, 0, 0, 0)
+        @Suppress("DEPRECATION")
+        window.decorView.systemUiVisibility = (
+            View.SYSTEM_UI_FLAG_LAYOUT_STABLE
+                or View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION
+                or View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN
+                or View.SYSTEM_UI_FLAG_HIDE_NAVIGATION
+                or View.SYSTEM_UI_FLAG_FULLSCREEN
+                or View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY
+        )
+    }
+
+    /** Visible chrome: status bar is back and the header sits below it. */
+    private fun applyVisibleChrome() {
+        root.setPadding(barPadding[0], barPadding[1], barPadding[2], barPadding[3])
+        @Suppress("DEPRECATION")
+        window.decorView.systemUiVisibility = View.SYSTEM_UI_FLAG_VISIBLE
+    }
+
+    /**
+     * Native-only: Media3's controller is the single source of truth for the
+     * app header. Showing the controller restores the header, the status bar
+     * and the system-bar insets so nothing draws over it; hiding it re-applies
+     * immersive chrome only where that is the steady state. Sources is always
+     * derived from the resulting toolbar visibility, never set on its own.
+     */
+    private fun applyNativeControllerChrome(controllerVisible: Boolean) {
+        toolbar.visibility = if (controllerVisible) View.VISIBLE else View.GONE
+        if (controllerVisible) {
+            toolbar.bringToFront()
+            applyVisibleChrome()
+        } else if (
+            isNativeFullscreen ||
+            resources.configuration.orientation == Configuration.ORIENTATION_LANDSCAPE
+        ) {
+            applyImmersiveChrome()
+        }
+        updateSourcesChipVisibility()
+    }
+
     /**
      * Item 107 — shared landscape/portrait chrome path. Rotation
      * ([onConfigurationChanged]) and cold-start landscape ([onCreate]) both
@@ -1500,24 +1549,13 @@ class VideoPlayerActivity : AppCompatActivity() {
     private fun applyOrientationChrome(isLandscape: Boolean) {
         if (isLandscape) {
             toolbar.visibility = View.GONE
-            root.setPadding(0, 0, 0, 0)
+            applyImmersiveChrome()
             updateSourcesChipVisibility()
-            @Suppress("DEPRECATION")
-            window.decorView.systemUiVisibility = (
-                View.SYSTEM_UI_FLAG_LAYOUT_STABLE
-                    or View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION
-                    or View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN
-                    or View.SYSTEM_UI_FLAG_HIDE_NAVIGATION
-                    or View.SYSTEM_UI_FLAG_FULLSCREEN
-                    or View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY
-                )
         } else if (!isNativeFullscreen) {
             toolbar.visibility = View.VISIBLE
             if (activeWebPageUrl != null) revealWebToolbar()
-            root.setPadding(barPadding[0], barPadding[1], barPadding[2], barPadding[3])
+            applyVisibleChrome()
             updateSourcesChipVisibility()
-            @Suppress("DEPRECATION")
-            window.decorView.systemUiVisibility = View.SYSTEM_UI_FLAG_VISIBLE
         }
     }
 

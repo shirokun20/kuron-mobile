@@ -271,4 +271,36 @@ internal class VideoPlayerOrientationTest {
             ),
         )
     }
+
+    // Native controller mirroring: one tap toggles the app header together with
+    // the Media3 controls, while WebView (incl. custom-view fullscreen) keeps its
+    // own tap-to-toggle + 3.5s auto-hide lifecycle untouched.
+    @Test
+    fun `controller mirrors to toolbar in native mode`() {
+        assertEquals(
+            true,
+            VideoPlayerActivity.shouldMirrorControllerToToolbar(
+                webViewMode = false,
+                customViewActive = false,
+            ),
+        )
+    }
+
+    @Test
+    fun `controller never drives toolbar in webview or custom-view mode`() {
+        assertEquals(
+            false,
+            VideoPlayerActivity.shouldMirrorControllerToToolbar(
+                webViewMode = true,
+                customViewActive = false,
+            ),
+        )
+        assertEquals(
+            false,
+            VideoPlayerActivity.shouldMirrorControllerToToolbar(
+                webViewMode = false,
+                customViewActive = true,
+            ),
+        )
+    }
 }
