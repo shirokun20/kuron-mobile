@@ -671,6 +671,72 @@ void main() {
     },
   );
 
+  group('ServerTabExtractor clean labels (Item 148)', () {
+    String b64(String s) => base64.encode(utf8.encode(s));
+
+    test('captured #pembed with inline script falls back to Server 1', () {
+      const chapterUrl = 'https://anisail.example/episode-1/';
+      final html =
+          '<div id="pembed" data-default="${b64('<iframe src="https://www.mp4upload.com/embed-abc.html"></iframe>')}">'
+          '<script>var asdplaytimo = null; var asrtp = "#as-rtp-109856";</script>'
+          '</div>';
+
+      final results = ServerTabExtractor.extractBase64OptionEmbeds(
+        html: html,
+        chapterUrl: chapterUrl,
+        config: const {},
+      );
+
+      expect(results, hasLength(1));
+      expect(results.single.tabId, 'b64-0');
+      expect(results.single.label, isNot(contains('asdplaytimo')));
+      expect(results.single.label, isNot(contains('var ')));
+      // Empty clean label -> existing host fallback (never the script text).
+      expect(results.single.label, 'Mp4upload');
+    });
+
+    test('normal option labels remain unchanged', () {
+      const chapterUrl = 'https://anisail.example/episode-1/';
+      final html =
+          '<select class="mirror">'
+          '<option data-em="${b64('<iframe src="https://abyss.example/e/1"></iframe>')}">abyss 1080p</option>'
+          '<option data-em="${b64('<iframe src="https://hd.example/e/2"></iframe>')}">HD-1</option>'
+          '<option data-em="${b64('<iframe src="https://dodo.example/e/3"></iframe>')}">dodo 720p (sub indo)</option>'
+          '</select>';
+
+      final results = ServerTabExtractor.extractBase64OptionEmbeds(
+        html: html,
+        chapterUrl: chapterUrl,
+        config: const {},
+      );
+
+      expect(results, hasLength(3));
+      expect(results[0].label, 'abyss 1080p');
+      expect(results[1].label, 'HD-1');
+      expect(results[2].label, 'dodo 720p (sub indo)');
+    });
+
+    test('raw JS-like text node falls back cleanly', () {
+      const chapterUrl = 'https://anisail.example/episode-1/';
+      final html =
+          '<select class="mirror">'
+          '<option data-em="${b64('<iframe src="https://abyss.example/e/1"></iframe>')}">'
+          'var x = function() { return 1; };'
+          '</option>'
+          '</select>';
+
+      final results = ServerTabExtractor.extractBase64OptionEmbeds(
+        html: html,
+        chapterUrl: chapterUrl,
+        config: const {},
+      );
+
+      expect(results, hasLength(1));
+      // Empty clean label -> existing host fallback (never the JS text).
+      expect(results.single.label, 'Abyss');
+    });
+  });
+
   group('ServerTabExtractor.isUnresolvedPageCandidate (A2)', () {
     const chapterUrl = 'https://new39.ngefilm.site/omega-2026/';
 

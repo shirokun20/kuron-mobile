@@ -148,7 +148,7 @@ class ServerTabExtractor {
           ? (match.group(1) ?? '').trim()
           : rawAttr;
       if (tabId.isEmpty || !seenTabs.add(tabId)) continue;
-      final text = anchor.text.replaceAll(RegExp(r'\s+'), ' ').trim();
+      final text = _extractCleanLabel(anchor);
       final label = text.isNotEmpty ? text : 'Server ${tabSpecs.length + 1}';
       tabSpecs.add((tabId: tabId, label: label, ordinal: tabSpecs.length));
     }
@@ -317,7 +317,7 @@ class ServerTabExtractor {
 
     for (final element in doc.querySelectorAll(optionSel)) {
       if (out.length >= maxOptions) break;
-      final rawLabel = element.text.replaceAll(RegExp(r'\s+'), ' ').trim();
+      final rawLabel = _extractCleanLabel(element);
       for (final attribute in attributes) {
         if (out.length >= maxOptions) break;
         final rawValue = element.attributes[attribute]?.trim() ?? '';
@@ -412,7 +412,7 @@ class ServerTabExtractor {
           tabUri.port != chapterUri.port) {
         continue;
       }
-      final rawLabel = anchor.text.replaceAll(RegExp(r'\s+'), ' ').trim();
+      final rawLabel = _extractCleanLabel(anchor);
       tabSpecs.add((
         tabId: 'p$rawId',
         label: rawLabel.isNotEmpty ? rawLabel : 'Server $rawId',
@@ -681,6 +681,47 @@ class ServerTabExtractor {
       return '$host ${parts[1]}p';
     }
     return key[0].toUpperCase() + key.substring(1);
+  }
+
+  /// Visible label for a tab/option element that can never leak raw inline
+  /// `<script>`/`<style>` text (AnimeSail `#pembed` carried an inline script
+  /// whose `element.text` became the verbatim Sources sheet label).
+  /// Non-mutating: walks text nodes while skipping script/style/noscript
+  /// subtrees, then rejects anything that still looks like raw JS so the
+  /// existing "Server N" / host fallback is used instead.
+  static String _extractCleanLabel(dom.Element element) {
+    final buf = StringBuffer();
+    void visit(dom.Node node) {
+      if (node is dom.Element) {
+        final tag = node.localName?.toLowerCase() ?? '';
+        if (tag == 'script' || tag == 'style' || tag == 'noscript') return;
+        for (final child in node.nodes) {
+          visit(child);
+        }
+        return;
+      }
+      if (node is dom.Text) {
+        buf.write(node.text);
+        buf.write(' ');
+      }
+    }
+
+    visit(element);
+    final label = buf.toString().replaceAll(RegExp(r'\s+'), ' ').trim();
+    if (label.isEmpty || _looksLikeScript(label)) return '';
+    return label;
+  }
+
+  static bool _looksLikeScript(String label) {
+    if (RegExp(r'\b(var|let|const|function)\b').hasMatch(label) &&
+        (label.contains(';') || label.contains('='))) {
+      return true;
+    }
+    return label.length > 80 &&
+        (label.contains('{') ||
+            label.contains('}') ||
+            label.contains(';') ||
+            label.contains('()'));
   }
 
   static String? _friendlyHostLabel(String url) {
