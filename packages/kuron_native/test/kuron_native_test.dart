@@ -96,6 +96,8 @@ class MockKuronNativePlatform extends KuronNativePlatform {
     String? cookie,
     String? userAgent,
     String? referer,
+    String? sourceId,
+    String? contentId,
   }) async {
     return 'mock_download_id';
   }

@@ -97,6 +97,10 @@ class KuronNative {
     String? cookie,
     String? userAgent,
     String? referer,
+    String?
+    sourceId, // Optional: structured nhasix/<source>/<id>/video foldering
+    String?
+    contentId, // Optional: structured nhasix/<source>/<id>/video foldering
   }) {
     return KuronNativePlatform.instance.startDownload(
       url: url,
@@ -110,6 +114,8 @@ class KuronNative {
       cookie: cookie,
       userAgent: userAgent,
       referer: referer,
+      sourceId: sourceId,
+      contentId: contentId,
     );
   }
 

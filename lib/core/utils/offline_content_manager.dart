@@ -1967,7 +1967,14 @@ class OfflineContentManager {
         }
       }
 
-      if (imageFiles.isEmpty) return null;
+      if (imageFiles.isEmpty) {
+        // No manga pages: try the structured video layout
+        // (<contentDir>/video/* + metadata.json with media_kind == video).
+        // Manga discovery above is untouched; unknown dirs still return null.
+        final videoEntry = await _tryParseVideoFolder(entity, contentId);
+        if (videoEntry != null) return videoEntry;
+        return null;
+      }
 
       // Sort images by page number
       imageFiles.sort(
@@ -2080,6 +2087,123 @@ class OfflineContentManager {
       '.avif',
       '.bmp',
     ].contains(extension);
+  }
+
+  bool _isVideoFile(String filePath) {
+    final extension = path.extension(filePath).toLowerCase();
+    return ['.mp4', '.webm', '.mov', '.m4v', '.mkv'].contains(extension);
+  }
+
+  /// True when a stored DownloadStatus path points at a video file/URI
+  /// rather than a manga content directory (video rows store the playable
+  /// file, manga rows store the folder). Local mirror of the extension set
+  /// in `isVideoDownloadEntry` (kept here so utils stay service-free).
+  bool _isVideoFileDownloadPath(String? downloadPath) {
+    final raw = downloadPath?.trim() ?? '';
+    if (raw.isEmpty) return false;
+    final lower = raw.toLowerCase();
+    if (lower.startsWith('content://')) return true;
+    final clean = lower.split('?').first.split('#').first;
+    return ['.mp4', '.webm', '.mov', '.m4v', '.mkv'].any(clean.endsWith);
+  }
+
+  /// Parses a structured video content dir:
+  /// `<entity>/video/<file>.(mp4|webm|…)` + `<entity>/metadata.json` with
+  /// `media_kind == "video"` (written by VideoDownloadCoordinator).
+  /// Returns null for anything else — manga discovery is untouched, and dirs
+  /// without the video sidecar are ignored (never auto-generated as manga).
+  Future<MapEntry<Content, DateTime>?> _tryParseVideoFolder(
+    FileSystemEntity entity,
+    String contentId,
+  ) async {
+    try {
+      final videoDir = Directory(path.join(entity.path, 'video'));
+      if (!await videoDir.exists()) return null;
+
+      List<File> videoFiles = [];
+      try {
+        final entries = await videoDir.list().toList();
+        videoFiles = entries
+            .where((f) => f is File && _isVideoFile(f.path))
+            .cast<File>()
+            .toList();
+      } catch (_) {
+        return null;
+      }
+      if (videoFiles.isEmpty) return null;
+
+      final metadataFile = File(path.join(entity.path, 'metadata.json'));
+      if (!await metadataFile.exists()) return null;
+      Map<String, dynamic> metadata;
+      try {
+        metadata = json.decode(
+          await metadataFile.readAsString(),
+        ) as Map<String, dynamic>;
+      } catch (_) {
+        return null;
+      }
+      if (metadata['media_kind'] != 'video') return null;
+
+      videoFiles.sort(
+        (a, b) => path.basename(a.path).compareTo(path.basename(b.path)),
+      );
+      final videoPaths = videoFiles.map((f) => f.path).toList();
+
+      final title = DownloadStorageUtils.getSafeTitleFromMetadata(
+        metadata,
+        contentId,
+      );
+      final actualContentId =
+          DownloadStorageUtils.getOriginalContentIdFromMetadata(
+            metadata,
+            fallbackContentId: contentId,
+          );
+      final sourceId = _extractSourceIdFromMetadataOrPath(
+        metadata,
+        entity.path,
+      );
+      final coverUrl = (metadata['cover_url'] as String?)?.trim() ?? '';
+
+      final content = Content(
+        sourceId: sourceId,
+        id: actualContentId,
+        title: title,
+        coverUrl: coverUrl,
+        tags: [],
+        artists: [],
+        characters: [],
+        parodies: [],
+        groups: [],
+        language: '',
+        pageCount: videoPaths.length,
+        imageUrls: videoPaths,
+        uploadDate: DateTime.now(),
+        favorites: 0,
+        englishTitle: null,
+        japaneseTitle: null,
+      );
+
+      final folderStat = await entity.stat();
+      return MapEntry(content, folderStat.modified);
+    } catch (e) {
+      _logger.w('Error parsing video folder for $contentId: $e');
+      return null;
+    }
+  }
+
+  /// DB record path for a scanned [content]: the first playable video file
+  /// for structured video scans (whose `imageUrls` are all local video
+  /// files), else the derived content dir (manga behavior, unchanged).
+  String? _recordPathFor(Content content) {
+    final dir = content.derivedContentPath;
+    if (dir != null &&
+        content.imageUrls.isNotEmpty &&
+        content.imageUrls.every(
+          (u) => !u.startsWith('http') && _isVideoFile(u),
+        )) {
+      return content.imageUrls.first;
+    }
+    return dir;
   }
 
   int _extractPageNumber(String filePath) {
@@ -2269,8 +2393,11 @@ class OfflineContentManager {
     onProgress?.call(0, total);
 
     for (final content in contents) {
-      // Use derived content path from entity (replaces duplicated logic)
-      final contentDir = content.derivedContentPath;
+      // Use derived content path from entity (replaces duplicated logic).
+      // Video scan results carry the playable file in imageUrls: record the
+      // file itself (playable/deletable via the video handlers), not the
+      // folder. Manga rows keep the content dir exactly as before.
+      final contentDir = _recordPathFor(content);
       final existing = await _userDataRepository.getDownloadStatus(content.id);
       int fileSize = 0;
       if (content.imageUrls.isNotEmpty) {
@@ -2299,9 +2426,12 @@ class OfflineContentManager {
         final existingDir = Directory(existing.downloadPath!);
         bool needsUpdate = false;
         var updatedStatus = existing;
+        // Video rows store a playable file URI, not a content dir — never
+        // "fix" it into a directory path.
+        final isVideoRow = _isVideoFileDownloadPath(existing.downloadPath);
 
         // Check 1: Path broken?
-        if (!await existingDir.exists() && contentDir != null) {
+        if (!isVideoRow && !await existingDir.exists() && contentDir != null) {
           updatedStatus = updatedStatus.copyWith(downloadPath: contentDir);
           needsUpdate = true;
           _logger.i('Updated broken path for: ${content.id}');

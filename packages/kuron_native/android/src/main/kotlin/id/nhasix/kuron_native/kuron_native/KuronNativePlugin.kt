@@ -1266,6 +1266,8 @@ class KuronNativePlugin :
             val outputDir = outputDirPath?.let { path ->
                 java.io.File(path).takeIf { it.isAbsolute && it.isDirectory }
             }
+            val sourceId = call.argument<String>("sourceId")?.trim()?.takeIf { it.isNotEmpty() }
+            val contentId = call.argument<String>("contentId")?.trim()?.takeIf { it.isNotEmpty() }
 
             val downloadId = "vid_${videoDownloadCounter.getAndIncrement()}"
             videoDownloadStates[downloadId] = mapOf(
@@ -1300,6 +1302,8 @@ class KuronNativePlugin :
                     cookie = effectiveCookie,
                     userAgent = userAgent,
                     referer = referer,
+                    sourceId = sourceId,
+                    contentId = contentId,
                 )
             }
         } catch (e: Exception) {
@@ -1317,6 +1321,8 @@ class KuronNativePlugin :
         cookie: String?,
         userAgent: String?,
         referer: String?,
+        sourceId: String? = null,
+        contentId: String? = null,
     ) {
         // Held for the whole transfer so MIUI/Android doze cannot kill the
         // socket mid-stream (ECONNABORTED). Both locks always release in
@@ -1353,6 +1359,8 @@ class KuronNativePlugin :
                 cookie = cookie,
                 userAgent = userAgent,
                 referer = referer,
+                sourceId = sourceId,
+                contentId = contentId,
             )
         } finally {
             runCatching { if (wakeLock?.isHeld == true) wakeLock.release() }
@@ -1379,6 +1387,8 @@ class KuronNativePlugin :
         cookie: String?,
         userAgent: String?,
         referer: String?,
+        sourceId: String? = null,
+        contentId: String? = null,
     ) {
         if (!videoDownloadStates.containsKey(downloadId)) return
         // Inherits HTTP/1.1 from VideoHttpClient.create: Cloudflare Worker
@@ -1393,6 +1403,7 @@ class KuronNativePlugin :
         val staging = try {
             videoDownloadPublisher.openResumableStage(
                 destinationDir, outputDir, downloadId, context.cacheDir,
+                sourceId, contentId,
             )
         } catch (e: Exception) {
             failVideoDownload(downloadId, e)
@@ -1533,13 +1544,35 @@ class KuronNativePlugin :
                                 "truncated body: $bytesWritten/$total",
                             )
                         }
+                        // P0: never commit garbage. When the total is unknown
+                        // (no Content-Length/Range), any EOF prefix would
+                        // otherwise publish as "successful" — fail those (and
+                        // any empty staging) before the file reaches its final
+                        // destination. Staging is deleted, nothing published.
+                        val stagedSize = staging.length()
+                        val rejection =
+                            id.nhasix.kuron_native.kuron_native.download.VideoDownloadPublisher
+                                .validateStagedVideoSize(stagedSize, total)
+                        if (rejection != null) {
+                            videoDownloadPublisher.discardResumableStage(staging)
+                            publishVideoTerminal(
+                                downloadId = downloadId,
+                                status = "failed",
+                                bytes = stagedSize,
+                                total = total ?: -1L,
+                                error = "IOException: incomplete_video_download ($rejection)",
+                                reason = reason,
+                            )
+                            return
+                        }
                         publishVideoTerminal(
                             downloadId = downloadId,
                             status = "successful",
-                            bytes = bytesWritten,
-                            total = totalBytes ?: bytesWritten,
+                            bytes = stagedSize,
+                            total = totalBytes ?: stagedSize,
                             localUri = videoDownloadPublisher.commitResumableStage(
                                 staging, fileName, mimeType, destinationDir, outputDir,
+                                total, sourceId, contentId,
                             ),
                         )
                         return

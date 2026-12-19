@@ -95,6 +95,10 @@ abstract class KuronNativePlatform extends PlatformInterface {
     String? cookie,
     String? userAgent,
     String? referer,
+    String?
+    sourceId, // Optional: structured nhasix/<source>/<id>/video foldering
+    String?
+    contentId, // Optional: structured nhasix/<source>/<id>/video foldering
   }) {
     throw UnimplementedError('startDownload() has not been implemented.');
   }

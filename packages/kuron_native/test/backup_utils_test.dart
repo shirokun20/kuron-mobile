@@ -103,6 +103,8 @@ class MockKuronNativePlatform extends KuronNativePlatform {
     String? cookie,
     String? userAgent,
     String? referer,
+    String? sourceId,
+    String? contentId,
   }) => Future.value('download_id');
 
   @override

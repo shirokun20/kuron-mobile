@@ -1,4 +1,5 @@
 import 'dart:io';
+
 import 'package:kuron_core/kuron_core.dart';
 import 'package:path/path.dart' as path;
 
@@ -22,8 +23,10 @@ extension ContentAppExtensions on Content {
 
     try {
       final parentDir = File(imagePath).parent;
-      // If parent is "images" subfolder, go up one more level to content dir
-      if (path.basename(parentDir.path) == 'images') {
+      // If parent is an "images" (manga) or "video" subfolder, go up one
+      // more level to the content dir so both layouts resolve identically.
+      final leaf = path.basename(parentDir.path);
+      if (leaf == 'images' || leaf == 'video') {
         return parentDir.parent.path;
       }
       return parentDir.path;
@@ -39,7 +42,7 @@ extension ContentAppExtensions on Content {
       'shotacon',
       'rape',
       'netorare',
-      'ugly bastard'
+      'ugly bastard',
     ];
     return tags.any((tag) => nsfwTags.contains(tag.name.toLowerCase()));
   }

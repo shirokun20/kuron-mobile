@@ -14,23 +14,26 @@ void main() {
         coverUrl: 'https://example.com/cover.jpg',
         tags: [
           const Tag(
-              id: 1,
-              name: 'romance',
-              type: 'tag',
-              count: 100,
-              url: '/tag/romance'),
+            id: 1,
+            name: 'romance',
+            type: 'tag',
+            count: 100,
+            url: '/tag/romance',
+          ),
           const Tag(
-              id: 2,
-              name: 'comedy',
-              type: 'tag',
-              count: 50,
-              url: '/tag/comedy'),
+            id: 2,
+            name: 'comedy',
+            type: 'tag',
+            count: 50,
+            url: '/tag/comedy',
+          ),
           const Tag(
-              id: 3,
-              name: 'doujinshi',
-              type: 'category',
-              count: 1000,
-              url: '/category/doujinshi'),
+            id: 3,
+            name: 'doujinshi',
+            type: 'category',
+            count: 1000,
+            url: '/category/doujinshi',
+          ),
         ],
         artists: ['Artist One', 'Artist Two'],
         characters: ['Character A'],
@@ -47,11 +50,11 @@ void main() {
     });
 
     group('getDisplayTitle', () {
-      test(
-          'returns englishTitle when preferEnglish is true and englishTitle exists',
-          () {
-        expect(sampleContent.getDisplayTitle(preferEnglish: true),
-            'English Title');
+      test('returns englishTitle when preferEnglish is true and englishTitle exists', () {
+        expect(
+          sampleContent.getDisplayTitle(preferEnglish: true),
+          'English Title',
+        );
       });
 
       test('returns japaneseTitle when preferEnglish is false', () {
@@ -79,26 +82,28 @@ void main() {
         expect(content.getDisplayTitle(preferEnglish: true), '日本語タイトル');
       });
 
-      test('returns title when both englishTitle and japaneseTitle are missing',
-          () {
-        final content = Content(
-          sourceId: 'nhentai',
-          id: '12345',
-          title: 'Sample Title',
-          coverUrl: 'https://example.com/cover.jpg',
-          tags: const [],
-          artists: const [],
-          characters: const [],
-          parodies: const [],
-          groups: const [],
-          language: 'English',
-          pageCount: 25,
-          imageUrls: const [],
-          uploadDate: DateTime(2024, 1, 1),
-          // No englishTitle or japaneseTitle
-        );
-        expect(content.getDisplayTitle(), 'Sample Title');
-      });
+      test(
+        'returns title when both englishTitle and japaneseTitle are missing',
+        () {
+          final content = Content(
+            sourceId: 'nhentai',
+            id: '12345',
+            title: 'Sample Title',
+            coverUrl: 'https://example.com/cover.jpg',
+            tags: const [],
+            artists: const [],
+            characters: const [],
+            parodies: const [],
+            groups: const [],
+            language: 'English',
+            pageCount: 25,
+            imageUrls: const [],
+            uploadDate: DateTime(2024, 1, 1),
+            // No englishTitle or japaneseTitle
+          );
+          expect(content.getDisplayTitle(), 'Sample Title');
+        },
+      );
     });
 
     group('hasTag', () {
@@ -143,14 +148,17 @@ void main() {
       });
 
       test('returns default doujinshi when no category tag exists', () {
-        final content = sampleContent.copyWith(tags: [
-          const Tag(
+        final content = sampleContent.copyWith(
+          tags: [
+            const Tag(
               id: 1,
               name: 'romance',
               type: 'tag',
               count: 100,
-              url: '/tag/romance'),
-        ]);
+              url: '/tag/romance',
+            ),
+          ],
+        );
         expect(content.category, 'doujinshi');
       });
     });
@@ -180,14 +188,18 @@ void main() {
         );
         expect(content.derivedContentPath, '/storage/downloads/12345');
       });
+
+      test('returns grandparent when parent is video folder', () {
+        final content = sampleContent.copyWith(
+          imageUrls: ['/storage/downloads/nhasix/src/id/video/ep1.mp4'],
+        );
+        expect(content.derivedContentPath, '/storage/downloads/nhasix/src/id');
+      });
     });
 
     group('copyWith', () {
       test('creates copy with updated fields', () {
-        final copy = sampleContent.copyWith(
-          title: 'New Title',
-          pageCount: 50,
-        );
+        final copy = sampleContent.copyWith(title: 'New Title', pageCount: 50);
 
         expect(copy.title, 'New Title');
         expect(copy.pageCount, 50);

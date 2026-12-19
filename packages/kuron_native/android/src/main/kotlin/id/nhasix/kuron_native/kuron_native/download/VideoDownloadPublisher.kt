@@ -22,14 +22,22 @@ internal class VideoDownloadPublisher(
         destinationDir: String?,
         outputDir: File? = null,
         commit: (() -> String) -> String = { it() },
+        sourceId: String? = null,
+        contentId: String? = null,
         write: (OutputStream) -> Unit,
     ): String {
         require(fileName.isNotBlank() && File(fileName).name == fileName &&
             fileName != "." && fileName != ".." && '\\' !in fileName)
-        val relativeDir = destinationDir.orEmpty().trim('/')
+        val structured = structuredVideoRelativeDir(sourceId, contentId)
+        val relativeDir = structured ?: destinationDir.orEmpty().trim('/')
         require(relativeDir.split('/').none { it == "." || it == ".." })
         return when {
-            outputDir != null -> publishFile(fileName, mimeType, outputDir, commit, write)
+            outputDir != null -> {
+                // Structured per-content foldering (mirrors manga nhasix layout);
+                // legacy callers without source/content keep the flat root.
+                val dir = if (structured != null) File(outputDir, structured) else outputDir
+                publishFile(fileName, mimeType, dir, commit, write)
+            }
             sdkInt >= Build.VERSION_CODES.Q -> publishPending(fileName, mimeType, relativeDir, commit, write)
             else -> publishFile(fileName, mimeType, File(publicDownloads(), relativeDir), commit, write)
         }
@@ -51,10 +59,13 @@ internal class VideoDownloadPublisher(
         outputDir: File? = null,
         downloadKey: String,
         cacheDir: File,
+        sourceId: String? = null,
+        contentId: String? = null,
     ): File {
-        val relativeDir = destinationDir.orEmpty().trim('/')
+        val structured = structuredVideoRelativeDir(sourceId, contentId)
+        val relativeDir = structured ?: destinationDir.orEmpty().trim('/')
         require(relativeDir.split('/').none { it == "." || it == ".." })
-        val dir = fileDestinationDir(relativeDir, outputDir)
+        val dir = fileDestinationDir(relativeDir, outputDir, structured)
             ?: File(cacheDir, "kuron-video-staging")
         if (!dir.isDirectory && !dir.mkdirs()) throw IOException("Cannot create output directory")
         return stagingFileFor(dir, downloadKey)
@@ -72,19 +83,27 @@ internal class VideoDownloadPublisher(
         mimeType: String,
         destinationDir: String?,
         outputDir: File? = null,
+        totalBytes: Long? = null,
+        sourceId: String? = null,
+        contentId: String? = null,
     ): String {
         require(fileName.isNotBlank() && File(fileName).name == fileName &&
             fileName != "." && fileName != ".." && '\\' !in fileName)
-        val relativeDir = destinationDir.orEmpty().trim('/')
+        val structured = structuredVideoRelativeDir(sourceId, contentId)
+        val relativeDir = structured ?: destinationDir.orEmpty().trim('/')
         require(relativeDir.split('/').none { it == "." || it == ".." })
-        val dir = fileDestinationDir(relativeDir, outputDir)
+        validateStagedVideoSize(staging.length(), totalBytes)?.let { throw IOException(it) }
+        val dir = fileDestinationDir(relativeDir, outputDir, structured)
         if (dir != null) {
             return commitStagedFile(dir, fileName, mimeType, staging)
         }
         try {
-            return publish(fileName, mimeType, destinationDir, outputDir) { out ->
-                staging.inputStream().use { it.copyTo(out) }
-            }
+            return publish(
+                fileName, mimeType, destinationDir, outputDir,
+                write = { out -> staging.inputStream().use { it.copyTo(out) } },
+                sourceId = sourceId,
+                contentId = contentId,
+            )
         } finally {
             runCatching { staging.delete() }
         }
@@ -103,10 +122,37 @@ internal class VideoDownloadPublisher(
     }
 
     /** File-backed destination for [relativeDir], or null when MediaStore publishing applies. */
-    internal fun fileDestinationDir(relativeDir: String, outputDir: File?): File? {
-        if (outputDir != null) return outputDir
+    internal fun fileDestinationDir(relativeDir: String, outputDir: File?, structured: String? = null): File? {
+        if (outputDir != null) return if (structured != null) File(outputDir, structured) else outputDir
         if (sdkInt < Build.VERSION_CODES.Q) return File(publicDownloads(), relativeDir)
         return null
+    }
+
+    /**
+     * Sanitizes one user/content-derived path segment: keeps alphanumerics,
+     * `-`/`_`, collapses the rest to `_`, caps at 48 chars. Returns [fallback]
+     * when nothing usable remains, so `..` traversal can never survive.
+     */
+    internal fun sanitizeVideoPathSegment(raw: String?, fallback: String): String {
+        val cleaned = (raw ?: "").trim()
+            .replace(Regex("[^a-zA-Z0-9_-]+"), "_")
+            .trim { it == '_' }
+        if (cleaned.isEmpty()) return fallback
+        return cleaned.take(48)
+    }
+
+    /**
+     * Structured video dir mirroring the manga `nhasix/<source>/<id>` layout,
+     * with a trailing `video/` leaf: `nhasix/<safeSource>/<safeContent>/video`.
+     * Null unless BOTH ids sanitize to something non-empty, so legacy callers
+     * without ids keep the exact previous flat behavior.
+     */
+    internal fun structuredVideoRelativeDir(sourceId: String?, contentId: String?): String? {
+        val safeSource = sanitizeVideoPathSegment(sourceId, "")
+        if (safeSource.isEmpty()) return null
+        val safeContent = sanitizeVideoPathSegment(contentId, "")
+        if (safeContent.isEmpty()) return null
+        return "nhasix/$safeSource/$safeContent/$VIDEO_SUBFOLDER"
     }
 
     private fun publishPending(
@@ -207,7 +253,40 @@ internal class VideoDownloadPublisher(
     private fun publicDownloads() =
         Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS)
 
-    private companion object {
-        val filePublishLock = Any()
+    companion object {
+        private val filePublishLock = Any()
+
+        /**
+         * Floor for unknown-total commits: servers/relays that omit
+         * Content-Length make ANY EOF prefix look "complete", so anything
+         * below this is a truncated/partial file, never a video.
+         */
+        const val MIN_COMPLETE_VIDEO_BYTES = 256L * 1024
+
+        const val VIDEO_SUBFOLDER = "video"
+
+        /**
+         * Returns a rejection reason when [stagedSize] must NOT be committed
+         * as a successful download, null when the commit may proceed:
+         * empty files always fail; unknown totals below the floor fail; a
+         * staged size below a known total is a truncated body. Pure function
+         * so the plugin's fail-fast path and [commitResumableStage] share it.
+         */
+        fun validateStagedVideoSize(stagedSize: Long, totalBytes: Long?): String? {
+            if (stagedSize <= 0L) {
+                return "incomplete_video_download: staged file is empty (0 bytes)"
+            }
+            if (totalBytes != null) {
+                if (stagedSize < totalBytes) {
+                    return "incomplete_video_download: truncated body ($stagedSize/$totalBytes)"
+                }
+                return null
+            }
+            if (stagedSize < MIN_COMPLETE_VIDEO_BYTES) {
+                return "incomplete_video_download: only $stagedSize bytes with unknown total " +
+                    "(below ${MIN_COMPLETE_VIDEO_BYTES / 1024} KB floor)"
+            }
+            return null
+        }
     }
 }

@@ -293,8 +293,34 @@ void main() {
         'cookie': null,
         'userAgent': null,
         'referer': 'https://oppai.stream/',
+        'sourceId': null,
+        'contentId': null,
       });
     });
+
+    test(
+      'startDownload forwards sourceId and contentId for foldering',
+      () async {
+        final calls = <MethodCall>[];
+        TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+            .setMockMethodCallHandler(channel, (MethodCall methodCall) async {
+              calls.add(methodCall);
+              return '100';
+            });
+
+        final id = await platform.startDownload(
+          url: 'https://cdn.example.com/v.mp4',
+          fileName: 'clip.mp4',
+          sourceId: 'javtiful',
+          contentId: '116975',
+        );
+
+        expect(id, '100');
+        final args = calls.single.arguments as Map;
+        expect(args['sourceId'], 'javtiful');
+        expect(args['contentId'], '116975');
+      },
+    );
 
     test('getDownloadStatus returns native status map', () async {
       TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger

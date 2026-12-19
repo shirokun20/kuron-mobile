@@ -1,3 +1,6 @@
+import 'dart:convert';
+import 'dart:io';
+
 import 'package:flutter_test/flutter_test.dart';
 import 'package:kuron_native/kuron_native.dart';
 import 'package:kuron_native/kuron_native_platform_interface.dart';
@@ -31,6 +34,8 @@ class _FakeKuronNative extends KuronNative {
 
 class _FakeKuronNativePlatform extends KuronNativePlatform {
   String? capturedOutputDir;
+  String? capturedSourceId;
+  String? capturedContentId;
   final Map<String, Map<String, dynamic>> statuses = {};
   bool throwOnStatus = false;
 
@@ -47,8 +52,12 @@ class _FakeKuronNativePlatform extends KuronNativePlatform {
     String? cookie,
     String? userAgent,
     String? referer,
+    String? sourceId,
+    String? contentId,
   }) async {
     capturedOutputDir = outputDir;
+    capturedSourceId = sourceId;
+    capturedContentId = contentId;
     return 'vid_1';
   }
 
@@ -581,6 +590,181 @@ void main() {
     );
     expect(opened, isTrue);
     expect(native.capturedOrientationMode, 'landscape');
+  });
+
+  test(
+    'startProgressive forwards sourceId and contentId for foldering',
+    () async {
+      final repo = _FakeUserDataRepo();
+      final notif = _FakeNotificationService();
+      fakePlatform.statuses['vid_1'] = {
+        'status': 'successful',
+        'bytesDownloaded': 300 * 1024,
+        'totalBytes': 300 * 1024,
+        'localUri': 'content://media/external/downloads/777',
+      };
+
+      final coordinator = VideoDownloadCoordinator(
+        userDataRepository: repo,
+        notificationService: notif,
+        getCustomRootPath: () async => '/custom/Root',
+        pollInterval: const Duration(milliseconds: 1),
+      );
+
+      await coordinator.startProgressive(
+        url: 'https://cdn.example.com/ep1.mp4',
+        fileName: 'ep1.mp4',
+        displayTitle: 'Episode 1',
+        mimeType: 'video/mp4',
+        metadata: const VideoDownloadMetadata(
+          sourceId: 'javtiful',
+          contentId: '116975',
+          episodeId: 'ep1',
+          title: 'Episode 1',
+        ),
+      );
+
+      await Future<void>.delayed(const Duration(milliseconds: 30));
+
+      expect(fakePlatform.capturedOutputDir, '/custom/Root');
+      expect(fakePlatform.capturedSourceId, 'javtiful');
+      expect(fakePlatform.capturedContentId, '116975');
+      expect(repo.saved, hasLength(1));
+    },
+  );
+
+  test('zero-byte completion records no DB row', () async {
+    final repo = _FakeUserDataRepo();
+    final notif = _FakeNotificationService();
+    fakePlatform.statuses['vid_empty'] = {
+      'status': 'successful',
+      'bytesDownloaded': 0,
+      'totalBytes': 0,
+      'localUri': 'file:///custom/Root/ep0.mp4',
+    };
+
+    final coordinator = VideoDownloadCoordinator(
+      userDataRepository: repo,
+      notificationService: notif,
+      getCustomRootPath: () async => '/custom/Root',
+      pollInterval: const Duration(milliseconds: 1),
+    );
+    coordinator.trackProgressive(
+      downloadId: 'vid_empty',
+      fileName: 'ep0.mp4',
+      displayTitle: 'Episode 0',
+    );
+
+    await Future<void>.delayed(const Duration(milliseconds: 30));
+
+    expect(repo.saved, isEmpty);
+  });
+
+  test(
+    'structured file:// completion writes metadata.json video sidecar',
+    () async {
+      final repo = _FakeUserDataRepo();
+      final notif = _FakeNotificationService();
+      final root = await Directory.systemTemp.createTemp('video-sidecar-');
+      try {
+        final videoDir = Directory('${root.path}/nhasix/javtiful/116975/video');
+        await videoDir.create(recursive: true);
+        final localUri = Uri.file('${videoDir.path}/ep1.mp4').toString();
+        fakePlatform.statuses['vid_sidecar'] = {
+          'status': 'successful',
+          'bytesDownloaded': 300 * 1024,
+          'totalBytes': 300 * 1024,
+          'localUri': localUri,
+        };
+
+        final coordinator = VideoDownloadCoordinator(
+          userDataRepository: repo,
+          notificationService: notif,
+          getCustomRootPath: () async => root.path,
+          pollInterval: const Duration(milliseconds: 1),
+        );
+        coordinator.trackProgressive(
+          downloadId: 'vid_sidecar',
+          fileName: 'ep1.mp4',
+          displayTitle: 'Episode 1',
+          metadata: const VideoDownloadMetadata(
+            sourceId: 'javtiful',
+            contentId: '116975',
+            title: 'Episode 1',
+            coverUrl: 'https://cdn.example.com/cover.jpg',
+            url: 'https://video.example.com/watch/116975',
+          ),
+        );
+
+        await Future<void>.delayed(const Duration(milliseconds: 30));
+
+        expect(repo.saved, hasLength(1));
+        final sidecar = File(
+          '${root.path}/nhasix/javtiful/116975/metadata.json',
+        );
+        expect(await sidecar.exists(), isTrue);
+        final doc =
+            jsonDecode(await sidecar.readAsString()) as Map<String, dynamic>;
+        expect(doc['schemaVersion'], '2.1');
+        expect(doc['source'], 'javtiful');
+        expect(doc['content_id'], '116975');
+        expect(doc['title'], 'Episode 1');
+        expect(doc['url'], 'https://video.example.com/watch/116975');
+        expect(doc['cover_url'], 'https://cdn.example.com/cover.jpg');
+        expect(doc['files'], ['ep1.mp4']);
+        expect(doc['media_kind'], 'video');
+        expect(doc['local_uri'], localUri);
+        expect(doc['file_name'], 'ep1.mp4');
+        expect(doc['file_size'], 300 * 1024);
+        expect(doc['download_date'], isNotEmpty);
+      } finally {
+        await root.delete(recursive: true);
+      }
+    },
+  );
+
+  test('flat file:// and content:// completions write no sidecar', () async {
+    final repo = _FakeUserDataRepo();
+    final notif = _FakeNotificationService();
+    final root = await Directory.systemTemp.createTemp('video-nosidecar-');
+    try {
+      fakePlatform.statuses['vid_flat'] = {
+        'status': 'successful',
+        'bytesDownloaded': 300 * 1024,
+        'totalBytes': 300 * 1024,
+        'localUri': Uri.file('${root.path}/ep-flat.mp4').toString(),
+      };
+      fakePlatform.statuses['vid_media'] = {
+        'status': 'successful',
+        'bytesDownloaded': 300 * 1024,
+        'totalBytes': 300 * 1024,
+        'localUri': 'content://media/external/downloads/778',
+      };
+
+      final coordinator = VideoDownloadCoordinator(
+        userDataRepository: repo,
+        notificationService: notif,
+        getCustomRootPath: () async => root.path,
+        pollInterval: const Duration(milliseconds: 1),
+      );
+      coordinator.trackProgressive(
+        downloadId: 'vid_flat',
+        fileName: 'ep-flat.mp4',
+        displayTitle: 'Flat',
+      );
+      coordinator.trackProgressive(
+        downloadId: 'vid_media',
+        fileName: 'ep-media.mp4',
+        displayTitle: 'Media',
+      );
+
+      await Future<void>.delayed(const Duration(milliseconds: 30));
+
+      expect(repo.saved, hasLength(2));
+      expect(await File('${root.path}/metadata.json').exists(), isFalse);
+    } finally {
+      await root.delete(recursive: true);
+    }
   });
 
   test('tick exhaustion cleans up the progress notification', () async {

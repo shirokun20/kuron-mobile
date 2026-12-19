@@ -233,6 +233,8 @@ class MethodChannelKuronNative extends KuronNativePlatform {
     String? cookie,
     String? userAgent,
     String? referer,
+    String? sourceId,
+    String? contentId,
   }) async {
     final downloadId = await methodChannel.invokeMethod<String>(
       'startDownload',
@@ -248,6 +250,8 @@ class MethodChannelKuronNative extends KuronNativePlatform {
         'cookie': cookie,
         'userAgent': userAgent,
         'referer': referer,
+        'sourceId': sourceId,
+        'contentId': contentId,
       },
     );
     return downloadId;

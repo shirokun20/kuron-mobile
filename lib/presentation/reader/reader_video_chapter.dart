@@ -323,7 +323,8 @@ Future<void> saveVideoSource(
   );
 }
 
-/// Save a chapter's video to `Download/Kuron/<fileName>` with request headers,
+/// Save a chapter's video (structured `nhasix/<source>/<id>/video/` under the
+/// custom root, else `Download/Kuron/<fileName>` via MediaStore) with headers,
 /// lifecycle-independent progress polling, DB history, and app notifications.
 Future<void> saveChapterVideo(
   BuildContext context,
@@ -364,7 +365,8 @@ Future<void> saveChapterVideo(
       displayTitle: displayTitle,
       mimeType: mimeTypeForFileName(fileName),
       referer: referer,
-      metadata: metadata ?? VideoDownloadMetadata(title: displayTitle),
+      metadata:
+          metadata ?? VideoDownloadMetadata(title: displayTitle, url: url),
       fallbackNotificationService: notificationService,
     );
     log.i('saveChapterVideo enqueued: downloadId=$downloadId');

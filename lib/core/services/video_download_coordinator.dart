@@ -1,8 +1,10 @@
 import 'dart:async';
+import 'dart:convert';
 import 'dart:io';
 
 import 'package:kuron_native/kuron_native.dart';
 import 'package:logger/logger.dart';
+import 'package:path/path.dart' as p;
 
 import '../../domain/entities/download_status.dart';
 import '../../domain/entities/user_preferences.dart';
@@ -19,6 +21,7 @@ class VideoDownloadMetadata {
     this.episodeId,
     this.title,
     this.coverUrl,
+    this.url,
   });
 
   final String? sourceId;
@@ -26,6 +29,7 @@ class VideoDownloadMetadata {
   final String? episodeId;
   final String? title;
   final String? coverUrl;
+  final String? url;
 }
 
 class VideoDownloadUpdate {
@@ -155,6 +159,8 @@ class VideoDownloadCoordinator {
       title: displayTitle,
       mimeType: mimeType,
       referer: referer,
+      sourceId: metadata?.sourceId,
+      contentId: metadata?.contentId ?? metadata?.episodeId,
     );
     if (downloadId == null || downloadId.isEmpty) {
       return null;
@@ -422,6 +428,15 @@ class VideoDownloadCoordinator {
   }) async {
     final repo = _userDataRepository;
     if (repo == null) return;
+    // P0: never record empty/invalid completions (0-byte or negative sizes
+    // are truncated/failed transfers the native floor rejected or missed).
+    if (fileSize <= 0) {
+      _logger.w(
+        'VideoDownloadCoordinator ignoring empty completion: '
+        'file=$fileName size=$fileSize uri=$localUri',
+      );
+      return;
+    }
     final rowId = buildVideoRowId(
       sourceId: metadata?.sourceId,
       contentId: metadata?.contentId,
@@ -444,7 +459,64 @@ class VideoDownloadCoordinator {
       endTime: DateTime.now(),
     );
     await repo.saveDownloadStatus(status);
+    await _writeVideoMetadataSidecar(
+      localUri: localUri,
+      displayTitle: displayTitle,
+      fileName: fileName,
+      fileSize: fileSize,
+      metadata: metadata,
+      endTime: status.endTime ?? DateTime.now(),
+    );
     _onDownloadRecorded?.call();
+  }
+
+  /// Writes `metadata.json` next to a structured video download so offline
+  /// resync can rediscover it (mirrors the manga sidecar schema subset plus
+  /// `media_kind: video`). Only applies to filesystem (`file://`) URIs whose
+  /// parent dir is the structured `video/` leaf — legacy flat files and
+  /// MediaStore `content://` rows are left untouched. Best-effort: any I/O
+  /// failure is logged, never thrown.
+  Future<void> _writeVideoMetadataSidecar({
+    required String localUri,
+    required String displayTitle,
+    required String fileName,
+    required int fileSize,
+    required VideoDownloadMetadata? metadata,
+    required DateTime endTime,
+  }) async {
+    try {
+      final uri = Uri.tryParse(localUri.trim());
+      if (uri == null || uri.scheme != 'file') return;
+      final videoDir = File.fromUri(uri).parent;
+      if (p.basename(videoDir.path) != 'video') return;
+      final contentDir = videoDir.parent;
+      final sidecar = File(p.join(contentDir.path, 'metadata.json'));
+      final doc = <String, dynamic>{
+        'schemaVersion': '2.1',
+        'source': (metadata?.sourceId?.trim().isNotEmpty ?? false)
+            ? metadata!.sourceId!.trim()
+            : 'video',
+        'content_id': (metadata?.contentId?.trim().isNotEmpty ?? false)
+            ? metadata!.contentId!.trim()
+            : (metadata?.episodeId?.trim().isNotEmpty ?? false)
+            ? metadata!.episodeId!.trim()
+            : fileName,
+        'title': displayTitle,
+        'url': metadata?.url ?? '',
+        'download_date': endTime.toIso8601String(),
+        'cover_url': metadata?.coverUrl ?? '',
+        'files': [fileName],
+        'media_kind': 'video',
+        'local_uri': localUri,
+        'file_name': fileName,
+        'file_size': fileSize,
+      };
+      await sidecar.writeAsString(
+        const JsonEncoder.withIndent('  ').convert(doc),
+      );
+    } catch (e) {
+      _logger.w('VideoDownloadCoordinator sidecar write failed: $e');
+    }
   }
 
   void _emitUpdate(String downloadId, VideoDownloadUpdate update) {
