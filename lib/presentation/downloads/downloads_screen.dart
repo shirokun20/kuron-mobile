@@ -678,13 +678,18 @@ class _DownloadsScreenState extends State<DownloadsScreen>
       if (mounted) {
         CoreSnackbar.showError(
           context,
-          AppLocalizations.of(context)?.downloadFailed ?? 'Video file not found',
+          AppLocalizations.of(context)?.downloadFailed ??
+              'Video file not found',
         );
       }
       return;
     }
     try {
-      final opened = await openLocalVideoUri(targetUri, title: download.title);
+      final opened = await openLocalVideoUri(
+        targetUri,
+        title: download.title,
+        orientationMode: await activeLocalVideoOrientationMode(),
+      );
       if (!opened && mounted) {
         CoreSnackbar.showError(context, 'Video file not found');
       }

@@ -6930,6 +6930,22 @@ class AppLocalizationsEn extends AppLocalizations {
   String get videoRelayUsePreset => 'Use public relay preset';
 
   @override
+  String get videoOrientationModeTitle => 'Video orientation';
+
+  @override
+  String get videoOrientationModeDescription =>
+      'Follow system auto-rotate, or lock the video player to portrait or landscape.';
+
+  @override
+  String get videoOrientationAuto => 'Auto (system)';
+
+  @override
+  String get videoOrientationPortrait => 'Portrait';
+
+  @override
+  String get videoOrientationLandscape => 'Landscape';
+
+  @override
   String get directoryTitle => 'Directory';
 
   @override

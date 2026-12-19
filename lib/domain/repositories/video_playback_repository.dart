@@ -33,6 +33,7 @@ class VideoPlaybackLaunchRequest {
     this.webAllowedHosts = const [],
     this.sourceId,
     this.iwaraRelayTemplate,
+    this.orientationMode,
   });
 
   final String sessionId;
@@ -57,6 +58,10 @@ class VideoPlaybackLaunchRequest {
   /// relay is disabled. Rewrites only `url` strings of Iwara `view` maps —
   /// `kind`, `headers` and `expiresAt` pass through untouched.
   final String? iwaraRelayTemplate;
+
+  /// Video orientation: `auto` (system auto-rotate), `portrait`,
+  /// `landscape`. Null = native default (`auto`).
+  final String? orientationMode;
 }
 
 /// Abstraction over native/external video playback and progress telemetry.

@@ -391,6 +391,43 @@ void main() {
       ]);
     });
 
+    test('forwards orientationMode when set, omits it when null', () async {
+      final calls = <MethodCall>[];
+      TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+          .setMockMethodCallHandler(channel, (MethodCall methodCall) async {
+            calls.add(methodCall);
+            return null;
+          });
+
+      await platform.openVideoPlaylist(
+        sources: const [
+          {'id': 's1', 'url': 'https://cdn.example.com/clip.mp4'},
+        ],
+        orientationMode: 'landscape',
+      );
+      expect(calls.single.method, 'openVideoPlaylist');
+      expect(calls.single.arguments['orientationMode'], 'landscape');
+
+      calls.clear();
+      await platform.openVideoPlayer(
+        url: 'https://cdn.example.com/clip.mp4',
+        orientationMode: ' portrait ',
+      );
+      expect(calls.single.method, 'openVideoPlayer');
+      expect(calls.single.arguments['orientationMode'], 'portrait');
+
+      calls.clear();
+      await platform.openVideoPlaylist(
+        sources: const [
+          {'id': 's1', 'url': 'https://cdn.example.com/clip.mp4'},
+        ],
+      );
+      expect(
+        (calls.single.arguments as Map).containsKey('orientationMode'),
+        isFalse,
+      );
+    });
+
     test('sniffVideoStreams forwards profile and requestId, cancelSniffVideoStreams cancels', () async {
       final calls = <MethodCall>[];
       TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger

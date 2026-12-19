@@ -80,6 +80,20 @@ String? iwaraRelayTemplateOf(BuildContext context) {
   }
 }
 
+/// Active video orientation mode for this context (`auto` when the settings
+/// cubit is unavailable, e.g. isolated/widget-test contexts).
+String videoOrientationModeOf(BuildContext context) {
+  try {
+    final state = context.read<SettingsCubit>().state;
+    if (state is SettingsLoaded) {
+      return state.preferences.videoOrientationMode;
+    }
+  } catch (_) {
+    // Fall through to the native default below.
+  }
+  return 'auto';
+}
+
 /// Play a chapter stream in the app's own player screen.
 ///
 /// ponytail: playback opens the plugin's `VideoPlayerActivity` via
@@ -101,6 +115,9 @@ Future<void> openChapterPlaylist(
   // Owning source ID (`iwara`/`iwaraai`): scopes the native range transport
   // to Iwara even for non-iwara-host URLs. Null falls back to URL sniffing.
   String? sourceId,
+  // Video orientation (`auto`/`portrait`/`landscape`). Null = caller did not
+  // resolve a preference; falls back to `auto` (system auto-rotate).
+  String? orientationMode,
 }) async {
   if (sources.isEmpty && (fallbackPageUrl?.trim().isEmpty ?? true)) return;
   // Opt-in BYO Iwara relay (Item 120): wrap EVERY resolution entry
@@ -132,6 +149,7 @@ Future<void> openChapterPlaylist(
   try {
     await KuronNative.instance.openVideoPlaylist(
       sources: [for (final s in effectiveSources) s.toMap()],
+      orientationMode: orientationMode ?? videoOrientationModeOf(context),
       selectedSourceId: selected?.id,
       fallbackPageUrl: fallbackPageUrl,
       title: title,
@@ -162,6 +180,7 @@ Future<void> openChapterStream(
   String? title,
   String? referer,
   List<String> subtitles = const [],
+  String? orientationMode,
 }) async {
   // A magnet link is not playable in-app — hand it to the torrent client
   // instead of the native video player.
@@ -175,6 +194,7 @@ Future<void> openChapterStream(
     await KuronNative.instance.openVideoPlayer(
       url: url,
       referer: referer,
+      orientationMode: orientationMode ?? videoOrientationModeOf(context),
       title: title,
       // A browser cannot send Referer either, so offering the action for a
       // protected host would reproduce the error this player exists to avoid.

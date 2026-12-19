@@ -390,8 +390,10 @@ class MethodChannelKuronNative extends KuronNativePlatform {
     List<String> extraAdHosts = const [],
     List<String> webAllowedHosts = const [],
     String? sourceId,
+    String? orientationMode,
   }) async {
     final strip = webSourceStripSelector?.trim();
+    final orientation = orientationMode?.trim().toLowerCase();
     await methodChannel.invokeMethod('openVideoPlayer', {
       'url': url,
       'referer': referer,
@@ -405,6 +407,8 @@ class MethodChannelKuronNative extends KuronNativePlatform {
       if (extraAdHosts.isNotEmpty) 'extraAdHosts': extraAdHosts,
       if (webAllowedHosts.isNotEmpty) 'webAllowedHosts': webAllowedHosts,
       if (sourceId != null && sourceId.trim().isNotEmpty) 'sourceId': sourceId,
+      if (orientation != null && orientation.isNotEmpty)
+        'orientationMode': orientation,
     });
   }
 
@@ -422,8 +426,10 @@ class MethodChannelKuronNative extends KuronNativePlatform {
     List<String> extraAdHosts = const [],
     List<String> webAllowedHosts = const [],
     String? sourceId,
+    String? orientationMode,
   }) async {
     final strip = webSourceStripSelector?.trim();
+    final orientation = orientationMode?.trim().toLowerCase();
     await methodChannel.invokeMethod('openVideoPlaylist', {
       'sources': sources,
       'selectedSourceId': selectedSourceId,
@@ -438,6 +444,8 @@ class MethodChannelKuronNative extends KuronNativePlatform {
       if (extraAdHosts.isNotEmpty) 'extraAdHosts': extraAdHosts,
       if (webAllowedHosts.isNotEmpty) 'webAllowedHosts': webAllowedHosts,
       if (sourceId != null && sourceId.trim().isNotEmpty) 'sourceId': sourceId,
+      if (orientation != null && orientation.isNotEmpty)
+        'orientationMode': orientation,
     });
   }
 
@@ -457,8 +465,10 @@ class MethodChannelKuronNative extends KuronNativePlatform {
     List<String> extraAdHosts = const [],
     List<String> webAllowedHosts = const [],
     String? sourceId,
+    String? orientationMode,
   }) async {
     final strip = webSourceStripSelector?.trim();
+    final orientation = orientationMode?.trim().toLowerCase();
     final result = await methodChannel.invokeMapMethod<String, dynamic>(
       'openTrackedVideoPlaylist',
       {
@@ -478,6 +488,8 @@ class MethodChannelKuronNative extends KuronNativePlatform {
         if (webAllowedHosts.isNotEmpty) 'webAllowedHosts': webAllowedHosts,
         if (sourceId != null && sourceId.trim().isNotEmpty)
           'sourceId': sourceId,
+        if (orientation != null && orientation.isNotEmpty)
+          'orientationMode': orientation,
       },
     );
     return result;

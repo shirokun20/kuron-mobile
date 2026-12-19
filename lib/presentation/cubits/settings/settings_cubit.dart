@@ -286,6 +286,17 @@ class SettingsCubit extends BaseCubit<SettingsState> {
     await _updateSetting((prefs) => prefs.copyWith(columnsLandscape: columns));
   }
 
+  // Update video player orientation (auto/portrait/landscape). Unknown
+  // values fall back to auto via UserPreferences normalization.
+  Future<void> updateVideoOrientationMode(String mode) async {
+    await _updateSetting(
+      (prefs) => prefs.copyWith(
+        videoOrientationMode:
+            UserPreferences.normalizeVideoOrientationMode(mode) ?? 'auto',
+      ),
+    );
+  }
+
   // Update use volume keys setting
   Future<void> updateUseVolumeKeys(bool useVolumeKeys) async {
     await _updateSetting(

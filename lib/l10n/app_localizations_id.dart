@@ -6959,6 +6959,22 @@ class AppLocalizationsId extends AppLocalizations {
   String get videoRelayUsePreset => 'Pakai preset relay publik';
 
   @override
+  String get videoOrientationModeTitle => 'Orientasi video';
+
+  @override
+  String get videoOrientationModeDescription =>
+      'Ikuti rotasi otomatis sistem, atau kunci pemutar video ke potret atau lanskap.';
+
+  @override
+  String get videoOrientationAuto => 'Otomatis (sistem)';
+
+  @override
+  String get videoOrientationPortrait => 'Potret';
+
+  @override
+  String get videoOrientationLandscape => 'Lanskap';
+
+  @override
   String get directoryTitle => 'Direktori';
 
   @override

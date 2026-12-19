@@ -627,7 +627,11 @@ extension _DownloadStorageHandlers on DownloadBloc {
         contentId,
       );
       if (videoPayload != null) {
-        await openLocalVideoUri(videoPayload.uri, title: videoPayload.title);
+        await openLocalVideoUri(
+          videoPayload.uri,
+          title: videoPayload.title,
+          orientationMode: await activeLocalVideoOrientationMode(),
+        );
         return;
       }
 
@@ -645,7 +649,11 @@ extension _DownloadStorageHandlers on DownloadBloc {
       if (isVideoDownloadEntry(download) &&
           download.downloadPath != null &&
           download.downloadPath!.trim().isNotEmpty) {
-        await openLocalVideoUri(download.downloadPath!, title: download.title);
+        await openLocalVideoUri(
+          download.downloadPath!,
+          title: download.title,
+          orientationMode: await activeLocalVideoOrientationMode(),
+        );
         return;
       }
 

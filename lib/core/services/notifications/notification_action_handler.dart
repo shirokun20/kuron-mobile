@@ -60,7 +60,8 @@ class NotificationActionHandler {
     void Function(String contentId)? onCancelNotification,
   }) {
     _logger.i(
-        '🔔 Notification action! ActionId: "$actionId", Payload: "$payload"');
+      '🔔 Notification action! ActionId: "$actionId", Payload: "$payload"',
+    );
 
     switch (actionId) {
       case NotificationActions.pause:
@@ -167,11 +168,20 @@ class NotificationActionHandler {
     return false;
   }
 
+  /// Opens a downloaded/local video honoring the current orientation mode.
+  /// Fire-and-forget: resolution failure falls back to `auto` inside the
+  /// helper, never blocking the notification tap.
+  Future<void> _openLocalVideo(String uri, String? title) {
+    return activeLocalVideoOrientationMode().then(
+      (mode) => openLocalVideoUri(uri, title: title, orientationMode: mode),
+    );
+  }
+
   bool _handleOpenDownload(String? payload) {
     _logger.i('📂 Open downloaded content action for: $payload');
     final videoTarget = VideoDownloadCoordinator.parseVideoOpenPayload(payload);
     if (videoTarget != null) {
-      unawaited(openLocalVideoUri(videoTarget.uri, title: videoTarget.title));
+      unawaited(_openLocalVideo(videoTarget.uri, videoTarget.title));
       return true;
     }
     if (payload != null && onOpenDownload != null) {
@@ -208,7 +218,7 @@ class NotificationActionHandler {
     _logger.i('📱 Default notification body tapped for: $payload');
     final videoTarget = VideoDownloadCoordinator.parseVideoOpenPayload(payload);
     if (videoTarget != null) {
-      unawaited(openLocalVideoUri(videoTarget.uri, title: videoTarget.title));
+      unawaited(_openLocalVideo(videoTarget.uri, videoTarget.title));
       return true;
     }
     // Check if payload is a PDF file path and open it

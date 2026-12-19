@@ -58,6 +58,7 @@ class VideoPlaybackRepositoryImpl implements VideoPlaybackRepository {
       extraAdHosts: request.extraAdHosts,
       webAllowedHosts: request.webAllowedHosts,
       sourceId: request.sourceId,
+      orientationMode: request.orientationMode,
     );
     if (result == null) return null;
     return decodeProgressEvent(result);
@@ -78,6 +79,7 @@ class VideoPlaybackRepositoryImpl implements VideoPlaybackRepository {
       extraAdHosts: request.extraAdHosts,
       webAllowedHosts: request.webAllowedHosts,
       sourceId: request.sourceId,
+      orientationMode: request.orientationMode,
     );
   }
 

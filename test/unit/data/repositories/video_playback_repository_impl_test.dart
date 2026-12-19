@@ -6,10 +6,14 @@ import 'package:nhasixapp/data/repositories/video_playback_repository_impl.dart'
 import 'package:nhasixapp/domain/repositories/video_playback_repository.dart';
 
 class _CapturedLaunch {
-  _CapturedLaunch({required this.sources, required this.sourceId});
+  _CapturedLaunch(
+      {required this.sources,
+      required this.sourceId,
+      required this.orientationMode});
 
   final List<Map<String, dynamic>> sources;
   final String? sourceId;
+  final String? orientationMode;
 }
 
 class _FakeKuronPlatform extends KuronNativePlatform {
@@ -35,8 +39,10 @@ class _FakeKuronPlatform extends KuronNativePlatform {
     List<String> extraAdHosts = const [],
     List<String> webAllowedHosts = const [],
     String? sourceId,
+    String? orientationMode,
   }) async {
-    tracked.add(_CapturedLaunch(sources: sources, sourceId: sourceId));
+    tracked.add(_CapturedLaunch(
+        sources: sources, sourceId: sourceId, orientationMode: orientationMode));
     return null;
   }
 }
@@ -59,11 +65,13 @@ void main() {
     };
   }
 
-  VideoPlaybackLaunchRequest request(String? template) {
+  VideoPlaybackLaunchRequest request(String? template,
+      {String? orientationMode}) {
     return VideoPlaybackLaunchRequest(
       sessionId: 's1',
       sourceId: 'iwara',
       iwaraRelayTemplate: template,
+      orientationMode: orientationMode,
       sources: [
         streamMap(view360),
         streamMap(viewSource),
@@ -121,6 +129,22 @@ void main() {
       await repo.openTrackedPlaylist(request(null));
       expect(fake.tracked.single.sources[0]['url'], view360);
       expect(fake.tracked.single.sources[1]['url'], viewSource);
+    },
+  );
+
+  test(
+    'forwards orientationMode to the native player, null by default',
+    () async {
+      final fake = _FakeKuronPlatform();
+      KuronNativePlatform.instance = fake;
+      final repo = VideoPlaybackRepositoryImpl();
+
+      await repo.openTrackedPlaylist(request(null, orientationMode: 'auto'));
+      expect(fake.tracked.single.orientationMode, 'auto');
+
+      fake.tracked.clear();
+      await repo.openTrackedPlaylist(request(null));
+      expect(fake.tracked.single.orientationMode, isNull);
     },
   );
 }

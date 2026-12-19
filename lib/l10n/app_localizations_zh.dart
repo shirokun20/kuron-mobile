@@ -6736,6 +6736,21 @@ class AppLocalizationsZh extends AppLocalizations {
   String get videoRelayUsePreset => '使用公共中继预设';
 
   @override
+  String get videoOrientationModeTitle => '视频方向';
+
+  @override
+  String get videoOrientationModeDescription => '跟随系统自动旋转，或将视频播放器锁定为竖屏或横屏。';
+
+  @override
+  String get videoOrientationAuto => '自动（系统）';
+
+  @override
+  String get videoOrientationPortrait => '竖屏';
+
+  @override
+  String get videoOrientationLandscape => '横屏';
+
+  @override
   String get directoryTitle => '目录';
 
   @override

@@ -238,6 +238,7 @@ class KuronNative {
     List<String> extraAdHosts = const [],
     List<String> webAllowedHosts = const [],
     String? sourceId,
+    String? orientationMode,
   }) {
     return KuronNativePlatform.instance.openVideoPlayer(
       url: url,
@@ -251,6 +252,7 @@ class KuronNative {
       extraAdHosts: extraAdHosts,
       webAllowedHosts: webAllowedHosts,
       sourceId: sourceId,
+      orientationMode: orientationMode,
     );
   }
 
@@ -271,6 +273,9 @@ class KuronNative {
     // Owning source ID (`iwara`/`iwaraai`): scopes the native range
     // transport to Iwara even for non-iwara-host URLs.
     String? sourceId,
+    // Video orientation: `auto` (system auto-rotate), `portrait`,
+    // `landscape`. Null = native default (`auto`).
+    String? orientationMode,
   }) {
     return KuronNativePlatform.instance.openVideoPlaylist(
       sources: sources,
@@ -285,6 +290,7 @@ class KuronNative {
       extraAdHosts: extraAdHosts,
       webAllowedHosts: webAllowedHosts,
       sourceId: sourceId,
+      orientationMode: orientationMode,
     );
   }
 
@@ -306,6 +312,7 @@ class KuronNative {
     List<String> extraAdHosts = const [],
     List<String> webAllowedHosts = const [],
     String? sourceId,
+    String? orientationMode,
   }) {
     return KuronNativePlatform.instance.openTrackedVideoPlaylist(
       sessionId: sessionId,
@@ -322,6 +329,7 @@ class KuronNative {
       extraAdHosts: extraAdHosts,
       webAllowedHosts: webAllowedHosts,
       sourceId: sourceId,
+      orientationMode: orientationMode,
     );
   }
 

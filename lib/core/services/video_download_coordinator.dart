@@ -5,9 +5,12 @@ import 'package:kuron_native/kuron_native.dart';
 import 'package:logger/logger.dart';
 
 import '../../domain/entities/download_status.dart';
+import '../../domain/entities/user_preferences.dart';
 import '../../domain/repositories/user_data_repository.dart';
+import '../di/service_locator.dart';
 import '../utils/storage_settings.dart';
 import 'notification_service.dart';
+import 'preferences_service.dart';
 
 class VideoDownloadMetadata {
   const VideoDownloadMetadata({
@@ -510,17 +513,37 @@ Future<bool> deleteVideoLocalUri(String uri, {KuronNative? native}) async {
   return true;
 }
 
+/// Current video orientation mode for local playback, resolved from stored
+/// user preferences. Returns `'auto'` when preferences are unavailable
+/// (e.g. isolated unit tests without DI) so callers never block playback.
+Future<String> activeLocalVideoOrientationMode() async {
+  try {
+    if (getIt.isRegistered<PreferencesService>()) {
+      final prefs = await getIt<PreferencesService>().getUserPreferences();
+      return UserPreferences.normalizeVideoOrientationMode(
+            prefs.videoOrientationMode,
+          ) ??
+          'auto';
+    }
+  } catch (_) {
+    // Fall through to the safe default below.
+  }
+  return 'auto';
+}
+
 /// Opens a local video URI (`file://` or `content://`) in [VideoPlayerActivity].
 Future<bool> openLocalVideoUri(
   String uri, {
   String? title,
   KuronNative? native,
+  String? orientationMode,
 }) async {
   if (!await localVideoUriExists(uri)) return false;
   final cleanTitle = (title != null && title.trim().isNotEmpty)
       ? title.trim()
       : 'Video';
   await (native ?? KuronNative.instance).openVideoPlaylist(
+    orientationMode: orientationMode,
     sources: [
       {
         'id': 'local-video',

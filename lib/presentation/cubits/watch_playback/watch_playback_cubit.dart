@@ -7,6 +7,7 @@ import 'package:kuron_generic/kuron_generic.dart' show IwaraRelay;
 import 'package:logger/logger.dart';
 
 import '../../../core/config/source_video_profile_resolver.dart';
+import '../../../domain/entities/user_preferences.dart';
 import '../../../domain/entities/watch_progress.dart';
 import '../../../domain/repositories/settings_repository.dart';
 import '../../../domain/repositories/user_data_repository.dart';
@@ -69,6 +70,22 @@ class WatchPlaybackCubit extends BaseCubit<WatchPlaybackState> {
   /// App [SettingsRepository] for the Iwara BYO relay ([NetworkSettings]).
   /// Null in tests/legacy call sites — playback then uses direct URLs.
   final SettingsRepository? _settingsRepository;
+
+  /// Active video orientation mode from user preferences, or null when
+  /// unavailable (native then defaults to `auto`).
+  Future<String?> _activeOrientationMode() async {
+    final repo = _settingsRepository;
+    if (repo == null) return null;
+    try {
+      final prefs = await repo.getUserPreferences();
+      return UserPreferences.normalizeVideoOrientationMode(
+            prefs.videoOrientationMode,
+          ) ??
+          'auto';
+    } catch (_) {
+      return null;
+    }
+  }
 
   /// Active BYO Iwara relay template, or null when the relay is
   /// disabled/unconfigured/unavailable (direct URLs then play).
@@ -207,11 +224,13 @@ class WatchPlaybackCubit extends BaseCubit<WatchPlaybackState> {
           sources.any((s) => s.referer != null);
       final webPlayer = _sourceVideoProfileResolver?.webPlayerConfigFor(sourceId);
 
+      final orientationMode = await _activeOrientationMode();
       final terminal = await _videoPlaybackRepository.openTrackedPlaylist(
         VideoPlaybackLaunchRequest(
           sessionId: sessionId,
           sourceId: sourceId,
           iwaraRelayTemplate: relayTemplate,
+          orientationMode: orientationMode,
           sources: [for (final s in sources) s.toMap()],
           initialPositionMs: initialPositionMs,
           selectedSourceId: selected?.id,

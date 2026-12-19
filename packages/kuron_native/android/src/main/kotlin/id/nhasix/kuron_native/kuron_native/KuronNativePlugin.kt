@@ -2405,6 +2405,9 @@ class KuronNativePlugin :
     }
 
     private fun applyWebPlayerExtras(call: MethodCall, intent: android.content.Intent) {
+        call.argument<String>("orientationMode")?.trim()?.takeIf { it.isNotEmpty() }?.let {
+            intent.putExtra(VideoPlayerActivity.EXTRA_ORIENTATION_MODE, it)
+        }
         call.argument<List<String>>("webAllowedHosts")
             ?.map { it.trim().lowercase() }
             ?.filter { it.isNotEmpty() }

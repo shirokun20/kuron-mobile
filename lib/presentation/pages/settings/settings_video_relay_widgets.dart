@@ -49,7 +49,9 @@ class _VideoRelaySectionState extends State<VideoRelaySection> {
         return previous.networkSettings?.iwaraProxyEnabled !=
                 current.networkSettings?.iwaraProxyEnabled ||
             previous.networkSettings?.iwaraProxyUrlTemplate !=
-                current.networkSettings?.iwaraProxyUrlTemplate;
+                current.networkSettings?.iwaraProxyUrlTemplate ||
+            previous.preferences.videoOrientationMode !=
+                current.preferences.videoOrientationMode;
       },
       builder: (context, state) {
         if (state is! SettingsLoaded || state.networkSettings == null) {
@@ -77,6 +79,35 @@ class _VideoRelaySectionState extends State<VideoRelaySection> {
             ),
             SizedBox(height: DesignTokens.spaceMd),
             buildSettingsCard([
+              buildSettingsDropdownTile<String>(
+                context: context,
+                title: l10n.videoOrientationModeTitle,
+                subtitle: l10n.videoOrientationModeDescription,
+                value: state.preferences.videoOrientationMode,
+                items: [
+                  DropdownMenuItem(
+                    value: 'auto',
+                    child: Text(l10n.videoOrientationAuto),
+                  ),
+                  DropdownMenuItem(
+                    value: 'portrait',
+                    child: Text(l10n.videoOrientationPortrait),
+                  ),
+                  DropdownMenuItem(
+                    value: 'landscape',
+                    child: Text(l10n.videoOrientationLandscape),
+                  ),
+                ],
+                onChanged: (mode) {
+                  if (mode != null) {
+                    context.read<SettingsCubit>().updateVideoOrientationMode(
+                      mode,
+                    );
+                  }
+                },
+                theme: theme,
+              ),
+              buildSettingsDivider(theme),
               buildSettingsSwitchTile(
                 title: l10n.videoRelayEnabled,
                 subtitle: l10n.videoRelayEnabledDescription,

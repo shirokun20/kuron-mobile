@@ -83,6 +83,7 @@ class UserPreferences extends Equatable {
     this.enableNotifications = true,
     this.wifiOnly = false,
     this.pauseOnOnlineReaderOnly = true,
+    this.videoOrientationMode = 'auto',
   });
 
   final String theme; // light, dark, amoled, note, note_dark
@@ -136,6 +137,9 @@ class UserPreferences extends Equatable {
   final bool enableNotifications;
   final bool wifiOnly;
   final bool pauseOnOnlineReaderOnly;
+  // Video player orientation: auto (follow system auto-rotate),
+  // portrait, or landscape.
+  final String videoOrientationMode;
 
   @override
   List<Object?> get props => [
@@ -184,6 +188,7 @@ class UserPreferences extends Equatable {
     enableNotifications,
     wifiOnly,
     pauseOnOnlineReaderOnly,
+    videoOrientationMode,
   ];
 
   UserPreferences copyWith({
@@ -235,6 +240,7 @@ class UserPreferences extends Equatable {
     bool? enableNotifications,
     bool? wifiOnly,
     bool? pauseOnOnlineReaderOnly,
+    String? videoOrientationMode,
   }) {
     return UserPreferences(
       theme: theme ?? this.theme,
@@ -293,6 +299,9 @@ class UserPreferences extends Equatable {
       wifiOnly: wifiOnly ?? this.wifiOnly,
       pauseOnOnlineReaderOnly:
           pauseOnOnlineReaderOnly ?? this.pauseOnOnlineReaderOnly,
+      videoOrientationMode:
+          normalizeVideoOrientationMode(videoOrientationMode) ??
+          this.videoOrientationMode,
     );
   }
 
@@ -423,6 +432,7 @@ class UserPreferences extends Equatable {
       'enableNotifications': enableNotifications,
       'wifiOnly': wifiOnly,
       'pauseOnOnlineReaderOnly': pauseOnOnlineReaderOnly,
+      'videoOrientationMode': videoOrientationMode,
     };
   }
 
@@ -508,7 +518,26 @@ class UserPreferences extends Equatable {
         json['pauseOnOnlineReaderOnly'],
         true,
       ),
+      videoOrientationMode:
+          normalizeVideoOrientationMode(json['videoOrientationMode']) ?? 'auto',
     );
+  }
+
+  /// Normalizes a stored video orientation mode. Returns the mode when it is
+  /// one of `auto`/`portrait`/`landscape`, otherwise null so callers fall
+  /// back to `'auto'` (missing/unknown values, wrong types).
+  static String? normalizeVideoOrientationMode(dynamic value) {
+    if (value is! String) return null;
+    switch (value.trim().toLowerCase()) {
+      case 'portrait':
+        return 'portrait';
+      case 'landscape':
+        return 'landscape';
+      case 'auto':
+        return 'auto';
+      default:
+        return null;
+    }
   }
 
   // Safely parse boolean value from JSON, handling various data types

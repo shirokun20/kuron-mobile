@@ -1,9 +1,33 @@
 import 'package:flutter_test/flutter_test.dart';
+import 'package:kuron_native/kuron_native.dart';
 import 'package:kuron_native/kuron_native_platform_interface.dart';
 import 'package:nhasixapp/core/services/notification_service.dart';
 import 'package:nhasixapp/core/services/video_download_coordinator.dart';
 import 'package:nhasixapp/domain/entities/download_status.dart';
 import 'package:nhasixapp/domain/repositories/user_data_repository.dart';
+
+class _FakeKuronNative extends KuronNative {
+  String? capturedOrientationMode;
+
+  @override
+  Future<void> openVideoPlaylist({
+    required List<Map<String, dynamic>> sources,
+    String? selectedSourceId,
+    String? fallbackPageUrl,
+    String? title,
+    String? sourcesLabel,
+    String? openInBrowserLabel,
+    String? copyLinkLabel,
+    String? webSourceStripSelector,
+    List<String> webSourceHostKeywords = const [],
+    List<String> extraAdHosts = const [],
+    List<String> webAllowedHosts = const [],
+    String? sourceId,
+    String? orientationMode,
+  }) async {
+    capturedOrientationMode = orientationMode;
+  }
+}
 
 class _FakeKuronNativePlatform extends KuronNativePlatform {
   String? capturedOutputDir;
@@ -539,6 +563,25 @@ void main() {
       expect(repo.saved.single.downloadPath, 'file:///dl/watch.mp4');
     },
   );
+
+  test(
+    'activeLocalVideoOrientationMode falls back to auto without DI',
+    () async {
+      expect(await activeLocalVideoOrientationMode(), 'auto');
+    },
+  );
+
+  test('openLocalVideoUri forwards non-auto orientationMode', () async {
+    final native = _FakeKuronNative();
+    final opened = await openLocalVideoUri(
+      'content://media/external/downloads/99',
+      title: 'Episode 1',
+      native: native,
+      orientationMode: 'landscape',
+    );
+    expect(opened, isTrue);
+    expect(native.capturedOrientationMode, 'landscape');
+  });
 
   test('tick exhaustion cleans up the progress notification', () async {
     final repo = _FakeUserDataRepo();

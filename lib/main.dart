@@ -239,7 +239,15 @@ class _LaunchPayloadNavigatorState extends State<_LaunchPayloadNavigator> {
           widget.payload,
         );
         if (videoTarget != null) {
-          openLocalVideoUri(videoTarget.uri, title: videoTarget.title);
+          final target = videoTarget;
+          activeLocalVideoOrientationMode().then((mode) {
+            if (!mounted) return;
+            openLocalVideoUri(
+              target.uri,
+              title: target.title,
+              orientationMode: mode,
+            );
+          });
         } else {
           context.go(
             AppRoute.contentDetail.replaceFirst(':id', widget.payload!),

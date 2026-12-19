@@ -87,6 +87,12 @@ class VideoPlayerActivity : AppCompatActivity() {
         const val EXTRA_WEB_SOURCE_HOST_KEYWORDS = "extra_web_source_host_keywords"
         const val EXTRA_EXTRA_AD_HOSTS = "extra_extra_ad_hosts"
         const val EXTRA_WEB_ALLOWED_HOSTS = "extra_web_allowed_hosts"
+        const val EXTRA_ORIENTATION_MODE = "extra_orientation_mode"
+
+        /** Follow system auto-rotate. Never uses the raw sensor. */
+        const val ORIENTATION_MODE_AUTO = "auto"
+        const val ORIENTATION_MODE_PORTRAIT = "portrait"
+        const val ORIENTATION_MODE_LANDSCAPE = "landscape"
 
         const val RESULT_SESSION_ID = "result_session_id"
         const val RESULT_SEQUENCE = "result_sequence"
@@ -174,20 +180,43 @@ class VideoPlayerActivity : AppCompatActivity() {
         ): Boolean = webPageActive && !customViewActive && !nativeFullscreen
 
         /**
-         * Item 107 — orientation lock policy. A user-held lock wins over
-         * everything ([ActivityInfo.SCREEN_ORIENTATION_LOCKED] freezes the
-         * current rotation, so lying down with a tilted phone cannot
-         * auto-rotate); otherwise a fullscreen video surface wants
-         * sensor-landscape and plain playback follows the sensor. Pure
-         * function so it is unit-testable.
+         * Item 107 — orientation lock policy, extended by Item 149 with a
+         * 3-way mode. A user-held lock wins over everything
+         * ([ActivityInfo.SCREEN_ORIENTATION_LOCKED] freezes the current
+         * rotation, so lying down with a tilted phone cannot auto-rotate);
+         * otherwise `portrait` pins portrait, `landscape` pins
+         * sensor-landscape, and `auto` strictly follows the system
+         * auto-rotate setting ([ActivityInfo.SCREEN_ORIENTATION_USER] —
+         * never the raw sensor, fullscreen or not). Pure function so it is
+         * unit-testable.
          */
         internal fun resolveRequestedOrientation(
             orientationLocked: Boolean,
             fullscreenVideoActive: Boolean,
+            orientationMode: String = ORIENTATION_MODE_AUTO,
         ): Int = when {
             orientationLocked -> ActivityInfo.SCREEN_ORIENTATION_LOCKED
-            fullscreenVideoActive -> ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
-            else -> ActivityInfo.SCREEN_ORIENTATION_SENSOR
+            orientationMode == ORIENTATION_MODE_PORTRAIT ->
+                ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
+            orientationMode == ORIENTATION_MODE_LANDSCAPE ->
+                ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
+            // `auto` strictly follows the system auto-rotate setting
+            // (SCREEN_ORIENTATION_USER): unlike SENSOR it never rotates when
+            // the user disabled auto-rotate, fullscreen or not.
+            else -> ActivityInfo.SCREEN_ORIENTATION_USER
+        }
+
+        /**
+         * Normalizes a raw orientation mode extra to one of
+         * `auto`/`portrait`/`landscape`. Missing, blank, or unknown values
+         * fall back to `auto` (follow system auto-rotate).
+         */
+        internal fun normalizeOrientationMode(raw: String?): String = when (
+            raw?.trim()?.lowercase()
+        ) {
+            ORIENTATION_MODE_PORTRAIT -> ORIENTATION_MODE_PORTRAIT
+            ORIENTATION_MODE_LANDSCAPE -> ORIENTATION_MODE_LANDSCAPE
+            else -> ORIENTATION_MODE_AUTO
         }
 
         /**
@@ -518,6 +547,17 @@ class VideoPlayerActivity : AppCompatActivity() {
 
     private var orientationLocked: Boolean = false
 
+    /**
+     * Item 149 — 3-way video orientation selector. Read once from the launch
+     * intent (the intent survives rotation, so no bundle save is needed) and
+     * consulted by [applyOrientationPreference] on every writer path
+     * (onCreate, Media3 fullscreen toggle, WebView custom-view show/hide,
+     * per-session lock toggle).
+     */
+    private val orientationMode: String by lazy {
+        normalizeOrientationMode(intent.getStringExtra(EXTRA_ORIENTATION_MODE))
+    }
+
     private var trackingSessionId: String? = null
     private var pendingInitialSeekMs: Long = 0L
     private var initialSeekApplied: Boolean = false
@@ -552,7 +592,7 @@ class VideoPlayerActivity : AppCompatActivity() {
         super.onCreate(savedInstanceState)
         WindowCompat.setDecorFitsSystemWindows(window, false)
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
-        requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_SENSOR
+        applyOrientationPreference()
 
         val session = VideoPlaylistSessionStore.get(sessionToken)
         if (session != null) {
@@ -1357,6 +1397,7 @@ class VideoPlayerActivity : AppCompatActivity() {
         requestedOrientation = resolveRequestedOrientation(
             orientationLocked = orientationLocked,
             fullscreenVideoActive = isNativeFullscreen || customView != null,
+            orientationMode = orientationMode,
         )
     }
 

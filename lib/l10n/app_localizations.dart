@@ -11821,6 +11821,36 @@ abstract class AppLocalizations {
   /// **'Use public relay preset'**
   String get videoRelayUsePreset;
 
+  /// No description provided for @videoOrientationModeTitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Video orientation'**
+  String get videoOrientationModeTitle;
+
+  /// No description provided for @videoOrientationModeDescription.
+  ///
+  /// In en, this message translates to:
+  /// **'Follow system auto-rotate, or lock the video player to portrait or landscape.'**
+  String get videoOrientationModeDescription;
+
+  /// No description provided for @videoOrientationAuto.
+  ///
+  /// In en, this message translates to:
+  /// **'Auto (system)'**
+  String get videoOrientationAuto;
+
+  /// No description provided for @videoOrientationPortrait.
+  ///
+  /// In en, this message translates to:
+  /// **'Portrait'**
+  String get videoOrientationPortrait;
+
+  /// No description provided for @videoOrientationLandscape.
+  ///
+  /// In en, this message translates to:
+  /// **'Landscape'**
+  String get videoOrientationLandscape;
+
   /// No description provided for @directoryTitle.
   ///
   /// In en, this message translates to:
