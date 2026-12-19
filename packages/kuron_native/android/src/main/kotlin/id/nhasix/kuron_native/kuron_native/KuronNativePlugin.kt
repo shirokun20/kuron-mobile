@@ -106,6 +106,57 @@ internal object WebPPreviewIO {
         return received
     }
 
+    /**
+     * Reads [input] into a byte array with a hard [maxBytes] cap, closing the
+     * stream on both success and failure. For the native playback fallback,
+     * which has no `Content-Length` guarantee of its own.
+     */
+    @JvmStatic
+    @Throws(java.io.IOException::class)
+    fun readBounded(input: java.io.InputStream, maxBytes: Long): ByteArray {
+        val output = java.io.ByteArrayOutputStream()
+        try {
+            copyBounded(input, output, maxBytes)
+            return output.toByteArray()
+        } finally {
+            input.close()
+            output.close()
+        }
+    }
+
+    /**
+     * Bounded `ImageDecoder.setTargetSize` for animated WebP: fit [targetWidth]
+     * (never upscale), then cap the longest side and total pixels so an extreme
+     * dimension image cannot OOM the heap. Returns a (width, height) pair.
+     */
+    @JvmStatic
+    fun computeBoundedDecodeSize(
+        srcW: Int,
+        srcH: Int,
+        targetWidth: Int?,
+        maxPixels: Long,
+        maxSide: Int,
+    ): Pair<Int, Int> {
+        if (srcW <= 0 || srcH <= 0) return srcW to srcH
+        var w = srcW
+        var h = srcH
+        val capW = targetWidth?.takeIf { it > 0 && it < w }
+        if (capW != null) {
+            h = (h.toLong() * capW / w).toInt().coerceAtLeast(1)
+            w = capW
+        }
+        val longest = maxOf(w, h)
+        if (longest > maxSide) {
+            val scale = maxSide.toDouble() / longest
+            w = (w * scale).toInt().coerceAtLeast(1)
+            h = (h * scale).toInt().coerceAtLeast(1)
+        }
+        while (w.toLong() * h > maxPixels && (w > 1 || h > 1)) {
+            if (w >= h && w > 1) w /= 2 else h = (h / 2).coerceAtLeast(1)
+        }
+        return w to h
+    }
+
     /** Same-directory rename (atomic on ext4) with copy fallback; true on success. */
     @JvmStatic
     fun atomicPublish(tmp: java.io.File, dest: java.io.File): Boolean {
@@ -515,11 +566,17 @@ class KuronNativePlugin :
         /** Hard cap for a streamed WebP preview download; exceeded → abort + delete tmp. */
         const val MAX_WEBP_PREVIEW_BYTES = 32L * 1024 * 1024
 
+        /** Method-channel error for an oversized preview — Dart must not fall back to playback. */
+        const val WEBP_PREVIEW_LIMIT_ERROR_CODE = "LIMIT_EXCEEDED"
+
         /** Progress emission granularity for streamed thumbnail downloads. */
         const val WEBP_THUMBNAIL_PROGRESS_STEP_BYTES = 128L * 1024
 
         /** Pixel cap for a bounded WebP preview decode (extreme-aspect guard). */
         const val MAX_WEBP_PREVIEW_PIXELS = 4L * 1024 * 1024
+
+        /** Longest-side cap for native animated-WebP decode (extreme-dimension guard). */
+        const val MAX_WEBP_DECODE_SIDE = 4096
 
         /** Per-emit coalescing for running video-download status snapshots. */
         const val VIDEO_STATUS_EMIT_INTERVAL_MS = 500L
@@ -1087,7 +1144,16 @@ class KuronNativePlugin :
                         } catch (e: WebPPreviewIO.CapExceededException) {
                             tmpFile.delete()
                             android.util.Log.w(TAG, "WebP preview over byte cap, aborted: $url")
-                            mainThread { result.success(null) }
+                            // Explicit error rather than success(null): null is the
+                            // "no thumbnail" signal that makes Dart fall through to
+                            // native playback, which re-downloads the unbounded body.
+                            mainThread {
+                                result.error(
+                                    WEBP_PREVIEW_LIMIT_ERROR_CODE,
+                                    "WebP preview exceeds $MAX_WEBP_PREVIEW_BYTES byte cap",
+                                    null,
+                                )
+                            }
                             return@execute
                         } catch (e: Exception) {
                             tmpFile.delete()

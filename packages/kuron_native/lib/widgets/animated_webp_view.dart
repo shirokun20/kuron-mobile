@@ -461,12 +461,19 @@ class _AnimatedWebPViewState extends State<AnimatedWebPView>
           }
         });
       }
-    } catch (_) {
+    } catch (e) {
       // Native call failed — show animated view directly so user still sees content.
       if (mounted) {
         setState(() {
           _isLoadingThumbnail = false;
-          _isPlaying = _shouldAutoPlay;
+          if (e is PlatformException && e.code == 'LIMIT_EXCEEDED') {
+            // Native refused an oversized preview on purpose. Do NOT fall
+            // through to native playback: that re-fetches the full body with
+            // no byte cap and can OOM the heap. Keep the static fallback.
+            _isPlaying = false;
+          } else {
+            _isPlaying = _shouldAutoPlay;
+          }
         });
       }
     } finally {

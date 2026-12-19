@@ -89,4 +89,66 @@ internal class WebPPreviewBoundsTest {
             dir.deleteRecursively()
         }
     }
+
+    private class TrackingInputStream(bytes: ByteArray) : ByteArrayInputStream(bytes) {
+        var closed = false
+            private set
+
+        override fun close() {
+            closed = true
+            super.close()
+        }
+    }
+
+    @Test
+    fun `bounded body read accepts at-cap payload and closes its stream`() {
+        val payload = ByteArray(64 * 1024) { it.toByte() }
+        val input = TrackingInputStream(payload)
+        val bytes = WebPPreviewIO.readBounded(input, KuronNativePlugin.MAX_WEBP_PREVIEW_BYTES)
+        assertTrue(bytes.contentEquals(payload))
+        assertTrue(input.closed)
+    }
+
+    @Test
+    fun `bounded body read rejects over-cap payload and still closes its stream`() {
+        val cap = KuronNativePlugin.MAX_WEBP_PREVIEW_BYTES
+        val input = TrackingInputStream(ByteArray(cap.toInt() + 1))
+        val failure = assertFailsWith<WebPPreviewIO.CapExceededException> {
+            WebPPreviewIO.readBounded(input, cap)
+        }
+        assertTrue(failure.received > cap)
+        assertTrue(input.closed)
+    }
+
+    @Test
+    fun `bounded decode size caps extreme side and pixel count`() {
+        val (w, h) = WebPPreviewIO.computeBoundedDecodeSize(
+            30_000, 40_000, null,
+            KuronNativePlugin.MAX_WEBP_PREVIEW_PIXELS,
+            KuronNativePlugin.MAX_WEBP_DECODE_SIDE,
+        )
+        assertTrue(w > 0 && h > 0)
+        assertTrue(maxOf(w, h) <= KuronNativePlugin.MAX_WEBP_DECODE_SIDE)
+        assertTrue(w.toLong() * h <= KuronNativePlugin.MAX_WEBP_PREVIEW_PIXELS)
+
+        val (tw, th) = WebPPreviewIO.computeBoundedDecodeSize(
+            9_000, 12_000, 500,
+            KuronNativePlugin.MAX_WEBP_PREVIEW_PIXELS,
+            KuronNativePlugin.MAX_WEBP_DECODE_SIDE,
+        )
+        assertEquals(500, tw)
+        assertTrue(tw.toLong() * th <= KuronNativePlugin.MAX_WEBP_PREVIEW_PIXELS)
+    }
+
+    @Test
+    fun `bounded decode size does not upscale small images`() {
+        assertEquals(
+            400 to 300,
+            WebPPreviewIO.computeBoundedDecodeSize(
+                400, 300, 500,
+                KuronNativePlugin.MAX_WEBP_PREVIEW_PIXELS,
+                KuronNativePlugin.MAX_WEBP_DECODE_SIDE,
+            ),
+        )
+    }
 }

@@ -164,9 +164,12 @@ class BubbleDetector(context: Context) : Closeable {
         epLabel: String,
     ): List<Map<String, Any>> {
         val shape = longArrayOf(1L, 3L, modelInputSize.toLong(), modelInputSize.toLong())
-        val inputOnnx = ai.onnxruntime.OnnxTensor.createTensor(env, floatBuf, shape)
-        val results = sess.run(mapOf(inputName to inputOnnx))
-        inputOnnx.close()
+        // `use` releases the native input tensor even when the NNAPI run throws
+        // (a run-time EP failure that the CPU fallback then recovers from).
+        // [results] has independent ownership and is closed in the finally below.
+        val results = ai.onnxruntime.OnnxTensor.createTensor(env, floatBuf, shape).use { inputOnnx ->
+            sess.run(mapOf(inputName to inputOnnx))
+        }
 
         try {
             val out0 = results[0] as? ai.onnxruntime.OnnxTensor ?: return emptyList()

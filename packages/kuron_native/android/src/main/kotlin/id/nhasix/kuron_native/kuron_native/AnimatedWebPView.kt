@@ -254,6 +254,29 @@ class AnimatedWebPView(
         return noQuery.endsWith(".avif")
     }
 
+    /**
+     * Applies the viewport target plus hard side/pixel caps on every ImageDecoder
+     * decode path, so one extreme-dimension frame cannot exhaust the heap.
+     * No-op when the source is already within all bounds.
+     */
+    private fun applyDecodeBounds(decoder: ImageDecoder, info: ImageDecoder.ImageInfo) {
+        val (w, h) = WebPPreviewIO.computeBoundedDecodeSize(
+            info.size.width,
+            info.size.height,
+            targetWidth,
+            KuronNativePlugin.MAX_WEBP_PREVIEW_PIXELS,
+            KuronNativePlugin.MAX_WEBP_DECODE_SIDE,
+        )
+        if (w != info.size.width || h != info.size.height) {
+            decoder.setTargetSize(w, h)
+            Log.i(
+                TAG,
+                "Decode targetSize: ${w}×${h} " +
+                    "(original: ${info.size.width}×${info.size.height})",
+            )
+        }
+    }
+
     private fun loadAsync(url: String, headers: Map<String, String>) {
         val epoch = loadEpoch.incrementAndGet()
         decodeExecutor.execute {
@@ -285,16 +308,7 @@ class AnimatedWebPView(
             val drawable = try {
                 val source = ImageDecoder.createSource(file)
                 ImageDecoder.decodeDrawable(source) { decoder, info, _ ->
-                    val tw = targetWidth
-                    if (tw != null && tw > 0 && tw < info.size.width) {
-                        val scale = tw.toFloat() / info.size.width
-                        decoder.setTargetSize(tw, (info.size.height * scale).toInt())
-                        Log.i(
-                            TAG,
-                            "Decode targetSize: ${tw}×${(info.size.height * scale).toInt()} " +
-                                "(original: ${info.size.width}×${info.size.height})",
-                        )
-                    }
+                    applyDecodeBounds(decoder, info)
                 }
             } catch (hardwareE: Exception) {
                 // Hardware HEIF/AV1 decoder failed (e.g. OEM codec bug for tiled AVIF).
@@ -303,16 +317,7 @@ class AnimatedWebPView(
                 val source2 = ImageDecoder.createSource(file)
                 ImageDecoder.decodeDrawable(source2) { decoder, info, _ ->
                     decoder.allocator = ImageDecoder.ALLOCATOR_SOFTWARE
-                    val tw = targetWidth
-                    if (tw != null && tw > 0 && tw < info.size.width) {
-                        val scale = tw.toFloat() / info.size.width
-                        decoder.setTargetSize(tw, (info.size.height * scale).toInt())
-                        Log.i(
-                            TAG,
-                            "SW Decode targetSize: ${tw}×${(info.size.height * scale).toInt()} " +
-                                "(original: ${info.size.width}×${info.size.height})",
-                        )
-                    }
+                    applyDecodeBounds(decoder, info)
                 }
             }
 
@@ -354,27 +359,17 @@ class AnimatedWebPView(
                 val drawable = try {
                     val source = ImageDecoder.createSource(ByteBuffer.wrap(bytes))
                     ImageDecoder.decodeDrawable(source) { decoder, info, _ ->
-                        // 🔥 Target-size optimisation: decode at viewport resolution
-                        // instead of full original (e.g. 1416×1608 → ~500×568).
-                        // Reduces per-frame RGBA memory ~75% and decode time ~3-4×.
-                        val tw = targetWidth
-                        if (tw != null && tw > 0 && tw < info.size.width) {
-                            val scale = tw.toFloat() / info.size.width
-                            decoder.setTargetSize(tw, (info.size.height * scale).toInt())
-                            Log.i(TAG, "Decode targetSize: ${tw}×${(info.size.height * scale).toInt()} " +
-                                    "(original: ${info.size.width}×${info.size.height})")
-                        }
+                        // Target-size optimisation + hard side/pixel caps: decode at
+                        // viewport resolution instead of full original (e.g. 1416×1608 →
+                        // ~500×568), cutting per-frame RGBA memory and decode time.
+                        applyDecodeBounds(decoder, info)
                     }
                 } catch (hardwareE: Exception) {
                     Log.w(TAG, "renderBytes hardware decode failed (${hardwareE.message}), retrying with software allocator")
                     val source2 = ImageDecoder.createSource(ByteBuffer.wrap(bytes))
                     ImageDecoder.decodeDrawable(source2) { decoder, info, _ ->
                         decoder.allocator = ImageDecoder.ALLOCATOR_SOFTWARE
-                        val tw = targetWidth
-                        if (tw != null && tw > 0 && tw < info.size.width) {
-                            val scale = tw.toFloat() / info.size.width
-                            decoder.setTargetSize(tw, (info.size.height * scale).toInt())
-                        }
+                        applyDecodeBounds(decoder, info)
                     }
                 }
 
@@ -444,7 +439,13 @@ class AnimatedWebPView(
                 throw IOException("Empty response body")
             }
             try {
-                return body.bytes()
+                // Never buffer an unbounded network body: native playback can run
+                // on up to four workers, so cap at the same 32 MiB used by the
+                // preview path and close the source stream on every outcome.
+                return WebPPreviewIO.readBounded(
+                    body.byteStream(),
+                    KuronNativePlugin.MAX_WEBP_PREVIEW_BYTES,
+                )
             } finally {
                 response.close()
             }
@@ -462,11 +463,7 @@ class AnimatedWebPView(
                     val source = ImageDecoder.createSource(file)
                     ImageDecoder.decodeBitmap(source) { decoder, info, _ ->
                         decoder.allocator = ImageDecoder.ALLOCATOR_SOFTWARE
-                        val tw = targetWidth
-                        if (tw != null && tw > 0 && tw < info.size.width) {
-                            val scale = tw.toFloat() / info.size.width
-                            decoder.setTargetSize(tw, (info.size.height * scale).toInt())
-                        }
+                        applyDecodeBounds(decoder, info)
                     }
                 } catch (e: Exception) {
                     // Absolute last resort: BitmapFactory (different code path, may succeed
@@ -496,11 +493,7 @@ class AnimatedWebPView(
                     val source = ImageDecoder.createSource(ByteBuffer.wrap(bytes))
                     ImageDecoder.decodeBitmap(source) { decoder, info, _ ->
                         decoder.allocator = ImageDecoder.ALLOCATOR_SOFTWARE
-                        val tw = targetWidth
-                        if (tw != null && tw > 0 && tw < info.size.width) {
-                            val scale = tw.toFloat() / info.size.width
-                            decoder.setTargetSize(tw, (info.size.height * scale).toInt())
-                        }
+                        applyDecodeBounds(decoder, info)
                     }
                 } catch (e: Exception) {
                     Log.w(TAG, "ImageDecoder bytes static decode failed (${e.message}), trying BitmapFactory")

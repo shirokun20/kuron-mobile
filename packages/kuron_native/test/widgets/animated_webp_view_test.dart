@@ -2,16 +2,20 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:kuron_native/kuron_native_platform_interface.dart';
 import 'package:kuron_native/widgets/animated_webp_view.dart';
 import 'package:material_ui/material_ui.dart';
 
 class _FakeThumbnailPlatform extends KuronNativePlatform {
-  _FakeThumbnailPlatform({this.respond, this.hold});
+  _FakeThumbnailPlatform({this.respond, this.error, this.hold});
 
   /// Settled value per request id.
   final Object? Function(String requestId)? respond;
+
+  /// Platform error to raise per request id (e.g. LIMIT_EXCEEDED).
+  final PlatformException? Function(String requestId)? error;
 
   /// When true, the request stays in-flight until [completeAll].
   final bool Function(String requestId)? hold;
@@ -31,6 +35,8 @@ class _FakeThumbnailPlatform extends KuronNativePlatform {
   }) {
     final id = requestId ?? 'unknown';
     if (targetWidth != null) seenTargetWidths.add('$id:$targetWidth');
+    final raised = error?.call(id);
+    if (raised != null) return Future<Object?>.error(raised);
     if (hold?.call(id) == true) {
       final completer = Completer<Object?>();
       pending[id] = completer;
@@ -52,13 +58,14 @@ class _FakeThumbnailPlatform extends KuronNativePlatform {
   }
 }
 
-Widget _app(String url, {int? targetWidth}) {
+Widget _app(String url, {int? targetWidth, bool autoPlay = false}) {
   return MaterialApp(
     home: Scaffold(
       body: AnimatedWebPView(
         key: ValueKey(url),
         url: url,
         targetWidth: targetWidth,
+        autoPlay: autoPlay,
         fallback: const Text('fallback'),
       ),
     ),
@@ -152,6 +159,36 @@ void main() {
     await tester.pumpWidget(_app('https://example.com/missing.webp'));
     await tester.pumpAndSettle();
 
+    expect(find.text('fallback'), findsOneWidget);
+    expect(AnimatedWebPView.inflightRequestCountForTesting, 0);
+
+    await tester.pumpWidget(const MaterialApp(home: Scaffold()));
+    expect(AnimatedWebPView.inflightRequestCountForTesting, 0);
+  });
+
+  testWidgets('limit-exceeded error does not fall back to native playback', (
+    tester,
+  ) async {
+    final fake = _FakeThumbnailPlatform(
+      error: (_) => PlatformException(
+        code: 'LIMIT_EXCEEDED',
+        message: 'WebP preview exceeds 32 MiB byte cap',
+      ),
+    );
+    KuronNativePlatform.instance = fake;
+
+    // autoPlay makes _shouldAutoPlay true — the exact condition under which
+    // an ordinary native error would mount the unbounded AndroidView playback.
+    await tester.pumpWidget(
+      _app('https://example.com/huge.webp', autoPlay: true),
+    );
+    await tester.pumpAndSettle();
+
+    expect(
+      find.byType(AndroidView),
+      findsNothing,
+      reason: 'oversized preview must not trigger unbounded native playback',
+    );
     expect(find.text('fallback'), findsOneWidget);
     expect(AnimatedWebPView.inflightRequestCountForTesting, 0);
 
