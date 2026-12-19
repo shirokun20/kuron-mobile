@@ -10,11 +10,11 @@ import 'package:logger/logger.dart';
 import 'package:test/test.dart';
 
 ReaderImageResolver _resolver() => ReaderImageResolver(
-      urlBuilder: const GenericUrlBuilder(baseUrl: 'https://example.com'),
-      parser: GenericHtmlParser(logger: Logger(level: Level.off)),
-      logger: Logger(level: Level.off),
-      sourceId: 'test',
-    );
+  urlBuilder: const GenericUrlBuilder(baseUrl: 'https://example.com'),
+  parser: GenericHtmlParser(logger: Logger(level: Level.off)),
+  logger: Logger(level: Level.off),
+  sourceId: 'test',
+);
 
 const _svgPlaceholder =
     'data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%2E%3E';
@@ -22,7 +22,8 @@ const _svgPlaceholder =
 /// Mixed lazy/non-lazy markup: one img carries the real URL only in
 /// `data-src` (lazy), the next only in `src` (plain). A single-attribute
 /// selector can only ever serve one of the two.
-const _mixedHtml = '''
+const _mixedHtml =
+    '''
 <html><body>
   <div class="reader-images">
     <img class="page" data-src="https://cdn.example.com/001.jpg"
@@ -112,10 +113,7 @@ void main() {
             attribute: 'src',
           ),
         ),
-        [
-          'https://cdn.example.com/001.jpg',
-          'https://cdn.example.com/002.jpg',
-        ],
+        ['https://cdn.example.com/001.jpg', 'https://cdn.example.com/002.jpg'],
       );
     });
 
@@ -145,11 +143,12 @@ void main() {
       });
       expect(sel?.attributeChain, ['data-src', 'src']);
       expect(
-          _resolver().fieldDefToSelector({
-            'selector': 'img',
-            'attribute': 'data-src',
-          })?.attributeChain,
-          ['data-src']);
+        _resolver().fieldDefToSelector({
+          'selector': 'img',
+          'attribute': 'data-src',
+        })?.attributeChain,
+        ['data-src'],
+      );
     });
   });
 
@@ -212,6 +211,88 @@ void main() {
         isEmpty,
       );
     });
+
+    test(
+      'matching-id element holding a JS assignment falls back to the var',
+      () {
+        // Sanitized Madara shape: the element exists, but its body is
+        // `var … = […]`, not plain JSON — the old code returned [] here.
+        final urls = _resolver().extractScriptJsonImages(
+          '<script id="chapter_preloaded_images" type="text/javascript">'
+          'var chapter_preloaded_images = '
+          '["https://d/001.jpg", "https://d/002.jpg"];</script>',
+          scriptId: 'chapter_preloaded_images',
+          itemsKey: '',
+          urlKey: 'src',
+        );
+        expect(urls, ['https://d/001.jpg', 'https://d/002.jpg']);
+      },
+    );
+
+    test('fallback keeps document order and dedupes non-adjacent repeats', () {
+      final urls = _resolver().extractScriptJsonImages(
+        '<script id="chapter_preloaded_images">'
+        'var chapter_preloaded_images = ["https://d/001.jpg", '
+        '"https://d/002.jpg", "https://d/003.jpg", "https://d/002.jpg", '
+        '"https://d/004.jpg"];</script>',
+        scriptId: 'chapter_preloaded_images',
+        itemsKey: '',
+        urlKey: 'src',
+      );
+      expect(urls, [
+        'https://d/001.jpg',
+        'https://d/002.jpg',
+        'https://d/003.jpg',
+        'https://d/004.jpg',
+      ]);
+    });
+
+    test('fallback resolves a single URL', () {
+      final urls = _resolver().extractScriptJsonImages(
+        '<script id="chapter_preloaded_images">'
+        'var chapter_preloaded_images=["https://d/001.jpg"];</script>',
+        scriptId: 'chapter_preloaded_images',
+        itemsKey: '',
+        urlKey: 'src',
+      );
+      expect(urls, ['https://d/001.jpg']);
+    });
+
+    test('malformed element without a JS var returns empty, no throw', () {
+      expect(
+        _resolver().extractScriptJsonImages(
+          '<script id="broken">not json at all {{{</script>',
+          scriptId: 'broken',
+          itemsKey: '',
+          urlKey: 'src',
+        ),
+        isEmpty,
+      );
+    });
+
+    test('base64 element payload without a JS var returns empty, no throw', () {
+      expect(
+        _resolver().extractScriptJsonImages(
+          '<script id="b64">aGVsbG8td29ybGQ=</script>',
+          scriptId: 'b64',
+          itemsKey: '',
+          urlKey: 'src',
+        ),
+        isEmpty,
+      );
+    });
+
+    test('element JSON parse wins over a same-name JS var elsewhere', () {
+      // Fast path preserved: a working element is never re-scanned.
+      final urls = _resolver().extractScriptJsonImages(
+        '<script id="both">{"images": [{"src": "https://e/1.jpg"}]}</script>'
+        '<script>var both = ["https://v/9.jpg"];</script>',
+        scriptId: 'both',
+        itemsKey: 'images',
+        urlKey: 'src',
+      );
+      expect(urls, ['https://e/1.jpg']);
+    });
   });
 
   group('#68 video / HLS detection', () {
@@ -224,10 +305,10 @@ void main() {
           </video>
           <img src="https://cdn/001.jpg">
         </div>''';
-      expect(
-        _resolver().extractChapterVideoUrls(html),
-        ['https://cdn/hls/master.m3u8', 'https://cdn/video/clip.mp4'],
-      );
+      expect(_resolver().extractChapterVideoUrls(html), [
+        'https://cdn/hls/master.m3u8',
+        'https://cdn/video/clip.mp4',
+      ]);
     });
 
     test('no video in an image chapter', () {

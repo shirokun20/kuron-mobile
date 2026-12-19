@@ -472,6 +472,12 @@ class ReaderImageResolver {
   /// `scriptId` also matches a plain JS variable when no element with that
   /// id exists — `var ajax = {"pages":[…]}`, `var chapter_preloaded_images =
   /// ["…jpg", …]` (issue #67: those payloads have no DOM nodes at all).
+  /// When the matching element exists but its payload cannot produce a
+  /// parsed array (a JS assignment instead of plain JSON, e.g. Madara
+  /// `<script id="chapter_preloaded_images">var chapter_preloaded_images =
+  /// […]`), extraction falls back to [_jsVariableBody] scoped to the same
+  /// `scriptId`. A successful element parse returns immediately, so the
+  /// plain-JSON fast path never pays for the fallback scan.
   /// `items` is dotted (`"data.pages"`); `url` is ignored for plain-string
   /// arrays.
   List<String> extractScriptJsonImages(
@@ -489,17 +495,37 @@ class ReaderImageResolver {
       dotAll: true,
     ).firstMatch(htmlContent);
 
-    final dynamic decoded;
+    // Fast path: plain JSON in the matching element. Untouched on success.
     if (elementMatch != null) {
-      decoded = _tryDecodeJson(elementMatch.group(1)!.trim());
-    } else {
-      final variableBody = _jsVariableBody(htmlContent, scriptId);
-      if (variableBody == null) {
-        _logger.d('$_sourceId scriptJson: neither #id nor JS var "$scriptId"');
-        return const [];
-      }
-      decoded = _tryDecodeJson(variableBody);
+      final urls = _urlsFromDecoded(
+        _tryDecodeJson(elementMatch.group(1)!.trim()),
+        itemsKey: itemsKey,
+        urlKey: urlKey,
+      );
+      if (urls.isNotEmpty) return urls;
     }
+
+    final variableBody = _jsVariableBody(htmlContent, scriptId);
+    if (variableBody == null) {
+      if (elementMatch == null) {
+        _logger.d('$_sourceId scriptJson: neither #id nor JS var "$scriptId"');
+      }
+      return const [];
+    }
+    return _urlsFromDecoded(
+      _tryDecodeJson(variableBody),
+      itemsKey: itemsKey,
+      urlKey: urlKey,
+    );
+  }
+
+  /// URL list from an already-decoded script payload. Empty when [decoded]
+  /// is null or yields no list at [itemsKey] — never throws.
+  List<String> _urlsFromDecoded(
+    dynamic decoded, {
+    required String itemsKey,
+    required String urlKey,
+  }) {
     if (decoded == null) return const [];
 
     final items = itemsKey.isEmpty ? decoded : _digValue(decoded, itemsKey);
