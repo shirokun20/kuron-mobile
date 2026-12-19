@@ -108,6 +108,7 @@
   "anyCategory": "任何类别",
   "errorOpeningFilter": "打开筛选器选择时出错",
   "errorBrowsingTag": "浏览标签时出错",
+  "tagBrowsingNotSupported": "此来源不支持标签浏览",
   "shuffleToNextGallery": "随机切换到下一个画廊",
   "contentHidden": "内容已隐藏",
   "tapToViewAnyway": "点击仍然查看",

@@ -247,6 +247,9 @@ class AppLocalizationsZh extends AppLocalizations {
   String get errorBrowsingTag => '浏览标签时出错';
 
   @override
+  String get tagBrowsingNotSupported => '此来源不支持标签浏览';
+
+  @override
   String get shuffleToNextGallery => '随机切换到下一个画廊';
 
   @override

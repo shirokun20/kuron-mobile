@@ -95,9 +95,7 @@ void main() {
       expect(
         ContentByTagScreen.hasTagRouteForConfig({
           'scraper': {
-            'urlPatterns': {
-              'tagSearch': '/tag/{tag}/',
-            },
+            'urlPatterns': {'tagSearch': '/tag/{tag}/'},
           },
         }),
         isTrue,
@@ -119,9 +117,7 @@ void main() {
       expect(
         ContentByTagScreen.hasTagRouteForConfig({
           'scraper': {
-            'urlPatterns': {
-              'search': '/search?q={query}',
-            },
+            'urlPatterns': {'search': '/search?q={query}'},
           },
           'api': {
             'endpoints': {'genreSearch': '/api/genre/{tag}'},
@@ -135,15 +131,50 @@ void main() {
       expect(
         ContentByTagScreen.hasTagRouteForConfig({
           'scraper': {
-            'urlPatterns': {
-              'search': '/search?q={query}',
-            },
+            'urlPatterns': {'search': '/search?q={query}'},
           },
         }),
         isFalse,
       );
       expect(ContentByTagScreen.hasTagRouteForConfig(null), isFalse);
       expect(ContentByTagScreen.hasTagRouteForConfig({}), isFalse);
+    });
+
+    test('sektedoujin-like config has no tag route', () {
+      expect(
+        ContentByTagScreen.hasTagRouteForConfig({
+          'api': {
+            'endpoints': {
+              'allGalleries': '/api/galleries?page={page}',
+              'search': '/api/search?q={query}&page={page}',
+              'detail': '/api/gallery/{id}',
+              'images': '/api/images/{id}',
+            },
+          },
+          'features': {'chapters': true, 'download': true},
+        }),
+        isFalse,
+      );
+    });
+
+    test('comix tagsSearch endpoint does not count as a tag route', () {
+      // Comix keeps its intentional plain-keyword fallback instead.
+      expect(
+        ContentByTagScreen.hasTagRouteForConfig({
+          'api': {
+            'endpoints': {
+              'browse': '/api/browse',
+              'tagsSearch': '/api/tags?search={tag}',
+            },
+          },
+          'navigation': {
+            'tagQueryMapping': {
+              'tag': {'mode': 'name'},
+            },
+          },
+        }),
+        isFalse,
+      );
     });
 
     test('contentByTag flag counts only without a scraper block', () {
@@ -157,12 +188,124 @@ void main() {
         ContentByTagScreen.hasTagRouteForConfig({
           'features': {'contentByTag': true},
           'scraper': {
-            'urlPatterns': {
-              'search': '/search?q={query}',
-            },
+            'urlPatterns': {'search': '/search?q={query}'},
           },
         }),
         isFalse,
+      );
+    });
+  });
+
+  group('ContentByTagScreen.isTagBrowsingUnsupported', () {
+    test('plain tag on a routeless source is unsupported', () {
+      expect(
+        ContentByTagScreen.isTagBrowsingUnsupported(
+          sourceId: 'sektedoujin',
+          tagQuery: 'Gangbang',
+          hasTagRoute: false,
+        ),
+        isTrue,
+      );
+    });
+
+    test('unresolvable genre prefix on a routeless source is unsupported', () {
+      expect(
+        ContentByTagScreen.isTagBrowsingUnsupported(
+          sourceId: 'sektedoujin',
+          tagQuery: 'genre:ecchi',
+          hasTagRoute: false,
+        ),
+        isTrue,
+      );
+    });
+
+    test('explicit raw routing always stays supported', () {
+      expect(
+        ContentByTagScreen.isTagBrowsingUnsupported(
+          sourceId: 'sektedoujin',
+          tagQuery: 'raw:tag_id=12345',
+          hasTagRoute: false,
+        ),
+        isFalse,
+      );
+      expect(
+        ContentByTagScreen.isTagBrowsingUnsupported(
+          sourceId: 'ehentai',
+          tagQuery: 'raw:f_search=language:english',
+          hasTagRoute: false,
+        ),
+        isFalse,
+      );
+    });
+
+    test('browse-all placeholders stay supported', () {
+      expect(
+        ContentByTagScreen.isTagBrowsingUnsupported(
+          sourceId: 'sektedoujin',
+          tagQuery: '{query}',
+          hasTagRoute: false,
+        ),
+        isFalse,
+      );
+      expect(
+        ContentByTagScreen.isTagBrowsingUnsupported(
+          sourceId: 'sektedoujin',
+          tagQuery: '   ',
+          hasTagRoute: false,
+        ),
+        isFalse,
+      );
+    });
+
+    test('sources with a tag route stay supported', () {
+      expect(
+        ContentByTagScreen.isTagBrowsingUnsupported(
+          sourceId: 'hentaitv',
+          tagQuery: 'Gangbang',
+          hasTagRoute: true,
+        ),
+        isFalse,
+      );
+      expect(
+        ContentByTagScreen.isTagBrowsingUnsupported(
+          sourceId: 'nhentai',
+          tagQuery: 'big-breasts',
+          hasTagRoute: true,
+        ),
+        isFalse,
+      );
+    });
+
+    test('comix keeps its intentional keyword fallback', () {
+      expect(
+        ContentByTagScreen.isTagBrowsingUnsupported(
+          sourceId: 'comix',
+          tagQuery: 'romance',
+          hasTagRoute: false,
+        ),
+        isFalse,
+      );
+    });
+
+    test('ehentai keeps its own query language', () {
+      expect(
+        ContentByTagScreen.isTagBrowsingUnsupported(
+          sourceId: 'eHentai',
+          tagQuery: 'language:english',
+          hasTagRoute: false,
+        ),
+        isFalse,
+      );
+    });
+
+    test('missing source id still blocks misleading searches', () {
+      expect(
+        ContentByTagScreen.isTagBrowsingUnsupported(
+          sourceId: null,
+          tagQuery: 'Gangbang',
+          hasTagRoute: false,
+        ),
+        isTrue,
       );
     });
   });

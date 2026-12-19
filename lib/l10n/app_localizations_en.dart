@@ -257,6 +257,10 @@ class AppLocalizationsEn extends AppLocalizations {
   String get errorBrowsingTag => 'Error browsing tag';
 
   @override
+  String get tagBrowsingNotSupported =>
+      'Tag browsing is not supported for this source';
+
+  @override
   String get shuffleToNextGallery => 'Shuffle to next gallery';
 
   @override

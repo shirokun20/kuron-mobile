@@ -98,6 +98,7 @@
   "anyCategory": "Any category",
   "errorOpeningFilter": "Error opening filter selection",
   "errorBrowsingTag": "Error browsing tag",
+  "tagBrowsingNotSupported": "Tag browsing is not supported for this source",
   "shuffleToNextGallery": "Shuffle to next gallery",
   "contentHidden": "Content Hidden",
   "tapToViewAnyway": "Tap to view anyway",

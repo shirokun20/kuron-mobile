@@ -258,6 +258,10 @@ class AppLocalizationsId extends AppLocalizations {
   String get errorBrowsingTag => 'Kesalahan menjelajahi tag';
 
   @override
+  String get tagBrowsingNotSupported =>
+      'Penjelajahan tag tidak didukung untuk sumber ini';
+
+  @override
   String get shuffleToNextGallery => 'Acak ke galeri berikutnya';
 
   @override

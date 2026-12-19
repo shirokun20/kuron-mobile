@@ -112,6 +112,7 @@
   "anyCategory": "Kategori Apa Saja",
   "errorOpeningFilter": "Kesalahan membuka pilihan filter",
   "errorBrowsingTag": "Kesalahan menjelajahi tag",
+  "tagBrowsingNotSupported": "Penjelajahan tag tidak didukung untuk sumber ini",
   "shuffleToNextGallery": "Acak ke galeri berikutnya",
   "contentHidden": "Konten Disembunyikan",
   "tapToViewAnyway": "Ketuk untuk tetap melihat",

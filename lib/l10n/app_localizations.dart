@@ -562,6 +562,12 @@ abstract class AppLocalizations {
   /// **'Error browsing tag'**
   String get errorBrowsingTag;
 
+  /// No description provided for @tagBrowsingNotSupported.
+  ///
+  /// In en, this message translates to:
+  /// **'Tag browsing is not supported for this source'**
+  String get tagBrowsingNotSupported;
+
   /// No description provided for @shuffleToNextGallery.
   ///
   /// In en, this message translates to:

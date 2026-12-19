@@ -96,6 +96,41 @@ class ContentByTagScreen extends StatefulWidget {
     return (tags: const [], artists: const []);
   }
 
+  /// Whether a tag tap degrades to a misleading plain keyword search.
+  ///
+  /// True only when the active source genuinely offers no taxonomy route
+  /// ([hasTagRoute] is false) AND the incoming [tagQuery] cannot be honored
+  /// any other way. Explicit `raw:` queries (nhentai `tag_id`, e-hentai
+  /// `f_search`, mapped `tagQueryMapping` params) are routed by the adapter
+  /// itself, `'{query}'`/empty means browse-all, and `comix`/`ehentai` keep
+  /// their intentional keyword semantics (comix genre path is unreachable by
+  /// design, e-hentai's search box speaks its own namespace language).
+  /// Everything else (plain names, `genre:`/`tag:` prefixes the engine
+  /// cannot resolve) would silently become `/api/search?q={genre}` and must
+  /// not be dispatched.
+  @visibleForTesting
+  static bool isTagBrowsingUnsupported({
+    required String? sourceId,
+    required String tagQuery,
+    required bool hasTagRoute,
+  }) {
+    if (hasTagRoute) {
+      return false;
+    }
+    final id = (sourceId ?? '').trim().toLowerCase();
+    if (id == 'comix' || id == 'ehentai') {
+      return false;
+    }
+    final query = tagQuery.trim();
+    if (query.isEmpty || query == '{query}') {
+      return false;
+    }
+    if (query.toLowerCase().startsWith('raw:')) {
+      return false;
+    }
+    return true;
+  }
+
   /// Whether [rawConfig] offers a taxonomy route for tag taps.
   ///
   /// Scraper `urlPatterns` routes count, and so do REST `api.endpoints`
@@ -155,6 +190,7 @@ class _ContentByTagScreenState extends State<ContentByTagScreen> {
   late final ContentBloc _contentBloc;
   late final TagBlacklistService _tagBlacklistService;
   late final Set<String> _screenBlacklistTokens;
+  bool _tagRouteUnsupported = false;
   SearchFilter? _currentSearchFilter;
   SortOption _currentSortOption = SortOption.newest;
   final Set<String> _syncedBlacklistSources = <String>{};
@@ -222,6 +258,19 @@ class _ContentByTagScreenState extends State<ContentByTagScreen> {
           (rawConfig?['features'] as Map<String, dynamic>?) ??
           const <String, dynamic>{};
       final hasTagRoute = ContentByTagScreen.hasTagRouteForConfig(rawConfig);
+
+      // Sources without a tag/genre route (e.g. SekteDoujin) cannot honor
+      // this navigation: dispatching it would silently degrade to a plain
+      // keyword search. Show the honest unsupported state instead.
+      if (ContentByTagScreen.isTagBrowsingUnsupported(
+        sourceId: sourceId,
+        tagQuery: widget.tagQuery,
+        hasTagRoute: hasTagRoute,
+      )) {
+        _tagRouteUnsupported = true;
+        setState(() {});
+        return;
+      }
 
       final split = ContentByTagScreen.splitTagQuery(
         widget.tagQuery,
@@ -336,6 +385,52 @@ class _ContentByTagScreenState extends State<ContentByTagScreen> {
   }
 
   Widget _buildBody() {
+    // Honest empty state for sources without a tag/genre route: no search
+    // was dispatched (see _initializeContent), so there is nothing to list.
+    // Mirrors the ContentEmpty visuals in ContentListWidget.
+    if (_tagRouteUnsupported) {
+      final l10n = AppLocalizations.of(context)!;
+      return Container(
+        color: Theme.of(context).colorScheme.surface,
+        child: Column(
+          children: [
+            // Offline banner
+            const OfflineBanner(),
+            Expanded(
+              child: Center(
+                child: Column(
+                  mainAxisAlignment: MainAxisAlignment.center,
+                  children: [
+                    Icon(
+                      Icons.tag_outlined,
+                      size: 64,
+                      color: Theme.of(context).colorScheme.onSurface
+                          .withValues(alpha: 0.6),
+                    ),
+                    const SizedBox(height: DesignTokens.spaceLg),
+                    Text(
+                      l10n.tagBrowsingNotSupported,
+                      textAlign: TextAlign.center,
+                      style: TextStyleConst.bodyMedium.copyWith(
+                        color: Theme.of(context).colorScheme.onSurface,
+                      ),
+                    ),
+                    const SizedBox(height: DesignTokens.spaceSm),
+                    Text(
+                      l10n.tryBrowsingOtherTags,
+                      textAlign: TextAlign.center,
+                      style: TextStyleConst.placeholderText.copyWith(
+                        color: Theme.of(context).colorScheme.onSurfaceVariant,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          ],
+        ),
+      );
+    }
     return Container(
       color: Theme.of(context).colorScheme.surface,
       child: BlocBuilder<ContentBloc, ContentState>(
