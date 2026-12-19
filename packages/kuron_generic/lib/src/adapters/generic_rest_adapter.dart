@@ -849,15 +849,28 @@ class GenericRestAdapter implements GenericAdapter {
         );
         final detailData = decodeRestJsonBody(detailResp.data);
 
-        // Navigate to quality data: dataSel = "data.1280"
+        // Navigate to quality data: "data.1280" (Map key) or "data.0"
+        // (List index — POST quality blocks are arrays on schale-family APIs).
         final pathParts = dataSel.replaceAll(r'$.', '').split('.');
         Object? qNode = detailData;
         for (final k in pathParts) {
-          if (k.isEmpty || qNode is! Map) {
+          if (k.isEmpty || qNode == null) {
             qNode = null;
             break;
           }
-          qNode = qNode[k];
+          if (qNode is Map) {
+            qNode = qNode[k];
+          } else if (qNode is List) {
+            final idx = int.tryParse(k);
+            if (idx == null || idx < 0 || idx >= qNode.length) {
+              qNode = null;
+              break;
+            }
+            qNode = qNode[idx];
+          } else {
+            qNode = null;
+            break;
+          }
         }
         if (qNode is! Map) {
           _logger.w('$_sourceId schaleData: quality data not found');
@@ -1484,19 +1497,22 @@ class GenericRestAdapter implements GenericAdapter {
     return _rateLimiter.execute(request);
   }
 
-  // Resolves a REST URL template with composite-ID awareness: in addition to
-  // the full `{id}`/`{contentId}`, `{service}`/`{user}`/`{id}` and positional
-  // `{id0}`… placeholders are filled from slash-separated content IDs
-  // (Kemono/Coomer `service/user/post`). Plain IDs behave exactly like
-  // [GenericUrlBuilder.buildDetailUrl].
-  String _resolveRestUrl(String template, String contentId) =>
-      _urlBuilder.resolve(template, _compositeIdParams(contentId));
+  // Resolves a REST URL template with composite-ID awareness: positional
+  // `{id0}`… placeholders are always filled from slash-separated content
+  // IDs, and `{service}`/`{user}`/`{id}` rebind to ID parts only when the
+  // template actually names split parts (Kemono/Coomer
+  // `service/user/post`). Templates using bare `{id}` (e.g. schale-family
+  // `/books/detail/{id}`) resolve it to the full composite ID — rebinding
+  // silently dropped every leading segment (live 404 on the key-only URL).
+  // Plain IDs behave exactly like [GenericUrlBuilder.buildDetailUrl].
+  String _resolveRestUrl(String template, String contentId) => _urlBuilder
+      .resolve(template, _compositeIdParams(contentId, template: template));
 
   // Substitutes composite-ID placeholders in an already-absolute URL (e.g.
   // chapter/statistics endpoints built from a base API URL).
   String _substituteCompositeIds(String url, String contentId) {
     var out = url;
-    _compositeIdParams(contentId).forEach((key, value) {
+    _compositeIdParams(contentId, template: url).forEach((key, value) {
       out = out.replaceAll('{$key}', value);
     });
     return out;
@@ -1813,15 +1829,21 @@ dynamic decodeRestJsonBody(dynamic data) {
   return data;
 }
 
+/// Placeholders that address slash-separated ID parts explicitly
+/// (Kemono/Coomer `{service}`/`{user}`, Porntasia/iwara `{id0}`/`{id1}`).
+final _splitIdPlaceholder = RegExp(r'\{(service|user|id\d+)\}');
+
 // Builds the placeholder map for a REST URL template from a [contentId]
 // that may be composite (`service/user/post`, e.g. Kemono/Coomer post IDs).
 //
 // Always provides `{id}`/`{contentId}` (the full composite ID) plus
-// positional `{id0}`, `{id1}`, … parts. Three-part IDs additionally fill
-// `{service}`, `{user}` and rebind `{id}` to the trailing post part, so a
-// template like `/api/v1/{service}/user/{user}/post/{id}` resolves
-// directly; two-part IDs fill `{user}`/`{id}`.
-Map<String, String> _compositeIdParams(String contentId) {
+// positional `{id0}`, `{id1}`, … parts. `{service}`, `{user}` and the
+// `{id}` rebind to ID parts apply only when [template] actually names
+// split parts, so a template like
+// `/api/v1/{service}/user/{user}/post/{id}` resolves directly while a
+// bare-`{id}` template keeps the full composite ID. A null [template]
+// preserves the legacy rebind for non-URL callers.
+Map<String, String> _compositeIdParams(String contentId, {String? template}) {
   final parts = contentId
       .split('/')
       .map((s) => s.trim())
@@ -1831,11 +1853,13 @@ Map<String, String> _compositeIdParams(String contentId) {
   for (var i = 0; i < parts.length; i++) {
     params['id$i'] = parts[i];
   }
-  if (parts.length >= 3) {
+  final usesSplitParts =
+      template == null || _splitIdPlaceholder.hasMatch(template);
+  if (parts.length >= 3 && usesSplitParts) {
     params['service'] = parts[0];
     params['user'] = parts[1];
     params['id'] = parts.sublist(2).join('/');
-  } else if (parts.length == 2) {
+  } else if (parts.length == 2 && usesSplitParts) {
     params['user'] = parts[0];
     params['id'] = parts[1];
   }
