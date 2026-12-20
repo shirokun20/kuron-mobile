@@ -28,9 +28,17 @@ String _encryptPayload({
 
 void main() {
   group('PutarinExtractor', () {
-    test('canHandle matches putarin.xyz and puterin.biz', () {
+    test('canHandle matches putarin.xyz, putarin.biz and puterin.biz', () {
       expect(
         PutarinExtractor.canHandle('https://putarin.xyz/e/RBYmNWDbup'),
+        isTrue,
+      );
+      expect(
+        PutarinExtractor.canHandle('https://putarin.biz/e/abc123'),
+        isTrue,
+      );
+      expect(
+        PutarinExtractor.canHandle('https://www.putarin.biz/e/abc123'),
         isTrue,
       );
       expect(

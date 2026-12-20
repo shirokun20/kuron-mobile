@@ -23,6 +23,29 @@ class EmbedHostExtractor {
   static bool _isStreamtapeHost(String host) =>
       _streamtapeHosts.any((h) => host == h || host.endsWith('.$h'));
 
+  // Wrapper pages (HentaiTube /new_player/, HentaiMama dt_embed) are tiny
+  // player shells; bound both the fetch and the accepted payload.
+  static const _wrapperTimeout = Duration(seconds: 15);
+  static const _wrapperMaxHtmlChars = 2 * 1024 * 1024;
+
+  static final _xtwapIndexM3u8Regex = RegExp(
+    r'(?:(?:https?:)?//)[^\s\x22\x27<>\\]+index\.m3u8[^\s\x22\x27<>\\]*',
+    caseSensitive: false,
+  );
+  static final _iframeSrcRegex = RegExp(
+    r'''<iframe\b[^>]*?\b(?:src|data-src)\s*=\s*["']([^"']+)["']''',
+    caseSensitive: false,
+  );
+  // Live HentaiMama JW setup order: {"file": "...mp4", "label": "1080p",
+  // "type": "mp4"} (slashes may be JSON-escaped; callers unescape first).
+  static final _jwMp4SourceRegex = RegExp(
+    r'"file"\s*:\s*"([^"]+)"\s*,\s*"label"\s*:\s*"([^"]*)"\s*,\s*"type"\s*:\s*"([^"]*)"',
+  );
+  static final _qualityHeightRegex = RegExp(
+    r'(\d{3,4})\s*p',
+    caseSensitive: false,
+  );
+
   /// Classifies direct media separately from embed pages, which need fetching.
   static VideoStreamKind? directMediaKind(Uri uri) {
     final path = uri.path.toLowerCase();
@@ -48,6 +71,8 @@ class EmbedHostExtractor {
         host.contains('filedon.co') ||
         _isPackerHost(host) ||
         _isHentaimoEmbed(host, path) ||
+        _isHentaiTubeNewPlayer(host, path) ||
+        _isHentaiMamaDtEmbed(uri) ||
         PutarinExtractor.canHandle(url) ||
         JavPhase4Extractor.canHandle(url);
   }
@@ -98,6 +123,13 @@ class EmbedHostExtractor {
   static bool _isHentaimoEmbed(String host, String path) =>
       (host.contains('hentaimo.com') || host.contains('aidorama.org')) &&
       path.contains('embed.php');
+
+  static bool _isHentaiTubeNewPlayer(String host, String path) =>
+      host.contains('hentaitube.online') && path.contains('new_player');
+
+  static bool _isHentaiMamaDtEmbed(Uri uri) =>
+      uri.host.toLowerCase().contains('hentaimama.io') &&
+      uri.queryParameters['dt_embed'] == 'r2-mp4';
 
   static Future<List<VideoStreamSource>> extract({
     required Dio dio,
@@ -161,6 +193,27 @@ class EmbedHostExtractor {
     }
     if (host.contains('xtwap.top')) {
       return _extractXtwap(
+        dio: dio,
+        uri: uri,
+        embedUrl: embedUrl,
+        referer: referer,
+        serverIdPrefix: serverIdPrefix,
+        serverLabelPrefix: serverLabelPrefix,
+        cancelToken: cancelToken,
+      );
+    }
+    if (_isHentaiTubeNewPlayer(host, path)) {
+      return _extractHentaiTubeNewPlayer(
+        dio: dio,
+        uri: uri,
+        embedUrl: embedUrl,
+        referer: referer,
+        serverIdPrefix: serverIdPrefix,
+        cancelToken: cancelToken,
+      );
+    }
+    if (_isHentaiMamaDtEmbed(uri)) {
+      return _extractHentaiMamaDtEmbed(
         dio: dio,
         uri: uri,
         embedUrl: embedUrl,
@@ -532,28 +585,38 @@ class EmbedHostExtractor {
     if (html == null || html.isEmpty) return const [];
     final path = uri.path.toLowerCase();
 
-    if (path.contains('cepat2')) {
-      // CEPAT keeps the HLS master on hls.xtwap.top; the JSON may escape
-      // slashes (`https:\/\/...`) or encode `&` as `&amp;`.
+    if (path.contains('cepat2') || path.contains('hls.php')) {
+      // CEPAT and AnimeIndo's hls.php both keep the HLS master on
+      // hls.xtwap.top in a JW `sources[].file` (live sample 2026-12-20:
+      // `"file":"https://hls.xtwap.top/.../index.m3u8","type":...
+      // ,"label":"AUTO"`); the JSON may escape slashes (`https:\/\/...`)
+      // or encode `&` as `&amp;`.
       final cleaned = _unescapeForUrl(html);
-      final regex = RegExp(
-        r'(?:(?:https?:)?//)[^\s\x22\x27<>\\]+index\.m3u8[^\s\x22\x27<>\\]*',
-        caseSensitive: false,
-      );
+      final fallbackLabel = path.contains('hls.php')
+          ? 'XTwap HLS'
+          : 'XTwap CEPAT';
+      final pageOrigin =
+          (uri.scheme == 'http' || uri.scheme == 'https') && uri.host.isNotEmpty
+          ? uri.origin
+          : null;
+      final headers = pageOrigin == null
+          ? const <String, String>{}
+          : <String, String>{'Origin': pageOrigin};
       final out = <VideoStreamSource>[];
       final seen = <String>{};
-      for (final match in regex.allMatches(cleaned)) {
+      for (final match in _xtwapIndexM3u8Regex.allMatches(cleaned)) {
         final resolved = _resolveUrl(_trimUrlTail(match.group(0)!), uri);
         if (resolved == null || !resolved.contains('xtwap')) continue;
         if (!seen.add(resolved)) continue;
         out.add(
           VideoStreamSource(
             id: '${serverIdPrefix ?? 'xtwap'}-${out.length}',
-            label: _label('XTwap CEPAT', serverLabelPrefix),
+            label: _label(fallbackLabel, serverLabelPrefix),
             url: resolved,
             kind: VideoStreamKind.hls,
             mimeType: 'application/x-mpegURL',
             referer: embedUrl,
+            headers: headers,
           ),
         );
       }
@@ -581,6 +644,127 @@ class EmbedHostExtractor {
       ];
     }
     return const [];
+  }
+
+  static Future<List<VideoStreamSource>> _extractHentaiTubeNewPlayer({
+    required Dio dio,
+    required Uri uri,
+    required String embedUrl,
+    required String referer,
+    String? serverIdPrefix,
+    CancelToken? cancelToken,
+  }) async {
+    final wrapperHtml = await _fetchBoundedHtml(
+      dio: dio,
+      url: embedUrl,
+      referer: referer,
+      cancelToken: cancelToken,
+    );
+    if (wrapperHtml == null || wrapperHtml.isEmpty) return const [];
+    // Bounded 1 hop: only a nested Blogger video.g iframe is followed
+    // (with the wrapper as its frame Referer); anything else — including
+    // another /new_player/ wrapper — is not recursed into.
+    for (final match in _iframeSrcRegex.allMatches(wrapperHtml)) {
+      final resolved = _resolveUrl(match.group(1) ?? '', uri);
+      if (resolved == null) continue;
+      final inner = Uri.tryParse(resolved);
+      if (inner == null) continue;
+      final innerHost = inner.host.toLowerCase();
+      final innerPath = inner.path.toLowerCase();
+      if (!innerHost.contains('blogger.com') ||
+          !innerPath.contains('video.g')) {
+        continue;
+      }
+      return _extractBlogger(
+        dio: dio,
+        embedUrl: resolved,
+        referer: embedUrl,
+        serverIdPrefix: serverIdPrefix,
+        cancelToken: cancelToken,
+      );
+    }
+    return const [];
+  }
+
+  static Future<List<VideoStreamSource>> _extractHentaiMamaDtEmbed({
+    required Dio dio,
+    required Uri uri,
+    required String embedUrl,
+    required String referer,
+    String? serverIdPrefix,
+    String? serverLabelPrefix,
+    CancelToken? cancelToken,
+  }) async {
+    final html = await _fetchBoundedHtml(
+      dio: dio,
+      url: embedUrl,
+      referer: referer,
+      cancelToken: cancelToken,
+    );
+    if (html == null || html.isEmpty) return const [];
+
+    // Live wrapper is a JW player whose setup sources are gdvid.info MP4s
+    // (1080p/720p/480p); the browser renders them as <video src>, so the
+    // static <video> shape is kept as a fallback below.
+    final cleaned = _unescapeForUrl(html);
+    final out = <VideoStreamSource>[];
+    final seen = <String>{};
+    for (final match in _jwMp4SourceRegex.allMatches(cleaned)) {
+      final resolved = _resolveUrl(match.group(1) ?? '', uri);
+      if (resolved == null || !seen.add(resolved)) continue;
+      final resolvedUri = Uri.tryParse(resolved);
+      final type = (match.group(3) ?? '').trim().toLowerCase();
+      final isMp4 =
+          type == 'mp4' ||
+          type == 'video/mp4' ||
+          (resolvedUri?.path.toLowerCase().endsWith('.mp4') ?? false);
+      if (!isMp4) continue;
+      final qualityLabel = (match.group(2) ?? '').trim();
+      final qualityHeight = int.tryParse(
+        _qualityHeightRegex.firstMatch(qualityLabel)?.group(1) ?? '',
+      );
+      final baseLabel = _label('HentaiMama', serverLabelPrefix);
+      final label =
+          qualityLabel.isEmpty ||
+              baseLabel.toLowerCase().endsWith(qualityLabel.toLowerCase())
+          ? baseLabel
+          : '$baseLabel $qualityLabel';
+      out.add(
+        VideoStreamSource(
+          id: '${serverIdPrefix ?? 'hentaimama'}-${out.length}',
+          label: label,
+          url: resolved,
+          kind: VideoStreamKind.progressive,
+          mimeType: 'video/mp4',
+          qualityHeight: qualityHeight,
+          referer: embedUrl,
+        ),
+      );
+    }
+    if (out.isNotEmpty) return out;
+
+    final doc = html_parser.parse(html);
+    final video =
+        doc.querySelector('video[src]') ??
+        doc.querySelector('video source[src]');
+    final raw = (video?.attributes['src'] ?? '').trim();
+    final resolved = raw.isEmpty ? null : _resolveUrl(raw, uri);
+    if (resolved == null) return const [];
+    final resolvedUri = Uri.tryParse(resolved);
+    if (resolvedUri == null ||
+        !resolvedUri.path.toLowerCase().endsWith('.mp4')) {
+      return const [];
+    }
+    return [
+      VideoStreamSource(
+        id: '${serverIdPrefix ?? 'hentaimama'}-0',
+        label: _label('HentaiMama', serverLabelPrefix),
+        url: resolved,
+        kind: VideoStreamKind.progressive,
+        mimeType: 'video/mp4',
+        referer: embedUrl,
+      ),
+    ];
   }
 
   static Future<List<VideoStreamSource>> _extractMp4Upload({
@@ -873,6 +1057,38 @@ class EmbedHostExtractor {
       );
     }
     return out;
+  }
+
+  /// Bounded fetch for the small known wrapper shells: fixed timeouts and
+  /// a payload-size guard on top of the caller's Dio/CancelToken (the Dio
+  /// itself stays caller-owned, so there is nothing extra to close).
+  static Future<String?> _fetchBoundedHtml({
+    required Dio dio,
+    required String url,
+    required String referer,
+    CancelToken? cancelToken,
+  }) async {
+    try {
+      final resp = await dio.get<String>(
+        url,
+        options: Options(
+          responseType: ResponseType.plain,
+          headers: {'Referer': referer},
+          sendTimeout: _wrapperTimeout,
+          receiveTimeout: _wrapperTimeout,
+        ),
+        cancelToken: cancelToken,
+      );
+      if (resp.statusCode != 200) return null;
+      final data = resp.data ?? '';
+      if (data.length > _wrapperMaxHtmlChars) return null;
+      return data;
+    } on DioException catch (e) {
+      if (e.type == DioExceptionType.cancel) rethrow;
+      return null;
+    } catch (_) {
+      return null;
+    }
   }
 
   static Future<String?> _fetchHtml({

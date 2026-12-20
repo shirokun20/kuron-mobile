@@ -545,4 +545,291 @@ var config = {"id":7577,"sources":[{"label":"Auto","src":"//s5.hentaimo.com/vide
       },
     );
   });
+
+  group('EmbedHostExtractor audit wrappers (2026-12-20)', () {
+    Dio mockAny(String html) {
+      final dio = Dio();
+      dio.interceptors.add(
+        InterceptorsWrapper(
+          onRequest: (options, handler) {
+            return handler.resolve(
+              Response(requestOptions: options, statusCode: 200, data: html),
+            );
+          },
+        ),
+      );
+      return dio;
+    }
+
+    test(
+      'canHandle recognizes hls.php, HentaiTube and HentaiMama wrappers',
+      () {
+        expect(
+          EmbedHostExtractor.canHandle(
+            'https://play.xtwap.top/hls.php?link=abc%3D',
+          ),
+          isTrue,
+        );
+        expect(
+          EmbedHostExtractor.canHandle(
+            'https://www.hentaitube.online/new_player/?id=abc',
+          ),
+          isTrue,
+        );
+        expect(
+          EmbedHostExtractor.canHandle(
+            'https://hentaimama.io/?dt_embed=r2-mp4&p=abc&ep=385',
+          ),
+          isTrue,
+        );
+        expect(
+          EmbedHostExtractor.canHandle('https://putarin.biz/e/abc123'),
+          isTrue,
+        );
+        // Narrow matching: other dt_embed flavours / paths stay unhandled.
+        expect(
+          EmbedHostExtractor.canHandle(
+            'https://hentaimama.io/?dt_embed=hls&p=abc&ep=385',
+          ),
+          isFalse,
+        );
+        expect(
+          EmbedHostExtractor.canHandle('https://hentaimama.io/episodes/ep-1/'),
+          isFalse,
+        );
+        expect(
+          EmbedHostExtractor.canHandle(
+            'https://www.hentaitube.online/hentai-list/',
+          ),
+          isFalse,
+        );
+      },
+    );
+
+    test(
+      'XTwap /hls.php extracts JW index.m3u8 as typed HLS with Origin header',
+      () async {
+        // Live AnimeIndo shape (2026-12-20): JW setup sources[0] is the
+        // hls.xtwap.top index.m3u8 with label AUTO; captions track is empty.
+        const html = '''
+        <script>
+          var player = jwplayer("apicodes-player");
+          player.setup({sources:[{"file":"https://hls.xtwap.top/video/data/abc123/def456/index.m3u8","type":"application/vnd.apple.mpegurl","label":"AUTO"}],tracks:[{file:"",label:"English",kind:"captions"}]});
+        </script>
+      ''';
+        final sources = await EmbedHostExtractor.extract(
+          dio: mockAny(html),
+          embedUrl: 'https://play.xtwap.top/hls.php?link=abc%3D',
+          referer: 'https://anime-indo.lol/boku-no-hero-episode-01/',
+        );
+
+        expect(sources, hasLength(1));
+        expect(
+          sources.single.url,
+          'https://hls.xtwap.top/video/data/abc123/def456/index.m3u8',
+        );
+        expect(sources.single.kind, VideoStreamKind.hls);
+        expect(sources.single.mimeType, 'application/x-mpegURL');
+        expect(sources.single.label, 'XTwap HLS');
+        expect(sources.single.id, 'xtwap-0');
+        expect(
+          sources.single.referer,
+          'https://play.xtwap.top/hls.php?link=abc%3D',
+        );
+        expect(sources.single.headers['Origin'], 'https://play.xtwap.top');
+      },
+    );
+
+    test('HentaiTube /new_player/ resolves nested Blogger video.g in one hop', () async {
+      const wrapperUrl = 'https://www.hentaitube.online/new_player/?id=abc123';
+      const bloggerUrl = 'https://www.blogger.com/video.g?token=AD6v5dywiQJeA';
+      final requests = <RequestOptions>[];
+      final dio = Dio();
+      dio.interceptors.add(
+        InterceptorsWrapper(
+          onRequest: (options, handler) {
+            requests.add(options);
+            final url = options.uri.toString();
+            if (url.startsWith('https://www.hentaitube.online/new_player/')) {
+              return handler.resolve(
+                Response(
+                  requestOptions: options,
+                  statusCode: 200,
+                  data:
+                      '<div class="main"><iframe src="$bloggerUrl" width="100%" height="100%"></iframe></div>',
+                ),
+              );
+            }
+            if (url.startsWith('https://www.blogger.com/video.g')) {
+              return handler.resolve(
+                Response(
+                  requestOptions: options,
+                  statusCode: 200,
+                  data: '''
+                    <script>
+                      var VIDEO_CONFIG = {"streams":[
+                        {"play_url":"https://redirector.googlevideo.com/videoplayback?itag=22","format_id":22},
+                        {"play_url":"https://redirector.googlevideo.com/videoplayback?itag=18","format_id":18}
+                      ]};
+                    </script>
+                  ''',
+                ),
+              );
+            }
+            return handler.resolve(
+              Response(requestOptions: options, statusCode: 404, data: ''),
+            );
+          },
+        ),
+      );
+
+      final sources = await EmbedHostExtractor.extract(
+        dio: dio,
+        embedUrl: wrapperUrl,
+        referer: 'https://www.hentaitube.online/episodes/ochiru-episode-1/',
+      );
+
+      expect(sources, hasLength(2));
+      expect(sources[0].label, 'Blogger 720p');
+      expect(sources[0].kind, VideoStreamKind.progressive);
+      expect(sources[1].label, 'Blogger 360p');
+      // Exactly one wrapper hop, then the Blogger page; the Blogger
+      // request carries the wrapper as its frame Referer and the wrapper
+      // request is the bounded one.
+      expect(requests, hasLength(2));
+      expect(
+        requests[0].headers['Referer'],
+        'https://www.hentaitube.online/episodes/ochiru-episode-1/',
+      );
+      expect(requests[0].sendTimeout, const Duration(seconds: 15));
+      expect(requests[0].receiveTimeout, const Duration(seconds: 15));
+      expect(requests[1].uri.toString(), bloggerUrl);
+      expect(requests[1].headers['Referer'], wrapperUrl);
+    });
+
+    test(
+      'HentaiTube wrapper pointing at itself is not recursed (bounded loop)',
+      () async {
+        final requests = <RequestOptions>[];
+        final dio = Dio();
+        dio.interceptors.add(
+          InterceptorsWrapper(
+            onRequest: (options, handler) {
+              requests.add(options);
+              return handler.resolve(
+                Response(
+                  requestOptions: options,
+                  statusCode: 200,
+                  data: '<iframe src="https://www.hentaitube.online/new_player/?id=again"></iframe>',
+                ),
+              );
+            },
+          ),
+        );
+
+        final sources = await EmbedHostExtractor.extract(
+          dio: dio,
+          embedUrl: 'https://www.hentaitube.online/new_player/?id=abc123',
+          referer: 'https://www.hentaitube.online/episodes/ep-1/',
+        );
+
+        expect(sources, isEmpty);
+        expect(requests, hasLength(1));
+      },
+    );
+
+    test(
+      'HentaiTube oversized wrapper payload is rejected by size guard',
+      () async {
+        final html = 'x' * (2 * 1024 * 1024 + 1);
+        final sources = await EmbedHostExtractor.extract(
+          dio: mockAny(html),
+          embedUrl: 'https://www.hentaitube.online/new_player/?id=abc123',
+          referer: 'https://www.hentaitube.online/episodes/ep-1/',
+        );
+        expect(sources, isEmpty);
+      },
+    );
+
+    test(
+      'HentaiMama dt_embed=r2-mp4 extracts gdvid.info JW MP4 sources',
+      () async {
+        const embedUrl =
+            'https://hentaimama.io/?dt_embed=r2-mp4&p=b3V0cHV0&ep=385';
+        final seen = <RequestOptions>[];
+        // Live wrapper shape (2026-12-20): JW sources with escaped slashes,
+        // a .vtt thumbnail track and a poster image that must not leak in.
+        const html = r'''
+        <script>
+          var jwp = jwplayer('playercizEiGhEYxCW').setup({sources: [{"file":"https:\/\/gdvid.info\/hls\/output\/No\/15-bishoujo-hyouryuuki\/1\/mp4\/1080p\/15-bishoujo-hyouryuuki-1-1080p.mp4","label":"1080p","type":"mp4","default":true},{"file":"https:\/\/gdvid.info\/hls\/output\/No\/15-bishoujo-hyouryuuki\/1\/mp4\/720p\/15-bishoujo-hyouryuuki-1-720p.mp4","label":"720p","type":"mp4","default":false},{"file":"https:\/\/gdvid.info\/hls\/output\/No\/15-bishoujo-hyouryuuki\/1\/mp4\/480p\/15-bishoujo-hyouryuuki-1-480p.mp4","label":"480p","type":"mp4","default":false}],tracks: [{file: "https:\/\/gdvid.info\/hls\/output\/No\/15-bishoujo-hyouryuuki\/1\/images\/thumbnail\/thumbnail.vtt",kind: "thumbnails"}],image: "https:\/\/hentaimama.io\/poster.webp"});
+        </script>
+      ''';
+        final dio = Dio();
+        dio.interceptors.add(
+          InterceptorsWrapper(
+            onRequest: (options, handler) {
+              seen.add(options);
+              return handler.resolve(
+                Response(requestOptions: options, statusCode: 200, data: html),
+              );
+            },
+          ),
+        );
+
+        final sources = await EmbedHostExtractor.extract(
+          dio: dio,
+          embedUrl: embedUrl,
+          referer: 'https://hentaimama.io/episodes/15-bishoujo-episode-1/',
+        );
+
+        expect(
+          seen.single.headers['Referer'],
+          'https://hentaimama.io/episodes/15-bishoujo-episode-1/',
+        );
+        expect(seen.single.sendTimeout, const Duration(seconds: 15));
+        expect(seen.single.receiveTimeout, const Duration(seconds: 15));
+        expect(sources, hasLength(3));
+        expect(
+          sources[0].url,
+          'https://gdvid.info/hls/output/No/15-bishoujo-hyouryuuki/1/mp4/1080p/15-bishoujo-hyouryuuki-1-1080p.mp4',
+        );
+        expect(sources[0].kind, VideoStreamKind.progressive);
+        expect(sources[0].mimeType, 'video/mp4');
+        expect(sources[0].label, 'HentaiMama 1080p');
+        expect(sources[0].qualityHeight, 1080);
+        expect(sources[0].referer, embedUrl);
+        expect(sources[1].label, 'HentaiMama 720p');
+        expect(sources[1].qualityHeight, 720);
+        expect(sources[2].label, 'HentaiMama 480p');
+        expect(sources[2].qualityHeight, 480);
+        expect(sources.map((s) => s.id), [
+          'hentaimama-0',
+          'hentaimama-1',
+          'hentaimama-2',
+        ]);
+      },
+    );
+
+    test('HentaiMama dt_embed falls back to rendered video[src] MP4', () async {
+      const html =
+          '<video src="https://gdvid.info/hls/output/No/ep/1/mp4/720p/ep-1-720p.mp4" controls></video>';
+      final sources = await EmbedHostExtractor.extract(
+        dio: mockAny(html),
+        embedUrl: 'https://hentaimama.io/?dt_embed=r2-mp4&p=abc&ep=385',
+        referer: 'https://hentaimama.io/episodes/ep-1/',
+      );
+
+      expect(sources, hasLength(1));
+      expect(
+        sources.single.url,
+        'https://gdvid.info/hls/output/No/ep/1/mp4/720p/ep-1-720p.mp4',
+      );
+      expect(sources.single.kind, VideoStreamKind.progressive);
+      expect(sources.single.mimeType, 'video/mp4');
+      expect(
+        sources.single.referer,
+        'https://hentaimama.io/?dt_embed=r2-mp4&p=abc&ep=385',
+      );
+    });
+  });
 }

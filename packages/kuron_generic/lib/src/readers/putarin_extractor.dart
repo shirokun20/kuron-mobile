@@ -5,7 +5,8 @@ import 'package:dio/dio.dart';
 import 'package:kuron_core/kuron_core.dart';
 import 'package:pointycastle/export.dart';
 
-/// Pure-Dart 0-WebView extractor for `putarin.xyz` and `puterin.biz`.
+/// Pure-Dart 0-WebView extractor for `putarin.xyz`, `putarin.biz`, and
+/// `puterin.biz`.
 ///
 /// Flow:
 /// 1. GET embed iframe HTML with episode `Referer`.
@@ -18,6 +19,8 @@ class PutarinExtractor {
     final host = Uri.tryParse(url)?.host.toLowerCase() ?? '';
     return host == 'putarin.xyz' ||
         host.endsWith('.putarin.xyz') ||
+        host == 'putarin.biz' ||
+        host.endsWith('.putarin.biz') ||
         host == 'puterin.biz' ||
         host.endsWith('.puterin.biz');
   }
