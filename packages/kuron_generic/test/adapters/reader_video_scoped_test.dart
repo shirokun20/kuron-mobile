@@ -201,6 +201,46 @@ void main() {
         resolver.extractChapterVideoUrls(html),
       );
     });
+
+    test('list attribute and pre-scoped selectors resolve (Anichin)', () {
+      final resolver = ReaderImageResolver(
+        urlBuilder: const GenericUrlBuilder(baseUrl: _baseUrl),
+        parser: GenericHtmlParser(logger: Logger(level: Level.off)),
+        logger: Logger(level: Level.off),
+        sourceId: 'anichin',
+      );
+      const html =
+          '<div class="acn-pemutar">'
+          '<iframe src="https://putarin.xyz/e/iframe1"></iframe></div>'
+          '<select id="acn-srv">'
+          '<option value="https://putarin.xyz/e/option1">Putarin</option>'
+          '</select>';
+
+      final urls = resolver.extractVideoUrls(html, <String, dynamic>{
+        'video': <String, dynamic>{
+          'container': '.acn-pemutar, select#acn-srv',
+          'selector':
+              '.acn-pemutar iframe[src], select#acn-srv option[value]',
+          'attribute': ['src', 'value'],
+        },
+      });
+      expect(
+        urls,
+        containsAll(<String>[
+          'https://putarin.xyz/e/iframe1',
+          'https://putarin.xyz/e/option1',
+        ]),
+      );
+
+      final scoped = resolver.extractVideoUrls(html, <String, dynamic>{
+        'video': <String, dynamic>{
+          'container': '.acn-pemutar',
+          'selector': '.acn-pemutar iframe[src]',
+          'attribute': ['src', 'value'],
+        },
+      });
+      expect(scoped, contains('https://putarin.xyz/e/iframe1'));
+    });
   });
 
   group('normalisation and mixed chapters', () {

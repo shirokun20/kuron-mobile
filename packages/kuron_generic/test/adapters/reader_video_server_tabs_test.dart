@@ -1,10 +1,32 @@
 import 'dart:convert';
+import 'dart:typed_data';
 
 import 'package:dio/dio.dart';
 import 'package:kuron_core/kuron_core.dart';
 import 'package:kuron_generic/kuron_generic.dart';
 import 'package:logger/logger.dart';
+import 'package:pointycastle/export.dart';
 import 'package:test/test.dart';
+
+String _encryptPutarinPayload({
+  required String hexKey,
+  required Uint8List iv,
+  required String jsonPlaintext,
+}) {
+  final keyBytes = Uint8List.fromList([
+    for (var i = 0; i < hexKey.length; i += 2)
+      int.parse(hexKey.substring(i, i + 2), radix: 16),
+  ]);
+  final cipher = GCMBlockCipher(AESEngine())
+    ..init(true, AEADParameters(KeyParameter(keyBytes), 128, iv, Uint8List(0)));
+  final encrypted = cipher.process(
+    Uint8List.fromList(utf8.encode(jsonPlaintext)),
+  );
+  final combined = Uint8List(iv.length + encrypted.length)
+    ..setRange(0, iv.length, iv)
+    ..setRange(iv.length, iv.length + encrypted.length, encrypted);
+  return base64Encode(combined);
+}
 
 const _baseUrl = 'https://anisail.test';
 const _chapterUrl = '$_baseUrl/ep-1/';
@@ -116,6 +138,108 @@ void main() {
       );
       expect(chapter.videoReferer, embedUrl);
     });
+
+    test(
+      'plaintext option with base64Options false resolves Putarin natively',
+      () async {
+        const embedUrl = 'https://putarin.xyz/e/de9h3nzNRu';
+        const hexKey =
+            '00112233445566778899aabbccddeeff00112233445566778899aabbccddeeff';
+        final iv = Uint8List.fromList([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12]);
+        final encryptedB64 = _encryptPutarinPayload(
+          hexKey: hexKey,
+          iv: iv,
+          jsonPlaintext: '{"file":"/api/hls?t=signed_tok","type":"hls"}',
+        );
+        final dio = Dio();
+        dio.interceptors.add(
+          InterceptorsWrapper(
+            onRequest: (options, handler) {
+              final url = options.uri.toString();
+              if (url == _chapterUrl) {
+                return handler.resolve(
+                  Response(
+                    requestOptions: options,
+                    statusCode: 200,
+                    data:
+                        '<div class="entry-content">'
+                        '<div class="acn-pemutar">'
+                        '<iframe src="$embedUrl"></iframe></div>'
+                        '<select id="acn-srv">'
+                        '<option value="$embedUrl">'
+                        'Putarin &mdash; 720p Sub Indo</option>'
+                        '</select></div>',
+                  ),
+                );
+              }
+              if (url == embedUrl) {
+                return handler.resolve(
+                  Response(
+                    requestOptions: options,
+                    statusCode: 200,
+                    data:
+                        '<script>window.__PX={"n":"nonce123",'
+                        '"d":"$encryptedB64","v":"34"};</script>',
+                  ),
+                );
+              }
+              if (url == 'https://putarin.xyz/api/pk?n=nonce123') {
+                return handler.resolve(
+                  Response(
+                    requestOptions: options,
+                    statusCode: 200,
+                    data: hexKey,
+                  ),
+                );
+              }
+              return handler.resolve(
+                Response(requestOptions: options, statusCode: 404),
+              );
+            },
+          ),
+        );
+
+        var sniffed = false;
+        final chapter =
+            await _adapter(
+              dio,
+              sniffer:
+                  ({required url, headers, timeoutMs, allowedHosts}) async {
+                    sniffed = true;
+                    return [
+                      {'url': 'https://sniffed.example.com/alt.m3u8'},
+                    ];
+                  },
+            ).fetchChapterImages(
+              'ep-1/',
+              _config({
+                'selector': 'video[src]',
+                'attribute': 'src',
+                'serverTabs': {
+                  'base64Options': false,
+                  'optionSelector': 'select#acn-srv option[value]',
+                  'attributes': ['value'],
+                  'embedSelector': 'iframe[src], iframe[data-src]',
+                  'maxOptions': 24,
+                },
+              }),
+            );
+
+        expect(chapter, isNotNull);
+        expect(sniffed, isFalse);
+        expect(chapter!.videoSources, hasLength(1));
+        expect(
+          chapter.videoSources.single.url,
+          'https://putarin.xyz/api/hls?t=signed_tok',
+        );
+        expect(chapter.videoSources.single.kind, VideoStreamKind.hls);
+        expect(
+          chapter.videoSources.single.label,
+          'Putarin \u2014 720p Sub Indo',
+        );
+        expect(chapter.videoSources.single.referer, embedUrl);
+      },
+    );
 
     test('formGet tabs feed Dart extraction without webviewSniff', () async {
       const chapterUrl = 'https://new39.ngefilm.site/omega-2026/';

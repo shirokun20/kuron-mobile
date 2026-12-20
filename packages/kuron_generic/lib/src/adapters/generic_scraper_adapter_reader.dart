@@ -1303,9 +1303,15 @@ extension _GenericScraperReader on GenericScraperAdapter {
 
         // `base64Options`: true => the serverTabs block itself carries the
         // option selectors; a Map => standalone decoder configuration.
+        // `false` + an optionSelector => plaintext option URLs (Anichin
+        // `select#acn-srv option[value]`); the extractor accepts both forms.
         final base64Def =
             tabsConfig['base64Options'] ?? videoMap['base64Options'];
-        if (base64Def == true) {
+        final hasOptionSelector =
+            (tabsConfig['optionSelector'] as String?)?.trim().isNotEmpty ==
+                true ||
+            (videoMap['optionSelector'] as String?)?.trim().isNotEmpty == true;
+        if (base64Def == true || (base64Def == false && hasOptionSelector)) {
           rawEmbedCandidates.addAll(
             ServerTabExtractor.extractBase64OptionEmbeds(
               html: workingHtmlContent,

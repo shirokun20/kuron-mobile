@@ -721,12 +721,23 @@ class ReaderImageResolver {
         // Scope EVERY comma-separated arm, not just the first — otherwise
         // `video source, video` would leave the second arm page-wide.
         final scopedSelector = _scopedTo(scope, selector);
+        // Preserve a List attribute (["src", "value"]) as a chain instead of
+        // stringifying it into the literal name "[src, value]".
         final rawAttr = video.containsKey('attribute')
-            ? video['attribute']?.toString()
+            ? video['attribute']
             : 'src';
-        final attr = (rawAttr == null || rawAttr.trim().isEmpty)
-            ? null
-            : rawAttr.trim();
+        final Object? attr;
+        if (rawAttr is List) {
+          final chain = rawAttr
+              .map((e) => e.toString().trim())
+              .where((e) => e.isNotEmpty)
+              .toList();
+          attr = chain.isEmpty ? null : chain;
+        } else if (rawAttr is String && rawAttr.trim().isNotEmpty) {
+          attr = rawAttr.trim();
+        } else {
+          attr = null;
+        }
         final regex = video['regex']?.toString();
         final def = <String, dynamic>{
           'selector': scopedSelector,
@@ -830,13 +841,31 @@ class ReaderImageResolver {
   }
 
   /// Scope every comma-separated arm, not just the first — `video source,
-  /// video` would otherwise leave the second arm page-wide.
+  /// video` would otherwise leave the second arm page-wide. An arm that
+  /// already carries the scope (`.acn-pemutar iframe[src]` under container
+  /// `.acn-pemutar`) is kept as-is instead of double-scoping it, which
+  /// would match nothing.
   static String _scopedTo(String scope, String selector) => selector
       .split(',')
       .map((arm) => arm.trim())
       .where((arm) => arm.isNotEmpty)
-      .map((arm) => '$scope $arm')
+      .map((arm) => _isAlreadyScoped(arm, scope) ? arm : '$scope $arm')
       .join(', ');
+
+  static bool _isAlreadyScoped(String arm, String scope) {
+    if (arm == scope) return true;
+    const seps = [' ', '>', '+', '~'];
+    for (final sep in seps) {
+      if (arm.startsWith('$scope$sep')) return true;
+    }
+    // Scope appearing as a later compound (`div .acn-pemutar iframe`).
+    for (final pre in seps) {
+      for (final post in seps) {
+        if (arm.contains('$pre$scope$post')) return true;
+      }
+    }
+    return arm.endsWith(' $scope');
+  }
 
   /// Rank every element under [root] by document order. The root itself ranks
   /// first so a selector that matches the container still sorts before its

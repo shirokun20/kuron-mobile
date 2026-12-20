@@ -333,6 +333,37 @@ void main() {
       expect(results, hasLength(1));
       expect(results.single.embedUrl, 'https://anisail.com/embed/local');
     });
+
+    test(
+      'accepts plaintext http and protocol-relative option values (Anichin)',
+      () {
+        const chapterUrl =
+            'https://anichin.video/nonton/quanzhi-gaoshou-season-3-episode-17/';
+        const html =
+            '<div class="acn-pemutar">'
+            '<iframe src="https://putarin.xyz/e/de9h3nzNRu"></iframe></div>'
+            '<select id="acn-srv">'
+            '<option value="https://putarin.xyz/e/de9h3nzNRu">'
+            'Putarin &mdash; 720p Sub Indo</option>'
+            '<option value="//putarin.biz/e/abc123">Putarin mirror</option>'
+            '</select>';
+
+        final results = ServerTabExtractor.extractBase64OptionEmbeds(
+          html: html,
+          chapterUrl: chapterUrl,
+          config: const {
+            'optionSelector': 'select#acn-srv option[value]',
+            'attributes': ['value'],
+          },
+        );
+
+        expect(results, hasLength(2));
+        expect(results[0].embedUrl, 'https://putarin.xyz/e/de9h3nzNRu');
+        expect(results[0].label, 'Putarin \u2014 720p Sub Indo');
+        expect(results[1].embedUrl, 'https://putarin.biz/e/abc123');
+        expect(results[1].label, 'Putarin mirror');
+      },
+    );
   });
 
   group('ServerTabExtractor formGet embeds (Ngefilm/DutaMovie)', () {

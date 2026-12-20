@@ -269,7 +269,9 @@ class ServerTabExtractor {
 
   /// Decodes base64-encoded HTML fragments carried by option-like attributes
   /// (Anisail `#pembed[data-default]`, `select.mirror option[data-em]` /
-  /// `option[value]`, Anichin `.moe` mirrors). The decoded fragment is parsed
+  /// `option[value]`, Anichin `.moe` mirrors). Plaintext `http(s)://` and
+  /// protocol-relative option values (Anichin `select#acn-srv`) are also
+  /// accepted as embed URLs directly. The decoded fragment is parsed
   /// as inert HTML — no scripts are executed — and its first iframe becomes
   /// an embed candidate.
   static List<ServerEmbedCandidate> extractBase64OptionEmbeds({
@@ -322,7 +324,17 @@ class ServerTabExtractor {
         if (out.length >= maxOptions) break;
         final rawValue = element.attributes[attribute]?.trim() ?? '';
         if (rawValue.isEmpty) continue;
-        final decoded = _decodeBase64Fragment(rawValue);
+        // Plaintext option values (Anichin `select#acn-srv option[value]`
+        // carries the embed URL itself) skip base64 decoding entirely;
+        // `_resolveOptionEmbed` handles absolute and protocol-relative URLs.
+        final lowerValue = rawValue.toLowerCase();
+        final isPlaintextUrl =
+            lowerValue.startsWith('http://') ||
+            lowerValue.startsWith('https://') ||
+            rawValue.startsWith('//');
+        final decoded = isPlaintextUrl
+            ? rawValue
+            : _decodeBase64Fragment(rawValue);
         if (decoded == null || decoded.isEmpty) continue;
 
         final resolved = _resolveOptionEmbed(
@@ -517,6 +529,13 @@ class ServerTabExtractor {
   }) {
     final text = _decodeHtmlEntities(decoded).trim();
     if (text.startsWith('http://') || text.startsWith('https://')) return text;
+    if (text.startsWith('//')) {
+      final resolved = (chapterUri?.resolve(text).toString() ?? 'https:$text');
+      if (!resolved.startsWith('http://') && !resolved.startsWith('https://')) {
+        return null;
+      }
+      return _decodeHtmlEntities(resolved);
+    }
     final frag = html_parser.parseFragment(text);
     final embed = frag.querySelector(embedSelector);
     final rawSrc = (embed?.attributes['src'] ?? embed?.attributes['data-src'])
