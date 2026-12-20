@@ -48,7 +48,31 @@ internal class HlsDownloadHandler(
         isMetered = { connectivity.isActiveNetworkMetered },
     )
 
-    fun status(id: String): Map<String, Any?>? = states[id]
+    /**
+     * Latest snapshot for [id], or null when unknown. Enforces the terminal
+     * TTL on read: an expired terminal that no later publish has pruned is
+     * dropped here instead of being served stale forever. A missing terminal
+     * timestamp is treated as unexpired (same as KuronNativePlugin): a
+     * concurrent read must never delete a fresh terminal entry.
+     */
+    fun status(id: String): Map<String, Any?>? {
+        val entry = states[id] ?: return null
+        if (isTerminal(entry)) {
+            val at = terminalAt[id] ?: return entry
+            if (System.currentTimeMillis() - at >= KuronNativePlugin.VIDEO_TERMINAL_TTL_MS) {
+                terminalAt.remove(id)
+                states.remove(id)
+                lastRunningEmit.remove(id)
+                return null
+            }
+        }
+        return entry
+    }
+
+    private fun isTerminal(state: Map<String, Any?>): Boolean {
+        val s = state["status"]
+        return s != "running" && s != "pending"
+    }
 
     fun cancel(call: MethodCall, result: Result) {
         val id = call.argument<String>("downloadId")
@@ -176,6 +200,10 @@ internal class HlsDownloadHandler(
             fail(id, job, received, estimated, notify, "HLS_FAILED")
         } finally {
             jobs.remove(id)
+            // Ownership released: prune now instead of waiting for the next
+            // publish, so TTL-expired/count-overflow idle terminals never
+            // linger just because no further download starts.
+            pruneTerminals()
         }
     }
 
@@ -194,10 +222,13 @@ internal class HlsDownloadHandler(
     /**
      * Atomically replaces the status snapshot and stamps terminal retention,
      * evicting oldest/TTL-expired idle terminals (active jobs preserved).
+     * The timestamp is written BEFORE the state so a concurrent status()
+     * read can never observe a terminal entry with no timestamp (which it
+     * would then refuse to expire, or — worse — delete as fresh).
      */
     private fun publishTerminal(id: String, entry: Map<String, Any?>) {
-        states[id] = entry
         terminalAt[id] = System.currentTimeMillis()
+        states[id] = entry
         lastRunningEmit.remove(id)
         pruneTerminals()
     }

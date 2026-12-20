@@ -1841,6 +1841,21 @@ class KuronNativePlugin :
         }
     }
 
+    /**
+     * Terminal-TTL gate for status lookups (P2 #15): a terminal older than
+     * [VIDEO_TERMINAL_TTL_MS] that no later publish has pruned is dropped
+     * here instead of being served stale forever. Returns true when dropped.
+     */
+    private fun isVideoTerminalExpired(downloadId: String, state: Map<String, Any?>): Boolean {
+        val s = state["status"]
+        if (s != "successful" && s != "failed" && s != "cancelled") return false
+        val at = videoDownloadTerminalAt[downloadId] ?: return false
+        if (System.currentTimeMillis() - at < VIDEO_TERMINAL_TTL_MS) return false
+        videoDownloadTerminalAt.remove(downloadId)
+        videoDownloadStates.remove(downloadId)
+        return true
+    }
+
     private fun handleDeleteContentUri(call: MethodCall, result: Result) {
         val rawUri = call.argument<String>("uri")?.trim()
         if (rawUri.isNullOrEmpty()) {
@@ -1868,7 +1883,11 @@ class KuronNativePlugin :
             result.error("INVALID_ARGS", "downloadId is required", null)
             return
         }
-        val activeState = hlsDownloads.status(rawId) ?: videoDownloadStates[rawId]
+        val hlsState = hlsDownloads.status(rawId)
+        val videoState = videoDownloadStates[rawId]?.takeUnless { state ->
+            isVideoTerminalExpired(rawId, state)
+        }
+        val activeState = hlsState ?: videoState
         if (activeState != null) {
             result.success(HashMap(activeState))
             return

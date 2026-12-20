@@ -11,9 +11,11 @@ import 'kuron_jni_bindings.dart';
 ///
 /// Every call runs inside [Isolate.run] with sendable args only
 /// (`String`/`Uint8List`/`int` — never a `JObject` across isolates) and
-/// releases `androidApplicationContext` plus every `JString`/`JByteArray`
-/// wrapper in `finally`, including error envelopes and native throws.
-/// No `await` inside the JNI section (fully synchronous get-and-use).
+/// every acquired wrapper (`androidApplicationContext`, each `JString` /
+/// `JByteArray` arg, and the returned string) is registered with an [Arena]
+/// immediately, so `using` releases everything even when argument conversion,
+/// the native call, or Dart-string conversion throws. No `await` inside the
+/// JNI section (fully synchronous get-and-use).
 ///
 /// [useJni] is the test seam: `MethodChannelKuronNative` evaluates it BEFORE
 /// touching `androidApplicationContext` or any native JNI symbol, so host
@@ -80,20 +82,13 @@ class KuronJniBridge {
 
   static Future<Map<String, dynamic>> getSystemInfo(String type) async {
     final jsonString = await Isolate.run(() {
-      final ctx = androidApplicationContext;
-      final typeArg = type.toJString();
-      try {
-        final raw = JniBridge.getSystemInfoJson(ctx as Context, typeArg);
-        try {
-          return raw.toDartString(releaseOriginal: true);
-        } catch (_) {
-          raw.release();
-          rethrow;
-        }
-      } finally {
-        typeArg.release();
-        ctx.release();
-      }
+      return using((Arena arena) {
+        final ctx = (androidApplicationContext..releasedBy(arena)) as Context;
+        final typeArg = (type.toJString()..releasedBy(arena));
+        final raw = (JniBridge.getSystemInfoJson(ctx, typeArg)
+          ..releasedBy(arena));
+        return raw.toDartString(releaseOriginal: true);
+      });
     });
     return parseSystemInfoEnvelope(jsonString);
   }
@@ -105,46 +100,30 @@ class KuronJniBridge {
     required String cookies,
   }) async {
     final jsonString = await Isolate.run(() {
-      // Acquired+released only to fail fast where JNI is unavailable.
-      final ctx = androidApplicationContext;
-      final urlArg = url.toJString();
-      final cookiesArg = cookies.toJString();
-      try {
+      return using((Arena arena) {
+        // Acquired+released only to fail fast where JNI is unavailable.
+        (androidApplicationContext..releasedBy(arena));
+        final urlArg = (url.toJString()..releasedBy(arena));
+        final cookiesArg = (cookies.toJString()..releasedBy(arena));
         // setCookiesJson needs no Context; ctx is acquired+released only to
         // fail fast with the same JNI-unavailable signal on hosts.
-        final raw = JniBridge.setCookiesJson(urlArg, cookiesArg);
-        try {
-          return raw.toDartString(releaseOriginal: true);
-        } catch (_) {
-          raw.release();
-          rethrow;
-        }
-      } finally {
-        cookiesArg.release();
-        urlArg.release();
-        ctx.release();
-      }
+        final raw = (JniBridge.setCookiesJson(urlArg, cookiesArg)
+          ..releasedBy(arena));
+        return raw.toDartString(releaseOriginal: true);
+      });
     });
     return parseSetCookiesEnvelope(jsonString);
   }
 
   static Future<String> getCookies({required String url}) async {
     final jsonString = await Isolate.run(() {
-      // Acquired+released only to fail fast where JNI is unavailable.
-      final ctx = androidApplicationContext;
-      final urlArg = url.toJString();
-      try {
-        final raw = JniBridge.getCookiesJson(urlArg);
-        try {
-          return raw.toDartString(releaseOriginal: true);
-        } catch (_) {
-          raw.release();
-          rethrow;
-        }
-      } finally {
-        urlArg.release();
-        ctx.release();
-      }
+      return using((Arena arena) {
+        // Acquired+released only to fail fast where JNI is unavailable.
+        (androidApplicationContext..releasedBy(arena));
+        final urlArg = (url.toJString()..releasedBy(arena));
+        final raw = (JniBridge.getCookiesJson(urlArg)..releasedBy(arena));
+        return raw.toDartString(releaseOriginal: true);
+      });
     });
     return parseGetCookiesEnvelope(jsonString);
   }
@@ -157,25 +136,17 @@ class KuronJniBridge {
     required int imageHeight,
   }) async {
     final jsonString = await Isolate.run(() {
-      final ctx = androidApplicationContext;
-      final bytesArg = JByteArray.of(imageBytes);
-      try {
-        final raw = JniBridge.detectBubblesJson(
-          ctx as Context,
+      return using((Arena arena) {
+        final ctx = (androidApplicationContext..releasedBy(arena)) as Context;
+        final bytesArg = (JByteArray.of(imageBytes)..releasedBy(arena));
+        final raw = (JniBridge.detectBubblesJson(
+          ctx,
           bytesArg,
           imageWidth,
           imageHeight,
-        );
-        try {
-          return raw.toDartString(releaseOriginal: true);
-        } catch (_) {
-          raw.release();
-          rethrow;
-        }
-      } finally {
-        bytesArg.release();
-        ctx.release();
-      }
+        )..releasedBy(arena));
+        return raw.toDartString(releaseOriginal: true);
+      });
     });
     return parseDetectBubblesEnvelope(jsonString);
   }

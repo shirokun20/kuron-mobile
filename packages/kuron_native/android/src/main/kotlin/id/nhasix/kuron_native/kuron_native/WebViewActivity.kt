@@ -458,6 +458,10 @@ class WebViewActivity : AppCompatActivity() {
                     return
                 }
                 runOnUiThread {
+                    if (isDestroyed || isFinishing) return@runOnUiThread
+                    // Manual finish path: stop the clearance poller like
+                    // finishWithSuccess does.
+                    cancelPolling()
                     val cookieManager = android.webkit.CookieManager.getInstance()
                     val harvestUrl = bridgeUrl ?: sessionTargetHost
                     val cookiesStr = cookieManager.getCookie(harvestUrl)?.split(";")?.filter { it.isNotBlank() }?.distinct()?.joinToString("; ") ?: ""
@@ -494,19 +498,30 @@ class WebViewActivity : AppCompatActivity() {
         }, "KuronTokenInterface")
 
         webView.webViewClient = object : WebViewClient() {
-            private var pollingStarted = false
 
             private fun startPolling(view: WebView?) {
-                if (pollingStarted) return
-                
+                // Admission gate: never (re-)arm polling once the result is
+                // decided or the activity is going away — checkForSuccess can
+                // otherwise elect async completion and re-arm the poller
+                // after it was cancelled.
+                if (pollStarted || hasFinishedResult || isDestroyed || isFinishing) return
+
                 val script = pageFinishedScript
                 if (!script.isNullOrBlank()) {
-                    pollingStarted = true
+                    pollStarted = true
                     val handler = android.os.Handler(android.os.Looper.getMainLooper())
+                    pollHandler = handler
                     val runnable = object : Runnable {
                         override fun run() {
-                            if (isDestroyed || isFinishing) return
-                            view?.evaluateJavascript(script) { result ->
+                            if (isDestroyed || isFinishing || !pollStarted) return
+                            val target = view
+                            if (target == null) return
+                            target.evaluateJavascript(script) { result ->
+                                // Re-check after the bridge round-trip: the
+                                // activity may have been destroyed while the
+                                // script ran — never requeue work or read the
+                                // WebView past that point.
+                                if (isDestroyed || isFinishing || !pollStarted) return@evaluateJavascript
                                 // Never log the raw script result: it may carry
                                 // clearance tokens or session cookies. Presence
                                 // and length are enough for diagnostics.
@@ -514,6 +529,7 @@ class WebViewActivity : AppCompatActivity() {
                                 android.util.Log.d("KuronNative", "evaluateJavascript polled (present=$hasResult, chars=${result?.length ?: 0})")
                                 if (hasResult) {
                                     android.util.Log.d("KuronNative", "Clearance found! Closing WebView.")
+                                    cancelPolling()
                                     // Route through finishWithSuccess so the real page's
                                     // HTML is captured to file (RESULT_PAGE_HTML) and
                                     // captured image URLs are returned — the raw
@@ -521,13 +537,14 @@ class WebViewActivity : AppCompatActivity() {
                                     // preferCapturedHtml with no pageHtml and fell back
                                     // to a Dio verify that fails CF fingerprinting.
                                     pageFinishedScriptResult = result
-                                    finishWithSuccess(view?.url ?: sessionTargetHost ?: "")
+                                    finishWithSuccess(target.url ?: sessionTargetHost ?: "")
                                 } else {
                                     handler.postDelayed(this, 1000)
                                 }
                             }
                         }
                     }
+                    pollRunnable = runnable
                     handler.postDelayed(runnable, 1000)
                 }
             }
@@ -635,6 +652,8 @@ class WebViewActivity : AppCompatActivity() {
                 handler?.cancel()
                 if (!hasFinishedResult) {
                     hasFinishedResult = true
+                    // Manual finish path: stop the clearance poller.
+                    cancelPolling()
                     captureCollector.finished = true
                     val resultIntent = Intent()
                     resultIntent.putExtra(RESULT_ERROR_CODE, ERROR_SSL_UNTRUSTED)
@@ -665,6 +684,10 @@ class WebViewActivity : AppCompatActivity() {
                         if (token.isNotBlank() && token != "null" && token.length > 10) {
                             android.util.Log.d("KuronNative", "Caught token from Authorization header (length=${token.length})")
                             view?.postDelayed({
+                                // The 1s cookie-settle delay can outlive the
+                                // activity: never touch the WebView or finish
+                                // with a result after destroy.
+                                if (isDestroyed || isFinishing || hasFinishedResult) return@postDelayed
                                 val cookieManager = android.webkit.CookieManager.getInstance()
                                 cookieManager.flush()
                                 // F1: the page may have navigated away during the
@@ -699,6 +722,8 @@ class WebViewActivity : AppCompatActivity() {
                                     resultIntent, RESULT_COOKIES, cookieList, sniffBudget,
                                 )
 
+                                // Manual finish path: stop the clearance poller.
+                                cancelPolling()
                                 setResult(android.app.Activity.RESULT_OK, resultIntent)
                                 finish()
                             }, 1000) // Delay 1 second to ensure cookies are written
@@ -713,6 +738,7 @@ class WebViewActivity : AppCompatActivity() {
                     // the caller explicitly enabled blockNetworkImages capture mode.
                     if (blockNetworkImages) {
                         view?.post {
+                            if (isDestroyed || isFinishing || hasFinishedResult) return@post
                             finishWithSuccess(webView.url ?: url, requestUrl)
                         }
                         return emptyResponse()
@@ -826,6 +852,9 @@ class WebViewActivity : AppCompatActivity() {
             return
         }
         hasFinishedResult = true
+        // The result is decided: stop the clearance poller here (not just in
+        // onDestroy) so no further script evaluates or requeues past this point.
+        cancelPolling()
         // Stop the Binder thread from appending once the result is decided.
         captureCollector.finished = true
 
@@ -1205,12 +1234,42 @@ class WebViewActivity : AppCompatActivity() {
 
     private var domExtractionTimeoutRunnable: Runnable? = null
 
+    // Activity-owned script-poll state (P2 #10): the clearance poller used
+    // to live inside the anonymous WebViewClient with no teardown handle, so
+    // its Handler kept firing until the process noticed isFinishing. Owned
+    // here, cancelled on exit and on destroy.
+    private var pollStarted = false
+    private var pollHandler: android.os.Handler? = null
+    private var pollRunnable: Runnable? = null
+
+    private fun cancelPolling() {
+        val handler = pollHandler
+        val runnable = pollRunnable
+        pollHandler = null
+        pollRunnable = null
+        pollStarted = false
+        if (handler != null && runnable != null) {
+            handler.removeCallbacks(runnable)
+        }
+    }
+
     override fun onDestroy() {
+        cancelPolling()
         domExtractionTimeoutRunnable?.let { webView.removeCallbacks(it) }
         domExtractionTimeoutRunnable = null
         // No more Binder callbacks after destroy; release the URLs so a
         // retained activity cannot pin them.
         captureCollector.finished = true
+        try {
+            webView.stopLoading()
+        } catch (_: Exception) {
+        }
+        // Detach from the window before destroy: a WebView destroyed while
+        // still attached can keep its renderer (and this activity) alive.
+        try {
+            (webView.parent as? android.view.ViewGroup)?.removeView(webView)
+        } catch (_: Exception) {
+        }
         webView.removeAllViews()
         webView.destroy()
         super.onDestroy()

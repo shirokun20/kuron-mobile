@@ -15,6 +15,8 @@ import 'kuron_jni_bindings.dart';
 
 /// Returns the `JniBridge.ping()` result (expected: `'ok'`).
 String runJniPing() {
-  final result = JniBridge.ping();
-  return result.toDartString(releaseOriginal: true);
+  return using((Arena arena) {
+    final result = (JniBridge.ping()..releasedBy(arena));
+    return result.toDartString(releaseOriginal: true);
+  });
 }

@@ -532,6 +532,41 @@ class VideoPlayerActivity : AppCompatActivity() {
         toolbarHandler.removeCallbacks(hideWebToolbarRunnable)
     }
 
+    // Delayed WebView source-scanner passes (P2 #11): posted per page, so
+    // they must be tracked to be cancellable — an anonymous Runnable could
+    // outlive the page, the custom-view exit, or the activity and inject
+    // into a dead WebView.
+    private val pendingSourceScans = mutableSetOf<Runnable>()
+
+    private fun postSourceScan(delayMs: Long) {
+        lateinit var task: Runnable
+        task = Runnable {
+            pendingSourceScans.remove(task)
+            if (activeWebPageUrl != null) injectWebSourcesScanner(webView)
+        }
+        pendingSourceScans.add(task)
+        toolbarHandler.postDelayed(task, delayMs)
+    }
+
+    private fun cancelPendingSourceScans() {
+        for (task in pendingSourceScans.toList()) {
+            toolbarHandler.removeCallbacks(task)
+        }
+        pendingSourceScans.clear()
+    }
+
+    // Open Sources/Quality picker (P2 #11): held so teardown can dismiss it
+    // — a Dialog outliving its activity leaks the window token.
+    private var pickerDialog: Dialog? = null
+
+    private fun dismissPicker() {
+        try {
+            pickerDialog?.dismiss()
+        } catch (_: Exception) {
+        }
+        pickerDialog = null
+    }
+
     private fun ensureSourcesChip(): TextView {
         sourcesChip?.let { return it }
         val chip = TextView(this).apply {
@@ -1400,12 +1435,8 @@ class VideoPlayerActivity : AppCompatActivity() {
                 webProgressBar?.visibility = View.GONE
                 injectPopunderShim(view)
                 injectWebSourcesScanner(view)
-                toolbarHandler.postDelayed({
-                    if (activeWebPageUrl != null) injectWebSourcesScanner(webView)
-                }, 800L)
-                toolbarHandler.postDelayed({
-                    if (activeWebPageUrl != null) injectWebSourcesScanner(webView)
-                }, 2000L)
+                postSourceScan(800L)
+                postSourceScan(2000L)
             }
 
             override fun onReceivedError(
@@ -1517,6 +1548,12 @@ class VideoPlayerActivity : AppCompatActivity() {
                 customViewCallback = null
                 customView?.let { root.removeView(it) }
                 customView = null
+                // The fullscreen page is gone: drop toolbar auto-hide and
+                // delayed scanner passes queued while it was up, then
+                // restore the normal WebView chrome (which re-arms its own
+                // auto-hide) so nothing fires into the restored view.
+                cancelWebToolbarAutoHide()
+                cancelPendingSourceScans()
                 revealWebToolbar()
                 root.setPadding(barPadding[0], barPadding[1], barPadding[2], barPadding[3])
                 wv.visibility = View.VISIBLE
@@ -2038,6 +2075,9 @@ class VideoPlayerActivity : AppCompatActivity() {
             setLayout(maxWidth, ViewGroup.LayoutParams.WRAP_CONTENT)
             setGravity(Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL)
         }
+        dismissPicker()
+        pickerDialog = dialog
+        dialog.setOnDismissListener { if (pickerDialog === dialog) pickerDialog = null }
         dialog.show()
     }
 
@@ -2086,6 +2126,7 @@ class VideoPlayerActivity : AppCompatActivity() {
     }
 
     private fun teardownWebView() {
+        cancelPendingSourceScans()
         webProgressBar?.let {
             root.removeView(it)
             webProgressBar = null
@@ -2238,10 +2279,16 @@ class VideoPlayerActivity : AppCompatActivity() {
         stopProgressTicker()
         stopStallTicker()
         stallWatchdog.release()
-        cancelWebToolbarAutoHide()
+        dismissPicker()
         if (customView != null) {
+            // Hiding the custom view restores the normal WebView chrome via
+            // revealWebToolbar(), which re-arms toolbar auto-hide — so the
+            // toolbar/scanner cancellation must run AFTER this, or the
+            // re-armed work outlives teardown.
             webView?.webChromeClient?.onHideCustomView()
         }
+        cancelWebToolbarAutoHide()
+        cancelPendingSourceScans()
         teardownWebView()
         // Detach the listener before release so a released player can never
         // call back into a dead activity (anti-leak); the spinner dies with
@@ -2249,6 +2296,9 @@ class VideoPlayerActivity : AppCompatActivity() {
         playbackListener?.let { exoPlayer?.removeListener(it) }
         playbackListener = null
         setBufferingVisible(false)
+        playerView?.setControllerVisibilityListener(
+            null as PlayerView.ControllerVisibilityListener?,
+        )
         playerView?.player = null
         exoPlayer?.release()
         exoPlayer = null

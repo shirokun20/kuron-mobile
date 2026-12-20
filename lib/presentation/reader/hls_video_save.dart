@@ -94,9 +94,10 @@ Future<void> showHlsVideoSave(
       return;
     }
 
-    // Coordinator-less fallback: never gate the poll loop on `mounted` (that
-    // dies on route pop); UI side-effects below still check `mounted`.
-    await for (final update in service.updates(id, () => true)) {
+    // Coordinator-less fallback: observe only while the route is alive
+    // (UI side-effects below still check `mounted`); the stream itself is
+    // bounded by the tick budget and stall timeout in [HlsDownloadService].
+    await for (final update in service.updates(id, () => context.mounted)) {
       if (!context.mounted) return;
       onProgress?.call(update.progress);
       switch (update.status) {

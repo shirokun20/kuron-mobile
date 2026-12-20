@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:kuron_core/kuron_core.dart';
 import 'package:kuron_native/kuron_native.dart';
 import 'package:permission_handler/permission_handler.dart';
@@ -25,11 +27,7 @@ class HlsDownloadRefused implements Exception {
 }
 
 class HlsDownloadService {
-  const HlsDownloadService({
-    this._native,
-    this._preferences,
-    this.coordinator,
-  });
+  const HlsDownloadService({this._native, this._preferences, this.coordinator});
 
   final KuronNative? _native;
   final UserDataRepository? _preferences;
@@ -153,13 +151,40 @@ class HlsDownloadService {
   >
   updates(
     String id,
-    bool Function() observing,
-  ) async* {
+    bool Function() observing, {
+    // Tick budget: 500ms polls, ~2h ceiling — a stuck native job can never
+    // poll forever, even if the observer stays alive.
+    int maxTicks = 14400,
+    // Per-status stall timeout: no status/bytes movement within this window
+    // ends observation (the platform download itself is untouched).
+    Duration stallTimeout = const Duration(minutes: 10),
+  }) async* {
+    var ticks = 0;
+    var lastStatus = '';
+    var lastBytes = -1;
+    var lastAdvance = DateTime.now();
     while (observing()) {
-      final info = await _platform.getDownloadStatus(id);
+      if (++ticks > maxTicks) return;
+      // Per-status call timeout: a hung platform Future must not stall the
+      // loop past the tick ceiling or the stall timeout below.
+      Map<String, dynamic>? info;
+      try {
+        info = await _platform
+            .getDownloadStatus(id)
+            .timeout(const Duration(seconds: 30));
+      } on TimeoutException {
+        return;
+      }
       if (info == null) throw const HlsDownloadRefused('HLS_FAILED');
       final status = info['status'] as String;
       final bytes = (info['bytesDownloaded'] as num?)?.toInt() ?? 0;
+      if (status != lastStatus || bytes != lastBytes) {
+        lastStatus = status;
+        lastBytes = bytes;
+        lastAdvance = DateTime.now();
+      } else if (DateTime.now().difference(lastAdvance) > stallTimeout) {
+        return;
+      }
       final total = (info['totalBytes'] as num?) ?? 0;
       final localUri = (info['localUri'] as String?)?.trim();
       yield (

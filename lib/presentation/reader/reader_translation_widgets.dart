@@ -482,52 +482,57 @@ class ReaderTranslatedBubble extends StatelessWidget {
 
   /// Tap → edit translation bottom sheet (spec 9.2).
   void _showEditSheet(BuildContext context) {
-    final controller = TextEditingController(text: bubble.translated);
-    // The sheet outlives this call: dispose the controller when the sheet
-    // future settles (pop or dismiss) instead of leaking it per edit.
+    // The controller lives in [_SheetControllerScopeState] and is disposed
+    // in State.dispose — which runs when the route content unmounts AFTER
+    // the exit animation — so the TextField never references a disposed
+    // controller while the sheet animates out (disposing on the sheet
+    // future's completion fires at pop time, too early).
     showModalBottomSheet<void>(
       context: context,
       isScrollControlled: true,
       backgroundColor: Theme.of(context).colorScheme.surfaceContainer,
-      builder: (sheetContext) => Padding(
-        padding: EdgeInsets.only(
-          left: 20,
-          right: 20,
-          top: 20,
-          bottom: MediaQuery.of(sheetContext).viewInsets.bottom + 20,
-        ),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Text(
-              AppLocalizations.of(sheetContext)!.aiEditTranslation,
-              style: Theme.of(sheetContext).textTheme.titleLarge,
-            ),
-            const SizedBox(height: 12),
-            TextField(
-              controller: controller,
-              maxLines: 3,
-              decoration: InputDecoration(
-                labelText: AppLocalizations.of(sheetContext)!.aiTranslation,
-                border: const OutlineInputBorder(),
+      builder: (sheetContext) => _SheetControllerScope(
+        initialText: bubble.translated,
+        builder: (_, controller) => Padding(
+          padding: EdgeInsets.only(
+            left: 20,
+            right: 20,
+            top: 20,
+            bottom: MediaQuery.of(sheetContext).viewInsets.bottom + 20,
+          ),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(
+                AppLocalizations.of(sheetContext)!.aiEditTranslation,
+                style: Theme.of(sheetContext).textTheme.titleLarge,
               ),
-            ),
-            const SizedBox(height: 16),
-            FilledButton(
-              onPressed: () {
-                context.read<ReaderTranslationCubit>().editBubbleTranslation(
-                  index,
-                  controller.text.trim(),
-                );
-                Navigator.pop(sheetContext);
-              },
-              child: Text(AppLocalizations.of(sheetContext)!.aiSave),
-            ),
-          ],
+              const SizedBox(height: 12),
+              TextField(
+                controller: controller,
+                maxLines: 3,
+                decoration: InputDecoration(
+                  labelText: AppLocalizations.of(sheetContext)!.aiTranslation,
+                  border: const OutlineInputBorder(),
+                ),
+              ),
+              const SizedBox(height: 16),
+              FilledButton(
+                onPressed: () {
+                  context.read<ReaderTranslationCubit>().editBubbleTranslation(
+                    index,
+                    controller.text.trim(),
+                  );
+                  Navigator.pop(sheetContext);
+                },
+                child: Text(AppLocalizations.of(sheetContext)!.aiSave),
+              ),
+            ],
+          ),
         ),
       ),
-    ).whenComplete(controller.dispose);
+    );
   }
 
   /// Long-press → "Save to Glossary" action sheet (spec 7.1).
@@ -814,4 +819,34 @@ class AiBusyOverlay extends StatelessWidget {
       ),
     );
   }
+}
+
+/// Owns a [TextEditingController] for a bottom-sheet body and disposes it in
+/// [State.dispose] — which runs when the route content unmounts AFTER the
+/// exit animation — so sheet fields never reference a disposed controller
+/// while the sheet animates out.
+class _SheetControllerScope extends StatefulWidget {
+  const _SheetControllerScope({required this.builder, this.initialText});
+
+  final String? initialText;
+  final Widget Function(BuildContext context, TextEditingController controller)
+  builder;
+
+  @override
+  State<_SheetControllerScope> createState() => _SheetControllerScopeState();
+}
+
+class _SheetControllerScopeState extends State<_SheetControllerScope> {
+  late final TextEditingController controller = TextEditingController(
+    text: widget.initialText,
+  );
+
+  @override
+  void dispose() {
+    controller.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) => widget.builder(context, controller);
 }
