@@ -284,12 +284,103 @@ class ProxyWebViewHandler(
         main.postDelayed(poller, pollMs)
     }
 
-    private val activeSniffs = ConcurrentHashMap<String, () -> Unit>()
+    /**
+     * Pure JVM-testable single-active-session coordinator for offscreen video
+     * sniffs. Guarantees:
+     * - at most one active sniffer session at any time (registering a new
+     *   session or calling [cancelActive] cancels any superseded session),
+     * - destroy always completes before publish is invoked, and
+     * - each session settles idempotently at most once.
+     */
+    internal class SniffSessionCoordinator {
+        private val lock = Any()
+        private var activeKey: String? = null
+        private var activeSession: Session<*>? = null
+
+        class Session<T>(
+            val key: String,
+            private val coordinator: SniffSessionCoordinator,
+            private val destroyAction: () -> Unit,
+            private val publishAction: (T) -> Unit,
+            private val cancelledValue: T,
+        ) {
+            private val settled = AtomicBoolean(false)
+
+            val isSettled: Boolean
+                get() = settled.get()
+
+            fun settle(value: T): Boolean {
+                if (!settled.compareAndSet(false, true)) return false
+                coordinator.clearIfActive(this)
+                try {
+                    destroyAction()
+                } finally {
+                    publishAction(value)
+                }
+                return true
+            }
+
+            fun cancel(): Boolean = settle(cancelledValue)
+        }
+
+        private fun clearIfActive(session: Session<*>) {
+            synchronized(lock) {
+                if (activeSession === session) {
+                    activeSession = null
+                    activeKey = null
+                }
+            }
+        }
+
+        fun <T> register(
+            key: String,
+            destroyAction: () -> Unit,
+            publishAction: (T) -> Unit,
+            cancelledValue: T,
+        ): Session<T> {
+            val previous: Session<*>?
+            val session = Session(key, this, destroyAction, publishAction, cancelledValue)
+            synchronized(lock) {
+                previous = activeSession
+                activeKey = key
+                activeSession = session
+            }
+            // Cancel superseded session outside the lock so destroy/publish
+            // callbacks cannot deadlock with coordinator registration.
+            previous?.cancel()
+            return session
+        }
+
+        fun cancel(key: String): Boolean {
+            val target = synchronized(lock) {
+                if (activeKey == key) {
+                    activeKey = null
+                    val s = activeSession
+                    activeSession = null
+                    s
+                } else {
+                    null
+                }
+            } ?: return false
+            return target.cancel()
+        }
+
+        fun cancelActive(): Boolean {
+            val target = synchronized(lock) {
+                activeKey = null
+                val s = activeSession
+                activeSession = null
+                s
+            } ?: return false
+            return target.cancel()
+        }
+    }
+
+    private val sniffCoordinator = SniffSessionCoordinator()
+    private val sniffSeq = AtomicLong(0L)
 
     fun cancelSniff(requestId: String): Boolean {
-        val cancelFn = activeSniffs.remove(requestId) ?: return false
-        cancelFn.invoke()
-        return true
+        return sniffCoordinator.cancel(requestId)
     }
 
     @Suppress("SetJavaScriptEnabled")
@@ -303,8 +394,21 @@ class ProxyWebViewHandler(
         onResult: (List<Map<String, Any?>>) -> Unit,
     ) {
         val main = Handler(Looper.getMainLooper())
+        fun runOnMain(block: () -> Unit) {
+            if (Looper.myLooper() == Looper.getMainLooper()) {
+                block()
+            } else {
+                main.post(block)
+            }
+        }
+
         main.post {
-            val settled = AtomicBoolean(false)
+            // Ensure at most one offscreen sniffer WebView exists at a time:
+            // tear down any superseded sniff BEFORE allocating the new WebView.
+            sniffCoordinator.cancelActive()
+
+            val sessionKey = requestId?.takeIf { it.isNotBlank() }
+                ?: "sniff-${sniffSeq.incrementAndGet()}"
             val collected = LinkedHashMap<String, Map<String, Any?>>()
             val collectedSubtitles = LinkedHashSet<String>()
             val allowedSet = allowedHosts
@@ -327,26 +431,36 @@ class ProxyWebViewHandler(
             var settleRunnable: Runnable? = null
             var m3u8Scheduled = false
 
+            // NOTE: androidx.webkit is not a dependency in kuron_native/android/build.gradle,
+            // so WebViewCompat.setAudioMuted / WebViewFeature.MUTE_AUDIO is unavailable.
+            // Use SNIFF_MUTE_JS (onPageStarted + onPageFinished + MutationObserver +
+            // DOMContentLoaded + AudioContext suspend) and pause/mute/destroy BEFORE
+            // publishing results to Dart.
             fun destroyWebView() {
                 main.removeCallbacksAndMessages(null)
+                runCatching { webView.evaluateJavascript(SNIFF_PAUSE_AND_MUTE_JS, null) }
                 runCatching { webView.stopLoading() }
+                runCatching { webView.onPause() }
+                runCatching { webView.webChromeClient = null }
+                runCatching { webView.webViewClient = WebViewClient() }
+                runCatching { webView.loadUrl("about:blank") }
                 runCatching {
                     (webView.parent as? ViewGroup)?.removeView(webView)
                 }
+                runCatching { webView.removeAllViews() }
                 runCatching { webView.destroy() }
             }
 
-            fun settle(streams: List<Map<String, Any?>>) {
-                if (!settled.compareAndSet(false, true)) return
-                if (!requestId.isNullOrBlank()) {
-                    activeSniffs.remove(requestId)
-                }
-                main.post { destroyWebView() }
-                onResult(streams)
-            }
+            val session = sniffCoordinator.register<List<Map<String, Any?>>>(
+                key = sessionKey,
+                destroyAction = { destroyWebView() },
+                publishAction = { streams -> onResult(streams) },
+                cancelledValue = emptyList(),
+            )
+            val settled: () -> Boolean = { session.isSettled }
 
-            if (!requestId.isNullOrBlank()) {
-                activeSniffs[requestId] = { settle(emptyList()) }
+            fun settle(streams: List<Map<String, Any?>>) {
+                runOnMain { session.settle(streams) }
             }
 
             fun currentStreams(): List<Map<String, Any?>> {
@@ -432,16 +546,31 @@ class ProxyWebViewHandler(
                     return AdBlocker.isStreamAd(targetUri.toString(), allowedSet)
                 }
 
+                override fun onPageStarted(
+                    view: WebView?,
+                    startedUrl: String?,
+                    favicon: android.graphics.Bitmap?,
+                ) {
+                    super.onPageStarted(view, startedUrl, favicon)
+                    if (settled() || view == null) return
+                    runCatching { view.evaluateJavascript(SNIFF_MUTE_JS, null) }
+                }
+
                 override fun onPageFinished(view: WebView?, finishedUrl: String?) {
                     super.onPageFinished(view, finishedUrl)
-                    if (settled.get() || view == null) return
+                    if (settled() || view == null) return
+                    runCatching { view.evaluateJavascript(SNIFF_MUTE_JS, null) }
                     val triggerJs = """
                         (function() {
                           try {
                             function triggerDoc(doc) {
                               if (!doc) return;
+                              var media = doc.querySelectorAll('video, audio');
+                              for (var m = 0; m < media.length; m++) {
+                                try { media[m].defaultMuted = true; media[m].muted = true; media[m].volume = 0; } catch (_) {}
+                              }
                               var v = doc.querySelector('video');
-                              if (v && v.paused) { v.muted = true; v.play().catch(function(){}); }
+                              if (v && v.paused) { v.muted = true; v.volume = 0; v.play().catch(function(){}); }
                               var sels = ['.jw-display-icon-container', '.jw-icon-display', '.plyr__control--overlaid', '.vjs-big-play-button', '#play', '.play-btn', '.btn-play', '[aria-label="Play"]', '#playback'];
                               for (var i = 0; i < sels.length; i++) {
                                 var el = doc.querySelector(sels[i]);
@@ -525,9 +654,9 @@ class ProxyWebViewHandler(
                             })();
                         """.trimIndent()
                         fun pollHanimeManifest() {
-                            if (settled.get()) return
+                            if (settled()) return
                             view.evaluateJavascript(hanimeExtractJs) { rawJson ->
-                                if (settled.get() || rawJson.isNullOrBlank() || rawJson == "null") return@evaluateJavascript
+                                if (settled() || rawJson.isNullOrBlank() || rawJson == "null") return@evaluateJavascript
                                 runCatching {
                                     val unescaped = org.json.JSONTokener(rawJson).nextValue()?.toString() ?: return@runCatching
                                     val arr = org.json.JSONArray(unescaped)
@@ -565,7 +694,8 @@ class ProxyWebViewHandler(
                     // Retry play trigger periodically for lazy-hydrated players (Video.js, Turnstile, etc.)
                     for (attempt in 1..4) {
                         main.postDelayed({
-                            if (!settled.get()) {
+                            if (!settled()) {
+                                runCatching { view.evaluateJavascript(SNIFF_MUTE_JS, null) }
                                 runCatching { view.evaluateJavascript(triggerJs, null) }
                             }
                         }, attempt * 1200L)
@@ -580,7 +710,7 @@ class ProxyWebViewHandler(
                     if (AdBlocker.isStreamAd(reqUrl, allowedSet)) {
                         return AdBlocker.createEmptyResponse()
                     }
-                    if (!settled.get() && isSubtitleCandidate(reqUrl)) {
+                    if (!settled() && isSubtitleCandidate(reqUrl)) {
                         synchronized(collectedSubtitles) { collectedSubtitles.add(reqUrl) }
                     }
                     val isHanimeProfile = profile == "hanime"
@@ -590,7 +720,7 @@ class ProxyWebViewHandler(
                             reqUrl.contains("htv-services.com", ignoreCase = true)) &&
                         reqUrl.contains(".m3u8", ignoreCase = true)
                     val match = if (isHanimeProfile) null else STREAM_URL_REGEX.find(reqUrl)
-                    if ((match != null || isHanimeHls || isHanimeHostM3u8) && !settled.get()) {
+                    if ((match != null || isHanimeHls || isHanimeHostM3u8) && !settled()) {
                         val ext = if (isHanimeProfile) "m3u8" else match!!.groupValues[1].lowercase()
                         val mimeHint = when (ext) {
                             "m3u8" -> "application/vnd.apple.mpegurl"
@@ -626,7 +756,7 @@ class ProxyWebViewHandler(
 
                         if (isNew) {
                             main.post {
-                                if (settled.get()) return@post
+                                if (settled()) return@post
                                 if (ext == "m3u8" || ext == "mpd") {
                                     if (!m3u8Scheduled) {
                                         m3u8Scheduled = true
@@ -701,6 +831,122 @@ class ProxyWebViewHandler(
         private val SUBTITLE_URL_REGEX = Regex("""\.(ass|vtt|srt)(\?|$)""", RegexOption.IGNORE_CASE)
         private val HANIME_HLS_REGEX = Regex("""^https?://[^/]*hanime\.tv/hls/[^/?#]+/[^?#]+""", RegexOption.IGNORE_CASE)
         private val EXTENSIONLESS_SUB_REGEX = Regex("""/(?:sub|subs|subtitle|subtitles|caption|captions|vtt)/[^/?#]+""", RegexOption.IGNORE_CASE)
+
+        // Fallback muting script used because androidx.webkit (WebViewCompat.setAudioMuted /
+        // WebViewFeature.MUTE_AUDIO) is not present in kuron_native/android/build.gradle.
+        private val SNIFF_MUTE_JS = """
+            (function() {
+              try {
+                function muteMediaEl(el) {
+                  if (!el || typeof el !== 'object') return;
+                  try {
+                    el.defaultMuted = true;
+                    el.muted = true;
+                    el.volume = 0;
+                    if (typeof el.pause === 'function' && window.__kuronSniffStopping) {
+                      el.pause();
+                    }
+                  } catch (_) {}
+                }
+                function muteDoc(doc) {
+                  if (!doc) return;
+                  var els = doc.querySelectorAll('video, audio');
+                  for (var i = 0; i < els.length; i++) muteMediaEl(els[i]);
+                  var frames = doc.querySelectorAll('iframe');
+                  for (var j = 0; j < frames.length; j++) {
+                    try { muteDoc(frames[j].contentDocument); } catch (_) {}
+                  }
+                }
+                if (!window.__kuronSniffMuteInstalled) {
+                  window.__kuronSniffMuteInstalled = true;
+                  window.__kuronSniffAudioContexts = window.__kuronSniffAudioContexts || [];
+                  if (window.HTMLMediaElement && HTMLMediaElement.prototype.play) {
+                    var origPlay = HTMLMediaElement.prototype.play;
+                    HTMLMediaElement.prototype.play = function() {
+                      muteMediaEl(this);
+                      return origPlay.apply(this, arguments);
+                    };
+                  }
+                  function wrapAudioCtx(ctorName) {
+                    var Orig = window[ctorName];
+                    if (!Orig || Orig.__kuronWrapped) return;
+                    var Wrapped = function() {
+                      var ctx = new (Function.prototype.bind.apply(Orig, [null].concat(Array.prototype.slice.call(arguments))))();
+                      window.__kuronSniffAudioContexts.push(ctx);
+                      try { if (typeof ctx.suspend === 'function') ctx.suspend().catch(function(){}); } catch (_) {}
+                      return ctx;
+                    };
+                    Wrapped.prototype = Orig.prototype;
+                    Wrapped.__kuronWrapped = true;
+                    window[ctorName] = Wrapped;
+                  }
+                  wrapAudioCtx('AudioContext');
+                  wrapAudioCtx('webkitAudioContext');
+                  function installObserver(doc) {
+                    if (!doc || !window.MutationObserver) return;
+                    var target = doc.documentElement || doc;
+                    if (!target || target.__kuronMuteObserved) return;
+                    target.__kuronMuteObserved = true;
+                    var obs = new MutationObserver(function(mutations) {
+                      for (var i = 0; i < mutations.length; i++) {
+                        var added = mutations[i].addedNodes || [];
+                        for (var j = 0; j < added.length; j++) {
+                          var n = added[j];
+                          if (!n || n.nodeType !== 1) continue;
+                          var tag = (n.tagName || '').toLowerCase();
+                          if (tag === 'video' || tag === 'audio') {
+                            muteMediaEl(n);
+                          } else if (tag === 'iframe') {
+                            try { muteDoc(n.contentDocument); } catch (_) {}
+                            try { n.addEventListener('load', function() { try { muteDoc(this.contentDocument); installObserver(this.contentDocument); } catch (_) {} }); } catch (_) {}
+                          } else if (n.querySelectorAll) {
+                            muteDoc(n);
+                          }
+                        }
+                      }
+                    });
+                    obs.observe(target, { childList: true, subtree: true });
+                  }
+                  installObserver(document);
+                  if (document.readyState === 'loading') {
+                    document.addEventListener('DOMContentLoaded', function() {
+                      muteDoc(document);
+                      installObserver(document);
+                    }, { once: true });
+                  }
+                }
+                muteDoc(document);
+                var ctxs = window.__kuronSniffAudioContexts || [];
+                for (var k = 0; k < ctxs.length; k++) {
+                  try { if (ctxs[k] && typeof ctxs[k].suspend === 'function') ctxs[k].suspend().catch(function(){}); } catch (_) {}
+                }
+              } catch (_) {}
+            })();
+        """.trimIndent()
+
+        private val SNIFF_PAUSE_AND_MUTE_JS = """
+            (function() {
+              try {
+                window.__kuronSniffStopping = true;
+                function stopDoc(doc) {
+                  if (!doc) return;
+                  var els = doc.querySelectorAll('video, audio');
+                  for (var i = 0; i < els.length; i++) {
+                    try { els[i].muted = true; els[i].volume = 0; els[i].pause(); } catch (_) {}
+                  }
+                  var frames = doc.querySelectorAll('iframe');
+                  for (var j = 0; j < frames.length; j++) {
+                    try { stopDoc(frames[j].contentDocument); } catch (_) {}
+                  }
+                }
+                stopDoc(document);
+                var ctxs = window.__kuronSniffAudioContexts || [];
+                for (var k = 0; k < ctxs.length; k++) {
+                  try { if (ctxs[k] && typeof ctxs[k].suspend === 'function') ctxs[k].suspend().catch(function(){}); } catch (_) {}
+                }
+              } catch (_) {}
+            })();
+        """.trimIndent()
 
         private fun isSubtitleCandidate(url: String): Boolean {
             // Item 154 — sprite/thumbnail preview VTTs are not dialogue tracks;
