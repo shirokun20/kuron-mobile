@@ -355,6 +355,71 @@ class VideoPlayerActivity : AppCompatActivity() {
             return "$scheme://$host$port"
         }
 
+        internal const val YOUTUBE_EMBED_REFERER = "https://id.nhasix.app/"
+
+        /**
+         * Prepared load target for a YouTube embed shown in the visible WebView.
+         * [referer] is a clean HTTPS app-identity origin to prevent YouTube
+         * error 153 when the caller passed a missing or mismatched Referer.
+         */
+        internal data class WebLoadTarget(val url: String, val referer: String)
+
+        /**
+         * Recognizes YouTube embed, `youtu.be`, and `watch?v=` URLs, normalizing
+         * short/watch links to `https://www.youtube.com/embed/{id}` while
+         * preserving `list`, `start`, and `t` query parameters. Returns null
+         * for non-YouTube URLs so their loading path stays untouched.
+         */
+        internal fun resolveYouTubeEmbedLoad(url: String): WebLoadTarget? {
+            val trimmed = url.trim()
+            val uri = runCatching { java.net.URI(trimmed) }.getOrNull() ?: return null
+            val scheme = uri.scheme?.lowercase().orEmpty()
+            if (scheme != "http" && scheme != "https") return null
+            val host = uri.host?.lowercase().orEmpty().removePrefix("www.")
+            val segments = uri.rawPath.orEmpty().split('/').filter { it.isNotEmpty() }
+
+            val normalized = when {
+                (host == "youtube.com" || host == "m.youtube.com" || host == "youtube-nocookie.com") &&
+                    segments.size >= 2 && segments[0] == "embed" && segments[1].isNotBlank() ->
+                    trimmed
+
+                host == "youtu.be" && segments.isNotEmpty() && segments[0].isNotBlank() ->
+                    buildYouTubeEmbedUrl(segments[0], uri.rawQuery)
+
+                (host == "youtube.com" || host == "m.youtube.com") &&
+                    segments.size == 1 && segments[0] == "watch" -> {
+                    val videoId = parseRawQueryParam(uri.rawQuery, "v") ?: return null
+                    buildYouTubeEmbedUrl(videoId, uri.rawQuery)
+                }
+
+                else -> return null
+            }
+            return WebLoadTarget(url = normalized, referer = YOUTUBE_EMBED_REFERER)
+        }
+
+        private fun parseRawQueryParam(rawQuery: String?, key: String): String? {
+            if (rawQuery.isNullOrBlank()) return null
+            for (pair in rawQuery.split('&')) {
+                if (pair.substringBefore('=') == key) {
+                    return pair.substringAfter('=', "").takeIf { it.isNotBlank() }
+                }
+            }
+            return null
+        }
+
+        private fun buildYouTubeEmbedUrl(videoId: String, rawQuery: String?): String {
+            val preserved = rawQuery
+                ?.split('&')
+                ?.filter { pair ->
+                    val k = pair.substringBefore('=')
+                    k == "list" || k == "start" || k == "t"
+                }
+                ?.filter { it.substringAfter('=', "").isNotBlank() }
+                .orEmpty()
+            val query = if (preserved.isEmpty()) "" else "?${preserved.joinToString("&")}"
+            return "https://www.youtube.com/embed/$videoId$query"
+        }
+
         /** Minimal `&`/`<>`/`"`/`'` escaping for an attribute-quoted URL. */
         internal fun escapeHtmlAttribute(raw: String): String {
             val out = StringBuilder(raw.length + 16)
@@ -1234,8 +1299,11 @@ class VideoPlayerActivity : AppCompatActivity() {
         playerView?.visibility = View.GONE
         setBufferingVisible(false)
         sourcesChip?.visibility = View.GONE
+        val ytLoad = resolveYouTubeEmbedLoad(url)
+        val effectiveUrl = ytLoad?.url ?: url
+        val effectiveRef = ytLoad?.referer ?: ref
         webSources = emptyList()
-        activeWebPageUrl = url
+        activeWebPageUrl = effectiveUrl
         refreshQualityMenu()
 
         val wv = webView ?: WebView(this).apply {
@@ -1314,8 +1382,8 @@ class VideoPlayerActivity : AppCompatActivity() {
 
         val allowedHosts = buildSet {
             addAll(webAllowedHosts)
-            Uri.parse(url).host?.lowercase()?.let { add(it) }
-            ref?.let { Uri.parse(it).host?.lowercase()?.let { host -> add(host) } }
+            Uri.parse(effectiveUrl).host?.lowercase()?.let { add(it) }
+            effectiveRef?.let { Uri.parse(it).host?.lowercase()?.let { host -> add(host) } }
         }
         // Per-page guard: voe.sx-style embeds assign `window.location.href`
         // back to themselves with a token, without checking whether the token
@@ -1456,25 +1524,25 @@ class VideoPlayerActivity : AppCompatActivity() {
             }
         }
 
-        if (shouldWrapEmbedInIframe(url)) {
+        if (shouldWrapEmbedInIframe(effectiveUrl)) {
             // Frame-busting embed (LK21 `player.abyssplayer.com` redirects a
             // top-level load to `https://abyss.to/`): host it inside a
             // same-origin wrapper page so `top.location !== self.location`
             // and the guard never fires. `loadDataWithBaseURL` sends no
             // Referer for the iframe, but the wrapper's base URL keeps the
             // embed's origin intact for its own subresource/doc requests.
-            val baseUrl = originOf(url).ifEmpty { null }
+            val baseUrl = originOf(effectiveUrl).ifEmpty { null }
             wv.loadDataWithBaseURL(
                 baseUrl,
-                buildEmbedIframeShell(url),
+                buildEmbedIframeShell(effectiveUrl),
                 "text/html",
                 "utf-8",
                 null,
             )
-        } else if (ref.isNullOrBlank()) {
-            wv.loadUrl(url)
+        } else if (effectiveRef.isNullOrBlank()) {
+            wv.loadUrl(effectiveUrl)
         } else {
-            wv.loadUrl(url, mapOf("Referer" to ref))
+            wv.loadUrl(effectiveUrl, mapOf("Referer" to effectiveRef))
         }
     }
 
