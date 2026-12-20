@@ -75,6 +75,13 @@ class BubbleDetectorManager(
             throw IllegalArgumentException("imageBytes, origWidth, origHeight required")
         }
         synchronized(lock) {
+            // Admission control: a detect with no attached engine would build
+            // a detector nobody will ever close (onEngineDetached is what
+            // closes it), leaking the native session. This also rejects
+            // workers arriving after teardown (engines back to zero).
+            if (engines <= 0) {
+                throw IllegalStateException("detect requires an attached engine")
+            }
             if (!File(modelsDir, modelFileName).exists()) {
                 throw ModelNotDownloadedException()
             }

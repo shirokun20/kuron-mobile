@@ -67,7 +67,21 @@ class AnimatedWebPView(
         // Bounded decode pool: concurrent animated decodes (each up to
         // several full-res frames in memory) can never exceed 4 workers, and
         // queued loads for a disposed/superseded view are skipped via epoch.
-        private val decodeExecutor = java.util.concurrent.Executors.newFixedThreadPool(4)
+        // The queue itself is capped so a bind burst cannot pin unbounded
+        // Runnables; overflow rejects (AbortPolicy) and the submitter drops
+        // the load with a log instead of queuing forever.
+        internal const val MAX_DECODE_QUEUE = 64
+
+        internal fun newBoundedDecodeExecutor(): java.util.concurrent.ThreadPoolExecutor =
+            java.util.concurrent.ThreadPoolExecutor(
+                4,
+                4,
+                60L,
+                java.util.concurrent.TimeUnit.SECONDS,
+                java.util.concurrent.LinkedBlockingQueue(MAX_DECODE_QUEUE),
+            )
+
+        private val decodeExecutor = newBoundedDecodeExecutor()
 
         fun rememberFailedKey(key: String) {
             failedAnimatedDecodeKeys.add(key)
@@ -110,6 +124,11 @@ class AnimatedWebPView(
     private var activeCall: Call? = null
     private val loadEpoch = java.util.concurrent.atomic.AtomicInteger(0)
     private var animatedDrawable: AnimatedImageDrawable? = null
+
+    // Every Runnable submitted for this view; dispose() dequeues the ones
+    // still waiting so a dead view holds no queue slots after teardown.
+    private val pendingLoads =
+        java.util.Collections.synchronizedSet(mutableSetOf<Runnable>())
 
     /** Cache key: prefer URL (unique per image) over file path. */
     private val cacheKey: String?
@@ -184,6 +203,42 @@ class AnimatedWebPView(
         }
     }
 
+    /**
+     * Submits [work] to the bounded decode pool, tracking it so dispose() can
+     * dequeue it. Add-to-set and executor submit happen under the SAME
+     * pendingLoads guard, checking `!disposed && epoch` matches: dispose()
+     * drains under this lock, so it can neither slip between add and submit
+     * (leaving a dead-view task occupying a queue slot) nor let a superseded
+     * epoch enqueue behind the drain. [epoch] is the loadEpoch value captured
+     * by the caller when the load was requested.
+     */
+    private fun submitLoad(epoch: Int, work: () -> Unit) {
+        lateinit var runnable: Runnable
+        runnable = Runnable {
+            try {
+                work()
+            } finally {
+                synchronized(pendingLoads) {
+                    pendingLoads.remove(runnable)
+                }
+            }
+        }
+        synchronized(pendingLoads) {
+            if (disposed || epoch != loadEpoch.get()) return
+            pendingLoads.add(runnable)
+            try {
+                decodeExecutor.execute(runnable)
+            } catch (e: java.util.concurrent.RejectedExecutionException) {
+                pendingLoads.remove(runnable)
+                Log.w(
+                    TAG,
+                    "decode queue saturated " +
+                        "(${decodeExecutor.queue.size}/${MAX_DECODE_QUEUE}), dropping load",
+                )
+            }
+        }
+    }
+
     /** Loads from [file] (disk cache); falls back to network if file is missing/corrupt. */
     private fun loadFromFile(
         file: File,
@@ -191,19 +246,25 @@ class AnimatedWebPView(
         fallbackHeaders: Map<String, String> = emptyMap(),
     ) {
         val epoch = loadEpoch.incrementAndGet()
-        decodeExecutor.execute {
+        submitLoad(epoch) {
             try {
+                // Disposed/superseded check first: no file lookup, no decode,
+                // no network fallback for a view that is already gone.
+                if (disposed || epoch != loadEpoch.get()) return@submitLoad
                 if (!file.exists()) {
                     Log.w(TAG, "Cache file not found: ${file.path}")
+                    // Re-check before enqueueing the fallback: dispose() may
+                    // have drained the queue while the lookup above ran.
+                    if (disposed || epoch != loadEpoch.get()) return@submitLoad
                     if (shouldFallbackToNetwork(fallbackUrl)) {
                         Log.i(TAG, "Falling back to network: $fallbackUrl")
                         loadAsync(fallbackUrl!!, fallbackHeaders)
                     } else if (!fallbackUrl.isNullOrEmpty()) {
                         Log.w(TAG, "Skipping network fallback for non-http URL: $fallbackUrl")
                     }
-                    return@execute
+                    return@submitLoad
                 }
-                if (disposed || epoch != loadEpoch.get()) return@execute
+                if (disposed || epoch != loadEpoch.get()) return@submitLoad
                 Log.i(
                     TAG,
                     "Decoding from disk source: ${file.path} (${file.length()} bytes)",
@@ -221,8 +282,10 @@ class AnimatedWebPView(
                 // from the same local cache file before retrying network.
                 if (renderStaticBitmapFromFile(file)) {
                     Log.w(TAG, "Rendered static fallback from disk after animated decode failure")
-                    return@execute
+                    return@submitLoad
                 }
+                // Same re-check: never enqueue a network retry for a dead view.
+                if (disposed || epoch != loadEpoch.get()) return@submitLoad
                 if (shouldFallbackToNetwork(fallbackUrl)) {
                     Log.i(TAG, "Falling back to network after error: $fallbackUrl")
                     loadAsync(fallbackUrl!!, fallbackHeaders)
@@ -279,11 +342,14 @@ class AnimatedWebPView(
 
     private fun loadAsync(url: String, headers: Map<String, String>) {
         val epoch = loadEpoch.incrementAndGet()
-        decodeExecutor.execute {
+        submitLoad(epoch) {
             var downloadedBytes: ByteArray? = null
             try {
+                // Disposed/superseded check before the network fetch: a dead
+                // view never opens a socket it cannot use.
+                if (disposed || epoch != loadEpoch.get()) return@submitLoad
                 downloadedBytes = fetchBytes(url, headers)
-                if (disposed || epoch != loadEpoch.get()) return@execute
+                if (disposed || epoch != loadEpoch.get()) return@submitLoad
                 renderBytes(downloadedBytes)
             } catch (e: Exception) {
                 cacheKey?.let {
@@ -293,7 +359,7 @@ class AnimatedWebPView(
                 }
                 if (renderStaticBitmapFromBytes(downloadedBytes)) {
                     Log.w(TAG, "Rendered static fallback from network bytes after animated decode failure")
-                    return@execute
+                    return@submitLoad
                 }
                 // Silently swallow – Flutter's ExtendedImage error UI is shown on top
                 // if this widget never renders.
@@ -518,8 +584,20 @@ class AnimatedWebPView(
     override fun dispose() {
         disposed = true
         // Supersede any load still queued on decodeExecutor so it skips
-        // decode + post instead of rendering into a dead view.
+        // decode + post instead of rendering into a dead view, and dequeue
+        // the ones that never started so no dead-view task lingers.
+        // The copy/drain holds the pendingLoads lock throughout: submitLoad
+        // mutates the same set, so an unlocked toList() could throw
+        // ConcurrentModificationException before cleanup below runs.
         loadEpoch.incrementAndGet()
+        val queued: List<Runnable>
+        synchronized(pendingLoads) {
+            queued = pendingLoads.toList()
+            pendingLoads.clear()
+        }
+        for (task in queued) {
+            decodeExecutor.remove(task)
+        }
         activeCall?.cancel()
         activeCall = null
         animatedDrawable?.stop()

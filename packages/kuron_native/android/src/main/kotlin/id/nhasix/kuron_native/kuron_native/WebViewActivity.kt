@@ -72,6 +72,41 @@ class WebViewActivity : AppCompatActivity() {
         const val MAX_SPOOLED_HTML_CHARS = 2 * 1024 * 1024
         const val STALE_SPOOL_AGE_MS = 24 * 60 * 60 * 1000L
 
+        // Total Binder budget for result-Intent extras (P2 #7): the success
+        // Intent carries cookies, script results and URL lists of
+        // attacker-influenced length, and the Binder transaction limit (~1MB
+        // shared with the whole transaction) must never be approached.
+        const val MAX_RESULT_EXTRAS_BYTES = 512 * 1024
+
+        /**
+         * Builds the outerHTML capture script. Slicing inside JS keeps an
+         * unbounded page from ever crossing the evaluateJavascript bridge at
+         * full size; the Kotlin-side [shouldSpoolCapturedHtml] gate still
+         * decides whether the (now bounded) payload is spooled to file.
+         */
+        internal fun buildHtmlCaptureScript(maxChars: Int = MAX_SPOOLED_HTML_CHARS): String =
+            "(document.documentElement.outerHTML||'').slice(0,$maxChars)"
+
+        /**
+         * Drops tail entries so a string list fits [maxBytes] (UTF-16 parcel
+         * estimate plus per-entry overhead). Head entries — the most relevant
+         * captures — are always kept first. Pure; unit-tested.
+         */
+        internal fun truncateListToBudget(values: List<String>, maxBytes: Int): List<String> {
+            if (values.isEmpty() || maxBytes <= 0) return emptyList()
+            val out = ArrayList<String>(values.size)
+            var used = 0
+            for (v in values) {
+                val cost = costOfExtraString(v)
+                if (used + cost > maxBytes) break
+                out.add(v)
+                used += cost
+            }
+            return out
+        }
+
+        internal fun costOfExtraString(value: String): Int = value.length * 2 + 16
+
         // Spool policy: `raw` is the JSON-quoted outerHTML from
         // evaluateJavascript, so truncation would corrupt the file the Dart
         // side decodes — skip spooling oversized pages instead.
@@ -426,14 +461,27 @@ class WebViewActivity : AppCompatActivity() {
                     val cookieManager = android.webkit.CookieManager.getInstance()
                     val harvestUrl = bridgeUrl ?: sessionTargetHost
                     val cookiesStr = cookieManager.getCookie(harvestUrl)?.split(";")?.filter { it.isNotBlank() }?.distinct()?.joinToString("; ") ?: ""
-                    val cookieList = arrayListOf(cookiesStr)
 
                     val resultIntent = Intent()
-                    resultIntent.putExtra(RESULT_USER_AGENT, webView.settings.userAgentString)
-                    resultIntent.putExtra(RESULT_CURRENT_URL, webView.url)
+                    // Same shared aggregate budget as the success path: every
+                    // extra here is charged too, so the token bridge cannot
+                    // bypass the total either.
+                    val tokenBudget = ResultExtrasBudget()
+                    putBudgetedString(
+                        resultIntent, RESULT_CURRENT_URL, bridgeUrl, tokenBudget,
+                    )
+                    putBudgetedString(
+                        resultIntent, RESULT_USER_AGENT,
+                        webView.settings.userAgentString, tokenBudget,
+                    )
+                    tokenBudget.charge(8)
                     resultIntent.putExtra(RESULT_USED_SSL_FALLBACK, usedSslFallback)
-                    resultIntent.putExtra("pageFinishedScriptResult", token)
-                    resultIntent.putStringArrayListExtra(RESULT_COOKIES, cookieList)
+                    putBudgetedString(
+                        resultIntent, "pageFinishedScriptResult", token, tokenBudget,
+                    )
+                    putBudgetedStringList(
+                        resultIntent, RESULT_COOKIES, listOf(cookiesStr), tokenBudget,
+                    )
                     setResult(android.app.Activity.RESULT_OK, resultIntent)
                     finish()
                 }
@@ -631,11 +679,25 @@ class WebViewActivity : AppCompatActivity() {
                                 val cookieList = arrayListOf(cookiesStr)
 
                                 val resultIntent = Intent()
-                                resultIntent.putExtra(RESULT_USER_AGENT, view.settings.userAgentString)
-                                resultIntent.putExtra(RESULT_CURRENT_URL, view.url)
+                                // Same shared aggregate budget as the other two
+                                // success paths: the sniffed bearer token must
+                                // never bypass the total either.
+                                val sniffBudget = ResultExtrasBudget()
+                                putBudgetedString(
+                                    resultIntent, RESULT_CURRENT_URL, view.url, sniffBudget,
+                                )
+                                putBudgetedString(
+                                    resultIntent, RESULT_USER_AGENT,
+                                    view.settings.userAgentString, sniffBudget,
+                                )
+                                sniffBudget.charge(8)
                                 resultIntent.putExtra(RESULT_USED_SSL_FALLBACK, usedSslFallback)
-                                resultIntent.putExtra("pageFinishedScriptResult", token)
-                                resultIntent.putStringArrayListExtra(RESULT_COOKIES, cookieList)
+                                putBudgetedString(
+                                    resultIntent, "pageFinishedScriptResult", token, sniffBudget,
+                                )
+                                putBudgetedStringList(
+                                    resultIntent, RESULT_COOKIES, cookieList, sniffBudget,
+                                )
 
                                 setResult(android.app.Activity.RESULT_OK, resultIntent)
                                 finish()
@@ -784,7 +846,7 @@ class WebViewActivity : AppCompatActivity() {
                 // Capture HTML to file before finishing (avoids OOM in Intent)
                 if (capturedPageHtmlPath == null) {
                     try {
-                        webView.evaluateJavascript("document.documentElement.outerHTML") { raw ->
+                        webView.evaluateJavascript(buildHtmlCaptureScript()) { raw ->
                             if (raw != null && shouldSpoolCapturedHtml(raw.length)) {
                                 try {
                                     val htmlFile = java.io.File(cacheDir, "captured_${System.currentTimeMillis()}.html")
@@ -854,58 +916,112 @@ class WebViewActivity : AppCompatActivity() {
         // But getCookie(url) usually gets applicable cookies.
         
         val resultIntent = Intent()
-        
+
+        // ONE aggregate budget for every extra below: critical small scalars
+        // are charged first (they always fit), then the attacker-influenced
+        // variable payloads share whatever remains. Nothing bypasses it.
+        val budget = ResultExtrasBudget()
+
         // We return the raw cookie string, let Dart parse it to list if needed
         // Or we can split it here.
         if (cookies != null) {
-            val cookieList = ArrayList(cookies.split(";").map { it.trim() })
-            resultIntent.putStringArrayListExtra(RESULT_COOKIES, cookieList)
+            val rawCookies = cookies.split(";")
+            val cookieList = budget.takeList(rawCookies.map { it.trim() })
+            if (cookieList.size < rawCookies.size) {
+                android.util.Log.w(
+                    "KuronNative",
+                    "Truncated cookies to result extras budget " +
+                        "(kept=${cookieList.size}/${rawCookies.size})",
+                )
+            }
+            resultIntent.putStringArrayListExtra(RESULT_COOKIES, ArrayList(cookieList))
         }
         
-        resultIntent.putExtra(RESULT_USER_AGENT, webView.settings.userAgentString)
-        resultIntent.putExtra(RESULT_CURRENT_URL, currentUrl)
+        putBudgetedString(resultIntent, RESULT_CURRENT_URL, currentUrl, budget)
+        putBudgetedString(
+            resultIntent, RESULT_USER_AGENT, webView.settings.userAgentString, budget,
+        )
+        budget.charge(8)
         resultIntent.putExtra(RESULT_USED_SSL_FALLBACK, usedSslFallback)
-        if (pageFinishedScriptResult != null) {
-            resultIntent.putExtra("pageFinishedScriptResult", pageFinishedScriptResult)
-        }
+        putBudgetedString(
+            resultIntent, "pageFinishedScriptResult", pageFinishedScriptResult, budget,
+        )
 
         // Pass saved HTML file path if available
-        if (capturedPageHtmlPath != null) {
-            resultIntent.putExtra(RESULT_PAGE_HTML, capturedPageHtmlPath)
-        }
+        putBudgetedString(resultIntent, RESULT_PAGE_HTML, capturedPageHtmlPath, budget)
         // Pass captured image URLs (from shouldInterceptRequest, capped)
-        val capturedSnapshot = captureCollector.snapshot()
-        if (capturedSnapshot.isNotEmpty()) {
-            resultIntent.putStringArrayListExtra(
-                RESULT_CAPTURED_IMAGE_URLS, ArrayList(capturedSnapshot))
-        }
+        putBudgetedStringList(
+            resultIntent, RESULT_CAPTURED_IMAGE_URLS,
+            captureCollector.snapshot().ifEmpty { null }, budget,
+        )
 
         if (resolvedImageUrls.isNotEmpty()) {
-            resultIntent.putStringArrayListExtra(
+            putBudgetedStringList(
+                resultIntent, RESULT_RESOLVED_IMAGE_URLS, resolvedImageUrls, budget,
+            )
+        } else {
+            putBudgetedStringList(
+                resultIntent,
                 RESULT_RESOLVED_IMAGE_URLS,
-                ArrayList(resolvedImageUrls),
-            )
-        } else if (!resolvedImageUrl.isNullOrBlank()) {
-            resultIntent.putStringArrayListExtra(
-                RESULT_RESOLVED_IMAGE_URLS,
-                arrayListOf(resolvedImageUrl),
+                if (!resolvedImageUrl.isNullOrBlank()) listOf(resolvedImageUrl) else null,
+                budget,
             )
         }
-        if (domLinks.isNotEmpty()) {
-            resultIntent.putStringArrayListExtra(
-                RESULT_DOM_LINKS,
-                ArrayList(domLinks),
-            )
-        }
-        if (!resolvedImageUrl.isNullOrBlank()) {
-            resultIntent.putExtra(RESULT_RESOLVED_IMAGE_URL, resolvedImageUrl)
-        }
-        if (!capturedRequestUrl.isNullOrBlank()) {
-            resultIntent.putExtra(RESULT_CAPTURED_REQUEST_URL, capturedRequestUrl)
-        }
+        putBudgetedStringList(
+            resultIntent, RESULT_DOM_LINKS, domLinks.ifEmpty { null }, budget,
+        )
+        putBudgetedString(
+            resultIntent, RESULT_RESOLVED_IMAGE_URL,
+            resolvedImageUrl?.ifBlank { null }, budget,
+        )
+        putBudgetedString(
+            resultIntent, RESULT_CAPTURED_REQUEST_URL,
+            capturedRequestUrl?.ifBlank { null }, budget,
+        )
         
         setResult(Activity.RESULT_OK, resultIntent)
         finish()
+    }
+
+    /**
+     * Puts a scalar extra through the shared [ResultExtrasBudget]: present
+     * values are kept whenever they fit, oversized ones are dropped with a
+     * warning (fail closed) instead of risking TransactionTooLargeException.
+     */
+    private fun putBudgetedString(
+        intent: Intent,
+        name: String,
+        value: String?,
+        budget: ResultExtrasBudget,
+    ) {
+        if (value == null) return
+        val taken = budget.takeString(value)
+        if (taken != null) {
+            intent.putExtra(name, taken)
+        } else {
+            android.util.Log.w(
+                "KuronNative",
+                "Dropping $name over result extras budget (chars=${value.length})",
+            )
+        }
+    }
+
+    /** Puts a string-list extra through the shared budget, truncating the tail. */
+    private fun putBudgetedStringList(
+        intent: Intent,
+        name: String,
+        values: List<String>?,
+        budget: ResultExtrasBudget,
+    ) {
+        if (values.isNullOrEmpty()) return
+        val taken = budget.takeList(values)
+        if (taken.size < values.size) {
+            android.util.Log.w(
+                "KuronNative",
+                "Truncated $name to result extras budget (kept=${taken.size}/${values.size})",
+            )
+        }
+        intent.putStringArrayListExtra(name, ArrayList(taken))
     }
 
     private fun emptyResponse(): WebResourceResponse {
@@ -1124,4 +1240,38 @@ class WebViewActivity : AppCompatActivity() {
         val imageUrls: List<String> = emptyList(),
         val domLinks: List<String> = emptyList(),
     )
+}
+
+/**
+ * Running aggregate byte budget for one result Intent (P2 #7). EVERY success
+ * extra — scalars and lists alike, on every success path — is charged here
+ * first, so no field can bypass the total or be capped in isolation. Costs
+ * use the UTF-16 parcel estimate. Top-level (not companion-nested) so JVM
+ * unit tests reference it directly. Pure; no android.* calls.
+ */
+internal class ResultExtrasBudget(
+    totalBytes: Int = WebViewActivity.MAX_RESULT_EXTRAS_BYTES,
+) {
+    var remaining: Int = totalBytes
+        private set
+
+    fun charge(bytes: Int): Boolean {
+        if (bytes < 0 || bytes > remaining) return false
+        remaining -= bytes
+        return true
+    }
+
+    /** Returns [value] iff it fits; null means drop-with-warning. */
+    fun takeString(value: String?): String? {
+        if (value == null) return null
+        return if (charge(WebViewActivity.costOfExtraString(value))) value else null
+    }
+
+    /** Head-first truncation against the remaining budget. */
+    fun takeList(values: List<String>?): List<String> {
+        if (values.isNullOrEmpty()) return emptyList()
+        return WebViewActivity.truncateListToBudget(values, remaining).also { kept ->
+            remaining -= kept.sumOf { WebViewActivity.costOfExtraString(it) }
+        }
+    }
 }

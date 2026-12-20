@@ -36,6 +36,11 @@ class BubbleDetector(context: Context) : Closeable {
     // some devices (all confidences below threshold → empty detections), so a
     // zero-result NNAPI run is re-run on CPU before giving up.
     private var cpuSession: ai.onnxruntime.OrtSession? = null
+    // SessionOptions are retained for the detector lifetime and closed in
+    // close() AFTER the sessions that use them (ORT 1.23 API contract:
+    // options must stay alive while their sessions are live).
+    private var nnapiOptions: ai.onnxruntime.OrtSession.SessionOptions? = null
+    private var cpuOptions: ai.onnxruntime.OrtSession.SessionOptions? = null
     private val env: ai.onnxruntime.OrtEnvironment
     private val inputName: String
     private val modelInputSize: Int = 1280
@@ -76,33 +81,46 @@ class BubbleDetector(context: Context) : Closeable {
         // MediaTek shims: "Failed to find kernel ... Kernel not found").
         // When that happens, fall straight to a pure-CPU session instead of
         // leaving session == null and failing every detect call.
-        val nnapiSession: ai.onnxruntime.OrtSession? = try {
-            val opts = ai.onnxruntime.OrtSession.SessionOptions()
-            opts.addNnapi()
-            opts.addCPU(true)
-            env.createSession(modelBytes, opts)
-        } catch (e: Exception) {
-            android.util.Log.w(TAG, "NNAPI session failed (${e.message}) — using CPU only")
-            null
-        }
+        //
+        // If anything below throws (session build or the metadata read at
+        // the end), close() unwinds whatever was partially created —
+        // sessions first, then their options — so a failed init can never
+        // leak a session, an options handle, or a half-open detector.
+        try {
+            val nnapiSession = try {
+                val opts = ai.onnxruntime.OrtSession.SessionOptions()
+                nnapiOptions = opts
+                opts.addNnapi()
+                opts.addCPU(true)
+                env.createSession(modelBytes, opts)
+            } catch (e: Exception) {
+                android.util.Log.w(TAG, "NNAPI session failed (${e.message}) — using CPU only")
+                null
+            }
 
-        if (nnapiSession != null) {
-            usesNnapi = true
-            session = nnapiSession
-            // Pure-CPU backup: used when NNAPI fails at run() time or returns
-            // garbage (zero detections) — see detect().
-            val cpuOptions = ai.onnxruntime.OrtSession.SessionOptions()
-            cpuOptions.addCPU(true)
-            cpuSession = env.createSession(modelBytes, cpuOptions)
-            android.util.Log.i(TAG, "BubbleDetector loaded (seg, nnapi=true, cpuBackup=true)")
-        } else {
-            val cpuOptions = ai.onnxruntime.OrtSession.SessionOptions()
-            cpuOptions.addCPU(true)
-            session = env.createSession(modelBytes, cpuOptions)
-            android.util.Log.i(TAG, "BubbleDetector loaded (seg, nnapi=false, cpu-only)")
+            if (nnapiSession != null) {
+                usesNnapi = true
+                session = nnapiSession
+                // Pure-CPU backup: used when NNAPI fails at run() time or returns
+                // garbage (zero detections) — see detect().
+                val opts = ai.onnxruntime.OrtSession.SessionOptions()
+                cpuOptions = opts
+                opts.addCPU(true)
+                cpuSession = env.createSession(modelBytes, opts)
+                android.util.Log.i(TAG, "BubbleDetector loaded (seg, nnapi=true, cpuBackup=true)")
+            } else {
+                val opts = ai.onnxruntime.OrtSession.SessionOptions()
+                cpuOptions = opts
+                opts.addCPU(true)
+                session = env.createSession(modelBytes, opts)
+                android.util.Log.i(TAG, "BubbleDetector loaded (seg, nnapi=false, cpu-only)")
+            }
+            val inputNames = session?.inputNames ?: throw RuntimeException("No input names")
+            inputName = inputNames.iterator().next()
+        } catch (e: Exception) {
+            close()
+            throw e
         }
-        val inputNames = session?.inputNames ?: throw RuntimeException("No input names")
-        inputName = inputNames.iterator().next()
         }
     }
 
@@ -505,8 +523,16 @@ class BubbleDetector(context: Context) : Closeable {
     }
 
     override fun close() {
+        // Sessions first, then the options that configured them (ORT 1.23:
+        // options must stay alive while their sessions are live).
         try { cpuSession?.close() } catch (_: Exception) {}
         try { session?.close() } catch (_: Exception) {}
+        cpuSession = null
+        session = null
+        try { nnapiOptions?.close() } catch (_: Exception) {}
+        try { cpuOptions?.close() } catch (_: Exception) {}
+        nnapiOptions = null
+        cpuOptions = null
     }
 
     companion object {

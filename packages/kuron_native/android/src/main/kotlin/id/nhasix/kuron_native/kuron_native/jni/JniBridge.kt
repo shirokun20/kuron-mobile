@@ -125,8 +125,17 @@ object JniBridge {
                 return errorJson("INVALID_ARGS", "imageBytes, origWidth, origHeight required")
             }
             val dir = BubbleDetector.modelFile(context).parentFile ?: context.filesDir
-            val detections =
-                BubbleDetectorManager.shared(dir).detect(context, imageBytes, origWidth, origHeight)
+            // The JNI path has no Flutter engine lifecycle, so it brackets
+            // itself as a transient engine: without this the manager's
+            // no-engine admission guard would reject the call, and without
+            // the matching detach the session would never be closed.
+            val manager = BubbleDetectorManager.shared(dir)
+            manager.onEngineAttached()
+            val detections = try {
+                manager.detect(context, imageBytes, origWidth, origHeight)
+            } finally {
+                manager.onEngineDetached()
+            }
             okJson(detections)
         } catch (e: ModelNotDownloadedException) {
             errorJson("MODEL_NOT_DOWNLOADED", e.message ?: "model not downloaded")

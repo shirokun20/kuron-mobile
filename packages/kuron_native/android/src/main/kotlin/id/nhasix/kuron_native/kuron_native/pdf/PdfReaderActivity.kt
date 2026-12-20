@@ -124,6 +124,17 @@ class PdfReaderActivity : AppCompatActivity() {
     // Coroutine scope for async rendering
     private val scope = CoroutineScope(Dispatchers.Main + SupervisorJob())
 
+    // Single-owner lifecycle lock: PdfRenderer construction, page
+    // measurement, field publication, every page render, and teardown close
+    // all serialize here. A destroy() that wins the race either snapshots
+    // live fields (and closes them on a background thread) or loses to
+    // openPdf's checkpoint below (locals closed there) — there is no window
+    // where a published renderer has no owner, and close() never races an
+    // open page (Android 14 throws on concurrent use-after-close).
+    // The main thread never blocks on this lock: onDestroy hands the
+    // snapshot+close to a background thread.
+    private val pdfLock = Any()
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         // Enable Edge-to-Edge
@@ -205,6 +216,10 @@ class PdfReaderActivity : AppCompatActivity() {
 
     private fun openPdf(path: String, startPage: Int) {
         scope.launch(Dispatchers.IO) {
+            var fd: ParcelFileDescriptor? = null
+            var renderer: PdfRenderer? = null
+            var heights: IntArray? = null
+            var pageCount = 0
             try {
                 val file = File(path)
                 if (!file.exists()) {
@@ -212,23 +227,42 @@ class PdfReaderActivity : AppCompatActivity() {
                     return@launch
                 }
 
-                fileDescriptor = ParcelFileDescriptor.open(file, ParcelFileDescriptor.MODE_READ_ONLY)
-                val renderer = PdfRenderer(fileDescriptor!!)
-                pdfRenderer = renderer
-                totalPages = renderer.pageCount
+                // All lifecycle steps under pdfLock: construction, page
+                // measurement, the drain checkpoint and field publication are
+                // one critical section, so teardown's snapshot either sees
+                // fully published fields (and closes them) or nothing at all.
+                synchronized(pdfLock) {
+                    if (!isActive) return@launch
+                    val newFd = ParcelFileDescriptor.open(
+                        file,
+                        ParcelFileDescriptor.MODE_READ_ONLY,
+                    )
+                    val newRenderer = try {
+                        PdfRenderer(newFd)
+                    } catch (e: Exception) {
+                        // Constructor threw: the fd has no owner yet — close
+                        // it here so init exceptions never leak it.
+                        try {
+                            newFd.close()
+                        } catch (_: Exception) {
+                        }
+                        throw e
+                    }
+                    fd = newFd
+                    renderer = newRenderer
+                    pageCount = newRenderer.pageCount
 
-                val screenWidth = resources.displayMetrics.widthPixels.coerceAtLeast(1)
-                val heights = IntArray(totalPages)
-                synchronized(renderer) {
-                    for (i in 0 until totalPages) {
-                        renderer.openPage(i).use { page ->
+                    val screenWidth = resources.displayMetrics.widthPixels.coerceAtLeast(1)
+                    heights = IntArray(pageCount)
+                    for (i in 0 until pageCount) {
+                        newRenderer.openPage(i).use { page ->
                             val srcW = page.width.coerceAtLeast(1)
                             val srcH = page.height.coerceAtLeast(1)
                             // Bounded render size first (no Int overflow on
                             // extreme pages); layout height keeps the same
                             // aspect at full screen width.
                             val render = computeBoundedRenderSize(srcW, srcH, screenWidth)
-                            heights[i] = if (render != null && render.first > 0) {
+                            heights!![i] = if (render != null && render.first > 0) {
                                 ((screenWidth.toLong() * render.second / render.first))
                                     .coerceIn(1L, Int.MAX_VALUE.toLong()).toInt()
                             } else {
@@ -236,21 +270,48 @@ class PdfReaderActivity : AppCompatActivity() {
                             }
                         }
                     }
+
+                    // Drain checkpoint: destroy() cancels this scope first. If
+                    // the cancel landed during the blocking measure above, the
+                    // still-local renderer/fd are closed in the finally below
+                    // instead of publishing fields no snapshot will ever see.
+                    if (!isActive) return@launch
+                    fileDescriptor = newFd
+                    pdfRenderer = newRenderer
+                    totalPages = pageCount
+                    // Ownership transferred to the fields; teardown's
+                    // snapshot takes over from here — the finally must not
+                    // close them.
+                    fd = null
+                    renderer = null
                 }
 
+                val measured = heights ?: return@launch
                 withContext(Dispatchers.Main) {
-                    setupRecyclerView(startPage, heights)
+                    setupRecyclerView(startPage, measured)
                     updatePageIndicator(startPage)
                 }
             } catch (e: Exception) {
                 e.printStackTrace()
                 withContext(Dispatchers.Main) { finish() }
+            } finally {
+                // Init or measurement threw (or the drain checkpoint fired):
+                // close whatever is still locally owned so nothing leaks.
+                // Published (ownership-transferred) resources are null here.
+                try {
+                    renderer?.close()
+                } catch (_: Exception) {
+                }
+                try {
+                    fd?.close()
+                } catch (_: Exception) {
+                }
             }
         }
     }
 
     private fun setupRecyclerView(startPage: Int, pageHeights: IntArray) {
-        adapter = PdfPageAdapter(pdfRenderer!!, totalPages, pageHeights) {
+        adapter = PdfPageAdapter(totalPages, pageHeights) {
             toggleControls()
         }
         recyclerView.adapter = adapter
@@ -341,16 +402,29 @@ class PdfReaderActivity : AppCompatActivity() {
     }
 
     override fun onDestroy() {
-        // Single-owner lifecycle: detach the adapter, cancel all pending
-        // render jobs, then close PdfRenderer/ParcelFileDescriptor off the
-        // main thread (they may block on in-flight page reads).
-        val renderer = pdfRenderer
-        val fd = fileDescriptor
-        pdfRenderer = null
-        fileDescriptor = null
-        adapter = null
+        // Single-owner lifecycle, ordered: detach the adapter first so
+        // RecyclerView recycles holders (cancelling their render jobs), then
+        // cancel the scope to drain queued/open work, then snapshot + close
+        // under pdfLock on a background thread (close may block on an
+        // in-flight page read; the main thread never blocks on this lock).
+        // The snapshot and openPdf's checkpoint+publication are one lock
+        // each, so teardown either takes live fields (and closes them) or
+        // observes nothing — publication can never slip between.
+        try {
+            recyclerView.adapter = null
+        } catch (_: Exception) {
+        }
         scope.cancel() // Cancel all pending rendering jobs
+        adapter = null
         kotlin.concurrent.thread(start = true, isDaemon = true, name = "PdfReaderClose") {
+            val renderer: PdfRenderer?
+            val fd: ParcelFileDescriptor?
+            synchronized(pdfLock) {
+                renderer = pdfRenderer
+                fd = fileDescriptor
+                pdfRenderer = null
+                fileDescriptor = null
+            }
             try {
                 renderer?.close()
             } catch (e: Exception) {
@@ -368,7 +442,6 @@ class PdfReaderActivity : AppCompatActivity() {
     // --- Adapter ---
 
     inner class PdfPageAdapter(
-        private val renderer: PdfRenderer,
         private val count: Int,
         private val pageHeights: IntArray,
         private val onItemClick: () -> Unit
@@ -476,9 +549,15 @@ class PdfReaderActivity : AppCompatActivity() {
             val screenWidth = resources.displayMetrics.widthPixels.coerceAtLeast(1)
             return try {
                 var bitmap: Bitmap? = null
-                synchronized(renderer) {
-                    if (index < count) {
-                        renderer.openPage(index).use { page ->
+                // Same pdfLock as open/measure/close: a render either runs
+                // fully before teardown's close or is skipped/fails into the
+                // IllegalStateException below — never concurrent with close
+                // on Android 14. A nulled field means teardown already took
+                // ownership; skip instead of touching a closing renderer.
+                synchronized(pdfLock) {
+                    val live = pdfRenderer
+                    if (live != null && index < count) {
+                        live.openPage(index).use { page ->
                             val render = computeBoundedRenderSize(
                                 page.width.coerceAtLeast(1),
                                 page.height.coerceAtLeast(1),

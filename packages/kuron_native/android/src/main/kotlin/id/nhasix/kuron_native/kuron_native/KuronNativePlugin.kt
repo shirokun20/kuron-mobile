@@ -558,11 +558,6 @@ class KuronNativePlugin :
         // Maximum chunk height for splitting webtoons (matches Flutter's ImageSplitter)
         private const val MAX_CHUNK_HEIGHT = 3000
 
-        // Cancellation flags for in-flight getThumbnailForWebP requests.
-        // Written on the platform thread (cancelWebPThumbnail) and read/written
-        // on conversionExecutor — hence ConcurrentHashMap, never plain mutableMapOf.
-        val cancelledThumbnailRequests = ConcurrentHashMap<String, Boolean>()
-
         /** Hard cap for a streamed WebP preview download; exceeded → abort + delete tmp. */
         const val MAX_WEBP_PREVIEW_BYTES = 32L * 1024 * 1024
 
@@ -590,23 +585,6 @@ class KuronNativePlugin :
          */
         const val MAX_VIDEO_TERMINAL_STATES = 100
         const val VIDEO_TERMINAL_TTL_MS = 2L * 60 * 60 * 1000
-
-        /** Mark [requestId] cancelled (platform thread). Job aborts at next checkpoint. */
-        @JvmStatic
-        fun markThumbnailCancelled(requestId: String) {
-            cancelledThumbnailRequests[requestId] = true
-        }
-
-        /**
-         * Atomically take a pending cancel flag. Returns true iff a cancel was
-         * pending; late cancels (completed or cache-hit jobs) return false and
-         * leave no residue, so dispose-after-completion is a safe no-op.
-         */
-        @JvmStatic
-        fun takeThumbnailCancelled(requestId: String?): Boolean {
-            if (requestId == null) return false
-            return cancelledThumbnailRequests.remove(requestId) != null
-        }
 
         /**
          * Pure terminal-retention policy shared by progressive + HLS status maps.
@@ -652,6 +630,71 @@ class KuronNativePlugin :
     // AvifConverter's epoch/flag scheme.
     private val activePdfOutputs = ConcurrentHashMap.newKeySet<String>()
     private val pdfCancelRequested = ConcurrentHashMap.newKeySet<String>()
+    // Thumbnail request IDs registered by THIS plugin instance (see
+    // handleGetWebPThumbnail). Detach unregisters only these, so a late
+    // settle from a racing job cannot resurrect entries after teardown.
+    private val ownedThumbnailRequests = ConcurrentHashMap.newKeySet<String>()
+
+    // Per-instance thumbnail cancel registries (P2 #4): requestIds are
+    // isolate-local counters (animated_webp_view.dart), so two engines can
+    // hold the SAME id for different jobs. Process-wide maps would let one
+    // engine cancel/unregister the other's job; instance state makes that
+    // impossible. Written on the platform thread and read/written on
+    // conversionExecutor — hence ConcurrentHashMap, never plain mutableMapOf.
+    // A cancel is only recorded while its job is still registered as active:
+    // late cancels for settled or cache-hit IDs are ignored, so the registry
+    // drains back to empty (zero retained IDs) and a stale flag can never
+    // poison a future job reusing the same ID.
+    internal val cancelledThumbnailRequests = ConcurrentHashMap<String, Boolean>()
+    internal val activeThumbnailRequests = ConcurrentHashMap.newKeySet<String>()
+
+    // Serializes the active/cancel registries against each other: without
+    // this, a cancel could check-then-insert between unregister's two
+    // removes and leak a flag for a settled job (TOCTOU).
+    private val thumbnailRegistryLock = Any()
+
+    /** Mark [requestId] cancelled (platform thread). Job aborts at next checkpoint. */
+    internal fun markThumbnailCancelled(requestId: String) {
+        // Late cancels for settled or cache-hit IDs are ignored: without
+        // an active job the flag could never be consumed, so it would
+        // linger forever (or poison a future job reusing the same ID).
+        // Atomic with unregister: a cancel racing settle is either fully
+        // recorded-then-cleared or fully ignored — never half-retained.
+        synchronized(thumbnailRegistryLock) {
+            if (activeThumbnailRequests.contains(requestId)) {
+                cancelledThumbnailRequests[requestId] = true
+            }
+        }
+    }
+
+    /** Mark [requestId]'s thumbnail job active (conversionExecutor). */
+    internal fun registerThumbnailRequest(requestId: String?) {
+        if (requestId.isNullOrEmpty()) return
+        synchronized(thumbnailRegistryLock) {
+            activeThumbnailRequests.add(requestId)
+        }
+    }
+
+    /** Mark [requestId]'s thumbnail job settled; drops any pending cancel flag with it. */
+    internal fun unregisterThumbnailRequest(requestId: String?) {
+        if (requestId.isNullOrEmpty()) return
+        synchronized(thumbnailRegistryLock) {
+            activeThumbnailRequests.remove(requestId)
+            cancelledThumbnailRequests.remove(requestId)
+        }
+    }
+
+    /**
+     * Atomically take a pending cancel flag. Returns true iff a cancel was
+     * pending; late cancels (completed or cache-hit jobs) return false and
+     * leave no residue, so dispose-after-completion is a safe no-op.
+     */
+    internal fun takeThumbnailCancelled(requestId: String?): Boolean {
+        if (requestId == null) return false
+        synchronized(thumbnailRegistryLock) {
+            return cancelledThumbnailRequests.remove(requestId) != null
+        }
+    }
     private lateinit var videoDownloadPublisher: VideoDownloadPublisher
     private lateinit var hlsDownloads: HlsDownloadHandler
     // Immutable per-download status snapshots: readers on the platform thread
@@ -1101,9 +1144,10 @@ class KuronNativePlugin :
         val preferredSourceFile = localSourceFile ?: cachedSourceFile
 
         // Fast-path: thumbnail already exists and we have a usable source file.
-        // Nothing in flight — a late cancel is a safe no-op.
+        // Nothing in flight, so this is a pure no-op — deliberately no
+        // takeThumbnailCancelled here, which could steal an unrelated active
+        // job's flag if the ID was ever reused.
         if (thumbFile.exists() && thumbFile.length() > 0 && preferredSourceFile != null) {
-            takeThumbnailCancelled(requestId)
             result.success(
                 mapOf(
                     "thumbnailPath" to thumbFile.absolutePath,
@@ -1113,7 +1157,13 @@ class KuronNativePlugin :
             return
         }
 
-        conversionExecutor.execute {
+        // Register BEFORE submitting: a cancel arriving while the job is
+        // still queued behind other executor work must already find the ID
+        // active, otherwise the queued job would miss it and run anyway.
+        registerThumbnailRequest(requestId)
+        if (requestId != null) ownedThumbnailRequests.add(requestId)
+        try {
+            conversionExecutor.execute {
             try {
                 // Early exit if cancelled before download starts.
                 if (takeThumbnailCancelled(requestId)) {
@@ -1199,10 +1249,21 @@ class KuronNativePlugin :
                 android.util.Log.e(TAG, "getThumbnailForWebP failed: ${e.message}")
                 mainThread { result.success(null) }
             } finally {
-                // Job settled: clear the ID so late cancels are no-ops and the
-                // registry returns to empty (no leak across create/dispose cycles).
-                takeThumbnailCancelled(requestId)
+                // Job settled: unregister so late cancels are ignored and both
+                // registries return to empty (no leak across create/dispose cycles).
+                unregisterThumbnailRequest(requestId)
+                if (requestId != null) ownedThumbnailRequests.remove(requestId)
             }
+            } // conversionExecutor.execute
+        } catch (t: Throwable) {
+            // Submit itself threw (e.g. RejectedExecutionException after a
+            // racing detach shut the executor down): the job will never run,
+            // so unregister here — otherwise the ID would stay active forever
+            // with no job to settle it.
+            unregisterThumbnailRequest(requestId)
+            if (requestId != null) ownedThumbnailRequests.remove(requestId)
+            android.util.Log.w(TAG, "getThumbnailForWebP submit failed: ${t.message}")
+            mainThread { result.success(null) }
         }
     }
 
@@ -2679,7 +2740,14 @@ class KuronNativePlugin :
         VideoProgressDispatcher.setSink(null)
         downloadHandler.dispose()
         dnsResolver.clearCache()
-        cancelledThumbnailRequests.clear()
+        // Detach-safe: unregister only the thumbnail jobs this instance
+        // registered (each unregister is atomic under the registry lock).
+        // The registries themselves are per-instance, so no other engine's
+        // entries can be touched here by construction.
+        for (id in ownedThumbnailRequests.toList()) {
+            unregisterThumbnailRequest(id)
+        }
+        ownedThumbnailRequests.clear()
         conversionExecutor.shutdownNow()
         pdfConvertEpoch++
         pdfCancelRequested.clear()

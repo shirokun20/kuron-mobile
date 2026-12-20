@@ -831,4 +831,55 @@ void main() {
       );
     });
   });
+
+  group('ServerTabExtractor clean label budgets (Phase E P2 #8)', () {
+    String b64(String s) => base64.encode(utf8.encode(s));
+
+    test('deeply nested markup terminates via the visit budget', () {
+      // 5000-deep chain inside #pembed (divs nest; <option> would not — the
+      // HTML parser drops divs there per the option content model). The old
+      // recursive visit() blew the call stack here. The visit budget (2048)
+      // is exhausted long before the innermost text is reached, so the label
+      // falls back to the embed host instead of returning the deep text.
+      const depth = 5000;
+      final nested = '${'<div>' * depth}Deep Server${'</div>' * depth}';
+      final html =
+          '<div id="pembed" data-default="${b64('<iframe src="https://abyss.example/e/1"></iframe>')}">'
+          '$nested'
+          '</div>';
+
+      final results = ServerTabExtractor.extractBase64OptionEmbeds(
+        html: html,
+        chapterUrl: 'https://anisail.example/episode-1/',
+        config: const {},
+      );
+
+      expect(results, hasLength(1));
+      expect(results.single.label, 'Abyss');
+    });
+
+    test('huge sibling fan-out is bounded by the output budget', () {
+      // 3000 spans x "ab " ~= 9k chars; the output budget caps at 1024
+      // (reached after ~256 spans, well before the 2048 visit budget).
+      // The label must be real truncated text from the FIRST spans — not
+      // the host fallback (which would mean the walk starved them).
+      final fanOut = List.filled(3000, '<span>ab </span>').join();
+      final html =
+          '<div id="pembed" data-default="${b64('<iframe src="https://abyss.example/e/1"></iframe>')}">'
+          '$fanOut'
+          '</div>';
+
+      final results = ServerTabExtractor.extractBase64OptionEmbeds(
+        html: html,
+        chapterUrl: 'https://anisail.example/episode-1/',
+        config: const {},
+      );
+
+      expect(results, hasLength(1));
+      expect(results.single.label.length, lessThanOrEqualTo(1024));
+      expect(results.single.label.length, greaterThan(0));
+      expect(results.single.label, isNot('Abyss'));
+      expect(results.single.label.startsWith('ab'), isTrue);
+    });
+  });
 }

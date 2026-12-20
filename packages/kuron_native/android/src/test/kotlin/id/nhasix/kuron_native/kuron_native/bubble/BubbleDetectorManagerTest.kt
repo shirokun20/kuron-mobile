@@ -52,9 +52,36 @@ internal class BubbleDetectorManagerTest {
         org.mockito.Mockito.mock(android.content.Context::class.java)
 
     @Test
+    fun detect_withoutAttachedEngine_isRejectedBeforeTouchingDetector() {
+        val dir = Files.createTempDirectory("no-engine").toFile()
+        var built = 0
+        val manager = managerIn(dir, factory = { FakeDetector().also { built++ } })
+        assertFailsWith<IllegalStateException> {
+            manager.detect(mockContext(), byteArrayOf(1), 10, 10)
+        }
+        assertEquals(0, built)
+    }
+
+    @Test
+    fun detect_afterFullDetach_isRejected() {
+        val dir = Files.createTempDirectory("detached").toFile()
+        val fake = FakeDetector()
+        val manager = managerIn(dir, factory = { fake })
+        val ctx = mockContext()
+        manager.onEngineAttached()
+        manager.detect(ctx, byteArrayOf(1), 10, 10)
+        manager.onEngineDetached()
+        assertFailsWith<IllegalStateException> {
+            manager.detect(ctx, byteArrayOf(1), 10, 10)
+        }
+        assertEquals(1, fake.detects)
+    }
+
+    @Test
     fun detect_withoutModelFile_throwsNotDownloadedAndNeverBuildsDetector() {
         val dir = Files.createTempDirectory("no-model").toFile()
         val manager = managerIn(dir, withModel = false)
+        manager.onEngineAttached()
         assertFailsWith<ModelNotDownloadedException> {
             manager.detect(mockContext(), byteArrayOf(1), 10, 10)
         }
@@ -83,6 +110,7 @@ internal class BubbleDetectorManagerTest {
                 throw RuntimeException("nnapi boom")
             },
         )
+        manager.onEngineAttached()
         assertFailsWith<DetectionFailedException> {
             manager.detect(mockContext(), byteArrayOf(1), 10, 10)
         }
@@ -122,6 +150,7 @@ internal class BubbleDetectorManagerTest {
             factory = { FakeDetector().also { builds++; fakes.add(it) } },
         )
         val ctx = mockContext()
+        manager.onEngineAttached()
         manager.detect(ctx, byteArrayOf(1), 10, 10)
         assertEquals(1, builds)
         // Simulate model deletion on disk, then invalidate like the

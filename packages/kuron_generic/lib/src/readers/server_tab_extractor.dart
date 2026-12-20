@@ -708,24 +708,76 @@ class ServerTabExtractor {
   /// Non-mutating: walks text nodes while skipping script/style/noscript
   /// subtrees, then rejects anything that still looks like raw JS so the
   /// existing "Server N" / host fallback is used instead.
+  /// Bounds for [_extractCleanLabel]'s iterative DOM walk. The visit budget
+  /// caps how many nodes are visited (time), while the output budget caps
+  /// label characters (output size). They are independent on purpose: a chain
+  /// of 100k empty elements exhausts visits without producing output, and a
+  /// single 1MB text node exhausts output after a single visit.
+  static const int _labelMaxVisits = 2048;
+  static const int _labelMaxOutputChars = 1024;
+
   static String _extractCleanLabel(dom.Element element) {
     final buf = StringBuffer();
-    void visit(dom.Node node) {
-      if (node is dom.Element) {
-        final tag = node.localName?.toLowerCase() ?? '';
-        if (tag == 'script' || tag == 'style' || tag == 'noscript') return;
-        for (final child in node.nodes) {
-          visit(child);
-        }
-        return;
+    var visits = 0;
+    var chars = 0;
+
+    bool isSkipped(dom.Element el) {
+      final tag = el.localName?.toLowerCase() ?? '';
+      return tag == 'script' || tag == 'style' || tag == 'noscript';
+    }
+
+    /// Appends [text] within the output budget. Returns false when the budget
+    /// is exhausted (caller must stop the walk).
+    bool appendChunk(String text) {
+      if (text.isEmpty) return true;
+      final remaining = _labelMaxOutputChars - chars;
+      if (remaining <= 0) return false;
+      final chunk = text.length <= remaining
+          ? text
+          : text.substring(0, remaining);
+      buf.write(chunk);
+      chars += chunk.length;
+      if (chars >= _labelMaxOutputChars || chunk.length < text.length) {
+        return false;
       }
-      if (node is dom.Text) {
-        buf.write(node.text);
-        buf.write(' ');
+      buf.write(' ');
+      chars += 1;
+      return true;
+    }
+
+    if (isSkipped(element)) return '';
+    // Explicit stack instead of recursion: a malicious or broken page can
+    // nest elements thousands deep, which overflowed the call stack via the
+    // old recursive visit() closure. Each frame holds an element plus its
+    // next child index, so a node with massive fan-out only ever
+    // materializes one sibling ref at a time — visits and allocation stay
+    // capped by _labelMaxVisits instead of pushing every sibling first.
+    // Pre-order document order is preserved exactly.
+    final frames = <({dom.Element el, int next})>[(el: element, next: 0)];
+    visits = 1; // root element
+    while (frames.isNotEmpty) {
+      if (visits >= _labelMaxVisits || chars >= _labelMaxOutputChars) break;
+      final top = frames.last;
+      final children = top.el.nodes;
+      if (top.next >= children.length) {
+        frames.removeLast();
+        continue;
+      }
+      frames[frames.length - 1] = (el: top.el, next: top.next + 1);
+      final child = children[top.next];
+      // Every examined child consumes visit budget — including comment nodes
+      // and skipped script/style/noscript elements — so a wide run of such
+      // children cannot walk past _labelMaxVisits for free.
+      visits++;
+      if (visits > _labelMaxVisits) break;
+      if (child is dom.Element) {
+        if (isSkipped(child)) continue;
+        frames.add((el: child, next: 0));
+      } else if (child is dom.Text) {
+        if (!appendChunk(child.text)) break;
       }
     }
 
-    visit(element);
     final label = buf.toString().replaceAll(RegExp(r'\s+'), ' ').trim();
     if (label.isEmpty || _looksLikeScript(label)) return '';
     return label;
