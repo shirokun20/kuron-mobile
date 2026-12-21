@@ -53,6 +53,11 @@ void main() {
     final source = _factory().create(_config(webviewDom: true));
     expect(source, isA<WebViewDomReaderSource>());
     expect(source.id, 'komikcast');
+    expect(
+      (source as WebViewDomReaderSource).chapterUrlPattern,
+      '/{id}',
+      reason: 'urlPatterns.chapter flows to the decorator for read URLs',
+    );
   });
 
   test('reader with mode webviewDom and injected webViewDomPageExtractor stays GenericHttpSource', () {

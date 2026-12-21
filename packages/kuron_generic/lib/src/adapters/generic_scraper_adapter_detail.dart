@@ -720,6 +720,7 @@ extension _GenericScraperDetail on GenericScraperAdapter {
       final shouldHydrateDetailImages =
           readerConfig != null &&
           !hasChapters &&
+          readerConfig['visibleOnly'] != true &&
           (readerConfig['mode'] as String?) != 'chapterDataScript';
       if (shouldHydrateDetailImages) {
         final imagesDef = readerConfig['images'];

@@ -2263,6 +2263,21 @@ class _DetailScreenState extends State<DetailScreen> {
     Chapter? currentChapter, // Current chapter
     List<Chapter>? allChapters, // Expanded from bottom sheet
   }) async {
+    // No-chapter direct read (no parent/chapter context): an opted-in
+    // visible-only WebViewDom source (e.g. HentaiKun) opens its read page
+    // in the visible WebView — the native reader would only get the
+    // hydrated detail thumbnail. Chapter opens arrive via
+    // DetailCubit.openChapter/DetailReaderReady with parent+chapter set
+    // and keep the native route below.
+    if (parentContent == null &&
+        currentChapter == null &&
+        chapterData == null) {
+      final handled = await _detailCubit.tryOpenVisibleReaderForDirectContent(
+        content,
+      );
+      if (handled) return;
+      if (!mounted) return;
+    }
     // Get metadata from current state if available
     final currentState = _detailCubit.state;
     final imageMetadata = currentState is DetailLoaded

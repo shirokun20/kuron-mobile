@@ -433,4 +433,119 @@ void main() {
     expect(launcherArgs, isNull, reason: 'no WebView launched offline');
     await cubit.close();
   });
+
+  test(
+    'no-chapter visibleOnly direct content opens the chapter-pattern read page',
+    () async {
+      when(() => inner.id).thenReturn('hentaikun');
+      final decorated = WebViewDomReaderSource(
+        inner: inner,
+        extractor: WebViewChapterExtractor(),
+        baseUrl: 'https://hentaikun.com/manga',
+        visibleOnly: true,
+        chapterUrlPattern: '/{id}/read/',
+        imageSelectors: const ['.image-show img'],
+        imageAttributes: const ['src'],
+        logger: Logger(level: Level.off),
+      );
+      final cubit = await openDetail(source: decorated, sourceId: 'hentaikun');
+      final direct = series(sourceId: 'hentaikun').copyWith(
+        id: 'my-slug-18117',
+        imageUrls: const ['https://cdn.example.com/thumb.jpg'],
+      );
+
+      final handled = await cubit.tryOpenVisibleReaderForDirectContent(direct);
+
+      expect(handled, isTrue);
+      expect(
+        launcherArgs?['url'],
+        'https://hentaikun.com/manga/my-slug-18117/read/',
+      );
+      expect(launcherArgs?['readerSession'], isTrue);
+      expect(innerFetchCalls, 0, reason: 'no fetch job for visible reading');
+      expect(cubit.state, isNot(isA<DetailReaderReady>()));
+      await cubit.close();
+    },
+  );
+
+  test(
+    'no-chapter visibleOnly keeps native route for downloaded local files',
+    () async {
+      when(() => inner.id).thenReturn('hentaikun');
+      when(() => offlineContentManager.isContentAvailableOffline(any()))
+          .thenAnswer((_) async => true);
+      when(() => offlineContentManager.getOfflineImageUrls(any()))
+          .thenAnswer((_) async => ['/data/local/1.jpg']);
+      final decorated = WebViewDomReaderSource(
+        inner: inner,
+        extractor: WebViewChapterExtractor(),
+        baseUrl: 'https://hentaikun.com/manga',
+        visibleOnly: true,
+        chapterUrlPattern: '/{id}/read/',
+        imageSelectors: const ['.image-show img'],
+        imageAttributes: const ['src'],
+        logger: Logger(level: Level.off),
+      );
+      final cubit = await openDetail(source: decorated, sourceId: 'hentaikun');
+      final direct = series(sourceId: 'hentaikun')
+          .copyWith(id: 'my-slug-18117');
+
+      final handled = await cubit.tryOpenVisibleReaderForDirectContent(direct);
+
+      expect(handled, isFalse, reason: 'caller falls through to native');
+      expect(launcherArgs, isNull, reason: 'no WebView launched offline');
+      await cubit.close();
+    },
+  );
+
+  test(
+    'no-chapter plain source is not handled by the visible helper',
+    () async {
+      final plain = _MockContentSource();
+      when(() => plain.id).thenReturn('plain');
+      when(() => plain.displayName).thenReturn('Plain');
+      final cubit = await openDetail(source: plain, sourceId: 'plain');
+
+      final handled = await cubit.tryOpenVisibleReaderForDirectContent(
+        series(sourceId: 'plain'),
+      );
+
+      expect(handled, isFalse);
+      expect(launcherArgs, isNull);
+      await cubit.close();
+    },
+  );
+
+  test('visibleOnly wins over fresh reusable chapter images', () async {
+    final decorated = WebViewDomReaderSource(
+      inner: inner,
+      extractor: WebViewChapterExtractor(),
+      baseUrl: baseUrl,
+      visibleOnly: true,
+      imageSelectors: const ["img[id^='page']"],
+      imageAttributes: const ['src'],
+      logger: Logger(level: Level.off),
+    );
+    final cubit = await openDetail(source: decorated, sourceId: 'mangago');
+
+    final states = <DetailState>[];
+    final sub = cubit.stream.listen(states.add);
+    await cubit.openChapter(
+      chapter,
+      resolvedData: const ChapterData(
+        images: ['https://cdn.example/stale.jpg'],
+      ),
+    );
+    await Future<void>.delayed(const Duration(milliseconds: 50));
+    await sub.cancel();
+
+    expect(launcherArgs?['url'], '$baseUrl$chapterId');
+    expect(innerFetchCalls, 0);
+    expect(
+      states.any((s) => s is DetailReaderReady),
+      isFalse,
+      reason: 'visible route, never the native reader',
+    );
+    await cubit.close();
+  });
 }

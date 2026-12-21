@@ -33,6 +33,7 @@ class WebViewDomReaderSource implements ContentSource {
     Logger? logger,
     this.visibleOnly = false,
     this.contentFilter,
+    this.chapterUrlPattern,
   }) : _baseUrl = baseUrl.endsWith('/')
            ? baseUrl.substring(0, baseUrl.length - 1)
            : baseUrl,
@@ -61,6 +62,12 @@ class WebViewDomReaderSource implements ContentSource {
   /// Optional declarative ad-slot filter, enforced on the visible route
   /// only. Null (absent or invalid config) means no filtering.
   final ReaderContentFilter? contentFilter;
+
+  /// Raw `scraper.urlPatterns.chapter` template (e.g. `/{id}/read/` for
+  /// no-chapter sources whose detail id IS the chapter id). Null when the
+  /// config declares no chapter pattern; [contentReadUrlFor] then falls
+  /// back to [pageUrlFor].
+  final String? chapterUrlPattern;
   // ponytails: in-memory chapter cache (capped at 20) + host latch so
   // re-opening/downloading a chapter or moving to the next chapter doesn't
   // re-wait 10s on headless Turnstile once interactive mode was needed.
@@ -74,6 +81,56 @@ class WebViewDomReaderSource implements ContentSource {
     if (id.startsWith('http://') || id.startsWith('https://')) return id;
     final path = id.startsWith('/') ? id : '/$id';
     return '$_baseUrl$path';
+  }
+
+  /// Read-page URL for a no-chapter content id (the content id doubles as
+  /// the chapter id, e.g. HentaiKun detail slug → `/{id}/read/`). Applies
+  /// [chapterUrlPattern] when it only needs `{id}`/`{slug}`/`{contentId}`;
+  /// any other placeholder, an already-resolved read id, or a missing
+  /// pattern falls back to [pageUrlFor] unchanged.
+  String contentReadUrlFor(String contentId) {
+    final id = contentId.trim();
+    final pattern = chapterUrlPattern?.trim() ?? '';
+    if (pattern.isEmpty) return pageUrlFor(id);
+    // Already a read/chapter path (or absolute URL): pageUrlFor joins it
+    // verbatim; re-applying the pattern would double the suffix.
+    if (id.startsWith('http://') || id.startsWith('https://')) {
+      return pageUrlFor(id);
+    }
+    final path = id.startsWith('/') ? id : '/$id';
+    // Static suffix after the last placeholder (e.g. `/read/`).
+    final lastBrace = pattern.lastIndexOf('}');
+    final suffix = lastBrace >= 0 && lastBrace + 1 < pattern.length
+        ? pattern.substring(lastBrace + 1)
+        : '';
+    if (suffix.isNotEmpty && path.endsWith(suffix)) return pageUrlFor(id);
+    if (RegExp(r'\{(?!(?:id|slug|contentId)\})[^}]*\}').hasMatch(pattern)) {
+      return pageUrlFor(id);
+    }
+    // Strip the pattern's static prefix from the id (mirrors the generic
+    // adapter's _normalizeChapterIdForTemplate) so `/manga/<slug>` ids
+    // don't double it.
+    var normalized = path;
+    final placeholder = pattern.contains('{contentId}')
+        ? '{contentId}'
+        : (pattern.contains('{id}') ? '{id}' : '{slug}');
+    final prefix = pattern.split(placeholder).first;
+    if (prefix.isNotEmpty && prefix != '/') {
+      final normPrefix = prefix.endsWith('/') ? prefix : '$prefix/';
+      if (normalized.startsWith(normPrefix)) {
+        normalized = normalized.substring(normPrefix.length);
+      }
+    }
+    normalized = normalized.replaceFirst(RegExp(r'^/+'), '');
+    normalized = normalized.replaceFirst(RegExp(r'/+$'), '');
+    if (normalized.isEmpty) return pageUrlFor(id);
+    final slug = normalized.split('/').last;
+    final resolved = pattern
+        .replaceAll('{contentId}', normalized)
+        .replaceAll('{id}', normalized)
+        .replaceAll('{slug}', slug);
+    final resolvedPath = resolved.startsWith('/') ? resolved : '/$resolved';
+    return '$_baseUrl$resolvedPath';
   }
 
   @override
@@ -256,14 +313,10 @@ class WebViewDomReaderSource implements ContentSource {
   Future<ContentListResult> search(
     SearchFilter filter, {
     OnCancelRegister? onCancel,
-  }) =>
-      _inner.search(filter, onCancel: onCancel);
+  }) => _inner.search(filter, onCancel: onCancel);
 
   @override
-  Future<Content> getDetail(
-    String contentId, {
-    OnCancelRegister? onCancel,
-  }) =>
+  Future<Content> getDetail(String contentId, {OnCancelRegister? onCancel}) =>
       _inner.getDetail(contentId, onCancel: onCancel);
 
   @override
@@ -271,16 +324,14 @@ class WebViewDomReaderSource implements ContentSource {
     int page = 1,
     SortOption sort = SortOption.newest,
     OnCancelRegister? onCancel,
-  }) =>
-      _inner.getList(page: page, sort: sort, onCancel: onCancel);
+  }) => _inner.getList(page: page, sort: sort, onCancel: onCancel);
 
   @override
   Future<ContentListResult> getPopular({
     PopularTimeframe timeframe = PopularTimeframe.allTime,
     int page = 1,
     OnCancelRegister? onCancel,
-  }) =>
-      _inner.getPopular(timeframe: timeframe, page: page, onCancel: onCancel);
+  }) => _inner.getPopular(timeframe: timeframe, page: page, onCancel: onCancel);
 
   @override
   Future<List<Content>> getRandom({int count = 1}) =>
@@ -290,8 +341,7 @@ class WebViewDomReaderSource implements ContentSource {
   Future<List<Content>> getRelated(
     String contentId, {
     OnCancelRegister? onCancel,
-  }) =>
-      _inner.getRelated(contentId, onCancel: onCancel);
+  }) => _inner.getRelated(contentId, onCancel: onCancel);
 
   @override
   Future<List<Comment>> getComments(String contentId) =>

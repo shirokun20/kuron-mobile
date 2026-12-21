@@ -63,6 +63,56 @@ void main() {
     expect(s.pageUrlFor('https://other.com/c/1'), 'https://other.com/c/1');
   });
 
+  WebViewDomReaderSource patternedSource(String? pattern) =>
+      WebViewDomReaderSource(
+        inner: _inner(),
+        extractor: _FakeExtractor(() async => const ChapterData(images: [])),
+        baseUrl: 'https://hentaikun.com/manga',
+        chapterUrlPattern: pattern,
+        imageSelectors: const ['img'],
+        imageAttributes: const ['src'],
+        logger: Logger(level: Level.off),
+      );
+
+  test('contentReadUrlFor applies chapter pattern to a detail slug', () {
+    final s = patternedSource('/{id}/read/');
+    expect(
+      s.contentReadUrlFor('my-slug-18117'),
+      'https://hentaikun.com/manga/my-slug-18117/read/',
+    );
+    expect(
+      s.contentReadUrlFor('/my-slug-18117/'),
+      'https://hentaikun.com/manga/my-slug-18117/read/',
+    );
+  });
+
+  test('contentReadUrlFor never doubles an already-resolved read path', () {
+    final s = patternedSource('/{id}/read/');
+    expect(
+      s.contentReadUrlFor('my-slug-18117/read/'),
+      'https://hentaikun.com/manga/my-slug-18117/read/',
+    );
+    expect(
+      s.contentReadUrlFor('https://hentaikun.com/manga/my-slug-18117/read/'),
+      'https://hentaikun.com/manga/my-slug-18117/read/',
+    );
+  });
+
+  test(
+    'contentReadUrlFor falls back to pageUrlFor without a usable pattern',
+    () {
+      expect(
+        patternedSource(null).contentReadUrlFor('my-slug-18117'),
+        'https://hentaikun.com/manga/my-slug-18117',
+      );
+      expect(
+        patternedSource('/{id}/chapter/{chapter}/')
+            .contentReadUrlFor('my-slug-18117'),
+        'https://hentaikun.com/manga/my-slug-18117',
+      );
+    },
+  );
+
   test('non-empty images pass through', () async {
     final s = _source(
       fetch: () async => const ChapterData(images: ['https://cdn/x/0.jpg']),
@@ -177,11 +227,10 @@ void main() {
       // `cancelled`), never a magic value parsed from the page DOM.
       final s = _source(
         fetch: () async => const ChapterData(images: []),
-        interactiveCollect: (_, _) async =>
-            throw DioException.requestCancelled(
-              requestOptions: RequestOptions(path: 'https://x/y'),
-              reason: 'webview_dom_user_cancelled',
-            ),
+        interactiveCollect: (_, _) async => throw DioException.requestCancelled(
+          requestOptions: RequestOptions(path: 'https://x/y'),
+          reason: 'webview_dom_user_cancelled',
+        ),
       );
       await expectLater(
         () => s.getChapterImages('/series/s/chapter/1'),

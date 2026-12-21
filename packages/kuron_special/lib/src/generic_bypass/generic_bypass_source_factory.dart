@@ -96,11 +96,20 @@ class GenericBypassSourceFactory implements SourceFactory {
     _logger.i(
       '$_sourceId: webview-dom reader enabled (selectors: $selectors_)',
     );
+    final urlPatterns = (scraper?['urlPatterns'] as Map?)
+        ?.cast<String, dynamic>();
+    final chapterPatternCfg = urlPatterns?['chapter'];
+    final chapterUrlPattern = chapterPatternCfg is String
+        ? chapterPatternCfg
+        : (chapterPatternCfg is Map
+              ? chapterPatternCfg['url']?.toString()
+              : null);
     return WebViewDomReaderSource(
       inner: inner,
       extractor: WebViewChapterExtractor(),
       baseUrl: (config['baseUrl'] ?? inner.baseUrl).toString(),
       visibleOnly: visibleOnly,
+      chapterUrlPattern: chapterUrlPattern,
       contentFilter: contentFilter,
       imageSelectors: selectors_,
       pagination: next is String && pagePathSuffix is String

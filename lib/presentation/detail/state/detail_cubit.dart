@@ -1328,26 +1328,31 @@ class DetailCubit extends BaseCubit<DetailState> {
         }
       }
 
+      // Explicit opt-in only (`scraper.selectors.reader.visibleOnly:
+      // true`, served here by [WebViewDomReaderSource]): open the exact
+      // chapter page in the ordinary visible WebView and return — never a
+      // fetch job, never a native reader route. Any close outcome (Back
+      // cancel or plain dismiss) is silent; only a genuine launch failure
+      // surfaces. This wins over reusable/stale cached chapter images too:
+      // only genuinely offline local files (loaded above) keep the native
+      // route. Plain webviewDom sources (e.g. legacy configs without the
+      // flag) keep their original behavior.
+      final visibleReader = source is WebViewDomReaderSource ? source : null;
+      if (visibleReader != null &&
+          visibleReader.visibleOnly &&
+          !(isOfflineAvailable && images.isNotEmpty)) {
+        await _launchVisibleReaderSession(
+          currentState,
+          url: visibleReader.pageUrlFor(chapter.id),
+          hideSelectors: visibleReader.contentFilter?.hideSelectors,
+        );
+        return;
+      }
+
       // Fallback to online API if offline content not available or failed.
       // Stream-only reuse (images empty, video sources present) skips the
       // image fetch: there is nothing to fetch for a pure stream chapter.
       if (images.isEmpty && !(chapterData?.hasVideo ?? false)) {
-        // Explicit opt-in only (`scraper.selectors.reader.visibleOnly:
-        // true`, served here by [WebViewDomReaderSource]): open the exact
-        // chapter page in the ordinary visible WebView and return — never a
-        // fetch job, never a native reader route. Any close outcome (Back
-        // cancel or plain dismiss) is silent; only a genuine launch failure
-        // surfaces. Plain webviewDom sources (e.g. legacy configs without
-        // the flag) and offline copies above keep their original behavior.
-        final visibleReader = source is WebViewDomReaderSource ? source : null;
-        if (visibleReader != null && visibleReader.visibleOnly) {
-          await _launchVisibleReaderSession(
-            currentState,
-            url: visibleReader.pageUrlFor(chapter.id),
-            hideSelectors: visibleReader.contentFilter?.hideSelectors,
-          );
-          return;
-        }
         logInfo('📡 Fetching chapter from online API');
 
         if (source != null) {
@@ -1475,6 +1480,35 @@ class DetailCubit extends BaseCubit<DetailState> {
         ),
       );
     }
+  }
+
+  /// No-chapter direct read: when [content]'s source is an opted-in
+  /// visible-only WebViewDom source, open its read page (via the source's
+  /// chapter URL pattern, e.g. HentaiKun `/{id}/read/`) in the visible
+  /// WebView instead of the native reader. Returns true when handled
+  /// (caller must not navigate natively); false keeps the original route.
+  /// Genuinely offline/downloaded local files keep the native route.
+  Future<bool> tryOpenVisibleReaderForDirectContent(Content content) async {
+    final currentState = state;
+    if (currentState is! DetailLoaded || currentState is DetailOpeningChapter) {
+      return false;
+    }
+    final source = _contentSourceRegistry.getSource(content.sourceId);
+    final visibleReader = source is WebViewDomReaderSource ? source : null;
+    if (visibleReader == null || !visibleReader.visibleOnly) return false;
+    if (await _offlineContentManager.isContentAvailableOffline(content.id)) {
+      final offlineImages = await _offlineContentManager.getOfflineImageUrls(
+        content.id,
+      );
+      if (offlineImages.isNotEmpty) return false;
+    }
+    if (isClosed) return false;
+    await _launchVisibleReaderSession(
+      currentState,
+      url: visibleReader.contentReadUrlFor(content.id),
+      hideSelectors: visibleReader.contentFilter?.hideSelectors,
+    );
+    return true;
   }
 
   List<String> _resolveReaderHideSelectors(Map<String, dynamic>? rawConfig) {
