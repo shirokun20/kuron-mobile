@@ -1015,7 +1015,17 @@ String? extractEnabledLinkUrl(
   if (parentClass.contains('disabled')) return null;
 
   final candidate = href.isNotEmpty && href != '#' ? href : hxGet;
-  return Uri.parse(baseUrl).resolve(candidate).toString();
+  final baseUri = Uri.tryParse(baseUrl);
+  if (baseUri == null || !baseUri.hasScheme || baseUri.host.isEmpty) {
+    return null;
+  }
+  final candidateUri = Uri.tryParse(candidate);
+  if (candidateUri == null) return null;
+  // Plain RFC resolution: a confirmed directory base (trailing `/`)
+  // resolves relative hrefs as appends, while a slash-less page route
+  // (`…/list/page/2` + `3`) resolves as a sibling (`…/list/page/3`).
+  // Appending `/` to every slash-less base would break the sibling case.
+  return baseUri.resolveUri(candidateUri).toString();
 }
 
 /// Input bundle for [extractListPage] — plain JSON-safe values only.
@@ -1207,19 +1217,26 @@ int? _parsePagerNumber(String raw) {
 /// (absolute and relative `page/(\d+)/` on underhentai, MacCMS
 /// `/page/(\d+).html`), and query params `[?&]page=(\d+)` (hentaiworld,
 /// aidorama).
-int? _pageNumFromUrl(String href) {
+int? _pageNumFromUrl(String href, {bool allowBareNumeric = false}) {
   var match = RegExp(r'page/(\d+)(?:/|\.html)?').firstMatch(href);
   if (match != null) return int.tryParse(match.group(1) ?? '');
   match = RegExp(r'[?&]page=(\d+)').firstMatch(href);
   if (match != null) return int.tryParse(match.group(1) ?? '');
+  // Bare numeric pager hrefs (zinmanga Last: `"8158"`, `"1974"`, or
+  // `"25?post_type=wp-manga&s=…"`) are only trusted from configured pager
+  // links and explicit Last anchors — never from the generic all-anchor
+  // fallback scan, where content links (`href="123"`) would masquerade
+  // as page numbers.
+  if (!allowBareNumeric) return null;
+  match = RegExp(r'^\s*(\d[\d,]*)\s*(?:[?#].*)?$').firstMatch(href);
+  if (match != null) return _parsePagerNumber(match.group(1) ?? '');
   return null;
 }
 
 /// Current page from the list URL itself (rule34video/hentaitube trailing
 /// numeric path, `?page=` query). Factual lower bound, never a total.
 int? _pageNumFromListUrl(String pageUrl) {
-  final fromParam =
-      RegExp(r'[?&]page=(\d+)').firstMatch(pageUrl)?.group(1);
+  final fromParam = RegExp(r'[?&]page=(\d+)').firstMatch(pageUrl)?.group(1);
   final parsedParam = int.tryParse(fromParam ?? '');
   if (parsedParam != null) return parsedParam;
   final path = Uri.tryParse(pageUrl)?.path ?? '';
@@ -1349,7 +1366,10 @@ Map<String, dynamic> extractListPage(
 
   int? observedMax;
   void notePageNum(int? pageNum) {
+    // Zero/negative page numbers are never evidence (common recording
+    // point for every total/gap signal below).
     if (pageNum != null &&
+        pageNum > 0 &&
         (observedMax == null || pageNum > observedMax!)) {
       observedMax = pageNum;
     }
@@ -1362,7 +1382,7 @@ Map<String, dynamic> extractListPage(
   // anchors (rule34video) contribute their target numbers too.
   final pagerNumbers = <int>[];
   void notePagerNum(int? pageNum) {
-    if (pageNum == null) return;
+    if (pageNum == null || pageNum <= 0) return;
     pagerNumbers.add(pageNum);
     notePageNum(pageNum);
   }
@@ -1372,24 +1392,33 @@ Map<String, dynamic> extractListPage(
     for (final link in pageLinks) {
       notePagerNum(_parsePagerNumber(link.text));
       final href = (link.attributes['href'] ?? '').trim();
-      if (href.isNotEmpty) notePagerNum(_pageNumFromUrl(href));
+      if (href.isNotEmpty) {
+        notePagerNum(_pageNumFromUrl(href, allowBareNumeric: true));
+      }
       notePagerNum(_gotoPageNumber(link.attributes['wire:click'] ?? ''));
-      notePagerNum(
-        _parsePagerNumber(link.attributes['data-page'] ?? ''),
-      );
+      notePagerNum(_parsePagerNumber(link.attributes['data-page'] ?? ''));
     }
   }
 
-  if (observedMax == null &&
-      job.lastSelector != null &&
-      job.lastSelector!.isNotEmpty) {
+  // The configured Last selector is evaluated independently: visible
+  // neighbor links (1, 2) must not suppress an explicit Last href (8158).
+  if (job.lastSelector != null && job.lastSelector!.isNotEmpty) {
+    var lastResolved = false;
     final lastHref = parser.extractString(
       doc,
       FieldSelector(selector: job.lastSelector!, attribute: 'href'),
     );
-    if (lastHref != null && lastHref.isNotEmpty) {
-      notePagerNum(_pageNumFromUrl(lastHref));
-    } else {
+    if (lastHref != null && lastHref.isNotEmpty && lastHref != '#') {
+      final lastNum = _pageNumFromUrl(lastHref, allowBareNumeric: true);
+      if (lastNum != null && lastNum > 0) {
+        notePagerNum(lastNum);
+        lastResolved = true;
+      }
+    }
+    // Unusable href (`#`, no page pattern, zero/negative): fall through
+    // to the link text, which itself often carries the total (`1974`,
+    // `1 / 86`) — even when neighbor links already set an observed max.
+    if (!lastResolved) {
       final lastText = parser.extractString(
         doc,
         FieldSelector(selector: job.lastSelector!),
@@ -1411,9 +1440,7 @@ Map<String, dynamic> extractListPage(
       final href = (link.attributes['href'] ?? '').trim();
       if (href.isNotEmpty) notePagerNum(_pageNumFromUrl(href));
       notePagerNum(_gotoPageNumber(link.attributes['wire:click'] ?? ''));
-      notePagerNum(
-        _parsePagerNumber(link.attributes['data-page'] ?? ''),
-      );
+      notePagerNum(_parsePagerNumber(link.attributes['data-page'] ?? ''));
     }
   }
 
@@ -1434,8 +1461,8 @@ Map<String, dynamic> extractListPage(
   // with no Next link anywhere is the last page itself (ngefilm tag
   // pages), so it resolves the total on its own.
   final union = <int>{...pagerNumbers};
-  if (activeNum != null) union.add(activeNum);
-  if (listUrlNum != null) union.add(listUrlNum);
+  if (activeNum != null && activeNum > 0) union.add(activeNum);
+  if (listUrlNum != null && listUrlNum > 0) union.add(listUrlNum);
   final sortedUnion = union.toList()..sort();
   var hasGap = false;
   for (var i = 1; i < sortedUnion.length; i++) {
@@ -1452,7 +1479,7 @@ Map<String, dynamic> extractListPage(
   int? totalPages;
   if (observedMax != null && (_hasLastPageSignal(doc, job) || hasGap)) {
     totalPages = observedMax;
-  } else if (!hasNextSignal && activeNum != null) {
+  } else if (!hasNextSignal && activeNum != null && activeNum > 0) {
     totalPages = activeNum;
   }
 

@@ -345,6 +345,190 @@ extension _GenericScraperDetail on GenericScraperAdapter {
           );
         }
       }
+      if (chapters == null &&
+          chaptersCfg != null &&
+          (chaptersCfg['mode'] as String?) == 'json' &&
+          (chaptersCfg['url'] as String?)?.trim().isNotEmpty == true) {
+        // JSON chapter list: the static DOM carries only placeholders
+        // (`href="#"`), the real list lives behind a JSON endpoint, e.g.
+        // `GET /api/comics/{id}/chapters?per_page=-1&order=desc` ->
+        // `data.chapters[]`. Config:
+        // ```json
+        // "chapters": {
+        //   "mode": "json",
+        //   "url": "/api/comics/{id}/chapters?per_page=-1&order=desc",
+        //   "itemsPath": "data.chapters",
+        //   "maxItems": 5000,
+        //   "fields": {
+        //     "id":    {"path": "chapter_slug", "template": "{id}/{chapter_slug}"},
+        //     "title": {"path": "chapter_name"},
+        //     "url":   {"path": "chapter_slug", "template": "/manga/{id}/{chapter_slug}"},
+        //     "date":  {"path": "updated_at"}
+        //   }
+        // }
+        // ```
+        // Field defs: `path` (dot path into the item, alias `selector`),
+        // optional `template` (`{id}`/`{contentId}` = detail content id,
+        // other `{key}` = raw item value at that dot path; an unresolved
+        // placeholder empties the field), optional `regex` on the plain
+        // path value. Server order is preserved verbatim (decimal chapter
+        // slugs included); duplicates collapse on id/url, first wins.
+        // Any failure (transport, non-JSON body, missing itemsPath)
+        // leaves `chapters` null so the DOM branch below runs as before.
+        try {
+          final endpoint = _urlBuilder.buildDetailUrl(
+            (chaptersCfg['url'] as String).trim(),
+            contentId,
+          );
+          // Streamed read with a hard byte ceiling: a giant or hostile
+          // body must never buffer unboundedly in memory before decode.
+          const maxBytes = 8 * 1024 * 1024;
+          // Local token linked to the caller token: caller cancellation
+          // cancels this request too, and this token can also be cancelled
+          // locally (byte-cap overflow / non-2xx) to stop the upstream
+          // transfer instead of buffering into an abandoned stream. The
+          // `linked` flag is cleared in `finally` below so a late caller
+          // cancellation cannot touch this finished request (Dio offers
+          // no listener removal on CancelToken).
+          final localToken = CancelToken();
+          var linked = true;
+          // Mutable holder captured by the whenCancel closure: nulled in
+          // `finally` so the caller token's pending listener retains
+          // neither this token nor the closure once the request is done
+          // (Dio has no listener removal on CancelToken.whenCancel).
+          CancelToken? linkedLocalToken = localToken;
+          if (cancelToken != null) {
+            if (cancelToken.isCancelled) {
+              localToken.cancel(cancelToken.cancelError?.error);
+            } else {
+              cancelToken.whenCancel.then((_) {
+                final token = linkedLocalToken;
+                if (linked && token != null && !token.isCancelled) {
+                  token.cancel('Cancelled by caller');
+                }
+              }).ignore();
+            }
+          }
+          try {
+            final response = await _executeRequest<Response<ResponseBody>>(
+              () => _dio.get<ResponseBody>(
+                endpoint,
+                cancelToken: localToken,
+                options: Options(
+                  responseType: ResponseType.stream,
+                  receiveDataWhenStatusError: false,
+                  headers: requestHeaders,
+                  validateStatus: (status) => status != null && status < 500,
+                ),
+              ),
+            );
+            String? bodyText;
+            final statusCode = response.statusCode;
+            if (statusCode == null || statusCode < 200 || statusCode >= 300) {
+              if (!localToken.isCancelled) {
+                localToken.cancel('Non-2xx status $statusCode');
+              }
+              _logger.w(
+                '$_sourceId json chapters: non-2xx status $statusCode '
+                'for $contentId, falling back',
+              );
+            } else {
+              final bodyBytes = <int>[];
+              var exceeded = false;
+              await for (final chunk in response.data!.stream) {
+                if (bodyBytes.length + chunk.length > maxBytes) {
+                  exceeded = true;
+                  if (!localToken.isCancelled) {
+                    localToken.cancel('Body exceeded $maxBytes bytes');
+                  }
+                  break;
+                }
+                bodyBytes.addAll(chunk);
+              }
+              if (exceeded) {
+                _logger.w(
+                  '$_sourceId json chapters: body exceeded $maxBytes bytes '
+                  'for $contentId, falling back',
+                );
+              } else {
+                bodyText = utf8.decode(bodyBytes, allowMalformed: true);
+              }
+            }
+            final decoded = bodyText == null ? null : tryDecodeJson(bodyText);
+            final itemsPath = (chaptersCfg['itemsPath'] as String?) ?? '';
+            final rawItems = decoded == null
+                ? null
+                : resolvePath(decoded, itemsPath);
+            if (rawItems is List) {
+              final maxItems =
+                  ((chaptersCfg['maxItems'] as num?)?.toInt() ?? 5000).clamp(
+                    1,
+                    10000,
+                  );
+              final chFieldsCfg =
+                  (chaptersCfg['fields'] as Map?)?.cast<String, dynamic>() ??
+                  {};
+              final seenIds = <String>{};
+              final seenUrls = <String>{};
+              final mapped = <Chapter>[];
+              for (final item in rawItems.take(maxItems)) {
+                if (item is! Map) continue;
+                final chapter = GenericContentMapper.toChapter(
+                  _jsonChapterFields(
+                    item.cast<String, dynamic>(),
+                    chFieldsCfg,
+                    contentId,
+                  ),
+                );
+                if (chapter.id.isEmpty || chapter.id == '#') continue;
+                // Dedupe on BOTH id and url (first row wins): distinct ids
+                // sharing one url must not slip through.
+                if (seenIds.contains(chapter.id)) continue;
+                if (chapter.url.isNotEmpty && seenUrls.contains(chapter.url)) {
+                  continue;
+                }
+                seenIds.add(chapter.id);
+                if (chapter.url.isNotEmpty) seenUrls.add(chapter.url);
+                mapped.add(chapter);
+              }
+              // Assign only when at least one usable row mapped; otherwise
+              // leave `chapters` null so the DOM fallback branch below runs
+              // with its own selectors.
+              if (mapped.isNotEmpty) {
+                chapters = mapped;
+                _logger.d(
+                  '$_sourceId: json chapters=${mapped.length} for $contentId',
+                );
+              } else {
+                _logger.w(
+                  '$_sourceId json chapters: no usable rows mapped '
+                  'for $contentId, falling back to DOM',
+                );
+              }
+            } else {
+              _logger.w(
+                '$_sourceId json chapters: no list at '
+                '"$itemsPath" in response for $contentId',
+              );
+            }
+          } finally {
+            linked = false;
+            linkedLocalToken = null;
+            if (!localToken.isCancelled) {
+              localToken.cancel('Request completed');
+            }
+          }
+        } catch (e) {
+          // Only a caller-token cancellation propagates; a locally
+          // cancelled token (overflow / non-2xx above) falls back cleanly.
+          if (e is DioException &&
+              e.type == DioExceptionType.cancel &&
+              (cancelToken?.isCancelled ?? false)) {
+            rethrow;
+          }
+          _logger.w('$_sourceId json chapters failed, falling back', error: e);
+        }
+      }
       if (chapters == null && chaptersCfg != null) {
         final containerSel = chaptersCfg['container'] as String?;
         final chFieldsCfg =
@@ -1067,8 +1251,7 @@ extension _GenericScraperDetail on GenericScraperAdapter {
       'category',
     ];
     for (final key in tagKeys) {
-      if (!_isEmptyFieldValue(fields[key]) ||
-          _isEmptyFieldValue(series[key])) {
+      if (!_isEmptyFieldValue(fields[key]) || _isEmptyFieldValue(series[key])) {
         continue;
       }
       fields[key] = series[key];
@@ -1195,6 +1378,116 @@ extension _GenericScraperDetail on GenericScraperAdapter {
     fieldsConfig,
     _urlBuilder.baseUrl,
   );
+
+  // Map one decoded JSON chapter item to canonical chapter fields for the
+  // `json` chapters mode. `{id}`/`{contentId}` in a `template` resolve to
+  // the detail content id; any other `{key}` resolves to the item value at
+  // that dot path, and an unresolved placeholder empties the whole field
+  // (so a row missing its slug never yields a half-built id/url).
+  Map<String, dynamic> _jsonChapterFields(
+    Map<String, dynamic> item,
+    Map<String, dynamic> fieldsConfig,
+    String contentId,
+  ) {
+    // Percent-encode each slug component so a hostile/broken slug cannot
+    // inject path traversal (`..`), query (`?a=b`), or fragment (`#x`)
+    // into a built URL. Intentional `/` separators inside an id/slug are
+    // preserved segment by segment.
+    // Dot segments are double-encoded (`%252E`): single-encoded `%2E`
+    // would still be normalized away as `.`/`..` by Uri resolution.
+    String encodeSlugComponents(String raw) => raw
+        .split('/')
+        .map(
+          (seg) => (seg == '.' || seg == '..')
+              ? seg.replaceAll('.', '%252E')
+              : Uri.encodeComponent(seg),
+        )
+        .join('/');
+    final out = <String, dynamic>{};
+    for (final entry in fieldsConfig.entries) {
+      final def = entry.value;
+      if (def is! Map) continue;
+      final path = (def['path'] ?? def['selector'])?.toString() ?? '';
+      final template = def['template']?.toString();
+      String value;
+      if (template != null && template.isNotEmpty) {
+        var unresolved = false;
+        final encodePlaceholders = entry.key == 'url' || entry.key == 'id';
+        value = template.replaceAllMapped(RegExp(r'\{([^{}]+)\}'), (match) {
+          final key = match.group(1)!;
+          final raw = (key == 'id' || key == 'contentId')
+              ? contentId
+              : resolvePath(item, key)?.toString().trim() ?? '';
+          if (raw.isEmpty) unresolved = true;
+          return encodePlaceholders ? encodeSlugComponents(raw) : raw;
+        });
+        if (unresolved) value = '';
+      } else {
+        if (path.isEmpty) continue;
+        value = resolvePath(item, path)?.toString().trim() ?? '';
+        final regexSrc = def['regex']?.toString();
+        if (value.isNotEmpty && regexSrc != null && regexSrc.isNotEmpty) {
+          final regex = SecondaryFetchSpec.cachedRegex(regexSrc);
+          final match = regex?.firstMatch(value);
+          value = match == null
+              ? ''
+              : (match.groupCount >= 1
+                    ? (match.group(1) ?? '')
+                    : (match.group(0) ?? ''));
+        }
+      }
+      if (value.isEmpty) continue;
+      if (entry.key == 'url') {
+        // Plain (non-template) slug values get the same component encoding
+        // unless they already are absolute http(s) URLs.
+        final parsedValue = Uri.tryParse(value);
+        final isAbsoluteHttp =
+            parsedValue != null &&
+            (parsedValue.scheme == 'http' || parsedValue.scheme == 'https') &&
+            parsedValue.host.isNotEmpty;
+        if (!isAbsoluteHttp && !(template != null && template.isNotEmpty)) {
+          value = encodeSlugComponents(value);
+        }
+        // Chapter URLs are stored absolute (same as DOM href extraction);
+        // resolve against the normalized base (no doubled/missing slashes,
+        // non-http(s) schemes rejected).
+        value = _resolveJsonChapterUrl(value);
+        if (value.isEmpty) continue;
+      }
+      out[entry.key] = value;
+    }
+    return out;
+  }
+
+  // Resolve a built chapter URL against the normalized source base: RFC
+  // resolution collapses doubled/missing slashes, absolute http(s) URLs
+  // pass through normalized, and any other scheme is rejected (empty).
+  String _resolveJsonChapterUrl(String value) {
+    final trimmed = value.trim();
+    // Protocol-relative values (`//evil.example/...`) would replace the
+    // source host on resolution; reject them outright.
+    if (trimmed.startsWith('//')) return '';
+    final parsed = Uri.tryParse(trimmed);
+    if (parsed == null) return '';
+    if (!parsed.hasScheme && parsed.host.isNotEmpty) return '';
+    final base = Uri.tryParse(_urlBuilder.baseUrl.trim());
+    if (base == null ||
+        (base.scheme != 'http' && base.scheme != 'https') ||
+        base.host.isEmpty) {
+      return '';
+    }
+    if (parsed.hasScheme) {
+      return (parsed.scheme == 'http' || parsed.scheme == 'https') &&
+              parsed.host.isNotEmpty
+          ? parsed.toString()
+          : '';
+    }
+    final resolved = base.resolveUri(parsed);
+    return (resolved.scheme == 'http' || resolved.scheme == 'https') &&
+            resolved.host.isNotEmpty
+        ? resolved.toString()
+        : '';
+  }
 
   Content _emptyContent(String id) => Content(
     id: id,

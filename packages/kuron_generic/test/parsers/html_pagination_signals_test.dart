@@ -151,6 +151,134 @@ void main() {
       expect(result['hasNextByLink'], isTrue);
     });
 
+    test('supports bare numeric Last hrefs (zinmanga "8158")', () {
+      final result = _run(
+        '<html><body>$_card'
+        '<div class="pager"><a class="num" href="1">1</a>'
+        '<a class="num" href="2">2</a>'
+        '<a class="last" href="8158">Last</a></div>'
+        '</body></html>',
+        // linksSelector must not overlap the Last anchor, so 8158 can
+        // only come from the independent lastSelector branch.
+        linksSelector: '.pager a.num',
+        lastSelector: '.pager a.last',
+      );
+      expect(result['totalPages'], 8158);
+    });
+
+    test('supports bare numeric Last href with query (zinmanga search)', () {
+      final result = _run(
+        '<html><body>$_card'
+        '<div class="pager">'
+        '<a class="last" href="25?post_type=wp-manga&amp;s=hero">Last</a>'
+        '</div></body></html>',
+        lastSelector: '.pager a.last',
+        pageUrl: 'https://site.test/?post_type=wp-manga&s=hero',
+      );
+      expect(result['totalPages'], 25);
+    });
+
+    test(
+      'bare numeric Last falls back to last-link text when href unusable',
+      () {
+        final result = _run(
+          '<html><body>$_card'
+          '<div class="pager">'
+          '<a class="last" href="#">1974</a>'
+          '</div></body></html>',
+          lastSelector: '.pager a.last',
+        );
+        expect(result['totalPages'], 1974);
+      },
+    );
+
+    test(
+      'extractEnabledLinkUrl resolves siblings for slash-less page routes',
+      () {
+        // Slash-less page route + bare sibling number: normal RFC
+        // resolution replaces the last segment (`/list/page/2` + `3`
+        // -> `/list/page/3`), never appends (`/list/page/2/3`).
+        final siblingDoc = html_parser.parse(
+          '<html><body><a class="next" href="3">3</a></body></html>',
+        );
+        expect(
+          extractEnabledLinkUrl(
+            siblingDoc,
+            '.next',
+            baseUrl: 'https://site.test/list/page/2',
+          ),
+          'https://site.test/list/page/3',
+        );
+        // Confirmed directory base (trailing slash): relative hrefs
+        // resolve as appends.
+        final dirDoc = html_parser.parse(
+          '<html><body><a class="next" href="page/3/">Next</a></body></html>',
+        );
+        expect(
+          extractEnabledLinkUrl(
+            dirDoc,
+            '.next',
+            baseUrl: 'https://site.test/list/',
+          ),
+          'https://site.test/list/page/3/',
+        );
+      },
+    );
+
+    test('all-anchor fallback scan rejects bare numeric hrefs', () {
+      // No links/last selectors configured: bare numeric hrefs from the
+      // generic anchor scan must not become a total (content links like
+      // `href="999"` are not pager evidence).
+      final result = _run(
+        '<html><body>$_card'
+        '<a href="999">999</a><a href="12345">12345</a>'
+        '</body></html>',
+      );
+      expect(result['totalPages'], isNull);
+    });
+
+    test('zero and negative page numbers are rejected as totals', () {
+      final zero = _run(
+        '<html><body>$_card'
+        '<div class="pager"><a href="/list/page/0/">0</a></div>'
+        '</body></html>',
+        linksSelector: '.pager a',
+        lastSelector: '.pager a:last-child',
+      );
+      expect(zero['totalPages'], isNull);
+
+      final negative = _run(
+        '<html><body>$_card'
+        '<div class="pager"><a data-page="-5" href="#">-5</a></div>'
+        '</body></html>',
+        linksSelector: '.pager a',
+        lastSelector: '.pager a:last-child',
+      );
+      expect(negative['totalPages'], isNull);
+    });
+
+    test('invalid Last href falls through to text despite neighbor links', () {
+      final result = _run(
+        '<html><body>$_card'
+        '<div class="pager"><a class="num" href="1">1</a>'
+        '<a class="num" href="2">2</a>'
+        '<a class="last" href="#">1974</a></div>'
+        '</body></html>',
+        // linksSelector must not overlap the Last anchor, so 1974 can
+        // only come from the independent lastSelector branch.
+        linksSelector: '.pager a.num',
+        lastSelector: '.pager a.last',
+      );
+      expect(result['totalPages'], 1974);
+    });
+
+    test('extractEnabledLinkUrl returns null for unparseable baseUrl', () {
+      final doc = html_parser.parse(
+        '<html><body><a class="next" href="/page/2/">Next</a></body></html>',
+      );
+      expect(extractEnabledLinkUrl(doc, '.next', baseUrl: '::bad::'), isNull);
+    });
+
     test('fallback scan without last evidence keeps totalPages null', () {
       final result = _run(
         '<html><body>$_card'
@@ -171,11 +299,7 @@ void main() {
       );
       final el = doc.querySelector('.card')!;
       final fields = extractElementFields(parser, el, {
-        'genres': {
-          'selector': '.genres',
-          'multi': true,
-          'splitDelimiter': ',',
-        },
+        'genres': {'selector': '.genres', 'multi': true, 'splitDelimiter': ','},
       }, 'https://site.test');
       expect(fields['genres'], ['Action', 'Adventure', 'Fantasy', 'Shounen']);
     });
@@ -187,10 +311,7 @@ void main() {
         '</body></html>',
       );
       final fields = extractDocumentFields(parser, doc, {
-        'genres': {
-          'selector': '.genres',
-          'splitDelimiter': ',',
-        },
+        'genres': {'selector': '.genres', 'splitDelimiter': ','},
       }, 'https://site.test');
       expect(fields['genres'], ['Action', 'Adventure', 'Fantasy']);
     });
