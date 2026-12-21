@@ -934,6 +934,8 @@ class KuronNativePlugin :
                     val timeoutMs = call.argument<Number>("timeoutMs")?.toLong() ?: 15000L
                     @Suppress("UNCHECKED_CAST")
                     val allowedHosts = call.argument<List<String>>("allowedHosts") ?: emptyList()
+                    @Suppress("UNCHECKED_CAST")
+                    val extraAdHosts = call.argument<List<String>>("extraAdHosts") ?: emptyList()
                     val profile = call.argument<String>("profile")
                     val requestId = call.argument<String>("requestId")
                     val handler = proxyWebViewHandler
@@ -944,6 +946,7 @@ class KuronNativePlugin :
                         headers = headers,
                         timeoutMs = timeoutMs,
                         allowedHosts = allowedHosts,
+                        extraAdHosts = extraAdHosts,
                         profile = profile,
                         requestId = requestId,
                     ) { streams ->

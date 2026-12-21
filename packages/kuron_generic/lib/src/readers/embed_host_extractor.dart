@@ -48,8 +48,16 @@ class EmbedHostExtractor {
 
   /// Classifies direct media separately from embed pages, which need fetching.
   static VideoStreamKind? directMediaKind(Uri uri) {
-    final path = uri.path.toLowerCase();
+    var path = uri.path.toLowerCase();
+    // Tokenized direct links trail a slash after the extension
+    // (`.../4294.mp4/?v-acctoken=...`); strip it like
+    // `VideoStreamSource.inferKindFromUrl` so they classify as media,
+    // not embed pages. `path` excludes the query, so `?` needs no handling.
+    while (path.endsWith('/') && path.length > 1) {
+      path = path.substring(0, path.length - 1);
+    }
     if (path.endsWith('.m3u8')) return VideoStreamKind.hls;
+    if (path.endsWith('.mpd')) return VideoStreamKind.dash;
     if (path.endsWith('.mp4') || path.endsWith('.webm')) {
       return VideoStreamKind.progressive;
     }

@@ -101,7 +101,7 @@ class ReaderImageResolver {
   );
 
   static final _videoUrlPattern = RegExp(
-    r'''["'(]\s*((?:https?:)?//[^"' <>\s]+\.(?:m3u8|mpd|mp4|webm|mov)(?:\?[^"' <>\s]*)?)''',
+    r'''["'(]\s*((?:https?:)?//[^"' <>\s]+\.(?:m3u8|mpd|mp4|webm|mov)(?:/\?[^"' <>\s]*|\?[^"' <>\s]*)?)''',
     caseSensitive: false,
   );
 
@@ -113,7 +113,8 @@ class ReaderImageResolver {
     caseSensitive: false,
   );
 
-  static final _videoExtPattern = RegExp(r'\.(m3u8|mpd|mp4|webm|mov)$');
+  // Optional trailing slash: tokenized links look like `.../4294.mp4/?token=`.
+  static final _videoExtPattern = RegExp(r'\.(m3u8|mpd|mp4|webm|mov)/?$');
 
   static final _imageExtPattern = RegExp(
     r'\.(jpg|jpeg|webp|png|gif)$|\d+t\.(jpg|jpeg|webp|png|gif)$',

@@ -389,6 +389,9 @@ class ProxyWebViewHandler(
         headers: Map<String, String> = emptyMap(),
         timeoutMs: Long = 15000L,
         allowedHosts: List<String> = emptyList(),
+        // Explicit ad hosts win over [allowedHosts] in [AdBlocker.isStreamAd];
+        // empty (Dart does not send it yet) keeps prior sniff behavior.
+        extraAdHosts: List<String> = emptyList(),
         profile: String? = null,
         requestId: String? = null,
         onResult: (List<Map<String, Any?>>) -> Unit,
@@ -415,6 +418,10 @@ class ProxyWebViewHandler(
                 .map { it.trim().lowercase() }
                 .filter { it.isNotEmpty() }
                 .toMutableSet()
+            val extraAdSet = extraAdHosts
+                .map { it.trim().lowercase() }
+                .filter { it.isNotEmpty() }
+                .toSet()
             runCatching { android.net.Uri.parse(url).host?.lowercase() }
                 .getOrNull()
                 ?.takeIf { it.isNotEmpty() }
@@ -543,7 +550,7 @@ class ProxyWebViewHandler(
                     ) {
                         return true
                     }
-                    return AdBlocker.isStreamAd(targetUri.toString(), allowedSet)
+                    return AdBlocker.isStreamAd(targetUri.toString(), allowedSet, extraAdSet)
                 }
 
                 override fun onPageStarted(
@@ -707,7 +714,7 @@ class ProxyWebViewHandler(
                     request: WebResourceRequest?,
                 ): WebResourceResponse? {
                     val reqUrl = request?.url?.toString() ?: return null
-                    if (AdBlocker.isStreamAd(reqUrl, allowedSet)) {
+                    if (AdBlocker.isStreamAd(reqUrl, allowedSet, extraAdSet)) {
                         return AdBlocker.createEmptyResponse()
                     }
                     if (!settled() && isSubtitleCandidate(reqUrl)) {
@@ -827,7 +834,9 @@ class ProxyWebViewHandler(
         private const val TIMEOUT_SECONDS = 120L
         private const val M3U8_SETTLE_DELAY_MS = 2500L
         private const val MEDIA_SETTLE_DELAY_MS = 1500L
-        private val STREAM_URL_REGEX = Regex("""\.(m3u8|mpd|mp4|webm)(\?|$)""", RegexOption.IGNORE_CASE)
+        // Optional "/" before the query: tokenized links look like
+        // `.../4294.mp4/?v-acctoken=...` and must still sniff as media.
+        internal val STREAM_URL_REGEX = Regex("""\.(m3u8|mpd|mp4|webm)/?(?:\?|$)""", RegexOption.IGNORE_CASE)
         private val SUBTITLE_URL_REGEX = Regex("""\.(ass|vtt|srt)(\?|$)""", RegexOption.IGNORE_CASE)
         private val HANIME_HLS_REGEX = Regex("""^https?://[^/]*hanime\.tv/hls/[^/?#]+/[^?#]+""", RegexOption.IGNORE_CASE)
         private val EXTENSIONLESS_SUB_REGEX = Regex("""/(?:sub|subs|subtitle|subtitles|caption|captions|vtt)/[^/?#]+""", RegexOption.IGNORE_CASE)

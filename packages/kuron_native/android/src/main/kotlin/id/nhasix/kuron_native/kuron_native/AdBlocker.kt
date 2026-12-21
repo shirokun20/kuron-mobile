@@ -129,6 +129,16 @@ object AdBlocker {
         val uri = runCatching { Uri.parse(url) }.getOrNull() ?: return false
         val host = uri.host?.lowercase()?.takeIf { it.isNotEmpty() } ?: return false
 
+        // Explicitly excluded ad hosts win over the allowedHosts bypass:
+        // an ad subdomain of an allowed CDN must still be blocked.
+        if (extraAdHosts.any { raw ->
+                val domain = raw.trim().lowercase().removePrefix(".")
+                domain.isNotEmpty() && (host == domain || host.endsWith(".$domain"))
+            }
+        ) {
+            return true
+        }
+
         // Honor allowedHosts bypass so the source's own domain/CDN is never blocked.
         val isAllowed = allowedHosts.any { raw ->
             val domain = raw.trim().lowercase().removePrefix(".")
@@ -137,13 +147,6 @@ object AdBlocker {
         if (isAllowed) return false
 
         if (STREAM_AD_HOSTS.any { d -> host == d || host.endsWith(".$d") }) {
-            return true
-        }
-        if (extraAdHosts.any { raw ->
-                val domain = raw.trim().lowercase().removePrefix(".")
-                domain.isNotEmpty() && (host == domain || host.endsWith(".$domain"))
-            }
-        ) {
             return true
         }
 

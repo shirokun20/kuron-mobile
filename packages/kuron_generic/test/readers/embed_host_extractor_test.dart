@@ -34,6 +34,56 @@ void main() {
       );
     });
 
+    test('directMediaKind tolerates trailing slash after extension', () {
+      // Tokenized HentaiMoon link: slash between extension and query.
+      expect(
+        EmbedHostExtractor.directMediaKind(
+          Uri.parse(
+            'https://hentai-moon.com/get_file/1/abc/4294.mp4/?v-acctoken=xyz',
+          ),
+        ),
+        VideoStreamKind.progressive,
+      );
+      expect(
+        EmbedHostExtractor.directMediaKind(
+          Uri.parse('https://cdn.example.com/master.m3u8/?token=xyz'),
+        ),
+        VideoStreamKind.hls,
+      );
+      expect(
+        EmbedHostExtractor.directMediaKind(
+          Uri.parse('https://cdn.example.com/manifest.mpd/?token=xyz'),
+        ),
+        VideoStreamKind.dash,
+      );
+      expect(
+        EmbedHostExtractor.directMediaKind(
+          Uri.parse('https://cdn.example.com/clip.webm/?token=xyz'),
+        ),
+        VideoStreamKind.progressive,
+      );
+      // Bare extensions still classify.
+      expect(
+        EmbedHostExtractor.directMediaKind(
+          Uri.parse('https://cdn.example.com/clip.mp4?token=xyz'),
+        ),
+        VideoStreamKind.progressive,
+      );
+      // Embed pages and look-alike suffixes are not direct media.
+      expect(
+        EmbedHostExtractor.directMediaKind(
+          Uri.parse('https://cdn.example.com/4294.mp4.html'),
+        ),
+        isNull,
+      );
+      expect(
+        EmbedHostExtractor.directMediaKind(
+          Uri.parse('https://example.com/watch/4294'),
+        ),
+        isNull,
+      );
+    });
+
     test('extracts direct MP4 and SRT subtitle from nhplayer.com', () async {
       final dio = Dio();
       // base64("https://r2.1hanime.com/ep1.mp4|1796658933|hash")

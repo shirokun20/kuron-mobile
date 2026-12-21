@@ -20,6 +20,21 @@ void main() {
       expect(r.decodeBase64('!!!not-base64!!!'), isNull);
     });
 
+    test('extractChapterVideoUrls keeps tokenized trailing-slash media URL', () {
+      final r = _resolver();
+      const html =
+          '<script>var u="https://hentai-moon.com/get_file/1/abc/4294.mp4/?v-acctoken=xyz";</script>';
+      expect(r.extractChapterVideoUrls(html), [
+        'https://hentai-moon.com/get_file/1/abc/4294.mp4/?v-acctoken=xyz',
+      ]);
+      expect(
+        r.extractChapterVideoUrls(
+          '<a href="https://cdn.example.com/clip.mp4?token=xyz">x</a>',
+        ),
+        ['https://cdn.example.com/clip.mp4?token=xyz'],
+      );
+    });
+
     test('decodeMaybeBase64Url passes https through, decodes, drops junk', () {
       final r = _resolver();
       expect(r.decodeMaybeBase64Url('https://a/1.jpg'), 'https://a/1.jpg');
