@@ -1018,7 +1018,15 @@ String? extractEnabledLinkUrl(
   final parentClass = link.parent?.attributes['class'] ?? '';
   if (parentClass.contains('disabled')) return null;
 
-  final candidate = href.isNotEmpty && href != '#' ? href : hxGet;
+  // A fragment-only href (`#search`) is an in-page anchor, not a next-page
+  // URL: resolving it against the current page would re-fetch this page.
+  // Prefer a real `hx-get` target; otherwise return null so callers fall
+  // through to their explicit `{page}` template (`hasEnabledLink` still
+  // reports the enabled Next element, preserving `hasNext`).
+  final candidate = href.isNotEmpty && href != '#' && !href.startsWith('#')
+      ? href
+      : hxGet;
+  if (candidate.isEmpty || candidate.startsWith('#')) return null;
   final baseUri = Uri.tryParse(baseUrl);
   if (baseUri == null || !baseUri.hasScheme || baseUri.host.isEmpty) {
     return null;

@@ -542,7 +542,15 @@ extension _GenericScraperBrowse on GenericScraperAdapter {
         '$_sourceId list parse: mapped ${items.length}/${rawItems.length} items for $url',
       );
 
-      final nextPageUrl = parsed['nextPageUrl'] as String?;
+      final rawNextPageUrl = parsed['nextPageUrl'] as String?;
+      // Defense in depth: never cache/return a cursor that is this page
+      // itself (ignoring fragment) — it would repeat this page forever.
+      // `hasNext` is untouched, so callers fall through to `{page}`.
+      final nextPageUrl =
+          rawNextPageUrl != null &&
+              !_isSameUrlIgnoringFragment(rawNextPageUrl, url)
+          ? rawNextPageUrl
+          : null;
       // `pagination.mode=paged` and enabled-link signals arrive precomputed
       // from the isolate; the overlap guard below still runs on the caller.
       var hasNext = (parsed['hasNextByLink'] as bool?) ?? false;
@@ -557,8 +565,7 @@ extension _GenericScraperBrowse on GenericScraperAdapter {
       final prevIds = _prevPageIds[overlapKey];
       final currentIds = items.map((item) => item.id).toSet();
       final overlapGuard =
-          (paginationConfig['overlapGuard'] as Map?)
-              ?.cast<String, dynamic>() ??
+          (paginationConfig['overlapGuard'] as Map?)?.cast<String, dynamic>() ??
           const <String, dynamic>{};
       final guardEnabled = (overlapGuard['enabled'] as bool?) ?? true;
       if (currentPage > 1 &&
@@ -714,6 +721,16 @@ extension _GenericScraperBrowse on GenericScraperAdapter {
 
   String _paginationCacheEntryKey(String cacheKey, int page) {
     return '$cacheKey|page=$page';
+  }
+
+  bool _isSameUrlIgnoringFragment(String a, String b) {
+    final aUri = Uri.tryParse(a);
+    final bUri = Uri.tryParse(b);
+    if (aUri == null || bUri == null) {
+      String stripFragment(String v) => v.split('#').first;
+      return stripFragment(a) == stripFragment(b);
+    }
+    return aUri.replace(fragment: '') == bUri.replace(fragment: '');
   }
 
   // Tries to prime cursor pagination for [page] > 1 and returns the cached
