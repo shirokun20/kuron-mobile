@@ -846,6 +846,12 @@ void main() {
     test('non-URL input degrades to a stable key instead of throwing', () {
       expect(key('not a url'), equals(key('not a url')));
     });
+
+    test('literal spaces and %20 produce the same key', () {
+      const raw = 'https://s1.hendata.com/gallery/a b/page 1.jpg';
+      const enc = 'https://s1.hendata.com/gallery/a%20b/page%201.jpg';
+      expect(key(raw), equals(key(enc)));
+    });
   });
 
   group('nhentai mirror rotation keeps one disk cache key', () {

@@ -226,7 +226,7 @@ class ContentRepositoryImpl implements ContentRepository {
 
     return requestDeduplicationService.deduplicate(
       requestKey,
-      () async {
+      (CancelToken _) async {
         try {
           _logger.i('Getting content detail for ID: ${contentId.value}');
 

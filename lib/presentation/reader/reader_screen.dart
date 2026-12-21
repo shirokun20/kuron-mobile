@@ -1092,20 +1092,25 @@ class _ReaderScreenState extends State<ReaderScreen>
           LocalImagePreloader.getLocalImagePath(
             effectiveContentIdForDecode,
             targetPage,
-          ).then((localPath) {
+          ).then((localPath) async {
             if (decodeStale()) return;
             final ImageProvider provider;
             if (localPath != null) {
               provider = ExtendedFileImageProvider(File(localPath));
             } else {
-              // Same stable disk key the reader widget renders with, so a
-              // fallback-path precache warms the same disk entry instead of
-              // a second file keyed by the raw (possibly rotated) URL.
-              provider = ExtendedNetworkImageProvider(
+              // Disk-only guard: a network precache here bypasses the
+              // repo/dedup download path and competes with the visible
+              // page's own load for the same bytes. Warm the decode
+              // only when the image is already in the shared
+              // ExtendedImage disk cache (same stable key the widget
+              // renders with, so file provider == widget entry);
+              // otherwise skip — the widget/repo path owns the fetch.
+              final cachedFile = await getCachedImageFile(
                 url,
-                headers: prefetchHeaders,
                 cacheKey: ExtendedImageReaderWidget.stableReaderCacheKey(url),
               );
+              if (decodeStale() || cachedFile == null) return;
+              provider = ExtendedFileImageProvider(cachedFile);
             }
             // Direct mounted guard for the lint: decodeStale() above already
             // checks mounted, but the analyzer cannot see through the helper.

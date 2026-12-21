@@ -766,6 +766,7 @@ extension _GenericScraperReader on GenericScraperAdapter {
         );
       }
 
+      var scriptJsonSucceeded = false;
       if (imageUrls.isEmpty) {
         final imagesDef = readerConfig['images'];
         if (imagesDef != null) {
@@ -786,6 +787,7 @@ extension _GenericScraperReader on GenericScraperAdapter {
                   .map((u) => _readerImages.sanitizeImageUrl(u))
                   .map((u) => _urlBuilder.resolve(u, const {}))
                   .toList();
+              scriptJsonSucceeded = imageUrls.isNotEmpty;
             }
             var sel = imageUrls.isEmpty
                 ? _readerImages.fieldDefToSelector(defMap)
@@ -852,7 +854,13 @@ extension _GenericScraperReader on GenericScraperAdapter {
           }
         }
       }
-      if (pagNextSel != null && pagNextSel.isNotEmpty && imageUrls.isNotEmpty) {
+      // scriptJson already returned the full page list: crawling
+      // sequential pagination sub-pages would only re-fetch and append
+      // duplicates, so the BFS below is skipped entirely in that case.
+      if (!scriptJsonSucceeded &&
+          pagNextSel != null &&
+          pagNextSel.isNotEmpty &&
+          imageUrls.isNotEmpty) {
         try {
           // Build selector for image extraction on sub-pages (same as above with container prefix)
           FieldSelector? pagImageSel;

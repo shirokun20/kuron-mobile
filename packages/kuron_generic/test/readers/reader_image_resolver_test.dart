@@ -114,6 +114,18 @@ void main() {
       );
     });
 
+    test('sanitize encodes literal spaces so cache keys align', () {
+      final r = _resolver();
+      expect(
+        r.sanitizeImageUrl('https://s1.hendata.com/a b/c d.jpg'),
+        'https://s1.hendata.com/a%20b/c%20d.jpg',
+      );
+      expect(
+        r.sanitizeImageUrl('https://s1.hendata.com/a%20b/c%20d.jpg'),
+        'https://s1.hendata.com/a%20b/c%20d.jpg',
+      );
+    });
+
     test('normalize expands json arrays and dedups', () {
       final r = _resolver();
       expect(

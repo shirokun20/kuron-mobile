@@ -263,6 +263,10 @@ String sanitizeImageUrl(String value, String baseUrl) {
     }
   }
 
+  // Literal spaces are invalid in a URL and fork cache keys (raw space
+  // vs %20 md5s differ); encode consistently at ingestion.
+  cleaned = cleaned.replaceAll(' ', '%20');
+
   return cleaned;
 }
 

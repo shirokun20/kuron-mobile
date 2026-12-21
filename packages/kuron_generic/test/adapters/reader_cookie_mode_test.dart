@@ -25,47 +25,46 @@ String _jsondataHtml(int count) {
       '</body></html>';
 }
 
-const _onePageHtml = '<html><body>'
+const _onePageHtml =
+    '<html><body>'
     '<div class="image-show"><img src="https://cdn.example.com/1.jpg" /></div>'
     '<div class="next"><a href="/my-slug-18117/read/2/">Next</a></div>'
     '</body></html>';
 
-const _page2Html = '<html><body>'
+const _page2Html =
+    '<html><body>'
     '<div class="image-show"><img src="https://cdn.example.com/2.jpg" /></div>'
     '</body></html>';
 
 Map<String, Object?> _config({bool withCookies = true}) => {
-      'source': 'hentaikun',
-      'baseUrl': _baseUrl,
-      'scraper': {
-        'urlPatterns': {
-          'detail': '/{id}/',
-          'chapter': '/{id}/read/',
+  'source': 'hentaikun',
+  'baseUrl': _baseUrl,
+  'scraper': {
+    'urlPatterns': {'detail': '/{id}/', 'chapter': '/{id}/read/'},
+    'selectors': {
+      'reader': {
+        // `{slug}` = last path segment: live hentaikun cookie name is the
+        // bare slug (`<slug>/read=2`), while chapter ids carry the
+        // category prefix (`original-doujins-series/<slug>`).
+        if (withCookies) 'cookies': {'{slug}/read': '2'},
+        'images': {
+          'scriptJson': {'id': 'jsondata', 'items': ''},
+          'selector': '.image-show img',
+          'attribute': 'src',
         },
-        'selectors': {
-          'reader': {
-            // `{slug}` = last path segment: live hentaikun cookie name is the
-            // bare slug (`<slug>/read=2`), while chapter ids carry the
-            // category prefix (`original-doujins-series/<slug>`).
-            if (withCookies) 'cookies': {'{slug}/read': '2'},
-            'images': {
-              'scriptJson': {'id': 'jsondata', 'items': ''},
-              'selector': '.image-show img',
-              'attribute': 'src',
-            },
-            'pagination': {'next': 'div.next a', 'maxPages': 100},
-          },
-        },
+        'pagination': {'next': 'div.next a', 'maxPages': 100},
       },
-    };
+    },
+  },
+};
 
 GenericScraperAdapter _buildAdapter(Dio dio) => GenericScraperAdapter(
-      dio: dio,
-      urlBuilder: const GenericUrlBuilder(baseUrl: _baseUrl),
-      parser: GenericHtmlParser(logger: Logger(level: Level.off)),
-      logger: Logger(level: Level.off),
-      sourceId: 'hentaikun',
-    );
+  dio: dio,
+  urlBuilder: const GenericUrlBuilder(baseUrl: _baseUrl),
+  parser: GenericHtmlParser(logger: Logger(level: Level.off)),
+  logger: Logger(level: Level.off),
+  sourceId: 'hentaikun',
+);
 
 void main() {
   group('fetchChapterImages() — reader.cookies', () {
@@ -92,12 +91,16 @@ void main() {
     void mockChapter(String body) {
       dioAdapter.onGet(
         '$_baseUrl/$_slug/read/',
-        (s) => s.replyCallback(200, (options) {
-          requestedCookies.add(cookieOf(options));
-          return body;
-        }, headers: {
-          Headers.contentTypeHeader: ['text/html; charset=utf-8'],
-        }),
+        (s) => s.replyCallback(
+          200,
+          (options) {
+            requestedCookies.add(cookieOf(options));
+            return body;
+          },
+          headers: {
+            Headers.contentTypeHeader: ['text/html; charset=utf-8'],
+          },
+        ),
       );
     }
 
@@ -111,24 +114,31 @@ void main() {
       expect(requestedCookies, ['$_slug/read=2']);
     });
 
-    test('full-path chapter id sends bare-slug cookie (live hentaikun)', () async {
-      const fullId = 'original-doujins-series/$_slug';
-      dioAdapter.onGet(
-        '$_baseUrl/$fullId/read/',
-        (s) => s.replyCallback(200, (options) {
-          requestedCookies.add(cookieOf(options));
-          return _jsondataHtml(86);
-        }, headers: {
-          Headers.contentTypeHeader: ['text/html; charset=utf-8'],
-        }),
-      );
+    test(
+      'full-path chapter id sends bare-slug cookie (live hentaikun)',
+      () async {
+        const fullId = 'original-doujins-series/$_slug';
+        dioAdapter.onGet(
+          '$_baseUrl/$fullId/read/',
+          (s) => s.replyCallback(
+            200,
+            (options) {
+              requestedCookies.add(cookieOf(options));
+              return _jsondataHtml(86);
+            },
+            headers: {
+              Headers.contentTypeHeader: ['text/html; charset=utf-8'],
+            },
+          ),
+        );
 
-      final chapter = await adapter.fetchChapterImages(fullId, _config());
+        final chapter = await adapter.fetchChapterImages(fullId, _config());
 
-      expect(chapter, isNotNull);
-      expect(chapter!.images, hasLength(86));
-      expect(requestedCookies, ['$_slug/read=2']);
-    });
+        expect(chapter, isNotNull);
+        expect(chapter!.images, hasLength(86));
+        expect(requestedCookies, ['$_slug/read=2']);
+      },
+    );
 
     test('sends no Cookie header when block is absent', () async {
       mockChapter(_jsondataHtml(25));
@@ -147,12 +157,16 @@ void main() {
       mockChapter(_onePageHtml);
       dioAdapter.onGet(
         '$_baseUrl/$_slug/read/2/',
-        (s) => s.replyCallback(200, (options) {
-          requestedCookies.add(cookieOf(options));
-          return _page2Html;
-        }, headers: {
-          Headers.contentTypeHeader: ['text/html; charset=utf-8'],
-        }),
+        (s) => s.replyCallback(
+          200,
+          (options) {
+            requestedCookies.add(cookieOf(options));
+            return _page2Html;
+          },
+          headers: {
+            Headers.contentTypeHeader: ['text/html; charset=utf-8'],
+          },
+        ),
       );
 
       final chapter = await adapter.fetchChapterImages(_slug, _config());
@@ -167,13 +181,55 @@ void main() {
       );
     });
 
+    test(
+      'scriptJson success skips pagination BFS even if div.next exists',
+      () async {
+        var paginationHits = 0;
+        final scriptUrls = [
+          for (var i = 1; i <= 3; i++) '"https://cdn.example.com/$i.jpg"',
+        ];
+        mockChapter(
+          '<html><body><script>var jsondata=[${scriptUrls.join(',')}];</script>'
+          '<div class="next"><a href="/$_slug/read/2/">Next</a></div>'
+          '</body></html>',
+        );
+        dioAdapter.onGet(
+          '$_baseUrl/$_slug/read/2/',
+          (s) => s.replyCallback(
+            200,
+            (options) {
+              paginationHits++;
+              return _page2Html;
+            },
+            headers: {
+              Headers.contentTypeHeader: ['text/html; charset=utf-8'],
+            },
+          ),
+        );
+
+        final chapter = await adapter.fetchChapterImages(_slug, _config());
+
+        expect(
+          paginationHits,
+          0,
+          reason: 'scriptJson already returned images; BFS must not crawl',
+        );
+        expect(chapter, isNotNull);
+        expect(chapter!.images, hasLength(3));
+      },
+    );
+
     test('missing jsondata falls back to images selector', () async {
       mockChapter(_onePageHtml);
       dioAdapter.onGet(
         '$_baseUrl/$_slug/read/2/',
-        (s) => s.reply(200, _page2Html, headers: {
-          Headers.contentTypeHeader: ['text/html; charset=utf-8'],
-        }),
+        (s) => s.reply(
+          200,
+          _page2Html,
+          headers: {
+            Headers.contentTypeHeader: ['text/html; charset=utf-8'],
+          },
+        ),
       );
 
       final chapter = await adapter.fetchChapterImages(_slug, _config());

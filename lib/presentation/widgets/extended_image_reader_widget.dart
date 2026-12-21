@@ -223,7 +223,9 @@ class ExtendedImageReaderWidget extends StatefulWidget {
   /// one host. Query strings are preserved — they can address content.
   static String canonicalReaderCacheUrl(String url) {
     final withoutPipe = url.split('|').first;
-    final withoutFragment = withoutPipe.split('#').first;
+    // Encode literal spaces explicitly so raw-space and %20 forms of the
+    // same URL always produce one cache key (repo lookup does the same).
+    final withoutFragment = withoutPipe.split('#').first.replaceAll(' ', '%20');
     final uri = Uri.tryParse(withoutFragment);
     if (uri == null || !uri.hasAuthority) return withoutFragment;
     var host = uri.host.toLowerCase();
@@ -1699,6 +1701,8 @@ class _ExtendedImageReaderWidgetState extends State<ExtendedImageReaderWidget>
       // CDN subdomains, mirrored CDNs) while the bytes stay identical.
       // Without this, scroll-back re-downloads instead of hitting disk.
       cacheKey: ExtendedImageReaderWidget.stableReaderCacheKey(url),
+      // Finite bound: a stalled fallback load can never spin forever.
+      timeLimit: const Duration(seconds: 45),
       fit: _getAdaptiveBoxFit(),
       //  ALL static images use FilterQuality.low (bilinear) —
       // cacheWidth at display size makes nearest-neighbor (none) acceptable.

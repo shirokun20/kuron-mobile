@@ -28,7 +28,9 @@ typedef ReaderImageLegacyLookup = Future<String?> Function(String url);
 
 /// Signature for a local preloader-cache lookup returning a file path or null.
 typedef ReaderImageLocalLookup = Future<String?> Function(
-    String contentId, int pageNumber);
+  String contentId,
+  int pageNumber,
+);
 
 /// Default streaming download implementation — writes to the canonical cache
 /// slot (same location [LocalImagePreloader.getLocalImagePath] scans), so the
@@ -54,7 +56,10 @@ Future<String?> _defaultStreamingDownload({
 /// second cache engine is kept alive for reader images.
 Future<String?> _defaultLegacyLookup(String url) async {
   try {
-    final file = await getCachedImageFile(url);
+    // Widget disk entries are keyed by md5 of the canonical (%20-encoded)
+    // URL via stableReaderCacheKey; a literal-space URL would md5-miss
+    // here. Encode spaces consistently so repo lookup == widget store.
+    final file = await getCachedImageFile(url.replaceAll(' ', '%20'));
     if (file != null && await file.exists()) return file.path;
   } catch (_) {}
   return null;
@@ -81,10 +86,10 @@ class ReaderImageRepositoryImpl implements ReaderImageRepository {
     ReaderImageLegacyLookup? legacyLookup,
     ReaderImageLocalLookup? localLookup,
     this.registry,
-  })  : _dedup = dedup ?? RequestDeduplicationService(),
-        _networkDownload = networkDownload ?? _defaultStreamingDownload,
-        _legacyLookup = legacyLookup ?? _defaultLegacyLookup,
-        _localLookup = localLookup ?? _defaultLocalLookup;
+  }) : _dedup = dedup ?? RequestDeduplicationService(),
+       _networkDownload = networkDownload ?? _defaultStreamingDownload,
+       _legacyLookup = legacyLookup ?? _defaultLegacyLookup,
+       _localLookup = localLookup ?? _defaultLocalLookup;
 
   final Logger _logger;
   final RequestDeduplicationService _dedup;
@@ -114,7 +119,9 @@ class ReaderImageRepositoryImpl implements ReaderImageRepository {
         return ReadyFromDisk(path: localPath);
       }
       return FailedPage(
-          reason: 'local file not found: $localPath', originalUrl: url);
+        reason: 'local file not found: $localPath',
+        originalUrl: url,
+      );
     }
 
     // 1) Offline download / preloader cache (header-sniffed: a corrupt slot
@@ -133,7 +140,8 @@ class ReaderImageRepositoryImpl implements ReaderImageRepository {
           // Per-file-hit log: debug-gated, stripped in release (hot path).
           if (kDebugMode) {
             _logger.d(
-                '[ReaderImage] disk hit content=$contentId page=$pageNumber -> $localPath');
+              '[ReaderImage] disk hit content=$contentId page=$pageNumber -> $localPath',
+            );
           }
           return ReadyFromDisk(path: localPath);
         }
@@ -159,25 +167,33 @@ class ReaderImageRepositoryImpl implements ReaderImageRepository {
     }
 
     // 3) Network download (deduped + streamed to canonical).
-    final effectiveHeaders = headers ??
+    final effectiveHeaders =
+        headers ??
         (sourceId != null && sourceId.isNotEmpty
-            ? registry?.getSource(sourceId)?.getImageDownloadHeaders(imageUrl: url)
+            ? registry
+                  ?.getSource(sourceId)
+                  ?.getImageDownloadHeaders(imageUrl: url)
             : null);
-    final requestKey = 'pageimg:$url';
+    final requestKey = 'pageimg:${url.replaceAll(' ', '%20')}';
+    // The dedup-owned shared token (not the caller token) drives the
+    // transport: dedup cancels it on the 45 s timeout or when the last
+    // waiter leaves, so Cronet actually stops instead of a bare
+    // Future.timeout abandoning the download mid-flight.
     final deduped = _dedup.deduplicate<String?>(
       requestKey,
-      () => _networkDownload(
+      (sharedToken) => _networkDownload(
         url: url,
         contentId: contentId,
         pageNumber: pageNumber,
         headers: effectiveHeaders,
-        cancelToken: cancelToken,
+        cancelToken: sharedToken,
       ),
+      timeout: const Duration(seconds: 45),
       cancelToken: cancelToken,
     );
 
     try {
-      final path = await deduped.timeout(const Duration(seconds: 45));
+      final path = await deduped;
       if (path != null && await _fileExists(File(path))) {
         if (kDebugMode) {
           _logger.d('[ReaderImage] network OK -> $path');
@@ -185,7 +201,9 @@ class ReaderImageRepositoryImpl implements ReaderImageRepository {
         return ReadyFresh(path: path);
       }
       return FailedPage(
-          reason: 'download produced no file for $url', originalUrl: url);
+        reason: 'download produced no file for $url',
+        originalUrl: url,
+      );
     } catch (e) {
       if (e is DioException && e.type == DioExceptionType.cancel) {
         if (kDebugMode) {
@@ -226,8 +244,9 @@ class ReaderImageRepositoryImpl implements ReaderImageRepository {
     required int pageNumber,
   }) async {
     try {
-      final imagesDir =
-          Directory(await LocalImagePreloader.getImagesFolderPath(contentId));
+      final imagesDir = Directory(
+        await LocalImagePreloader.getImagesFolderPath(contentId),
+      );
       await imagesDir.create(recursive: true);
       final extension = p.extension(legacyPath);
       final target = '${imagesDir.path}/page_$pageNumber$extension';

@@ -2,6 +2,7 @@ import 'package:dio/dio.dart';
 import 'package:flutter/foundation.dart';
 import 'package:native_dio_adapter/native_dio_adapter.dart';
 import 'package:logger/logger.dart';
+
 import '../di/service_locator.dart';
 
 /// Terminal adapter installed on a scoped client at dispose time.
@@ -68,7 +69,8 @@ class HttpClientManager {
     Duration? timeout,
     String? userAgent,
   }) {
-    _logger = logger ??
+    _logger =
+        logger ??
         (() {
           try {
             return getIt<Logger>();
@@ -78,8 +80,9 @@ class HttpClientManager {
         })();
 
     if (_httpClient != null) {
-      _logger
-          ?.d('HTTP client already initialized, returning existing instance');
+      _logger?.d(
+        'HTTP client already initialized, returning existing instance',
+      );
       return _httpClient!;
     }
 
@@ -89,13 +92,12 @@ class HttpClientManager {
 
     // Configure default options
     _httpClient!.options.headers = {
-      'User-Agent': userAgent ??
+      'User-Agent':
+          userAgent ??
           'Kuron/unknown (+https://github.com/shirokun20/nhasixapp)',
-      'Accept':
-          'text/html,application/xhtml+xml,application/xml;q=0.9,image/avif,image/webp,image/apng,*/*;q=0.8',
+      'Accept': 'text/html,application/xhtml+xml,application/xml;q=0.9,image/avif,image/webp,image/apng,*/*;q=0.8',
       'Accept-Language': 'en-US,en;q=0.9',
       'DNT': '1',
-      'Connection': 'keep-alive',
       'Upgrade-Insecure-Requests': '1',
       // 'Cookie': 'csrftoken=8FfRKO5iEnVwVfO3zzR2B7IDxHZUw674; session-affinity=1754401765.457.1635.890657|5438e073fbb56fb7666a0126dc9d5e81'
     };
@@ -208,10 +210,7 @@ class HttpClientManager {
       connectTimeout: timeout ?? base.connectTimeout,
       receiveTimeout: timeout ?? base.receiveTimeout,
       sendTimeout: timeout ?? base.sendTimeout,
-      headers: <String, dynamic>{
-        ...base.headers,
-        ...?extraHeaders,
-      },
+      headers: <String, dynamic>{...base.headers, ...?extraHeaders},
     );
     final scoped = Dio(options)
       ..httpClientAdapter = _httpClient!.httpClientAdapter;
@@ -354,7 +353,8 @@ class HttpClientManager {
   // WARNING: This should only be used in tests
   static void resetForTesting() {
     _logger?.w(
-        'Resetting HTTP client for testing - this should only be used in tests!');
+      'Resetting HTTP client for testing - this should only be used in tests!',
+    );
     // Route through disposeScopedClient so the shared adapter is never
     // closed per-source (the global close below owns the engine).
     for (final sourceId in _scopedClients.keys.toList(growable: false)) {
