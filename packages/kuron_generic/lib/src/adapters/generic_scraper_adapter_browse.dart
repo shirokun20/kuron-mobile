@@ -427,6 +427,13 @@ extension _GenericScraperBrowse on GenericScraperAdapter {
                 ),
               ),
             );
+      // Redirect-aware pagination base: a search URL that redirects to a
+      // canonical path (e.g. `/search/<q>/` -> `/tag/<slug>/`) must resolve
+      // relative next hrefs against the FINAL url, or page 2 repeats the
+      // search URL. Guarded to the same registrable domain (the manual
+      // redirect path in `_getWithRedirectFallback` already enforces it;
+      // Dio-internal follow-redirects get the same check here).
+      final resolvedPageUrl = _resolvedPageUrlFor(response, url);
       // Opt-in Yeshex shell decode (scraper.responseTransform): the fetched
       // document may be a base64 shell; the DOM pipeline below parses the
       // decoded HTML. Untouched when unconfigured.
@@ -446,7 +453,7 @@ extension _GenericScraperBrowse on GenericScraperAdapter {
       if (secondarySpec != null) {
         final secondaryPayload = await _fetchSecondaryPayload(
           spec: secondarySpec,
-          pageUrl: url,
+          pageUrl: resolvedPageUrl,
           pageBody: listHtml,
           rawConfig: rawConfig,
           cancelToken: cancelToken,
@@ -532,6 +539,17 @@ extension _GenericScraperBrowse on GenericScraperAdapter {
       final linksSel = paginationConfig['links'] as String?;
       final lastSel = paginationConfig['last'] as String?;
 
+      // Generic `list.scriptJson`: inline-JSON items replace the DOM
+      // cards when the payload yields any; the isolate parse above/below
+      // still runs so DOM pagination (`next`/`alt`/`links`) and the
+      // overlap/group guards keep working unchanged. Empty/unconfigured
+      // scriptJson falls back to the DOM items untouched.
+      final scriptJsonItems = _extractScriptJsonListItems(
+        listHtml,
+        listConfig,
+        resolvedPageUrl,
+      );
+
       final parsed = await extractListPageInIsolate(
         listHtml,
         job: shared.ListPageJob(
@@ -547,17 +565,19 @@ extension _GenericScraperBrowse on GenericScraperAdapter {
           pagedMode: (paginationConfig['mode'] as String?) == 'paged',
           coverFallback: listConfig['coverFallback'] as String?,
         ),
-        pageUrl: url,
+        pageUrl: resolvedPageUrl,
         baseUrl: _urlBuilder.baseUrl,
       );
       if (container == null) {
         _logger.w('$_sourceId list parse: container null for $url');
       }
 
-      final rawItems =
+      final domItems =
           (parsed['items'] as List?)?.cast<Map<String, dynamic>>() ?? const [];
+      final rawItems = scriptJsonItems ?? domItems;
       _logger.i(
-        '$_sourceId list parse: container="$container" matched ${rawItems.length} items for $url',
+        '$_sourceId list parse: container="$container" matched ${domItems.length} DOM items '
+        '(${scriptJsonItems == null ? 'dom' : 'scriptJson ${rawItems.length}'}) for $resolvedPageUrl',
       );
 
       final items = <Content>[];
@@ -581,7 +601,7 @@ extension _GenericScraperBrowse on GenericScraperAdapter {
       // `hasNext` is untouched, so callers fall through to `{page}`.
       final nextPageUrl =
           rawNextPageUrl != null &&
-              !_isSameUrlIgnoringFragment(rawNextPageUrl, url)
+              !_isSameUrlIgnoringFragment(rawNextPageUrl, resolvedPageUrl)
           ? rawNextPageUrl
           : null;
       // `pagination.mode=paged` and enabled-link signals arrive precomputed
@@ -771,6 +791,83 @@ extension _GenericScraperBrowse on GenericScraperAdapter {
 
   String _paginationCacheEntryKey(String cacheKey, int page) {
     return '$cacheKey|page=$page';
+  }
+
+  /// Final URL after redirects for list pagination extraction. Returns
+  /// [requestedUrl] unless the response's `realUri` differs AND stays on
+  /// the same registrable domain (no protocol downgrade) — a cross-domain
+  /// final URL is never trusted as a pagination base.
+  String _resolvedPageUrlFor(Response<String> response, String requestedUrl) {
+    final real = response.realUri.toString();
+    if (real.isEmpty || real == requestedUrl) return requestedUrl;
+    final target = Uri.tryParse(real);
+    final origin = Uri.tryParse(requestedUrl);
+    if (target == null ||
+        origin == null ||
+        (target.scheme != 'http' && target.scheme != 'https') ||
+        !_isAllowedRedirect(origin, target)) {
+      _logger.w(
+        '$_sourceId list parse: ignoring off-domain final URL $real '
+        'for requested $requestedUrl',
+      );
+      return requestedUrl;
+    }
+    _logger.d(
+      '$_sourceId list parse: redirect resolved $requestedUrl -> $real',
+    );
+    return real;
+  }
+
+  /// `list.scriptJson` items for [_fetchListPage], or null when the block
+  /// is unconfigured / yields nothing (DOM items then apply). Cover URLs
+  /// are resolved against the redirect-final page URL and sanitized the
+  /// same way DOM covers are.
+  List<Map<String, dynamic>>? _extractScriptJsonListItems(
+    String listHtml,
+    Map<String, dynamic> listConfig,
+    String resolvedPageUrl,
+  ) {
+    final cfg = (listConfig['scriptJson'] as Map?)?.cast<String, dynamic>();
+    if (cfg == null) return null;
+    final items = _readerImages.extractScriptJsonItems(
+      listHtml,
+      scriptId: (cfg['scriptId'] ?? cfg['id'] ?? '').toString(),
+      scriptMatch: cfg['scriptMatch']?.toString(),
+      itemsKey: (cfg['items'] ?? '').toString(),
+      fields:
+          (cfg['fields'] as Map?)?.cast<String, dynamic>() ??
+          const <String, dynamic>{},
+      maxItems: (cfg['maxItems'] as num?)?.toInt() ?? 500,
+      maxScriptBytes:
+          (cfg['maxScriptBytes'] as num?)?.toInt() ??
+          (cfg['maxBytes'] as num?)?.toInt() ??
+          2 * 1024 * 1024,
+    );
+    if (items.isEmpty) return null;
+    final pageUri = Uri.tryParse(resolvedPageUrl);
+    for (final fields in items) {
+      final cover = fields['coverUrl']?.toString() ?? '';
+      if (cover.isEmpty) continue;
+      final coverScheme = Uri.tryParse(cover)?.scheme.toLowerCase() ?? '';
+      final isAbsoluteHttp = coverScheme == 'http' || coverScheme == 'https';
+      try {
+        final resolved = isAbsoluteHttp || pageUri == null
+            ? cover
+            : pageUri.resolve(cover).toString();
+        fields['coverUrl'] = _readerImages.sanitizeImageUrl(resolved);
+      } catch (e) {
+        // A malformed cover must never abort the whole list parse; the
+        // raw value stays and downstream cover handling tolerates it.
+        _logger.w(
+          '$_sourceId scriptJson list: bad coverUrl skipped: $cover',
+          error: e,
+        );
+      }
+    }
+    _logger.i(
+      '$_sourceId list parse: scriptJson yielded ${items.length} items',
+    );
+    return items;
   }
 
   bool _isSameUrlIgnoringFragment(String a, String b) {

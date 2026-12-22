@@ -376,6 +376,114 @@ class ProxyWebViewHandler(
         }
     }
 
+    /**
+     * Bounded repeating play-trigger loop for one sniff session. Pure JVM
+     * logic over an injectable scheduler/clock so the repeat + cancellation
+     * contract is unit-testable without a Handler:
+     * - [start] fires immediately, then every interval, strictly before
+     *   [deadlineMs] (the sniff deadline); at/past the deadline it is a
+     *   no-op and the loop deactivates itself.
+     * - [onPageFinished] while active (an intermediate redirect finishing
+     *   a new page) fires [action] once immediately and keeps the single
+     *   pending loop — never a second overlapping loop.
+     * - [stop] removes the pending callback; a stale runnable that the
+     *   handler already dequeued is inert (identity-checked).
+     */
+    internal class RepeatingSniffTrigger(
+        private val intervalMs: Long,
+        private val clockMs: () -> Long,
+        private val postDelayed: (Runnable, Long) -> Unit,
+        private val removeCallbacks: (Runnable) -> Unit,
+    ) {
+        private var pending: Runnable? = null
+        private var action: (() -> Unit)? = null
+        private var deadlineMs = Long.MAX_VALUE
+
+        // Floor guards against a zero/negative interval busy-spinning
+        // the main handler until the deadline.
+        private val effectiveIntervalMs = intervalMs.coerceAtLeast(100L)
+
+        var isActive = false
+            private set
+
+        @Synchronized
+        fun start(deadlineMs: Long, action: () -> Unit) {
+            stopLocked()
+            if (clockMs() >= deadlineMs) return
+            this.deadlineMs = deadlineMs
+            this.action = action
+            isActive = true
+            scheduleLocked(delayMs = 0L)
+        }
+
+        fun onPageFinished(deadlineMs: Long, action: () -> Unit) {
+            var wasActive = false
+            var runNow = false
+            synchronized(this) {
+                wasActive = isActive
+                if (isActive) {
+                    // Redirect: run on the new page now, keep the one loop.
+                    this.action = action
+                    runNow = clockMs() < this.deadlineMs
+                }
+            }
+            // action() runs OUTSIDE the lock: it may reenter (stop/start)
+            // without deadlocking on this monitor.
+            if (wasActive) {
+                if (runNow) action()
+                return
+            }
+            start(deadlineMs, action)
+        }
+
+        @Synchronized
+        fun stop() = stopLocked()
+
+        @Synchronized
+        private fun stopLocked() {
+            pending?.let(removeCallbacks)
+            pending = null
+            action = null
+            isActive = false
+        }
+
+        @Synchronized
+        private fun scheduleLocked(delayMs: Long) {
+            val runnable = object : Runnable {
+                override fun run() {
+                    val current: (() -> Unit)?
+                    synchronized(this@RepeatingSniffTrigger) {
+                        if (!isActive || pending !== this) return
+                        pending = null
+                        if (clockMs() >= deadlineMs) {
+                            stopLocked()
+                            return
+                        }
+                        current = action
+                        if (current == null) {
+                            stopLocked()
+                            return
+                        }
+                    }
+                    // Outside the lock (reentrancy-safe): action may call
+                    // stop()/start(); the re-check below then observes the
+                    // new state instead of scheduling a duplicate loop.
+                    current?.invoke()
+                    synchronized(this@RepeatingSniffTrigger) {
+                        if (!isActive || pending != null) return
+                        if (clockMs() >= deadlineMs) {
+                            stopLocked()
+                            return
+                        }
+                        scheduleLocked(effectiveIntervalMs)
+                    }
+                }
+            }
+            pending = runnable
+            postDelayed(runnable, delayMs)
+        }
+    }
+
     private val sniffCoordinator = SniffSessionCoordinator()
     private val sniffSeq = AtomicLong(0L)
 
@@ -446,12 +554,26 @@ class ProxyWebViewHandler(
             var settleRunnable: Runnable? = null
             var m3u8Scheduled = false
 
+            // Bounded repeating play trigger, capped by the sniff deadline
+            // (assigned just before loadUrl, below — onPageFinished can
+            // only fire after load). Stopped by destroyWebView on every
+            // settle/detach/destroy path, so no callback can leak past
+            // the session.
+            val sniffTrigger = RepeatingSniffTrigger(
+                intervalMs = TRIGGER_INTERVAL_MS,
+                clockMs = { System.nanoTime() / 1_000_000L },
+                postDelayed = { runnable, delayMs -> main.postDelayed(runnable, delayMs) },
+                removeCallbacks = { runnable -> main.removeCallbacks(runnable) },
+            )
+            var sniffDeadlineMs = Long.MAX_VALUE
+
             // NOTE: androidx.webkit is not a dependency in kuron_native/android/build.gradle,
             // so WebViewCompat.setAudioMuted / WebViewFeature.MUTE_AUDIO is unavailable.
             // Use SNIFF_MUTE_JS (onPageStarted + onPageFinished + MutationObserver +
             // DOMContentLoaded + AudioContext suspend) and pause/mute/destroy BEFORE
             // publishing results to Dart.
             fun destroyWebView() {
+                sniffTrigger.stop()
                 main.removeCallbacksAndMessages(null)
                 runCatching { webView.evaluateJavascript(SNIFF_PAUSE_AND_MUTE_JS, null) }
                 runCatching { webView.stopLoading() }
@@ -600,7 +722,6 @@ class ProxyWebViewHandler(
                           } catch (_) {}
                         })();
                     """.trimIndent()
-                    view.evaluateJavascript(triggerJs, null)
                     if (profile == "hanime") {
                         // Install fetch/XHR tee + scan window.__NUXT__ for Hanime's
                         // videos_manifest so all resolutions (1080/720/480/360) are
@@ -727,14 +848,19 @@ class ProxyWebViewHandler(
                             main.postDelayed({ pollHanimeManifest() }, attempt * 900L)
                         }
                     }
-                    // Retry play trigger periodically for lazy-hydrated players (Video.js, Turnstile, etc.)
-                    for (attempt in 1..4) {
-                        main.postDelayed({
-                            if (!settled()) {
-                                runCatching { view.evaluateJavascript(SNIFF_MUTE_JS, null) }
-                                runCatching { view.evaluateJavascript(triggerJs, null) }
-                            }
-                        }, attempt * 1200L)
+                    // Repeating play trigger for lazy-hydrated players
+                    // (Video.js, Turnstile, etc.): fires immediately, then
+                    // every TRIGGER_INTERVAL_MS until the sniff deadline —
+                    // not a fixed retry count that stops long before a
+                    // 30s sniff timeout. An intermediate redirect finishing
+                    // a new page re-triggers instantly on that page while
+                    // the single loop stays alive; settle/detach/destroy
+                    // stop it via destroyWebView.
+                    sniffTrigger.onPageFinished(sniffDeadlineMs) {
+                        if (!settled()) {
+                            runCatching { view.evaluateJavascript(SNIFF_MUTE_JS, null) }
+                            runCatching { view.evaluateJavascript(triggerJs, null) }
+                        }
                     }
                 }
 
@@ -812,6 +938,7 @@ class ProxyWebViewHandler(
                 }
             }
 
+            sniffDeadlineMs = System.nanoTime() / 1_000_000L + timeoutMs.coerceAtLeast(1000L)
             main.postDelayed({ settle(currentStreams()) }, timeoutMs.coerceAtLeast(1000L))
             if (headers.isEmpty()) {
                 webView.loadUrl(url)
@@ -867,6 +994,7 @@ class ProxyWebViewHandler(
         private const val TIMEOUT_SECONDS = 120L
         private const val M3U8_SETTLE_DELAY_MS = 2500L
         private const val MEDIA_SETTLE_DELAY_MS = 1500L
+        private const val TRIGGER_INTERVAL_MS = 1200L
         // Optional "/" before the query: tokenized links look like
         // `.../4294.mp4/?v-acctoken=...` and must still sniff as media.
         internal val STREAM_URL_REGEX = Regex("""\.(m3u8|mpd|mp4|webm)/?(?:\?|$)""", RegexOption.IGNORE_CASE)

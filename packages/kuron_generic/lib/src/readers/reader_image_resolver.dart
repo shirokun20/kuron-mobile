@@ -530,6 +530,175 @@ class ReaderImageResolver {
     );
   }
 
+  /// List items embedded as JSON in a script payload (generic
+  /// `list.scriptJson` mode — the list-page counterpart of
+  /// [extractScriptJsonImages]).
+  ///
+  /// Config (under the pattern's `list` block):
+  /// ```json
+  /// "scriptJson": {
+  ///   "scriptId": "window.initials",
+  ///   "items": "searchResult.videoThumbProps",
+  ///   "fields": {
+  ///     "id": {"from": "pageURL", "regex": "/videos/[^/]*-(\\d+)"},
+  ///     "title": "title",
+  ///     "coverUrl": "thumbURL",
+  ///     "duration": "duration"
+  ///   }
+  /// }
+  /// ```
+  /// A field spec is either a dotted source key (`"title"`,
+  /// `"thumb.url"`) or a map with `from`/`regex`/`group` keys;
+  /// `regex` group 1 (or `"group"`, defaulting to group 0
+  /// when the pattern has no capture group) becomes the value — the
+  /// usual shape for an `id` carved out of a canonical URL field.
+  /// `scriptMatch` (regex, group 1 = JSON body, else the whole match) is
+  /// tried before [scriptId]; [scriptId] matches a script element by
+  /// id first, then a JS assignment (`var`/`window.x = {…}`) via
+  /// [_jsVariableBody]. Guards: missing script, malformed JSON, a
+  /// non-List at [itemsKey], and bodies over [maxScriptBytes] all yield
+  /// `[]` (caller falls back to DOM extraction); at most [maxItems]
+  /// mapped items (with a non-empty `id` when an `id` field is mapped)
+  /// are returned.
+  List<Map<String, dynamic>> extractScriptJsonItems(
+    String htmlContent, {
+    String scriptId = '',
+    String? scriptMatch,
+    required String itemsKey,
+    Map<String, dynamic> fields = const {},
+    int maxItems = 500,
+    int maxScriptBytes = 2 * 1024 * 1024,
+  }) {
+    if (scriptId.isEmpty && (scriptMatch == null || scriptMatch.isEmpty)) {
+      return const [];
+    }
+    // Config-supplied caps are clamped so a bogus/absurd value cannot
+    // defeat the bounded parse (multi-MB decode / unbounded item list).
+    final cappedMaxScriptBytes = maxScriptBytes.clamp(1, 5 * 1024 * 1024);
+    final cappedMaxItems = maxItems.clamp(0, 1000);
+
+    final bodies = <String>[];
+    if (scriptMatch != null && scriptMatch.isNotEmpty) {
+      try {
+        final match = _rx(scriptMatch, dotAll: true).firstMatch(htmlContent);
+        final body = match == null
+            ? null
+            : (match.groupCount >= 1 ? match.group(1) : null) ?? match.group(0);
+        if (body != null && body.isNotEmpty) bodies.add(body);
+      } catch (e) {
+        _logger.w('$_sourceId scriptJson list: bad scriptMatch', error: e);
+      }
+    }
+    if (scriptId.isNotEmpty) {
+      final elementMatch = _rx(
+        '''<script[^>]*id=["']${RegExp.escape(scriptId)}["'][^>]*>(.*?)</script>''',
+        caseSensitive: false,
+        dotAll: true,
+      ).firstMatch(htmlContent);
+      if (elementMatch != null) bodies.add(elementMatch.group(1)!);
+      final variableBody = _jsVariableBody(htmlContent, scriptId);
+      if (variableBody != null) bodies.add(variableBody);
+    }
+
+    for (final body in bodies) {
+      // Length check BEFORE trim(): trimming an oversized body would
+      // copy the whole string just to reject it.
+      if (body.length > cappedMaxScriptBytes) {
+        _logger.w(
+          '$_sourceId scriptJson list: script body ${body.length}B '
+          'exceeds cap ${cappedMaxScriptBytes}B; skipping',
+        );
+        continue;
+      }
+      final trimmed = body.trim();
+      final decoded = _tryDecodeJson(trimmed);
+      if (decoded == null) continue;
+      final rawItems = itemsKey.isEmpty
+          ? decoded
+          : _digValue(decoded, itemsKey);
+      if (rawItems is! List) continue;
+      final mapped = _mapScriptJsonItems(
+        rawItems,
+        fields: fields,
+        maxItems: cappedMaxItems,
+      );
+      if (mapped.isNotEmpty) return mapped;
+    }
+    return const [];
+  }
+
+  List<Map<String, dynamic>> _mapScriptJsonItems(
+    List<dynamic> rawItems, {
+    required Map<String, dynamic> fields,
+    required int maxItems,
+  }) {
+    final cap = maxItems < 0 ? 0 : maxItems;
+    final out = <Map<String, dynamic>>[];
+    for (final item in rawItems) {
+      if (out.length >= cap) break;
+      if (item is! Map) continue;
+      final mapped = <String, dynamic>{};
+      if (fields.isEmpty) {
+        for (final entry in item.entries) {
+          final value = _scriptJsonScalar(entry.value);
+          if (value != null) mapped[entry.key.toString()] = value;
+        }
+      } else {
+        for (final entry in fields.entries) {
+          final value = _scriptJsonFieldValue(item, entry.value);
+          if (value != null) mapped[entry.key] = value;
+        }
+      }
+      final hasIdField = fields.isEmpty || fields.containsKey('id');
+      if (hasIdField && (mapped['id']?.toString() ?? '').isEmpty) continue;
+      out.add(mapped);
+    }
+    return out;
+  }
+
+  dynamic _scriptJsonFieldValue(Map<dynamic, dynamic> item, dynamic spec) {
+    final String from;
+    String? regex;
+    int? group;
+    if (spec is Map) {
+      from = (spec['from'] ?? spec['key'] ?? '').toString();
+      regex = spec['regex']?.toString();
+      group = (spec['group'] as num?)?.toInt();
+    } else {
+      from = spec?.toString() ?? '';
+    }
+    dynamic value = from.isEmpty ? item : _digValue(item, from);
+    if (value == null) return null;
+    if (regex != null && regex.isNotEmpty) {
+      Match? match;
+      try {
+        match = _rx(regex).firstMatch(value.toString());
+      } catch (e) {
+        _logger.w('$_sourceId scriptJson list: bad field regex', error: e);
+        return null;
+      }
+      if (match == null) return null;
+      final g = group ?? (match.groupCount >= 1 ? 1 : 0);
+      if (g < 0 || g > match.groupCount) return null;
+      value = match.group(g);
+    }
+    return _scriptJsonScalar(value);
+  }
+
+  dynamic _scriptJsonScalar(dynamic value) {
+    if (value == null) return null;
+    if (value is String) return value.isEmpty ? null : value;
+    if (value is num || value is bool) return value.toString();
+    if (value is List) {
+      final strings = value
+          .map((e) => e?.toString() ?? '')
+          .where((e) => e.isNotEmpty)
+          .toList();
+      return strings.isEmpty ? null : strings;
+    }
+    return null;
+  }
+
   /// URL list from an already-decoded script payload. Empty when [decoded]
   /// is null or yields no list at [itemsKey] — never throws.
   List<String> _urlsFromDecoded(
