@@ -282,12 +282,48 @@ class WebViewSessionAdapter {
       '<title>Just a moment...</title>',
       '<title>Attention Required! | Cloudflare</title>',
       '<div id="cf-please-wait">',
+      // Anubis PoW wall (koakuma.moe HTML) + Cloudflare Turnstile script.
+      'techaro.lol-anubis',
+      'making sure you are not a bot',
+      "making sure you're not a bot",
+      'challenges.cloudflare.com',
     ];
 
     final lowerHtml = html.toLowerCase();
     return indicators.any(
       (indicator) => lowerHtml.contains(indicator.toLowerCase()),
     );
+  }
+
+  /// JSON:API age-gate rejection (koakuma.moe `/api/v1/*` without the
+  /// browser-obtained age cookie): HTTP 403 + `errors[0].code == "age-gate"`.
+  /// Bounded, shape-safe: any unexpected body shape is simply not a match.
+  @visibleForTesting
+  static bool isAgeGateResponse(Response<dynamic>? response) {
+    if (response == null || response.statusCode != 403) return false;
+    final data = response.data;
+    if (data is! Map) return false;
+    final errors = data['errors'];
+    if (errors is! List || errors.isEmpty) return false;
+    final first = errors.first;
+    return first is Map && first['code'] == 'age-gate';
+  }
+
+  /// URL the bypass WebView should open for [targetUrl]. API JSON URLs
+  /// (`/api/...`) cannot render the age/Anubis interstitials a user must
+  /// solve, so they launch at the session origin root instead; every
+  /// other URL launches as-is.
+  @visibleForTesting
+  String bypassLaunchUrlFor(String targetUrl) {
+    final uri = Uri.tryParse(targetUrl);
+    if (uri == null || !uri.hasScheme || uri.host.isEmpty) return targetUrl;
+    final isApiPath = uri.path == '/api' || uri.path.startsWith('/api/');
+    if (!isApiPath) return targetUrl;
+    final base = Uri.tryParse(_baseUrl);
+    final root = base != null && base.hasScheme && base.host.isNotEmpty
+        ? base
+        : uri;
+    return root.replace(path: '/', query: null, fragment: null).toString();
   }
 
   @visibleForTesting
@@ -297,6 +333,7 @@ class WebViewSessionAdapter {
     final statusCode = response.statusCode ?? 0;
     if (statusCode == 403) {
       return response.headers.value('cf-mitigated') != null ||
+          isAgeGateResponse(response) ||
           (response.data is String &&
               isCloudflareChallenge(response.data as String));
     }
@@ -468,9 +505,11 @@ class WebViewSessionAdapter {
 
       bypassOptions ??= _bypassOptionsBuilder(targetUrl, _config);
 
-      // 2. Launch Native WebView
+      // 2. Launch Native WebView. API targets open at the origin root so
+      // the age-gate form / Anubis PoW page is actually visible + submittable.
+      final launchUrl = bypassLaunchUrlFor(targetUrl);
       final result = await _native.showLoginWebView(
-        url: targetUrl,
+        url: launchUrl,
         successUrlFilters: [],
         initialCookie: null,
         userAgent: null,
@@ -498,7 +537,8 @@ class WebViewSessionAdapter {
           throw DioException(
             requestOptions: RequestOptions(path: targetUrl),
             type: DioExceptionType.badCertificate,
-            error: 'Untrusted certificate for $targetUrl — '
+            error:
+                'Untrusted certificate for $targetUrl — '
                 'WebView session rejected, nothing persisted.',
           );
         }

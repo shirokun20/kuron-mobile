@@ -80,7 +80,10 @@ class WebViewChapterExtractor {
       hay.indexOf('verifying you are human') !== -1 ||
       hay.indexOf('attention required') !== -1 ||
       hay.indexOf('verifikasi keamanan gagal') !== -1 ||
-      !!document.querySelector('.cf-turnstile,#challenge-running,#cf-challenge-running');'''
+      hay.indexOf('making sure you are not a bot') !== -1 ||
+      hay.indexOf('techaro.lol-anubis') !== -1 ||
+      hay.indexOf('challenges.cloudflare.com') !== -1 ||
+      !!document.querySelector('.cf-turnstile,#challenge-running,#cf-challenge-running,script[src*="techaro.lol-anubis"],script[src*="challenges.cloudflare.com"]');'''
         : '  var challenge = false;';
     final paginationJson = jsonEncode({
       if (pagination != null) ...{

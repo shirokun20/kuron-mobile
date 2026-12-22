@@ -1190,6 +1190,13 @@ void _setupDataSources() {
             primary: const FlutterSecureValueStore(),
             fallback: PreferencesValueStore(prefs: getIt<SharedPreferences>()),
           ),
+          // Hybrid webviewDom configs delegate to GenericBypassSourceFactory
+          // with the config-driven registry session (lazy: no DI cycle).
+          sessionAdapterProvider: () =>
+              getIt<WebViewSessionRegistry>().get('schale-network'),
+          videoStreamSniffer: getIt<GenericSourceFactory>().videoStreamSniffer,
+          webViewDomPageExtractor:
+              getIt<GenericSourceFactory>().webViewDomPageExtractor,
         ),
         SchaleSourceFactory(
           sourceId: 'hdoujin',
@@ -1199,6 +1206,11 @@ void _setupDataSources() {
             primary: const FlutterSecureValueStore(),
             fallback: PreferencesValueStore(prefs: getIt<SharedPreferences>()),
           ),
+          sessionAdapterProvider: () =>
+              getIt<WebViewSessionRegistry>().get('hdoujin'),
+          videoStreamSniffer: getIt<GenericSourceFactory>().videoStreamSniffer,
+          webViewDomPageExtractor:
+              getIt<GenericSourceFactory>().webViewDomPageExtractor,
         ),
         DoujinDesuXxxSourceFactory(dio: getIt<Dio>(), logger: getIt<Logger>()),
         ComixSourceFactory(

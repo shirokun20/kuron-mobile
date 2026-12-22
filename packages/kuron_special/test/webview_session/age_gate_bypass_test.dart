@@ -1,0 +1,253 @@
+import 'package:cookie_jar/cookie_jar.dart';
+import 'package:dio/dio.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:kuron_native/kuron_native.dart';
+import 'package:kuron_special/src/webview_dom/webview_chapter_extractor.dart';
+import 'package:kuron_special/src/webview_session/webview_session_adapter.dart';
+
+class _FakeKuronNative extends KuronNative {
+  Map<String, dynamic>? result;
+  String? lastUrl;
+
+  @override
+  Future<Map<String, dynamic>?> showLoginWebView({
+    required String url,
+    List<String>? successUrlFilters,
+    String? initialCookie,
+    String? userAgent,
+    String? autoCloseOnCookie,
+    String? ssoRedirectUrl,
+    List<String>? domImageSelectors,
+    List<String>? domImageAttributes,
+    List<String>? domLinkSelectors,
+    List<String>? captureRequestPatterns,
+    List<String>? allowRequestPatterns,
+    String? pageFinishedScript,
+    bool blockNetworkImages = false,
+    bool readerSession = false,
+    List<String>? contentHideSelectors,
+    bool enableAdBlock = false,
+    bool clearCookies = false,
+    String? backgroundColor,
+    String? textColor,
+  }) async {
+    lastUrl = url;
+    return result;
+  }
+}
+
+WebViewSessionAdapter _adapter({Dio? dio, _FakeKuronNative? native}) {
+  return WebViewSessionAdapter(
+    dio: dio ?? Dio(),
+    cookieJar: PersistCookieJar(),
+    native: native ?? _FakeKuronNative(),
+    config: const WebViewSessionConfig(bypassEnabled: true),
+    baseUrl: 'https://koakuma.moe',
+  );
+}
+
+Response<dynamic> _response(int status, dynamic data) {
+  return Response<dynamic>(
+    requestOptions: RequestOptions(path: 'https://koakuma.moe/api/v1/x'),
+    statusCode: status,
+    data: data,
+    headers: Headers(),
+  );
+}
+
+void main() {
+  group('isCloudflareChallenge Anubis/Turnstile', () {
+    final adapter = _adapter();
+
+    test('matches Anubis PoW page by script host and title', () {
+      expect(
+        adapter.isCloudflareChallenge(
+          '<html><head><title>Making sure you are not a bot!</title>'
+          '<script src="https://techaro.lol-anubis-cookie-verification-v1.28.2/'
+          'main.mjs"></script></head><body>Calculating...</body></html>',
+        ),
+        isTrue,
+      );
+      expect(
+        adapter.isCloudflareChallenge(
+          "<title>Making sure you're not a bot!</title>",
+        ),
+        isTrue,
+      );
+    });
+
+    test('matches Cloudflare Turnstile challenge page', () {
+      expect(
+        adapter.isCloudflareChallenge(
+          '<iframe src="https://challenges.cloudflare.com/cdn-cgi/'
+          'challenge-platform/h/b/turnstile"></iframe>',
+        ),
+        isTrue,
+      );
+    });
+
+    test('does not match a normal page', () {
+      expect(
+        adapter.isCloudflareChallenge(
+          '<html><title>Gallery</title><body>pages</body></html>',
+        ),
+        isFalse,
+      );
+    });
+  });
+
+  group('shouldTriggerBypass age-gate JSON', () {
+    final adapter = _adapter();
+
+    test('403 JSON errors[0].code == age-gate triggers', () {
+      expect(
+        adapter.shouldTriggerBypass(
+          _response(403, {
+            'errors': [
+              {'code': 'age-gate', 'title': 'Age confirmation needed'},
+            ],
+          }),
+        ),
+        isTrue,
+      );
+    });
+
+    test('403 JSON with other codes does not trigger', () {
+      expect(
+        adapter.shouldTriggerBypass(
+          _response(403, {
+            'errors': [
+              {'code': 'not-found'},
+            ],
+          }),
+        ),
+        isFalse,
+      );
+    });
+
+    test('403 with unexpected Map shapes does not trigger or crash', () {
+      for (final data in <dynamic>[
+        <String, dynamic>{},
+        {'errors': 'age-gate'},
+        {'errors': <dynamic>[]},
+        {
+          'errors': ['age-gate'],
+        },
+        {
+          'errors': [42],
+        },
+        {'errors': null},
+      ]) {
+        expect(adapter.shouldTriggerBypass(_response(403, data)), isFalse);
+      }
+      // Age-gate only counts at 403.
+      expect(
+        adapter.shouldTriggerBypass(
+          _response(200, {
+            'errors': [
+              {'code': 'age-gate'},
+            ],
+          }),
+        ),
+        isFalse,
+      );
+    });
+
+    test('403 Anubis/Turnstile HTML triggers via challenge strings', () {
+      expect(
+        adapter.shouldTriggerBypass(
+          _response(403, '<title>Making sure you are not a bot!</title>'),
+        ),
+        isTrue,
+      );
+      expect(
+        adapter.shouldTriggerBypass(
+          _response(403, 'https://challenges.cloudflare.com/x'),
+        ),
+        isTrue,
+      );
+    });
+  });
+
+  group('bypassLaunchUrlFor', () {
+    final adapter = _adapter();
+
+    test('API URLs launch at the session origin root', () {
+      expect(
+        adapter.bypassLaunchUrlFor(
+          'https://koakuma.moe/api/v1/galleries?page[number]=1',
+        ),
+        'https://koakuma.moe/',
+      );
+    });
+
+    test('non-API URLs launch unchanged', () {
+      expect(
+        adapter.bypassLaunchUrlFor('https://koakuma.moe/g/123/read/1'),
+        'https://koakuma.moe/g/123/read/1',
+      );
+      expect(adapter.bypassLaunchUrlFor('not a uri'), 'not a uri');
+    });
+  });
+
+  test('headless collector script flags Anubis/Turnstile walls', () {
+    final script = WebViewChapterExtractor.buildCollectorScript(
+      selectors: ['img'],
+      attributes: ['src'],
+    );
+    expect(script, contains('making sure you are not a bot'));
+    expect(script, contains('techaro.lol-anubis'));
+    expect(script, contains('challenges.cloudflare.com'));
+  });
+
+  test(
+    'age-gate 403 launches bypass WebView at origin root, then verifies',
+    () async {
+      var calls = 0;
+      final dio = Dio();
+      dio.interceptors.add(
+        InterceptorsWrapper(
+          onRequest: (options, handler) {
+            calls++;
+            if (calls == 1) {
+              handler.resolve(
+                Response<dynamic>(
+                  requestOptions: options,
+                  statusCode: 403,
+                  data: {
+                    'errors': [
+                      {'code': 'age-gate'},
+                    ],
+                  },
+                  headers: Headers(),
+                ),
+              );
+              return;
+            }
+            handler.resolve(
+              Response<String>(
+                requestOptions: options,
+                statusCode: 200,
+                data: 'verified',
+              ),
+            );
+          },
+        ),
+      );
+      final native = _FakeKuronNative()
+        ..result = {
+          'success': true,
+          'cookies': <String>['age_confirmed=1'],
+          'userAgent': 'ua',
+        };
+      final adapter = _adapter(dio: dio, native: native);
+
+      final response = await adapter.requestWithBypass<dynamic>(
+        'https://koakuma.moe/api/v1/galleries',
+      );
+
+      expect(response.data, 'verified');
+      expect(native.lastUrl, 'https://koakuma.moe/');
+    },
+  );
+}
