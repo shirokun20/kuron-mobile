@@ -834,6 +834,257 @@ Future<int> cmdClearCache(List<String> raw) async {
   return 0;
 }
 
+// ── install: pick a connected device + an already-built APK, then
+// `adb -s <serial> install -r <apk>` (no rebuild, app data preserved). ──
+String get adbBin => Platform.environment['KURON_ADB'] ?? 'adb';
+
+class AdbDevice {
+  final String serial;
+  final String state;
+  final String model;
+  final String product;
+  const AdbDevice({
+    required this.serial,
+    required this.state,
+    this.model = '',
+    this.product = '',
+  });
+  bool get isUsable => state == 'device';
+  // `host:port` serials are network (Wi-Fi) adb; bare serials are USB/emulator.
+  String get transport => serial.contains(':') ? 'Wi-Fi' : 'USB';
+  String get label {
+    if (model.isNotEmpty) return model;
+    if (product.isNotEmpty) return product;
+    return serial;
+  }
+}
+
+// Parse `adb devices -l` output (tested seam). Keeps every state; callers
+// filter with [AdbDevice.isUsable] so offline/unauthorized never get picked.
+List<AdbDevice> parseAdbDevices(String output) {
+  final devices = <AdbDevice>[];
+  for (final raw in const LineSplitter().convert(output)) {
+    final line = raw.trim();
+    if (line.isEmpty ||
+        line == 'List of devices attached' ||
+        line.startsWith('*')) {
+      continue;
+    }
+    final parts = line.split(RegExp(r'\s+'));
+    if (parts.length < 2) continue;
+    final kv = <String, String>{};
+    for (final p in parts.skip(2)) {
+      final i = p.indexOf(':');
+      if (i > 0) kv[p.substring(0, i)] = p.substring(i + 1);
+    }
+    devices.add(
+      AdbDevice(
+        serial: parts[0],
+        state: parts[1],
+        model: kv['model'] ?? '',
+        product: kv['product'] ?? '',
+      ),
+    );
+  }
+  return devices;
+}
+
+String formatAdbDevice(AdbDevice d) =>
+    '${d.label} · ${d.serial} · ${d.transport}';
+
+// Already-built APKs under the dirs the build flow already uses, newest
+// first (tested seam). Deduped by path; spaces in names are preserved.
+List<File> findBuiltApks(String root) {
+  const dirs = [
+    'build/app/outputs/flutter-apk',
+    'build/app/outputs/apk',
+    'apk-output',
+  ];
+  final seen = <String>{};
+  final found = <File>[];
+  for (final rel in dirs) {
+    final dir = Directory('$root/$rel');
+    try {
+      if (!dir.existsSync()) continue;
+      for (final e in dir.listSync(recursive: true).whereType<File>()) {
+        if (e.path.toLowerCase().endsWith('.apk') && seen.add(e.path)) {
+          found.add(e);
+        }
+      }
+    } on FileSystemException {
+      continue; // Unreadable/vanishing dir: skip it, keep scanning the rest.
+    }
+  }
+  DateTime modified(File f) {
+    try {
+      return f.statSync().modified;
+    } catch (_) {
+      return DateTime.fromMillisecondsSinceEpoch(0);
+    }
+  }
+
+  found.sort((a, b) {
+    final byTime = modified(b).compareTo(modified(a));
+    return byTime != 0 ? byTime : a.path.compareTo(b.path);
+  });
+  return found;
+}
+
+String formatApk(File f) {
+  final name = f.uri.pathSegments.last;
+  try {
+    String two(int n) => n.toString().padLeft(2, '0');
+    final m = f.statSync().modified.toLocal();
+    final when =
+        '${m.year}-${two(m.month)}-${two(m.day)} ${two(m.hour)}:${two(m.minute)}';
+    return '$name · ${_human(f.lengthSync())} · $when';
+  } on FileSystemException {
+    return name; // Vanished/unreadable after discovery: filename only.
+  }
+}
+
+// Display-only quoting for the printed command; the real spawn passes an
+// argv list with runInShell:false, so paths with spaces stay one argument.
+String _shellQuote(String s) => RegExp(r'^[A-Za-z0-9_@%+=:,./-]+$').hasMatch(s)
+    ? s
+    : "'${s.replaceAll("'", r"'\''")}'";
+
+Future<int> cmdInstall(List<String> raw) async {
+  final a = KArgs.parse(raw, aliases: {'-s': '--device'});
+  printBanner();
+  if (a.has('help') || a.has('h')) {
+    stdout.writeln(
+      'Usage: kuron install [--device <serial>] [--apk <path>] [--dry-run]',
+    );
+    stdout.writeln(
+      '  Installs an already-built APK with `adb -s <serial> install -r` '
+      '(no rebuild, app data preserved).',
+    );
+    stdout.writeln(
+      '  No --device/--apk on a TTY → pickers. --dry-run prints the command only.',
+    );
+    return 0;
+  }
+  if (_which(adbBin) == null) {
+    fail('adb not found ($adbBin). Install Android platform-tools first.');
+    return 1;
+  }
+
+  // ── Device ──
+  final List<AdbDevice> attached;
+  try {
+    final r = Process.runSync(adbBin, ['devices', '-l']);
+    if (r.exitCode != 0) {
+      fail('`adb devices -l` failed (exit ${r.exitCode}).');
+      return 1;
+    }
+    attached = parseAdbDevices(r.stdout as String);
+  } catch (e) {
+    fail('`adb devices -l` failed: $e');
+    return 1;
+  }
+  final usable = attached.where((d) => d.isUsable).toList();
+  AdbDevice? device;
+  final wanted = a['device'];
+  if (wanted != null && wanted.isNotEmpty) {
+    for (final d in usable) {
+      if (d.serial == wanted) device = d;
+    }
+    if (device == null) {
+      fail('--device "$wanted" is not a usable connected device.');
+      for (final d in usable) {
+        stdout.writeln('  ${dim(formatAdbDevice(d))}');
+      }
+      return 1;
+    }
+    info('Device: ${formatAdbDevice(device)} (--device)');
+  } else if (usable.isEmpty) {
+    fail('No usable Android device connected (needs state "device").');
+    for (final d in attached) {
+      stdout.writeln('  ${dim('${d.serial} · ${d.state}')}');
+    }
+    info(
+      'Connect a device (USB debugging / Wi-Fi adb), then re-run: kuron install',
+    );
+    return 1;
+  } else if (usable.length == 1) {
+    device = usable.first;
+    info('Device: ${formatAdbDevice(device)} (auto-selected, only device)');
+  } else {
+    info('Multiple devices connected — pick the target:');
+    final pick = await _pickMenu([for (final d in usable) formatAdbDevice(d)]);
+    if (pick < 1 || pick > usable.length) {
+      fail('Cancelled.');
+      return 1;
+    }
+    device = usable[pick - 1];
+  }
+
+  // ── APK ──
+  File? apk;
+  String? apkArg = a['apk'];
+  if (apkArg == null) {
+    for (final r in a.rest) {
+      if (r.toLowerCase().endsWith('.apk')) apkArg = r;
+    }
+  }
+  if (apkArg != null) {
+    final f = File(apkArg);
+    if (!f.existsSync()) {
+      fail('APK not found: $apkArg');
+      return 1;
+    }
+    apk = f;
+    info('APK: ${formatApk(apk)} (--apk)');
+  } else {
+    final found = findBuiltApks(repoRoot);
+    if (found.isEmpty) {
+      fail(
+        'No built APK found in build/app/outputs/flutter-apk/, '
+        'build/app/outputs/apk/, or apk-output/.',
+      );
+      info('Build one first: kuron build [release|debug] --flavor prod|dev');
+      return 1;
+    }
+    if (found.length == 1) {
+      apk = found.first;
+      info('APK: ${formatApk(apk)} (auto-selected, only built APK)');
+    } else {
+      info('Pick an already-built APK to install:');
+      final pick = await _pickMenu([for (final f in found) formatApk(f)]);
+      if (pick < 1 || pick > found.length) {
+        fail('Cancelled.');
+        return 1;
+      }
+      apk = found[pick - 1];
+    }
+  }
+
+  final installArgs = ['-s', device.serial, 'install', '-r', apk.path];
+  stdout.writeln(
+    dim(
+      '  \$ ${_shellQuote(adbBin)} ${installArgs.map(_shellQuote).join(' ')}',
+    ),
+  );
+  if (a.has('dry-run')) {
+    ok('Dry run — APK not installed. Re-run without --dry-run to install.');
+    return 0;
+  }
+  final code = await runWithCat(
+    'Installing ${apk.uri.pathSegments.last} on ${device.serial}',
+    () => Process.start(adbBin, installArgs, runInShell: false),
+  );
+  if (code != 0) {
+    fail('adb install failed (exit $code).');
+    return code;
+  }
+  ok(
+    'Installed ${apk.uri.pathSegments.last} on '
+    '${formatAdbDevice(device)} (data preserved via -r). 🐈‍⬛',
+  );
+  return 0;
+}
+
 // ── search: smart search (text/ast/audit/debugprint/violations) ──
 Future<int> cmdSearch(List<String> raw) async {
   final a = KArgs.parse(raw);
@@ -928,6 +1179,9 @@ void printHelp() {
     '  ${green('clear-cache')} [app-id]                          ADB wipe remote-config cache',
   );
   stdout.writeln(
+    '  ${green('install')} [--device <serial>] [--apk <path>] [--dry-run]  Install already-built APK (-r, no rebuild)',
+  );
+  stdout.writeln(
     '  ${green('search')} <mode> <pattern> [dir]                text|ast|audit|debugprint|violations',
   );
   stdout.writeln(
@@ -981,7 +1235,7 @@ List<String> buildMenuFrame(List<String> items, int idx, int width) {
     }
   }
   final hint = _fitLabel(
-    '↑↓ move · Enter select · 1-7 jump · q cancel',
+    '↑↓ move · Enter select · 1-${items.length} jump · q cancel',
     '  ',
     '',
     width,
@@ -1053,6 +1307,7 @@ Future<int> runWizard() async {
     'Audit Assets budget',
     'Clear on-device config cache',
     'Smart Search',
+    'Install existing APK to device',
   ];
   final pick = await _pickMenu(items);
   if (pick < 1 || pick > items.length) {
@@ -1078,6 +1333,8 @@ Future<int> runWizard() async {
       return cmdAssets(['--limit-kb', _ask('Budget KB', def: '200')]);
     case 6:
       return cmdClearCache([_ask('App ID', def: 'id.nhasix.app.dev.debug')]);
+    case 8:
+      return cmdInstall([]);
     default:
       final mode = _ask(
         'Mode (text/ast/audit/debugprint/violations)',
@@ -1111,6 +1368,8 @@ Future<void> main(List<String> args) async {
       case 'clear-cache':
       case 'clear_cache':
         exit(await cmdClearCache(rest));
+      case 'install':
+        exit(await cmdInstall(rest));
       case 'search':
       case 'audit':
         exit(await cmdSearch(cmd == 'audit' ? ['audit', ...rest] : rest));
