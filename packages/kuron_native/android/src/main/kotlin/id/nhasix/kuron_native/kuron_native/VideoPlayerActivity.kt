@@ -22,6 +22,7 @@ import android.view.MenuItem
 import android.view.MotionEvent
 import android.view.View
 import android.view.ViewGroup
+import android.view.ViewPropertyAnimator
 import android.view.Window
 import android.view.WindowManager
 import android.webkit.CookieManager
@@ -121,6 +122,15 @@ class VideoPlayerActivity : AppCompatActivity() {
         const val MENU_ORIENTATION = 5
 
         internal const val WEB_TOOLBAR_AUTO_HIDE_MS = 3_500L
+
+        /**
+         * Header show/hide duration, matching Media3 1.5.1
+         * `PlayerControlViewLayoutManager` (`DURATION_FOR_SHOWING_ANIMATION_MS`
+         * / `DURATION_FOR_HIDING_ANIMATION_MS` = 250 ms alpha + translationY
+         * AnimatorSets for the bottom bar) so one tap moves the top header
+         * and the player controls on the same clock.
+         */
+        internal const val TOOLBAR_ANIMATION_MS = 250L
         internal const val DEFAULT_WEB_SOURCE_STRIP_SELECTOR = "#kp-bar, ul.muvipro-player-tabs"
 
         private val DEFAULT_WEB_SOURCE_HOST_TOKENS = listOf(
@@ -516,6 +526,11 @@ class VideoPlayerActivity : AppCompatActivity() {
     private val barPadding = intArrayOf(0, 0, 0, 0)
 
     private val toolbarHandler = Handler(Looper.getMainLooper())
+    // Header fade/slide animator (native controller path only). Held so a
+    // new transition or teardown can cancel it instead of letting a stale
+    // end-action hide a re-shown header (anti-leak / anti-stale-write).
+    private var toolbarAnimator: ViewPropertyAnimator? = null
+    private var toolbarAnimationGeneration = 0
     private val hideWebToolbarRunnable = Runnable {
         if (shouldAutoHideWebToolbar(
                 webPageActive = activeWebPageUrl != null,
@@ -523,7 +538,7 @@ class VideoPlayerActivity : AppCompatActivity() {
                 nativeFullscreen = isNativeFullscreen,
             )
         ) {
-            toolbar.visibility = View.GONE
+            setToolbarVisible(visible = false, animate = false)
             sourcesChip?.visibility = View.GONE
         }
     }
@@ -663,7 +678,7 @@ class VideoPlayerActivity : AppCompatActivity() {
         ) {
             return
         }
-        toolbar.visibility = View.VISIBLE
+        setToolbarVisible(visible = true, animate = false)
         toolbar.bringToFront()
         sourcesChip?.visibility = View.GONE
         cancelWebToolbarAutoHide()
@@ -1390,7 +1405,7 @@ class VideoPlayerActivity : AppCompatActivity() {
             ) {
                 if (toolbar.visibility == View.VISIBLE) {
                     cancelWebToolbarAutoHide()
-                    toolbar.visibility = View.GONE
+                    setToolbarVisible(visible = false, animate = false)
                     sourcesChip?.visibility = View.GONE
                 } else {
                     revealWebToolbar()
@@ -1520,7 +1535,7 @@ class VideoPlayerActivity : AppCompatActivity() {
                 customView = view
                 customViewCallback = callback
                 wv.visibility = View.GONE
-                toolbar.visibility = View.GONE
+                setToolbarVisible(visible = false, animate = false)
                 root.setPadding(0, 0, 0, 0)
                 applyOrientationPreference()
                 if (view != null) {
@@ -1601,12 +1616,12 @@ class VideoPlayerActivity : AppCompatActivity() {
         // floating Sources pill hidden until a tap restores both.
         nativeControllerVisible = !enter
         if (enter) {
-            toolbar.visibility = View.GONE
+            setToolbarVisible(visible = false, animate = false)
             applyImmersiveChrome()
             applyOrientationPreference()
             updateSourcesChipVisibility()
         } else {
-            toolbar.visibility = View.VISIBLE
+            setToolbarVisible(visible = true, animate = false)
             if (activeWebPageUrl != null) revealWebToolbar()
             applyVisibleChrome()
             applyOrientationPreference()
@@ -1644,6 +1659,87 @@ class VideoPlayerActivity : AppCompatActivity() {
         window.decorView.systemUiVisibility = View.SYSTEM_UI_FLAG_VISIBLE
     }
 
+    /** Cancel any in-flight header animation and restore resting alpha/translation. */
+    private fun cancelToolbarAnimation() {
+        // Bump first: cancel() can run the stale end-action synchronously,
+        // and the generation guard inside it must already reject it.
+        toolbarAnimationGeneration++
+        toolbarAnimator?.cancel()
+        toolbarAnimator = null
+        if (::toolbar.isInitialized) {
+            toolbar.alpha = 1f
+            toolbar.translationY = 0f
+        }
+    }
+
+    /** Slide distance for the header: its laid-out height, measured once if never laid out. */
+    private fun toolbarSlideDistancePx(): Float {
+        val laidOut = toolbar.height.takeIf { it > 0 } ?: toolbar.measuredHeight.takeIf { it > 0 }
+        if (laidOut != null) return laidOut.toFloat()
+        toolbar.measure(
+            View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED),
+            View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED),
+        )
+        return toolbar.measuredHeight.toFloat()
+    }
+
+    /**
+     * Show/hide the header. Animated transitions mirror Media3's bottom bar:
+     * 250 ms alpha + translationY (render-thread properties only, no
+     * relayout per frame), `GONE` only when the hide ends, previous animator
+     * cancelled first so rapid taps reverse from current alpha/offset
+     * instead of jumping. Instant transitions (rotation, fullscreen,
+     * WebView chrome) cancel any in-flight animation and reset props so a
+     * faded-out header can never stick.
+     */
+    private fun setToolbarVisible(visible: Boolean, animate: Boolean) {
+        if (!::toolbar.isInitialized) return
+        if (!animate) {
+            cancelToolbarAnimation()
+            toolbar.visibility = if (visible) View.VISIBLE else View.GONE
+            if (visible) toolbar.bringToFront()
+            return
+        }
+        val wasVisible = toolbar.visibility == View.VISIBLE
+        val inFlight = toolbarAnimator != null
+        if (!visible && !wasVisible && !inFlight) {
+            toolbar.alpha = 1f
+            toolbar.translationY = 0f
+            return
+        }
+        if (visible && wasVisible && !inFlight) {
+            toolbar.alpha = 1f
+            toolbar.translationY = 0f
+            return
+        }
+        val slidePx = toolbarSlideDistancePx()
+        val generation = ++toolbarAnimationGeneration
+        toolbarAnimator?.cancel()
+        toolbarAnimator = null
+        if (visible) {
+            toolbar.visibility = View.VISIBLE
+            toolbar.bringToFront()
+            if (!inFlight) {
+                toolbar.alpha = 0f
+                toolbar.translationY = -slidePx
+            }
+        }
+        val animator = toolbar.animate()
+            .alpha(if (visible) 1f else 0f)
+            .translationY(if (visible) 0f else -slidePx)
+            .setDuration(TOOLBAR_ANIMATION_MS)
+            .withEndAction {
+                if (generation == toolbarAnimationGeneration) {
+                    toolbarAnimator = null
+                    if (!visible) toolbar.visibility = View.GONE
+                    toolbar.alpha = 1f
+                    toolbar.translationY = 0f
+                }
+            }
+        toolbarAnimator = animator
+        animator.start()
+    }
+
     /**
      * Native-only: Media3's controller is the single source of truth for the
      * app header. Showing the controller restores the header, the status bar
@@ -1654,7 +1750,9 @@ class VideoPlayerActivity : AppCompatActivity() {
      */
     private fun applyNativeControllerChrome(controllerVisible: Boolean) {
         nativeControllerVisible = controllerVisible
-        toolbar.visibility = if (controllerVisible) View.VISIBLE else View.GONE
+        // Animated like Media3's bottom bar (250 ms alpha + slide); the
+        // instant VISIBLE/GONE here was the pop out of sync with it.
+        setToolbarVisible(visible = controllerVisible, animate = true)
         if (controllerVisible) {
             toolbar.bringToFront()
             applyVisibleChrome()
@@ -1677,12 +1775,12 @@ class VideoPlayerActivity : AppCompatActivity() {
     private fun applyOrientationChrome(isLandscape: Boolean) {
         if (isLandscape) {
             if (activeWebPageUrl == null) nativeControllerVisible = false
-            toolbar.visibility = View.GONE
+            setToolbarVisible(visible = false, animate = false)
             applyImmersiveChrome()
             updateSourcesChipVisibility()
         } else if (!isNativeFullscreen) {
             if (activeWebPageUrl == null) nativeControllerVisible = true
-            toolbar.visibility = View.VISIBLE
+            setToolbarVisible(visible = true, animate = false)
             if (activeWebPageUrl != null) revealWebToolbar()
             applyVisibleChrome()
             updateSourcesChipVisibility()
@@ -2276,6 +2374,7 @@ class VideoPlayerActivity : AppCompatActivity() {
     }
 
     override fun onDestroy() {
+        cancelToolbarAnimation()
         stopProgressTicker()
         stopStallTicker()
         stallWatchdog.release()
