@@ -4,44 +4,29 @@
 
 # 📱 Kuron
 
-### Klien Nhentai Tidak Resmi
+### Klien Manga & Video Multi-Source Mengutamakan Privasi untuk Android
 
-**Aplikasi pembaca mobile yang 70% lebih cepat dari browser, mengutamakan privasi, dan siap offline.**
+**Cepat, siap offline, ekstensi berbasis konfigurasi, pemutar video Media3, dan terjemahan AI di perangkat.**
 
 [🇬🇧 Read in English](README.md) · 🇮🇩 Bahasa Indonesia
 
-<!-- Baris 1: Tech stack & status rilis -->
-<a href="https://flutter.dev"><img src="https://img.shields.io/badge/Flutter-02569B?style=for-the-badge&logo=flutter&logoColor=white" alt="Flutter" height="28"/></a>
-<a href="https://dart.dev"><img src="https://img.shields.io/badge/Dart-0175C2?style=for-the-badge&logo=dart&logoColor=white" alt="Dart" height="28"/></a>
+<a href="https://flutter.dev"><img src="https://img.shields.io/badge/Flutter-3.50+-02569B?style=for-the-badge&logo=flutter&logoColor=white" alt="Flutter" height="28"/></a>
+<a href="https://dart.dev"><img src="https://img.shields.io/badge/Dart-3.14+-0175C2?style=for-the-badge&logo=dart&logoColor=white" alt="Dart" height="28"/></a>
 <a href="https://www.android.com"><img src="https://img.shields.io/badge/Android-3DDC84?style=for-the-badge&logo=android&logoColor=white" alt="Android" height="28"/></a>
 <a href="#-lisensi--legal"><img src="https://img.shields.io/badge/Age_Restriction-18%2B-red?style=for-the-badge&logo=warning&logoColor=white" alt="18+" height="28"/></a>
-<a href="https://github.com/shirokun20/nhasixapp/releases/tag/v0.10.0%2B40"><img src="https://img.shields.io/badge/Status-RELEASE_v0.10.0%2B40-green?style=for-the-badge&logo=android&logoColor=white" alt="Rilis v0.10.0+40" height="28"/></a>
-<img src="https://img.shields.io/badge/build-passing-brightgreen?style=for-the-badge" alt="Build" height="28"/>
-<img src="https://img.shields.io/badge/code_quality-A+-blueviolet?style=for-the-badge" alt="Code Quality" height="28"/>
-
+<a href="https://github.com/shirokun20/nhasixapp/releases/tag/v0.11.0%2B41"><img src="https://img.shields.io/badge/Release-v0.11.0%2B41-green?style=for-the-badge&logo=android&logoColor=white" alt="Rilis v0.11.0+41" height="28"/></a>
 <br/>
-
-<!-- Baris 2: Statistik, unduhan & dukungan -->
-<img src="https://img.shields.io/badge/PRs-welcome-ff69b4?style=for-the-badge" alt="PRs Welcome" height="28"/>
 <a href="https://github.com/shirokun20/nhasixapp/releases"><img src="https://img.shields.io/github/downloads/shirokun20/nhasixapp/total?style=for-the-badge&logo=github&logoColor=white&color=007ec6" alt="Unduhan" height="28"/></a>
-<a href="https://github.com/shirokun20/nhasixapp"><img src="https://komarev.com/ghpvc/?username=shirokun20&repo=nhasixapp&style=for-the-badge&color=007ec6" alt="Hits" height="28"/></a>
 <a href="https://github.com/shirokun20/nhasixapp/stargazers"><img src="https://img.shields.io/github/stars/shirokun20/nhasixapp?style=for-the-badge&logo=github&logoColor=white&color=yellow" alt="Stars" height="28"/></a>
 <a href="https://trakteer.id/shirokun20" target="_blank"><img src="https://img.shields.io/badge/Support_Me-Trakteer-be1e2d?style=for-the-badge&logo=ko-fi&logoColor=white" alt="Dukung Saya di Trakteer" height="28"/></a>
 
 <br/><br/>
 
-🚀 **70% lebih cepat** · 🔒 **App Disguise** + blur Recent Apps · 📦 **Offline-first** dengan unduhan latar belakang<br/>
-🧩 **Multi-provider**: nhentai, E-Hentai, Hitomi, + ekstensi berbasis konfigurasi · 🎨 **Material 3**
-
-<br/>
-
-<a href="#-unduh-rilis-terbaru">Unduh</a> ·
-<a href="#-fitur-utama">Fitur</a> ·
+<a href="#-unduh">Unduh</a> ·
+<a href="#-fitur-unggulan">Fitur</a> ·
 <a href="#-tangkapan-layar">Tangkapan Layar</a> ·
-<a href="#-tech-stack">Tech Stack</a> ·
+<a href="#-dokumentasi">Dokumentasi</a> ·
 <a href="#-mulai-cepat">Mulai Cepat</a> ·
-<a href="#-menambahkan-sumber-kustom">Sumber Kustom</a> ·
-<a href="#-dukungan--faq">FAQ</a> ·
 <a href="#-dukung-developer">Donasi</a> ·
 <a href="#-lisensi--legal">Lisensi</a>
 
@@ -49,139 +34,27 @@
 
 ---
 
-## 📥 Unduh Rilis Terbaru
+## 📥 Unduh
 
-[📦 **Dapatkan v0.10.0+40**](https://github.com/shirokun20/nhasixapp/releases/tag/v0.10.0%2B40)
+**[Dapatkan v0.11.0+41 (Rilis Terbaru)](https://github.com/shirokun20/nhasixapp/releases/latest)**
 
-| Varian | Ukuran | Cocok Untuk | Status |
-|:-------|:------:|:------------|:------:|
-| **Universal** | 1 file | Semua perangkat (ARM64 / ARM32 / x86_64) — tidak perlu memilih | ✅ Tersedia |
+> **Sideload-only (Android):** Tidak tersedia di Google Play. Verifikasi unduhan memakai checksum `.sha256.txt` yang dipublikasikan. APK rilis memakai **tanda tangan v2+v3**, lolos **alignment halaman 16KB Android 16**, dan mendukung Obtainium (`https://github.com/shirokun20/nhasixapp`).
+> Panduan instalasi lengkap → [docs/id/GETTING-STARTED.md](docs/id/GETTING-STARTED.md)
 
 ---
 
-## ✨ Fitur Utama
+## ✨ Fitur Unggulan
 
-<table>
-  <tr>
-    <td width="50%" valign="top">
-      <h4>🔐 Login & Sinkronisasi nhentai</h4>
-      <ul>
-        <li>Masuk dengan akun nhentai</li>
-        <li>CAPTCHA solver</li>
-        <li>Favorit online (Offline / Online / Keduanya)</li>
-        <li>Sinkronisasi blacklist tag</li>
-        <li>Komentar &amp; galeri acak</li>
-      </ul>
-    </td>
-    <td width="50%" valign="top">
-      <h4>🧩 Multi-Provider</h4>
-      <ul>
-        <li>nhentai (default) + E-Hentai, HentaiNexus, Hitomi — semuanya didukung penuh</li>
-        <li>Ratusan lainnya lewat <a href="#-menambahkan-sumber-kustom">ekstensi berbasis konfigurasi</a></li>
-        <li>⚠️ Sumber premium dipasang lewat <b>Settings → Sources → Add via Link</b> atau <b>Import ZIP</b></li>
-      </ul>
-    </td>
-  </tr>
-  <tr>
-    <td valign="top">
-      <h4>🤖 Terjemahan AI</h4>
-      <ul>
-        <li>Deteksi balon teks ONNX langsung di perangkat</li>
-        <li>Provider BYOK (kompatibel OpenAI, Gemini)</li>
-        <li>7 gaya terjemahan</li>
-        <li>Edit per balon teks &amp; mode gambar manual</li>
-        <li>Glosarium &amp; font bergaya manga</li>
-      </ul>
-    </td>
-    <td valign="top">
-      <h4>🔐 Kunci Aplikasi</h4>
-      <ul>
-        <li>Kunci aplikasi PIN + biometrik (sidik jari / wajah)</li>
-        <li>Sesi 10 menit dengan kunci ulang otomatis</li>
-        <li>Private DNS (DoH) native Android</li>
-      </ul>
-    </td>
-  </tr>
-  <tr>
-    <td valign="top">
-      <h4>📖 Pembaca Imersif</h4>
-      <ul>
-        <li>Layar penuh, scroll mulus 120fps</li>
-        <li>Dual-rate scroll &amp; zona ketuk</li>
-        <li>Tombol chrome yang bisa digeser</li>
-        <li>Auto-bookmark</li>
-        <li>Mode scroll kontinu <i>dan</i> halaman tunggal</li>
-      </ul>
-    </td>
-    <td valign="top">
-      <h4>🔍 Pencarian Cerdas</h4>
-      <ul>
-        <li>Filter lanjutan berdasarkan tag, popularitas, tanggal, bahasa</li>
-        <li>UI form dinamis, pengurutan, chip multi-pilih</li>
-        <li>Berfungsi di semua provider</li>
-      </ul>
-    </td>
-  </tr>
-  <tr>
-    <td valign="top">
-      <h4>🛡️ Privasi Utama</h4>
-      <ul>
-        <li>App Disguise (Kalkulator / Catatan / Cuaca)</li>
-        <li>Blur Recent Apps</li>
-        <li>Unduhan <code>.nomedia</code></li>
-        <li>Thumbnail di-blur secara default</li>
-        <li>Datamu tetap milikmu</li>
-      </ul>
-    </td>
-    <td valign="top">
-      <h4>📦 Offline-First</h4>
-      <ul>
-        <li>Unduhan latar belakang, manajemen massal, impor ZIP</li>
-        <li><b>Backup penuh</b> satu ketukan dalam ZIP (favorit, koleksi, riwayat, posisi baca, pengaturan) dengan restore yang aman</li>
-        <li><b>Impor NClient V2/V3</b></li>
-        <li>Pembaca offline dengan sinkronisasi progres</li>
-        <li>Pustaka lokal lengkap dengan pengurutan &amp; filter</li>
-      </ul>
-    </td>
-  </tr>
-  <tr>
-    <td valign="top">
-      <h4>🎨 Desain Material 3</h4>
-      <ul>
-        <li>Tema adaptif Dark / Light / AMOLED</li>
-        <li>Layout responsif</li>
-        <li>Animasi Lottie &amp; shimmer loading</li>
-        <li>Dibuat untuk Android modern</li>
-      </ul>
-    </td>
-    <td valign="top">
-      <h4>⚡ Performa</h4>
-      <ul>
-        <li>70% lebih cepat dari browser</li>
-        <li>Preloading cerdas &amp; caching gambar</li>
-        <li>Anggaran memori GPU</li>
-        <li>Hemat baterai dengan kontrol Wakelock</li>
-      </ul>
-    </td>
-  </tr>
-  <tr>
-    <td valign="top">
-      <h4>🔥 Reading Streak</h4>
-      <ul>
-        <li>Streak harian + maskot Kuro dengan mood</li>
-        <li>Kartu di drawer + widget launcher (4×2 / 4×1 / 2×2)</li>
-        <li>100% lokal — tidak ada judul, sampul, tag, atau sumber yang keluar dari aplikasi</li>
-      </ul>
-    </td>
-    <td valign="top">
-      <h4>👆 Kreator yang Bisa Diketuk</h4>
-      <ul>
-        <li>Baris artis/penulis di halaman detail membuka pencarian by-tag internal yang sama</li>
-        <li>Tidak ada lagi teks mati, tidak ada URL sampah</li>
-      </ul>
-    </td>
-  </tr>
-</table>
+| Area | Apa yang Ditawarkan Kuron |
+|---|---|
+| **📖 Pembaca Imersif** | Mode scroll kontinu & halaman tunggal, rotasi mirror CDN `nhentai`, rute WebView terlihat `webviewDom` / `visibleOnly` dan `textChapter` |
+| **🎬 Video Hub & Media3** | Rail Watch Hub bergaya Netflix, pemutar native Media3 (`1.5.1`) HLS/DASH/MP4, pilihan kualitas, failover stream macet, filter iklan & unduhan HLS/MP4 offline |
+| **🧩 Ekstensi Multi-Source** | `nhentai` bawaan + config komunitas dari [kuron-extensions](https://github.com/shirokun20/kuron-extensions) (link/ZIP, filter manifest v2, update sekali ketuk, bypass anti-bot/age-gate) |
+| **🤖 Terjemahan AI** | Deteksi balon teks ONNX di perangkat (**unduhan saat runtime**, verifikasi SHA-256) + BYOK kompatibel OpenAI / Gemini, 7 gaya, mode gambar manual & glosarium |
+| **🛡️ Privasi & Keamanan** | App Disguise (Kalkulator/Catatan/Cuaca), kunci PIN + biometrik, blur Recent Apps, unduhan `.nomedia`, Private DNS (DoH) & tag blacklist |
+| **📦 Offline & Backup** | Unduhan latar belakang, backup/restore penuh `KuronBackup_*.zip` dengan pratinjau, impor NClient V2/V3, widget reading streak & Sakuga VFX |
+
+Detail lengkap → [docs/id/FEATURES.md](docs/id/FEATURES.md)
 
 ---
 
@@ -219,187 +92,73 @@
 
 ---
 
-## 🛠️ Tech Stack
+## 📚 Dokumentasi
 
-| Layer | Stack |
-|:------|:------|
-| 🎯 **Bahasa** | Flutter 3.47+ · Dart 3.13+ |
-| 🏗️ **Arsitektur** | Clean Architecture · BLoC/Cubit · GetIt DI (registrasi manual) |
-| 🗄️ **Data** | SQLite · SharedPreferences · Dio · GoRouter |
-| 🎨 **UI** | Material 3 · CachedNetworkImage · Lottie · PhotoView |
-| 🔧 **Sistem** | Wakelock+ · Local Notifications · Permission Handler |
+| Topik | EN | ID | ZH |
+|---|:---:|:---:|:---:|
+| Panduan Memulai & Sideloading | [Guide](docs/en/GETTING-STARTED.md) | [Panduan](docs/id/GETTING-STARTED.md) | — |
+| Fitur (Reader, Video, AI, Privasi) | [Guide](docs/en/FEATURES.md) | [Panduan](docs/id/FEATURES.md) | — |
+| CLI `./kuron`, Build & QA 16KB | [Guide](docs/en/CLI-AND-BUILD.md) | [Panduan](docs/id/CLI-AND-BUILD.md) | — |
+| Config Sumber Kustom (v2) | [Guide](docs/en/CONFIG-GUIDE.md) | [Panduan](docs/id/CONFIG-GUIDE.md) | [指南](docs/zh/CONFIG-GUIDE.md) |
+| FAQ | [FAQ](docs/en/FAQ.md) | [FAQ](docs/id/FAQ.md) | [FAQ](docs/zh/FAQ.md) |
+| Kebijakan Privasi & Syarat | [Privacy](docs/en/PRIVACY.md) · [Terms](docs/en/TERMS.md) | [Privasi](docs/id/PRIVACY.md) · [Syarat](docs/id/TERMS.md) | [隐私](docs/zh/PRIVACY.md) · [条款](docs/zh/TERMS.md) |
+
+Dokumen proyek tambahan: [CHANGELOG.md](CHANGELOG.md) (khusus bahasa Inggris) · [CONTRIBUTING.md](CONTRIBUTING.md) · [SECURITY.md](SECURITY.md)
 
 ---
 
 ## 🚀 Mulai Cepat
 
-### Instalasi
-
-1. **Unduh APK** dari [Releases](https://github.com/shirokun20/nhasixapp/releases).
-2. **Aktifkan Unknown Sources** di Settings > Security.
-3. **Instal** dan nikmati!
-
-### Build dari Source
-
 ```bash
 git clone https://github.com/shirokun20/nhasixapp.git
 cd nhasixapp
-fvm flutter pub get
-fvm flutter run
+./kuron pub-get
+fvm flutter run --debug --flavor dev --dart-define=cronetHttpNoPlay=true
+
+# Build atau instal APK yang sudah ada secara interaktif (data aplikasi tetap aman)
+./kuron build release --flavor prod
+./kuron install
 ```
 
----
+**Workspace:** Flutter 3.50+ / Dart 3.14+ · Clean Architecture · BLoC/Cubit · GetIt · GoRouter · SQLite · Media3 · ONNX Runtime
 
-## 🔧 Menambahkan Sumber Kustom
+Paket: `kuron_core` · `kuron_generic` · `kuron_special` · `kuron_config_generator` · `kuron_native`
 
-> [!TIP]
-> **Tidak mau membuat dari nol?**
-> Pasang **ratusan ekstensi buatan komunitas** dari repo resmi:
->
-> 🔗 **[github.com/shirokun20/kuron-extensions](https://github.com/shirokun20/kuron-extensions)**
-> Salin tautan `manifest.json` → tempel di **Settings → Sources → Add via Link**.
-> Beri bintang pada repo & dukung para developer! ❤️
-
-Sistem sumber Kuron sepenuhnya berbasis konfigurasi — tanpa perlu mengubah kode. Setiap sumber adalah satu file JSON yang memberi tahu aplikasi cara melakukan scraping atau memanggil API.
-
-### Panduan
-
-| Panduan | Tautan |
-|:--------|:-------|
-| Panduan lengkap (EN) | [docs/en/CONFIG-GUIDE.md](docs/en/CONFIG-GUIDE.md) |
-| Panduan lengkap (ID) | [docs/id/CONFIG-GUIDE.md](docs/id/CONFIG-GUIDE.md) |
-| Panduan lengkap (ZH) | [docs/zh/CONFIG-GUIDE.md](docs/zh/CONFIG-GUIDE.md) |
-
-### Langkah singkat
-
-1. **Tulis config JSON** — buat file JSON yang menjelaskan cara melakukan scraping atau memanggil API situs target. Lihat panduan lengkap di atas untuk detail selector, reader, dan autentikasi.
-2. **Isi selector / endpoint** — gunakan DevTools browser untuk menginspeksi situs target.
-3. **Buat entri manifest** — agar sumber muncul di Source Manager, daftarkan lewat `manifest.json` yang di-host secara online. Format entri:
-
-   ```json
-   {
-     "id": "mysite",
-     "version": "1.0.0",
-     "url": "https://yourhost.com/config/mysite-config.json",
-     "meta": {
-       "displayName": "My Site",
-       "description": "Short description",
-       "contentType": "manga",
-       "language": "en",
-       "requiresAuth": false
-     }
-   }
-   ```
-
-4. **Instal** — lewat **Settings → Sources → Add via Link** (tempel URL manifest) atau **Import ZIP**.
-5. **Validasi** — jalankan `dart run kuron_generic:kuron_config_validate --help` untuk menangkap kesalahan skema sebelum pengujian.
-
-> [!NOTE]
-> Lihat [docs/id/CONFIG-GUIDE.md](docs/id/CONFIG-GUIDE.md) untuk panduan lengkap, termasuk navigasi reader, autentikasi, dekripsi, dan jebakan umum.
+> **Menambahkan sumber kustom?** Pasang config siap pakai dari **[kuron-extensions](https://github.com/shirokun20/kuron-extensions)** lewat **Pengaturan → Sources → Add via Link**, atau baca [docs/id/CONFIG-GUIDE.md](docs/id/CONFIG-GUIDE.md) lalu validasi dengan:
+> `fvm dart run packages/kuron_generic/bin/kuron_config_validate.dart <path-to-config.json>`
 
 ---
 
-## 🆘 Dukungan & FAQ
+## 🆘 FAQ Singkat
 
 <details>
-<summary><b>Tidak bisa instal?</b></summary>
-
-<br/>
-
-Aktifkan "Unknown Sources". Satu APK universal cocok untuk semua perangkat.
-
-</details>
-
-<details>
-<summary><b>Gambar tidak muncul?</b></summary>
-
-<br/>
-
-Periksa koneksi internetmu atau bersihkan cache.
-
-</details>
-
-<details>
-<summary><b>Unduhan tidak terlihat?</b></summary>
-
-<br/>
-
-Memang sengaja dibuat privat. Lihat unduhan di dalam aplikasi.
-
-</details>
-
-<details>
-<summary><b>Bagaimana cara menambah sumber baru?</b></summary>
-
-<br/>
-
-Buka **Settings → Sources → Add via Link** (tempel URL manifest) atau **Import ZIP**.
-
-</details>
-
-<details>
-<summary><b>Pencarian kosong / error "colliding tags"?</b></summary>
-
-<br/>
-
-API nhentai mewajibkan kata kunci pencarian saat memakai sort atau filter tag. Cukup ketik minimal 1 karakter di kolom pencarian sebelum memilih sort/tag. Atau gunakan dropdown sort di tab Beranda untuk menjelajah Popular tanpa kata kunci. Lihat [GitHub Issue #47](https://github.com/shirokun20/nhasixapp/issues/47) untuk detailnya.
-
-</details>
-
-<details>
-<summary><b>Aplikasi lambat saat pertama dibuka?</b></summary>
-
-<br/>
-
-Pemuatan pertama mengunduh konfigurasi sumber dan menyimpan cache data. Peluncuran berikutnya akan lebih cepat.
-
+<summary><b>Tidak bisa instal atau update?</b></summary>
+Aktifkan "Instal aplikasi tidak dikenal" untuk browser/pengelola file. Pembaruan dipasang menimpa tanpa menghapus data.
 </details>
 
 <details>
 <summary><b>Ganti HP / instal ulang?</b></summary>
-
-<br/>
-
-Buka **Settings → BACKUP & RESTORE** → *Backup now* untuk menghasilkan `KuronBackup_*.zip` (bagikan ke Files/Drive). Di perangkat baru, gunakan *Restore* — akan menampilkan pratinjau terlebih dahulu dan tidak pernah menimpa data yang sudah ada. Pindahan dari NClient? Gunakan *Import from NClient* di bagian yang sama.
-
+Gunakan <b>Pengaturan → Backup & Restore → Backup now</b> untuk mengekspor <code>KuronBackup_*.zip</code>, lalu restore dengan aman di perangkat baru (atau impor dari NClient V2/V3).
 </details>
+
+<details>
+<summary><b>Di mana sumber lainnya?</b></summary>
+Hanya <code>nhentai</code> yang dibundel. Tambahkan sumber komunitas dari <a href="https://github.com/shirokun20/kuron-extensions">kuron-extensions</a> lewat <b>Pengaturan → Sources → Add via Link</b> atau <b>Import ZIP</b>.
+</details>
+
+Jawaban lengkap → [docs/id/FAQ.md](docs/id/FAQ.md)
 
 ---
 
 ## ☕ Dukung Developer
 
-Jika kamu menyukai **Kuron** dan ingin mendukung pengembangannya, kamu bisa sponsor saya di GitHub atau traktir kopi! ☕
-
 <a href="https://github.com/sponsors/shirokun20"><img src="https://img.shields.io/badge/Sponsor-shirokun20-ea4aaa?style=for-the-badge&logo=githubsponsors&logoColor=white" alt="Sponsor shirokun20" height="28"/></a>
 
-Kamu juga bisa memindai QRIS di bawah ini untuk berdonasi:
-
 <p align="center">
-  <img src="assets/images/donation_qris.jpeg" width="300" alt="Donasi QRIS"/>
+  <img src="assets/images/donation_qris.jpeg" width="280" alt="Donasi QRIS"/>
 </p>
 
-> [!NOTE]
-> Dukunganmu membantu menjaga server tetap berjalan dan pembaruan terus hadir! 🚀
-
----
-
-## 🤖 Dibangun dengan Bantuan AI
-
-Proyek ini banyak dibantu oleh agen coding AI bersama rekayasa manusia:
-
-| Tool | Peran |
-|:-----|:------|
-| <a href="https://claude.ai/code"><img src="https://img.shields.io/badge/Claude-205060?style=for-the-badge&logo=anthropic&logoColor=white" alt="Claude" height="28"/></a> | Arsitektur, implementasi fitur, code generation & review |
-| <a href="https://openai.com/codex"><img src="https://img.shields.io/badge/Codex-412991?style=for-the-badge&logo=openai&logoColor=white" alt="OpenAI Codex" height="28"/></a> | Code generation, refactoring & debugging |
-| <a href="https://opencode.ai"><img src="https://img.shields.io/badge/OpenCode-FF6B6B?style=for-the-badge&logo=openai&logoColor=white" alt="OpenCode" height="28"/></a> | Sesi coding agentik, riset terjemahan AI & kredensial |
-
-> 💡 Pengawasan manusia, keputusan arsitektur, dan QA akhir tetap menjadi inti Kuron — agen AI mempercepat alur kerja, bukan menggantikan penilaian rekayasa.
-
----
-
 ## 👥 Kontributor
-
-Terima kasih kepada semua kontributor yang telah membantu membuat Kuron lebih baik!
 
 <a href="https://github.com/shirokun20/nhasixapp/graphs/contributors">
   <img src="https://contrib.rocks/image?repo=shirokun20/nhasixapp&max=150&columns=15&anon=1&v=20260309" alt="Kontributor"/>
@@ -412,4 +171,5 @@ Terima kasih kepada semua kontributor yang telah membantu membuat Kuron lebih ba
 **⚠️ Peringatan Konten 18+** • **Hanya untuk Tujuan Edukasi** • **Lisensi MIT**
 
 Dilisensikan di bawah Lisensi MIT. Lihat [LICENSE](LICENSE) untuk detailnya.
-Kami sangat mendukung para kreator konten; mohon dukung rilis resmi bila memungkinkan.
+
+Dibangun dengan pengawasan rekayasa manusia dan dibantu agen coding AI (Claude, Codex, OpenCode).

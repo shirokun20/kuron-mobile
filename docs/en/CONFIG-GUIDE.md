@@ -66,7 +66,7 @@ ui            (required)  Display metadata for the app UI
   // ── UI display ────────────────────────────────────────────────────
   "ui": {
     "displayName": "My Site",
-    "iconPath": "https://raw.githubusercontent.com/shirokun20/nhasixapp/refs/heads/master/app/images/mysite.png",
+    "iconPath": "https://raw.githubusercontent.com/shirokun20/kuron-extensions/main/images/mysite.png",
     "brandColor": "#FF6740",           // Hex color for accents
     "openInBrowserUrl": "https://mysite.com" // Fallback open-in-browser URL
   },
@@ -520,5 +520,34 @@ selectors.reader.nav        → Extract next/prev links from reader page DOM
 | `navigation.tagQueryMapping` | optional | optional | Optional |
 | `decryption` | optional | optional | Optional |
 | `rateLimit` | optional | optional | Optional |
+
+---
+
+## Modern Primitives & Manifest v2
+
+Recent Kuron releases (`0.11.x+`) add declarative primitives for hybrid readers, streaming video, directories, and anti-bot bypass:
+
+| Primitive / Field | Where | Purpose |
+|---|---|---|
+| `contentMode`, `languages`, `exposure`, `requiredPrimitives`, `schemaVersion`, `minAppVersion`, `updatedAt` | `manifest.json` v2 | Installer filtering (`Read`/`Stream`/`Hybrid`, `Safe`/`Mix`/`18+`), language chips, and safe update gating |
+| `ui.directory` | `ui` | Enables `SourceDirectoryScreen` (`azIndex` / letter / paginated browsing with file-backed cache) |
+| `ui.videoLayout` (`"none"` \| `"poster"` \| `"tube"`) | `ui` | Selects Watch Hub card/rail layout and detail view profile |
+| `watchRole` / `exposure` | top-level / `manifest` | RBAC gating inside Watch Hub switcher |
+| `reader.mode: "webviewDom"` + `visibleOnly: true` | `scraper.selectors.reader` | Opens chapter/no-chapter content directly in the visible WebView reader (quiet Back cancel) |
+| `reader.textChapter` | `scraper.selectors.reader` | Routes verified empty-image/empty-video chapters directly to a same-origin visible WebView |
+| `contentFilter.hideSelectors` | top-level / `reader` | Hides listed ad slots on the visible reader origin and denies foreign popup/redirect hops |
+| `reader.scriptArrayRegex` | `scraper.selectors.reader` | Extracts inline JS image arrays (e.g. `var thzq=[...]`) |
+| `reader.video` (`mode: "page"`, `jsonAssignment`) | `scraper.selectors.reader` | Plays native HLS/DASH/MP4 via Media3, promotes `player_aaaa`-style JSON assignments, or opens in-page players |
+| `extraAdHosts` / `enforceAllowedHosts` | `network` / sniffer | Blocks third-party ad streams and optionally enforces an allow-list collection gate |
+| `assetHosts.imageMirrors` | top-level | Per-page CDN mirror rotation and failover with unified disk cache key (e.g. `nhentai`) |
+| `requiresBypass: true` + `autoCloseOnCookie` + `network.rateLimit` | `network` | Enables `WebViewSessionAdapter` (Cloudflare/Turnstile, 403 JSON String `age-gate`, 2xx Anubis interstitials), trailing-`*` cookie prefix auto-close, and rate limiting |
+
+### Validation Command
+
+Run the bundled validator directly (note: `kuron_generic` does not expose a `pubspec` executable alias):
+
+```bash
+fvm dart run packages/kuron_generic/bin/kuron_config_validate.dart <path-to-config.json>
+```
 
 

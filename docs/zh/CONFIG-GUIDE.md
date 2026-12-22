@@ -65,7 +65,7 @@ ui              （必填）App UI 显示元数据
   // ── UI 显示 ───────────────────────────────────────────────────────
   "ui": {
     "displayName": "My Site",
-    "iconPath": "https://raw.githubusercontent.com/shirokun20/nhasixapp/refs/heads/master/app/images/mysite.png",
+    "iconPath": "https://raw.githubusercontent.com/shirokun20/kuron-extensions/main/images/mysite.png",
     "brandColor": "#FF6740",
     "openInBrowserUrl": "https://mysite.com"
   },
@@ -538,3 +538,32 @@ selectors.reader.nav      → 从阅读器页面 DOM 提取上/下章链接
 | `navigation.tagQueryMapping` | 可选 | 可选 | 可选 |
 | `decryption` | 可选 | 可选 | 可选 |
 | `network.rateLimit` | 可选 | 可选 | 可选 |
+
+---
+
+## 现代原语与 Manifest v2
+
+最新的 Kuron 版本（`0.11.x+`）新增了用于混合阅读器、视频流、目录页与反爬绕过的声明式原语：
+
+| 原语 / 字段 | 位置 | 用途 |
+|---|---|---|
+| `contentMode`, `languages`, `exposure`, `requiredPrimitives`, `schemaVersion`, `minAppVersion`, `updatedAt` | `manifest.json` v2 | 安装器筛选（`Read`/`Stream`/`Hybrid`、`Safe`/`Mix`/`18+`）、语言标签及安全更新校验 |
+| `ui.directory` | `ui` | 启用 `SourceDirectoryScreen`（支持 `azIndex`/字母/分页及文件缓存） |
+| `ui.videoLayout` (`"none"` \| `"poster"` \| `"tube"`) | `ui` | 选择 Watch Hub 卡片/轨道与详情页布局 |
+| `watchRole` / `exposure` | 顶层 / `manifest` | Watch Hub 切换器内的 RBAC 访问控制 |
+| `reader.mode: "webviewDom"` + `visibleOnly: true` | `scraper.selectors.reader` | 直接在可见 WebView 阅读器中打开章节（返回键静默退回详情页） |
+| `reader.textChapter` | `scraper.selectors.reader` | 将经确认无图无视频的纯文本章节路由到同源可见 WebView |
+| `contentFilter.hideSelectors` | 顶层 / `reader` | 在可见阅读器同源下隐藏指定广告位并阻止外部弹窗/重定向 |
+| `reader.scriptArrayRegex` | `scraper.selectors.reader` | 提取内联 JS 图片数组（如 `var thzq=[...]`） |
+| `reader.video` (`mode: "page"`, `jsonAssignment`) | `scraper.selectors.reader` | 通过原生 Media3 播放 HLS/DASH/MP4，解析 `player_aaaa` 等 JSON 赋值，或打开内嵌播放页 |
+| `extraAdHosts` / `enforceAllowedHosts` | `network` / 嗅探器 | 拦截第三方广告流，并可选启用允许列表收集闸门 |
+| `assetHosts.imageMirrors` | 顶层 | 按页轮换 CDN 镜像并在统一磁盘缓存键下自动故障转移（如 `nhentai`） |
+| `requiresBypass: true` + `autoCloseOnCookie` + `network.rateLimit` | `network` | 启用 `WebViewSessionAdapter`（Cloudflare/Turnstile、403 JSON 字符串 `age-gate`、2xx Anubis 验证页）、`*` 前缀 Cookie 自动关闭及限速 |
+
+### 验证命令
+
+请直接通过脚本路径运行验证器（`kuron_generic` 未在 `pubspec.yaml` 中注册可执行别名）：
+
+```bash
+fvm dart run packages/kuron_generic/bin/kuron_config_validate.dart <path-to-config.json>
+```

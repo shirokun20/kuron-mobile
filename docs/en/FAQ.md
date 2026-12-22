@@ -30,7 +30,13 @@ Go to **Settings → Display → Blur Thumbnails** and turn it OFF.
 
 **Q: Where are downloaded files saved?**
 
-Downloads are saved in: `Downloads/nhasix/` folder on your device.
+Downloads are saved inside your configured download folder (default: `Downloads/nhasix/` on Android). You can change the folder in **Settings** and view both manga chapters and downloaded videos inside **Downloads** / **Offline**.
+
+---
+
+**Q: Can I play and download videos?**
+
+Yes. For supported streaming sources, Kuron opens HLS/DASH/MP4 streams in the native **Media3** player with quality selection, playback speed, automatic stalled-stream recovery, and ad filtering. Supported HLS/MP4 videos can also be saved offline and played directly from **Downloads** or completion notifications.
 
 ---
 
@@ -112,12 +118,10 @@ The Tag Blacklist lets you hide unwanted content by blurring thumbnails in all f
 
 **Q: What are "Other Sources"? Are they free?**
 
-Kuron supports multiple content providers beyond nhentai:
-- **MangaDex, E-Hentai, HentaiNexus, Hitomi, and others** are **advanced sources**.
-- They are **not bundled** by default and require manual installation via:
-  **Settings → Sources → Add via Link** or **Import ZIP**.
-- These sources may require an account (MangaDex, E-Hentai) or have their own access requirements.
-- nhentai is the default free source included out of the box.
+Kuron ships with **nhentai** as the default bundled source. Other providers (such as MangaDex, E-Hentai, HentaiNexus, Hitomi, video sources, and community extensions) are **not bundled** — install them manually from [kuron-extensions](https://github.com/shirokun20/kuron-extensions) via:
+**Settings → Sources → Add via Link** (paste a `manifest.json` URL) or **Import ZIP**.
+
+Some sources require their own account or may show an age-gate / anti-bot challenge (WebView bypass) handled automatically inside the app.
 
 ---
 
@@ -168,18 +172,29 @@ You can either:
 
 ---
 
-**Q: How do I update the app?**
+**Q: How does AI Translation work? Is the model bundled?**
 
-Go to **About → Check for Updates**. You'll be notified when a new version is available on GitHub.
-
-Current latest release: **v0.9.29+39**
-https://github.com/shirokun20/nhasixapp/releases/tag/v0.9.29%2B39
+The ONNX bubble-detection model is **no longer bundled** in the APK to keep downloads smaller. You can download it at runtime from **Settings → AI Model** (fetched from a pinned URL with SHA-256 verification). Translation uses your own API key (BYOK: OpenAI-compatible or Gemini) sent directly to the provider you configure.
 
 ---
 
-**Q: Why isn't the app on Play Store?**
+**Q: How do I back up or move my library to another phone?**
 
-Due to content restrictions, the app is distributed via GitHub releases only.
+Go to **Settings → Backup & Restore → Backup now** to export a `KuronBackup_*.zip` (favorites, collections, reading & watch history, reading positions, and settings). On the new device, use **Restore** (preview first, safe non-destructive merge). Migrating from NClient? Use **Import from NClient** in the same section.
+
+---
+
+**Q: How do I update the app?**
+
+Go to **About → Check for Updates**, or use **Obtainium** pointing at GitHub releases. You'll be notified when a new version is available.
+
+Latest release: https://github.com/shirokun20/nhasixapp/releases/latest
+
+---
+
+**Q: Why isn't the app on Play Store? Is it safe to sideload?**
+
+Due to content restrictions, Kuron is distributed as **sideload-only APKs** via GitHub Releases. Each release APK can be verified against its published **SHA-256 checksum**, uses v2+v3 signing, and is checked for Android 16 **16KB page-size alignment**.
 
 ---
 

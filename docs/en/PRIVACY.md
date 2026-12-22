@@ -1,6 +1,6 @@
 # Privacy Policy
 
-**Last Updated: July 2026**
+**Last Updated: December 2026**
 
 ## Overview
 
@@ -43,9 +43,11 @@ The following data is stored **only on your device**:
 
 The App connects to:
 
-- **User-configured content sources** — Any source you install (e.g., nhentai, MangaDex, E-Hentai, etc.) to fetch content and images. The app does not connect to any source you haven't explicitly added.
-- **GitHub** — To check for app updates and load legal documents.
-- **No other connections** — No analytics, ads, or third-party tracking services.
+- **User-configured content sources** — Any source you install (e.g., nhentai, MangaDex, E-Hentai, video sources, etc.) to fetch content, images, and video streams. The app does not connect to any source you haven't explicitly added.
+- **Extension manifests** — External `manifest.json` and config URLs that you add or update in Source Manager.
+- **GitHub** — To check for app updates, load legal documents, and (only when you tap Download) fetch the pinned ONNX bubble-detection model (verified by SHA-256).
+- **BYOK AI providers (optional)** — If you enable AI translation, cropped text/bubble payloads are sent directly to the API endpoint you configure (e.g., OpenAI-compatible or Gemini) using your own API key.
+- **No other connections** — No developer backend, analytics, ads, or third-party tracking services.
 
 ## Data Security
 

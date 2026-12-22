@@ -30,7 +30,13 @@ Pergi ke **Pengaturan → Tampilan → Blur Thumbnail** dan matikan.
 
 **Q: Di mana file unduhan disimpan?**
 
-Unduhan disimpan di folder: `Downloads/nhasix/` di perangkat Anda.
+Unduhan disimpan di folder unduhan yang kamu konfigurasi (default: `Downloads/nhasix/` di Android). Kamu bisa mengubah folder di **Pengaturan** dan melihat unduhan manga maupun video di **Unduhan** / **Offline**.
+
+---
+
+**Q: Bisakah saya memutar dan mengunduh video?**
+
+Bisa. Untuk sumber streaming yang didukung, Kuron memutar stream HLS/DASH/MP4 di pemutar native **Media3** dengan pilihan kualitas, kecepatan putar, pemulihan otomatis saat buffering macet, dan filter iklan. Video HLS/MP4 yang didukung juga bisa disimpan offline dan diputar langsung dari **Unduhan** atau notifikasi selesai.
 
 ---
 
@@ -112,12 +118,10 @@ Tag Blacklist memungkinkan Anda menyembunyikan konten yang tidak diinginkan deng
 
 **Q: Apa itu "Source Lain"? Apakah gratis?**
 
-Kuron mendukung beberapa penyedia konten selain nhentai:
-- **MangaDex, E-Hentai, HentaiNexus, Hitomi, dan lainnya** adalah **source tingkat lanjut**.
-- Source ini **tidak disertakan** secara default dan memerlukan instalasi manual melalui:
-  **Pengaturan → Sources → Add via Link** atau **Import ZIP**.
-- Source-source ini mungkin memerlukan akun (MangaDex, E-Hentai) atau memiliki persyaratan akses sendiri.
-- nhentai adalah source gratis default yang sudah tersedia langsung.
+Kuron menyertakan **nhentai** sebagai sumber bawaan default. Penyedia lain (seperti MangaDex, E-Hentai, HentaiNexus, Hitomi, sumber video, dan ekstensi komunitas) **tidak dibundel** — instal secara manual dari [kuron-extensions](https://github.com/shirokun20/kuron-extensions) melalui:
+**Pengaturan → Sources → Add via Link** (tempel URL `manifest.json`) atau **Import ZIP**.
+
+Beberapa sumber memerlukan akun sendiri atau menampilkan age-gate / tantangan anti-bot (bypass WebView) yang ditangani otomatis di dalam aplikasi.
 
 ---
 
@@ -168,18 +172,29 @@ Anda bisa:
 
 ---
 
-**Q: Bagaimana cara memperbarui aplikasi?**
+**Q: Bagaimana cara kerja Terjemahan AI? Apakah modelnya dibundel?**
 
-Pergi ke **Tentang → Periksa Pembaruan**. Anda akan diberi tahu ketika versi baru tersedia di GitHub.
-
-Rilis terbaru saat ini: **v0.9.29+39**
-https://github.com/shirokun20/nhasixapp/releases/tag/v0.9.29%2B39
+Model ONNX deteksi balon teks **tidak lagi dibundel** di dalam APK agar ukuran unduhan lebih kecil. Kamu bisa mengunduhnya saat runtime lewat **Pengaturan → Model AI** (diambil dari URL ter-pin dengan verifikasi SHA-256). Terjemahan memakai API key milikmu sendiri (BYOK: kompatibel OpenAI atau Gemini) yang dikirim langsung ke penyedia pilihanmu.
 
 ---
 
-**Q: Mengapa aplikasi tidak ada di Play Store?**
+**Q: Bagaimana cara backup atau pindah ke HP lain?**
 
-Karena pembatasan konten, aplikasi didistribusikan hanya melalui GitHub releases.
+Buka **Pengaturan → Backup & Restore → Backup now** untuk mengekspor `KuronBackup_*.zip` (favorit, koleksi, riwayat baca & tonton, posisi baca, dan pengaturan). Di perangkat baru, gunakan **Restore** (pratinjau dulu, aman tanpa menimpa data yang ada). Pindahan dari NClient? Gunakan **Import from NClient** di bagian yang sama.
+
+---
+
+**Q: Bagaimana cara memperbarui aplikasi?**
+
+Pergi ke **Tentang → Periksa Pembaruan**, atau gunakan **Obtainium** yang mengarah ke GitHub Releases. Kamu akan diberi tahu ketika versi baru tersedia.
+
+Rilis terbaru: https://github.com/shirokun20/nhasixapp/releases/latest
+
+---
+
+**Q: Mengapa aplikasi tidak ada di Play Store? Apakah aman di-sideload?**
+
+Karena pembatasan konten, Kuron didistribusikan sebagai **APK sideload-only** melalui GitHub Releases. Setiap APK rilis dapat diverifikasi dengan **checksum SHA-256**, ditandatangani dengan skema v2+v3, dan diperiksa untuk **alignment halaman 16KB** Android 16.
 
 ---
 

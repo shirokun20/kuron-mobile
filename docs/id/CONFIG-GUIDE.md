@@ -65,7 +65,7 @@ ui              (wajib)  Metadata tampilan untuk UI aplikasi
   // ── Tampilan UI ───────────────────────────────────────────────────
   "ui": {
     "displayName": "My Site",
-    "iconPath": "https://raw.githubusercontent.com/shirokun20/nhasixapp/refs/heads/master/app/images/mysite.png",
+    "iconPath": "https://raw.githubusercontent.com/shirokun20/kuron-extensions/main/images/mysite.png",
     "brandColor": "#FF6740",
     "openInBrowserUrl": "https://mysite.com"
   },
@@ -544,3 +544,32 @@ selectors.reader.nav     → Ekstrak link next/prev dari DOM halaman reader
 | `navigation.tagQueryMapping` | opsional | opsional | Opsional |
 | `decryption` | opsional | opsional | Opsional |
 | `network.rateLimit` | opsional | opsional | Opsional |
+
+---
+
+## Primitif Modern & Manifest v2
+
+Rilis Kuron terbaru (`0.11.x+`) menambahkan primitif deklaratif untuk reader hybrid, streaming video, direktori, dan bypass anti-bot:
+
+| Primitif / Field | Lokasi | Fungsi |
+|---|---|---|
+| `contentMode`, `languages`, `exposure`, `requiredPrimitives`, `schemaVersion`, `minAppVersion`, `updatedAt` | `manifest.json` v2 | Filter installer (`Read`/`Stream`/`Hybrid`, `Safe`/`Mix`/`18+`), chip bahasa, dan gate pembaruan aman |
+| `ui.directory` | `ui` | Mengaktifkan `SourceDirectoryScreen` (browsing `azIndex` / huruf / paginasi dengan cache file) |
+| `ui.videoLayout` (`"none"` \| `"poster"` \| `"tube"`) | `ui` | Memilih profil tampilan kartu/rail Watch Hub dan halaman detail |
+| `watchRole` / `exposure` | level atas / `manifest` | Pembatasan akses RBAC di switcher Watch Hub |
+| `reader.mode: "webviewDom"` + `visibleOnly: true` | `scraper.selectors.reader` | Membuka chapter langsung di WebView reader terlihat (tombol Back kembali diam-diam) |
+| `reader.textChapter` | `scraper.selectors.reader` | Merutekan chapter teks (tanpa gambar/video) ke WebView terlihat same-origin |
+| `contentFilter.hideSelectors` | level atas / `reader` | Menyembunyikan slot iklan terdaftar di origin reader terlihat dan memblokir popup/redirect asing |
+| `reader.scriptArrayRegex` | `scraper.selectors.reader` | Mengekstrak array gambar JS inline (misal `var thzq=[...]`) |
+| `reader.video` (`mode: "page"`, `jsonAssignment`) | `scraper.selectors.reader` | Memutar HLS/DASH/MP4 native via Media3, mengekstrak assignment JSON seperti `player_aaaa`, atau membuka halaman player |
+| `extraAdHosts` / `enforceAllowedHosts` | `network` / sniffer | Memblokir stream iklan pihak ketiga dan opsional memberlakukan gate allow-list |
+| `assetHosts.imageMirrors` | level atas | Rotasi mirror CDN per halaman & failover dengan cache key terpadu (misal `nhentai`) |
+| `requiresBypass: true` + `autoCloseOnCookie` + `network.rateLimit` | `network` | Mengaktifkan `WebViewSessionAdapter` (Cloudflare/Turnstile, 403 JSON String `age-gate`, interstitial Anubis 2xx), penutupan otomatis prefix cookie `*`, dan rate limit |
+
+### Perintah Validasi
+
+Jalankan validator langsung lewat path script (`kuron_generic` tidak mendeklarasikan alias `executables` di `pubspec.yaml`):
+
+```bash
+fvm dart run packages/kuron_generic/bin/kuron_config_validate.dart <path-to-config.json>
+```

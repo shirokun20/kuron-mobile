@@ -13,8 +13,8 @@ We actively maintain the latest release line. Only the following versions receiv
 
 | Version | Supported | Notes |
 | ------- | :-------: | ----- |
-| `0.9.x` | ✅ | Current stable — all security fixes land here |
-| `< 0.9.0` | ❌ | No longer supported — please update to the latest `0.9.x` |
+| `0.11.x` | ✅ | Current stable — all security fixes land here |
+| `< 0.11.0` | ❌ | No longer supported — please update to the latest `0.11.x` |
 
 If you're on an older version, updating to the latest release is the fastest way to stay protected. If you can't update, let us know in your report — we'll advise on mitigations.
 
@@ -27,7 +27,7 @@ If you're on an older version, updating to the latest release is the fastest way
 ### Preferred: Private Security Advisory (fastest & fully private)
 
 1. Go to **Security → Advisories** on GitHub:
-   👉 [Open the Advisories page](https://github.com/shirokun20/kuron-mobile/security/advisories)
+   👉 [Open the Advisories page](https://github.com/shirokun20/nhasixapp/security/advisories)
 2. Click **"Report a vulnerability"** and fill in the details.
 3. Submit — only maintainers can see it. You can add comments and updates privately.
 
