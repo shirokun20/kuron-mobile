@@ -298,10 +298,24 @@ class WebViewSessionAdapter {
   /// JSON:API age-gate rejection (koakuma.moe `/api/v1/*` without the
   /// browser-obtained age cookie): HTTP 403 + `errors[0].code == "age-gate"`.
   /// Bounded, shape-safe: any unexpected body shape is simply not a match.
+  ///
+  /// The app's shared Dio runs `ResponseType.plain`
+  /// (`HttpClientManager`), so `application/vnd.api+json` error bodies
+  /// arrive as a raw JSON [String], never an auto-decoded [Map] — decode
+  /// bounded String bodies here or the age-gate 403 silently rethrows
+  /// without ever launching the bypass WebView.
   @visibleForTesting
   static bool isAgeGateResponse(Response<dynamic>? response) {
     if (response == null || response.statusCode != 403) return false;
-    final data = response.data;
+    Object? data = response.data;
+    if (data is String) {
+      if (data.length > 65536) return false;
+      try {
+        data = jsonDecode(data);
+      } catch (_) {
+        return false;
+      }
+    }
     if (data is! Map) return false;
     final errors = data['errors'];
     if (errors is! List || errors.isEmpty) return false;

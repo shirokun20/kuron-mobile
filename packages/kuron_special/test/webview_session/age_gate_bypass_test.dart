@@ -112,6 +112,42 @@ void main() {
       );
     });
 
+    // Prod shape (Item 189): the shared Dio uses ResponseType.plain, so
+    // the `application/vnd.api+json` age-gate body arrives as a raw JSON
+    // String — never an auto-decoded Map. This is the exact live 403 body
+    // from koakuma.moe and must trigger identically to the Map form.
+    test('403 raw JSON String age-gate body triggers (ResponseType.plain)', () {
+      const rawBody =
+          '{"errors":[{"status":"403","code":"age-gate",'
+          '"title":"Age confirmation needed",'
+          '"detail":"Confirm on the site that you\'re 18 or older, then try again.",'
+          '"links":{"type":"/api/v1/problems/age-gate"}}],'
+          '"jsonapi":{"version":"1.1"}}';
+      expect(
+        WebViewSessionAdapter.isAgeGateResponse(_response(403, rawBody)),
+        isTrue,
+      );
+      expect(adapter.shouldTriggerBypass(_response(403, rawBody)), isTrue);
+      // Age-gate only counts at 403, whatever the body shape.
+      expect(adapter.shouldTriggerBypass(_response(200, rawBody)), isFalse);
+    });
+
+    test('403 String bodies without age-gate do not trigger or crash', () {
+      for (final data in <String>[
+        '{"errors":[{"code":"not-found"}]}',
+        '{"errors":"age-gate"}',
+        'not json',
+        '<html><title>Gallery</title></html>',
+      ]) {
+        expect(
+          WebViewSessionAdapter.isAgeGateResponse(_response(403, data)),
+          isFalse,
+          reason: data,
+        );
+        expect(adapter.shouldTriggerBypass(_response(403, data)), isFalse);
+      }
+    });
+
     test('403 JSON with other codes does not trigger', () {
       expect(
         adapter.shouldTriggerBypass(
@@ -244,6 +280,59 @@ void main() {
 
       final response = await adapter.requestWithBypass<dynamic>(
         'https://koakuma.moe/api/v1/galleries',
+      );
+
+      expect(response.data, 'verified');
+      expect(native.lastUrl, 'https://koakuma.moe/');
+    },
+  );
+
+  // Exact Item 189 live-logcat reproduction: probe returns the raw JSON
+  // String age-gate 403 (ResponseType.plain) instead of resolving. Pre-fix
+  // this rethrew the DioException and never launched the WebView; the fake
+  // native must be reached and the verified response returned.
+  test(
+    'age-gate 403 raw String body launches bypass WebView at origin root',
+    () async {
+      var calls = 0;
+      final dio = Dio();
+      dio.interceptors.add(
+        InterceptorsWrapper(
+          onRequest: (options, handler) {
+            calls++;
+            if (calls == 1) {
+              handler.resolve(
+                Response<dynamic>(
+                  requestOptions: options,
+                  statusCode: 403,
+                  data:
+                      '{"errors":[{"status":"403","code":"age-gate",'
+                      '"title":"Age confirmation needed"}],"jsonapi":{"version":"1.1"}}',
+                  headers: Headers(),
+                ),
+              );
+              return;
+            }
+            handler.resolve(
+              Response<String>(
+                requestOptions: options,
+                statusCode: 200,
+                data: 'verified',
+              ),
+            );
+          },
+        ),
+      );
+      final native = _FakeKuronNative()
+        ..result = {
+          'success': true,
+          'cookies': <String>['age_confirmed=1'],
+          'userAgent': 'ua',
+        };
+      final adapter = _adapter(dio: dio, native: native);
+
+      final response = await adapter.requestWithBypass<dynamic>(
+        'https://koakuma.moe/api/v1/galleries?page%5Bnumber%5D=1&page%5Bsize%5D=48',
       );
 
       expect(response.data, 'verified');
