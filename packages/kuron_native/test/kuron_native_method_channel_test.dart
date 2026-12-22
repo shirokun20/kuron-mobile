@@ -454,6 +454,40 @@ void main() {
       );
     });
 
+    test('sniffVideoStreams forwards extraAdHosts when provided', () async {
+      MethodCall? capturedCall;
+      TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+          .setMockMethodCallHandler(channel, (MethodCall methodCall) async {
+            capturedCall = methodCall;
+            return const <dynamic>[];
+          });
+
+      await platform.sniffVideoStreams(
+        url: 'https://example.com/watch/1',
+        allowedHosts: const ['cdn.example.com'],
+        extraAdHosts: const ['ads.example.com'],
+      );
+
+      expect(capturedCall?.method, 'sniffVideoStreams');
+      expect(capturedCall?.arguments['extraAdHosts'], ['ads.example.com']);
+    });
+
+    test(
+      'sniffVideoStreams omits extraAdHosts when empty (backward compat)',
+      () async {
+        MethodCall? capturedCall;
+        TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+            .setMockMethodCallHandler(channel, (MethodCall methodCall) async {
+              capturedCall = methodCall;
+              return const <dynamic>[];
+            });
+
+        await platform.sniffVideoStreams(url: 'https://example.com/watch/1');
+
+        expect(capturedCall?.arguments, isNot(contains('extraAdHosts')));
+      },
+    );
+
     test('sniffVideoStreams forwards profile and requestId, cancelSniffVideoStreams cancels', () async {
       final calls = <MethodCall>[];
       TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger

@@ -61,9 +61,30 @@ class _FakeKuronNativePlatform extends KuronNativePlatform {
     return 'vid_1';
   }
 
+  Duration statusDelay = Duration.zero;
+  bool delayEveryCall = false;
+  int hangNextStatusCalls = 0;
+  int statusCallCount = 0;
+  int? succeedOnCall;
+
   @override
   Future<Map<String, dynamic>?> getDownloadStatus(String downloadId) async {
     if (throwOnStatus) throw Exception('status channel boom');
+    statusCallCount++;
+    if (hangNextStatusCalls > 0) {
+      hangNextStatusCalls--;
+      await Future<void>.delayed(statusDelay);
+    } else if (delayEveryCall && statusDelay > Duration.zero) {
+      await Future<void>.delayed(statusDelay);
+    }
+    if (succeedOnCall != null && statusCallCount >= succeedOnCall!) {
+      return {
+        'status': 'successful',
+        'bytesDownloaded': 4242,
+        'totalBytes': 4242,
+        'localUri': 'content://media/external/downloads/4242',
+      };
+    }
     return statuses[downloadId];
   }
 
@@ -792,5 +813,305 @@ void main() {
     await Future<void>.delayed(const Duration(milliseconds: 100));
     expect(notif.completedContentId, isNull);
     expect(notif.cancelledContentIds, contains('video_vid_stuck'));
+  });
+
+  test('hung status call times out instead of polling forever', () async {
+    final notif = _FakeNotificationService();
+    fakePlatform.statusDelay = const Duration(milliseconds: 300);
+    fakePlatform.delayEveryCall = true;
+    fakePlatform.statuses['vid_hang'] = {
+      'status': 'running',
+      'bytesDownloaded': 10,
+      'totalBytes': 100,
+    };
+
+    final coordinator = VideoDownloadCoordinator(
+      userDataRepository: _FakeUserDataRepo(),
+      notificationService: notif,
+      getCustomRootPath: () async => null,
+      pollInterval: const Duration(milliseconds: 1),
+      statusTimeout: const Duration(milliseconds: 30),
+    );
+    final events = <VideoDownloadUpdate>[];
+    final sub = coordinator.watch('vid_hang').listen(events.add);
+    coordinator.trackProgressive(
+      downloadId: 'vid_hang',
+      fileName: 'e.mp4',
+      displayTitle: 'E',
+    );
+
+    await Future<void>.delayed(const Duration(milliseconds: 180));
+    await sub.cancel();
+
+    expect(events.any((e) => e.status == 'failed'), isTrue);
+    expect(notif.cancelledContentIds, contains('video_vid_hang'));
+  });
+
+  test(
+    'HLS poll exhaustion surfaces HLS_TIMEOUT instead of dropping silently',
+    () async {
+      fakePlatform.statuses['hls_stuck'] = {
+        'status': 'running',
+        'bytesDownloaded': 10,
+        'totalBytes': 100,
+      };
+
+      final coordinator = VideoDownloadCoordinator(
+        userDataRepository: _FakeUserDataRepo(),
+        getCustomRootPath: () async => null,
+        pollInterval: const Duration(milliseconds: 1),
+        maxPollTicks: 3,
+      );
+      final events = <VideoDownloadUpdate>[];
+      final sub = coordinator.watch('hls_stuck').listen(events.add);
+      coordinator.trackHls(
+        downloadId: 'hls_stuck',
+        fileName: 'c.mp4',
+        displayTitle: 'C',
+      );
+
+      await Future<void>.delayed(const Duration(milliseconds: 150));
+      await sub.cancel();
+
+      expect(
+        events.any((e) => e.errorCode == 'HLS_TIMEOUT'),
+        isTrue,
+        reason: 'exhausted HLS polling must emit an explicit terminal update',
+      );
+    },
+  );
+
+  test(
+    'single transient status timeout does not abandon HLS download',
+    () async {
+      final repo = _FakeUserDataRepo();
+      fakePlatform.statusDelay = const Duration(milliseconds: 200);
+      fakePlatform.hangNextStatusCalls = 1;
+      fakePlatform.statuses['hls_flaky'] = {
+        'status': 'successful',
+        'bytesDownloaded': 111,
+        'totalBytes': 111,
+        'localUri': 'content://media/external/downloads/111',
+      };
+
+      final coordinator = VideoDownloadCoordinator(
+        userDataRepository: repo,
+        getCustomRootPath: () async => null,
+        pollInterval: const Duration(milliseconds: 1),
+        statusTimeout: const Duration(milliseconds: 25),
+      );
+      final events = <VideoDownloadUpdate>[];
+      final sub = coordinator.watch('hls_flaky').listen(events.add);
+      coordinator.trackHls(
+        downloadId: 'hls_flaky',
+        fileName: 'c.mp4',
+        displayTitle: 'C',
+      );
+
+      await Future<void>.delayed(const Duration(milliseconds: 200));
+      await sub.cancel();
+
+      expect(repo.saved, hasLength(1));
+      expect(events.any((e) => e.errorCode != null), isFalse);
+    },
+  );
+
+  test(
+    'consecutive HLS status timeouts surface HLS_TIMEOUT, not HLS_FAILED',
+    () async {
+      fakePlatform.statusDelay = const Duration(milliseconds: 200);
+      fakePlatform.delayEveryCall = true;
+      fakePlatform.statuses['hls_hang'] = {
+        'status': 'running',
+        'bytesDownloaded': 10,
+        'totalBytes': 100,
+      };
+
+      final coordinator = VideoDownloadCoordinator(
+        userDataRepository: _FakeUserDataRepo(),
+        getCustomRootPath: () async => null,
+        pollInterval: const Duration(milliseconds: 1),
+        statusTimeout: const Duration(milliseconds: 20),
+      );
+      final events = <VideoDownloadUpdate>[];
+      final sub = coordinator.watch('hls_hang').listen(events.add);
+      coordinator.trackHls(
+        downloadId: 'hls_hang',
+        fileName: 'c.mp4',
+        displayTitle: 'C',
+      );
+
+      await Future<void>.delayed(const Duration(milliseconds: 250));
+      await sub.cancel();
+
+      expect(events.any((e) => e.errorCode == 'HLS_TIMEOUT'), isTrue);
+      expect(events.any((e) => e.errorCode == 'HLS_FAILED'), isFalse);
+    },
+  );
+
+  test(
+    'final HLS status read runs even when the sleep crossed expiry',
+    () async {
+      final repo = _FakeUserDataRepo();
+      fakePlatform.statuses['hls_late'] = {
+        'status': 'running',
+        'bytesDownloaded': 10,
+        'totalBytes': 100,
+      };
+      // Calls: 1 immediate running, 2 after first sleep running, 3 = final
+      // read after the backoff sleep that crosses the deadline -> successful.
+      fakePlatform.succeedOnCall = 3;
+
+      final coordinator = VideoDownloadCoordinator(
+        userDataRepository: repo,
+        getCustomRootPath: () async => null,
+        pollInterval: const Duration(milliseconds: 10),
+        maxPollTicks: 2,
+      );
+      final events = <VideoDownloadUpdate>[];
+      final sub = coordinator.watch('hls_late').listen(events.add);
+      coordinator.trackHls(
+        downloadId: 'hls_late',
+        fileName: 'c.mp4',
+        displayTitle: 'C',
+      );
+
+      await Future<void>.delayed(const Duration(milliseconds: 200));
+      await sub.cancel();
+
+      expect(repo.saved, hasLength(1));
+      expect(events.any((e) => e.errorCode == 'HLS_TIMEOUT'), isFalse);
+    },
+  );
+
+  test('HLS timeout branch checks deadline before sleeping/retrying', () async {
+    fakePlatform.statusDelay = const Duration(milliseconds: 200);
+    fakePlatform.delayEveryCall = true;
+    fakePlatform.statuses['hls_deadline'] = {
+      'status': 'running',
+      'bytesDownloaded': 10,
+      'totalBytes': 100,
+    };
+
+    final coordinator = VideoDownloadCoordinator(
+      userDataRepository: _FakeUserDataRepo(),
+      getCustomRootPath: () async => null,
+      pollInterval: const Duration(milliseconds: 10),
+      maxPollTicks: 2,
+      statusTimeout: const Duration(milliseconds: 30),
+    );
+    final events = <VideoDownloadUpdate>[];
+    final sub = coordinator.watch('hls_deadline').listen(events.add);
+    coordinator.trackHls(
+      downloadId: 'hls_deadline',
+      fileName: 'c.mp4',
+      displayTitle: 'C',
+    );
+
+    await Future<void>.delayed(const Duration(milliseconds: 150));
+    await sub.cancel();
+
+    expect(events.any((e) => e.errorCode == 'HLS_TIMEOUT'), isTrue);
+    // Deadline (20ms) already crossed when the first read timed out at
+    // ~30ms: no extra sleep, no retry read.
+    expect(
+      fakePlatform.statusCallCount,
+      1,
+      reason: 'expiry in timeout branch must not sleep or re-read',
+    );
+  });
+
+  test('HLS timeout retry sleep crossing deadline emits HLS_TIMEOUT without re-reading', () async {
+    fakePlatform.statusDelay = const Duration(milliseconds: 200);
+    fakePlatform.delayEveryCall = true;
+    fakePlatform.statuses['hls_sleep_cross'] = {
+      'status': 'running',
+      'bytesDownloaded': 10,
+      'totalBytes': 100,
+    };
+
+    final coordinator = VideoDownloadCoordinator(
+      userDataRepository: _FakeUserDataRepo(),
+      getCustomRootPath: () async => null,
+      pollInterval: const Duration(milliseconds: 20),
+      maxPollTicks: 2,
+      statusTimeout: const Duration(milliseconds: 30),
+    );
+    final events = <VideoDownloadUpdate>[];
+    final sub = coordinator.watch('hls_sleep_cross').listen(events.add);
+    coordinator.trackHls(
+      downloadId: 'hls_sleep_cross',
+      fileName: 'c.mp4',
+      displayTitle: 'C',
+    );
+
+    await Future<void>.delayed(const Duration(milliseconds: 180));
+    await sub.cancel();
+
+    expect(events.any((e) => e.errorCode == 'HLS_TIMEOUT'), isTrue);
+    // Read timed out at ~30ms (deadline 40ms), retry sleep 20ms crossed
+    // expiry: emit immediately, never start the retry read.
+    expect(fakePlatform.statusCallCount, 1);
+  });
+
+  group('AdaptivePollBackoff', () {
+    test('backs off 500ms -> 1s -> 2s -> 4s -> 5s cap while unchanged', () {
+      final backoff = AdaptivePollBackoff();
+      expect(
+        backoff.advance(changed: false),
+        const Duration(milliseconds: 500),
+      );
+      expect(backoff.advance(changed: false), const Duration(seconds: 1));
+      expect(backoff.advance(changed: false), const Duration(seconds: 2));
+      expect(backoff.advance(changed: false), const Duration(seconds: 4));
+      expect(backoff.advance(changed: false), const Duration(seconds: 5));
+      expect(backoff.advance(changed: false), const Duration(seconds: 5));
+    });
+
+    test(
+      'progress change resets to base immediately (no lingering slow poll)',
+      () {
+        final backoff = AdaptivePollBackoff();
+        expect(
+          backoff.advance(changed: false),
+          const Duration(milliseconds: 500),
+        );
+        expect(backoff.advance(changed: false), const Duration(seconds: 1));
+        // Current internal delay is now 2s, but a changed poll must return
+        // the base delay for the NEXT wait, not the stale slow one.
+        expect(
+          backoff.advance(changed: true),
+          const Duration(milliseconds: 500),
+        );
+        expect(
+          backoff.advance(changed: false),
+          const Duration(milliseconds: 500),
+        );
+        expect(backoff.advance(changed: false), const Duration(seconds: 1));
+      },
+    );
+
+    test('custom base/max are honored and clamped', () {
+      final backoff = AdaptivePollBackoff(
+        base: const Duration(milliseconds: 100),
+        maxDelay: const Duration(milliseconds: 250),
+      );
+      expect(
+        backoff.advance(changed: false),
+        const Duration(milliseconds: 100),
+      );
+      expect(
+        backoff.advance(changed: false),
+        const Duration(milliseconds: 200),
+      );
+      expect(
+        backoff.advance(changed: false),
+        const Duration(milliseconds: 250),
+      );
+      expect(
+        backoff.advance(changed: false),
+        const Duration(milliseconds: 250),
+      );
+    });
   });
 }

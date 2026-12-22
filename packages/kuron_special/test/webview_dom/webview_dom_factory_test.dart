@@ -49,6 +49,41 @@ void main() {
     expect(source, isNot(isA<WebViewDomReaderSource>()));
   });
 
+  test('network.rateLimit config wires a RateLimiter into the source', () {
+    final source = _factory().create({
+      ..._config(),
+      'network': {
+        'rateLimit': {'enabled': true, 'minDelayMs': 250},
+      },
+    });
+    expect(source, isA<GenericHttpSource>());
+    final limiter = (source as GenericHttpSource).debugRateLimiter;
+    expect(limiter, isNotNull);
+    expect(limiter!.delay, const Duration(milliseconds: 250));
+  });
+
+  test('no network.rateLimit leaves the source unlimited', () {
+    final source = _factory().create(_config());
+    expect((source as GenericHttpSource).debugRateLimiter, isNull);
+  });
+
+  test('malformed network blocks never throw during source creation', () {
+    for (final network in <Object?>[
+      'junk',
+      42,
+      {'rateLimit': 'junk'},
+      {
+        'rateLimit': {'minDelayMs': double.infinity},
+      },
+      {
+        'rateLimit': {1: 2},
+      },
+    ]) {
+      final source = _factory().create({..._config(), 'network': network});
+      expect((source as GenericHttpSource).debugRateLimiter, isNull);
+    }
+  });
+
   test('reader with mode webviewDom wraps in decorator', () {
     final source = _factory().create(_config(webviewDom: true));
     expect(source, isA<WebViewDomReaderSource>());

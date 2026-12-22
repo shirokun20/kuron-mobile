@@ -47,6 +47,8 @@ import android.widget.Button
 import android.widget.LinearLayout
 import android.widget.TextView
 import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicInteger
+import java.util.concurrent.ExecutorService
 import okhttp3.MediaType.Companion.toMediaType
 import id.nhasix.kuron_native.kuron_native.bubble.BubbleDetectorManager
 import id.nhasix.kuron_native.kuron_native.bubble.ModelNotDownloadedException
@@ -390,6 +392,37 @@ class KuronNativePlugin :
         private val CONTENT_RANGE_RE = Regex("""bytes (\d+)-(\d+)/(\d+|\*)""")
 
         /**
+         * Safe channel-arg extraction: the argument list itself may be
+         * absent or not a list, and members may be non-Strings (the Dart
+         * side is trusted only for well-formed calls — a malformed payload
+         * must degrade to fewer entries, never ClassCastException).
+         */
+        internal fun safeStringListArg(call: MethodCall, name: String): List<String> {
+            val raw = runCatching { call.argument<Any?>(name) }.getOrNull()
+            if (raw !is List<*>) return emptyList()
+            return raw.filterIsInstance<String>()
+        }
+
+        /**
+         * Returns [current] when still live, else a fresh fixed pool.
+         * The plugin instance can be reattached after a detach shut the
+         * pool down; submitting to a terminated executor would throw.
+         */
+        internal fun ensureLiveExecutor(current: ExecutorService): ExecutorService =
+            if (current.isShutdown) Executors.newFixedThreadPool(4) else current
+
+        /** Safe String→String map arg; non-String keys/values dropped. */
+        internal fun safeStringMapArg(call: MethodCall, name: String): Map<String, String> {
+            val raw = runCatching { call.argument<Any?>(name) }.getOrNull()
+            if (raw !is Map<*, *>) return emptyMap()
+            val out = LinkedHashMap<String, String>()
+            for ((k, v) in raw) {
+                if (k is String && v is String) out[k] = v
+            }
+            return out
+        }
+
+        /**
          * Relay/page-scoped `Cookie` (and `Authorization`-class) headers may
          * only ride along on the original host. Cross-host fallback
          * (relay → direct CDN) must drop them, never forward them.
@@ -619,8 +652,18 @@ class KuronNativePlugin :
                 ?: "noid"
     }
 
+    /**
+     * Attach generation counter, incremented on BOTH attach and detach.
+     * Async callbacks capture the generation at submit time and only
+     * reply while it still matches — a boolean cannot distinguish a
+     * stale callback from engine N landing in reattached engine N+1,
+     * but a generation can (stale in-flight work fails the check).
+     */
+    private val attachGeneration = AtomicInteger(0)
+
     private val conversionExecutor = Executors.newSingleThreadExecutor() // CPU-bound AVIF→WebP + thumbnails (PDF has its own executor below)
-    private val networkExecutor = Executors.newFixedThreadPool(4) // Native HTTP & binary downloads
+    @Volatile
+    private var networkExecutor: ExecutorService = Executors.newFixedThreadPool(4) // Native HTTP & binary downloads
     // Dedicated PDF conversion executor (kuron-runtime-concurrency: long AVIF
     // jobs on conversionExecutor must never starve PDF/thumbnail work).
     private val pdfExecutor = Executors.newSingleThreadExecutor()
@@ -712,6 +755,10 @@ class KuronNativePlugin :
     ) : Exception(message)
 
     override fun onAttachedToEngine(flutterPluginBinding: FlutterPlugin.FlutterPluginBinding) {
+        attachGeneration.incrementAndGet()
+        // A previous detach shut the pool down: never submit to a
+        // terminated executor from a reattached plugin instance.
+        networkExecutor = ensureLiveExecutor(networkExecutor)
         channel = MethodChannel(flutterPluginBinding.binaryMessenger, "kuron_native")
         channel.setMethodCallHandler(this)
         context = flutterPluginBinding.applicationContext
@@ -929,28 +976,32 @@ class KuronNativePlugin :
                 if (url.isNullOrBlank()) {
                     result.error("INVALID_ARGS", "url is required", null)
                 } else {
-                    @Suppress("UNCHECKED_CAST")
-                    val headers = call.argument<Map<String, String>>("headers") ?: emptyMap()
+                    val headers = safeStringMapArg(call, "headers")
                     val timeoutMs = call.argument<Number>("timeoutMs")?.toLong() ?: 15000L
-                    @Suppress("UNCHECKED_CAST")
-                    val allowedHosts = call.argument<List<String>>("allowedHosts") ?: emptyList()
-                    @Suppress("UNCHECKED_CAST")
-                    val extraAdHosts = call.argument<List<String>>("extraAdHosts") ?: emptyList()
+                    val allowedHosts = safeStringListArg(call, "allowedHosts")
+                    val extraAdHosts = safeStringListArg(call, "extraAdHosts")
+                    val enforceAllowedHosts = safeStringListArg(call, "enforceAllowedHosts")
                     val profile = call.argument<String>("profile")
                     val requestId = call.argument<String>("requestId")
                     val handler = proxyWebViewHandler
                         ?: ProxyWebViewHandler(context, activityBinding?.activity)
                             .also { proxyWebViewHandler = it }
+                    val gen = attachGeneration.get()
                     handler.sniffVideoStreams(
                         url = url,
                         headers = headers,
                         timeoutMs = timeoutMs,
                         allowedHosts = allowedHosts,
                         extraAdHosts = extraAdHosts,
+                        enforceAllowedHosts = enforceAllowedHosts,
                         profile = profile,
                         requestId = requestId,
                     ) { streams ->
-                        result.success(streams)
+                        // Sniff settles async: reply only while still on
+                        // the same attach generation that submitted it.
+                        if (attachGeneration.get() == gen) {
+                            runCatching { result.success(streams) }
+                        }
                     }
                 }
             }
@@ -1900,14 +1951,52 @@ class KuronNativePlugin :
             result.success(null)
             return
         }
+        // DownloadManager.query is a synchronous Binder/ContentProvider call:
+        // keep it off the platform-channel (main) thread on networkExecutor
+        // and post the reply back. The polled Dart side runs this at a steady
+        // cadence, so a slow provider must never stall the UI thread.
+        val gen = attachGeneration.get()
         try {
-            val manager = context.getSystemService(Context.DOWNLOAD_SERVICE) as DownloadManager
-            val query = DownloadManager.Query().setFilterById(downloadId)
-            manager.query(query)?.use { cursor ->
-                if (!cursor.moveToFirst()) {
-                    result.success(null)
-                    return
+            networkExecutor.execute {
+                if (attachGeneration.get() != gen) return@execute
+                val outcome = runCatching { queryDownloadManagerStatus(downloadId) }
+                Handler(Looper.getMainLooper()).post {
+                    // Detach/reattach may have landed while queued: drop
+                    // the reply instead of throwing on a dead Result.
+                    if (attachGeneration.get() != gen) return@post
+                    runCatching {
+                        outcome.fold(
+                            onSuccess = { payload -> result.success(payload) },
+                            onFailure = { e ->
+                                result.error("DOWNLOAD_STATUS_FAILED", e.message, null)
+                            },
+                        )
+                    }
                 }
+            }
+        } catch (e: Exception) {
+            if (attachGeneration.get() == gen) {
+                runCatching { result.error("DOWNLOAD_STATUS_FAILED", e.message, null) }
+            }
+        }
+    }
+
+    /**
+     * Synchronous DownloadManager status lookup — call from a background
+     * thread only (see [handleGetDownloadStatus]). Returns null when the
+     * provider has no row for [downloadId]. The cursor is consumed via
+     * `use {}` and fully materialized into a plain map before returning,
+     * so no cursor-backed laziness escapes the block.
+     */
+    private fun queryDownloadManagerStatus(
+        downloadId: Long,
+    ): Map<String, Any?>? {
+        val manager = context.getSystemService(Context.DOWNLOAD_SERVICE) as DownloadManager
+        val query = DownloadManager.Query().setFilterById(downloadId)
+        return manager.query(query)?.use { cursor ->
+            if (!cursor.moveToFirst()) {
+                null
+            } else {
                 val statusCol = cursor.getColumnIndex(DownloadManager.COLUMN_STATUS)
                 val downloadedCol = cursor.getColumnIndex(DownloadManager.COLUMN_BYTES_DOWNLOADED_SO_FAR)
                 val totalCol = cursor.getColumnIndex(DownloadManager.COLUMN_TOTAL_SIZE_BYTES)
@@ -1928,18 +2017,14 @@ class KuronNativePlugin :
                 val reason = if (reasonCol >= 0) cursor.getInt(reasonCol) else 0
                 val localUri = if (localUriCol >= 0) cursor.getString(localUriCol) else null
 
-                result.success(
-                    mapOf(
-                        "status" to statusName,
-                        "bytesDownloaded" to bytesDownloaded,
-                        "totalBytes" to totalBytes,
-                        "reason" to reason,
-                        "localUri" to localUri,
-                    )
+                mapOf(
+                    "status" to statusName,
+                    "bytesDownloaded" to bytesDownloaded,
+                    "totalBytes" to totalBytes,
+                    "reason" to reason,
+                    "localUri" to localUri,
                 )
-            } ?: result.success(null)
-        } catch (e: Exception) {
-            result.error("DOWNLOAD_STATUS_FAILED", e.message, null)
+            }
         }
     }
     
@@ -2756,6 +2841,7 @@ class KuronNativePlugin :
     }
 
     override fun onDetachedFromEngine(binding: FlutterPlugin.FlutterPluginBinding) {
+        attachGeneration.incrementAndGet()
         bubbleManager?.onEngineDetached()
         channel.setMethodCallHandler(null)
         videoProgressEventChannel.setStreamHandler(null)

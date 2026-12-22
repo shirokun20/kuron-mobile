@@ -298,6 +298,8 @@ abstract class KuronNativePlatform extends PlatformInterface {
     Map<String, String> headers = const {},
     int timeoutMs = 15000,
     List<String> allowedHosts = const [],
+    List<String> extraAdHosts = const [],
+    List<String> enforceAllowedHosts = const [],
     String? profile,
     String? requestId,
   }) {

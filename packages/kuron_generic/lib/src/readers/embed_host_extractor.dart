@@ -11,6 +11,101 @@ import 'putarin_extractor.dart';
 /// Pure-Dart 0-WebView extractors for common embed hosts (`nhplayer.com`,
 /// `blogger.com/video.g`, `dailymotion.com`, `streamtape.*`).
 class EmbedHostExtractor {
+  /// True when [url]'s parsed host is allowed for collected sniffed media.
+  ///
+  /// Empty [allowedHosts] is permissive (backward compat). Otherwise the
+  /// host must equal an entry or be a subdomain of it (`host == entry` or
+  /// `host.endsWith('.$entry')`) — lookalikes (`evileporner.com` vs
+  /// `eporner.com`) and userinfo spoofs (`https://eporner.com@evil.example/`,
+  /// whose real host is `evil.example`) never match. Malformed/hostless
+  /// URLs are rejected. Entries are normalized (trim/lowercase, leading
+  /// `.` and trailing `.` stripped). Pure string logic.
+  static bool isSniffedMediaHostAllowed(String url, List<String> allowedHosts) {
+    if (allowedHosts.isEmpty) return true;
+    final entries = <String>[
+      for (final raw in allowedHosts) ?_normalizeAllowEntry(raw),
+    ];
+    // All entries blank/malformed: ignored cleanly, gate is permissive.
+    if (entries.isEmpty) return true;
+    final uri = Uri.tryParse(url.trim());
+    if (uri == null || !_isStrictHttpAuthority(url.trim(), uri)) return false;
+    final host = uri.host.trim().toLowerCase();
+    for (final entry in entries) {
+      if (host == entry || host.endsWith('.$entry')) return true;
+    }
+    return false;
+  }
+
+  /// Strict authority gate (Dart/Kotlin parity): http/https scheme only,
+  /// no userinfo, valid hostname, and a well-formed port when present
+  /// (digits, 0–65535). Malformed ports throw on access in Dart Uri and
+  /// are caught here.
+  static bool _isStrictHttpAuthority(String rawUrl, Uri uri) {
+    final scheme = uri.scheme.toLowerCase();
+    if (scheme != 'http' && scheme != 'https') return false;
+    if (uri.userInfo.isNotEmpty || uri.authority.isEmpty) return false;
+    // Raw authority (before Uri normalization drops an empty port, e.g.
+    // `host:` parses as bare `host`): everything between `://` and the
+    // first `/`, `?` or `#`.
+    final schemeEnd = rawUrl.indexOf('://');
+    if (schemeEnd < 0) return false;
+    final rest = rawUrl.substring(schemeEnd + 3);
+    var authorityEnd = rest.length;
+    for (final sep in const ['/', '?', '#']) {
+      final idx = rest.indexOf(sep);
+      if (idx >= 0 && idx < authorityEnd) authorityEnd = idx;
+    }
+    final rawAuthority = rest.substring(0, authorityEnd);
+    if (rawAuthority.isEmpty || rawAuthority.contains('@')) return false;
+    final host = uri.host.trim().toLowerCase();
+    if (host.isEmpty || !_isValidHostName(host)) return false;
+    try {
+      final port = uri.port;
+      if (port < 0 || port > 65535) return false;
+    } catch (_) {
+      return false;
+    }
+    // Authority-level port grammar (Kotlin parity): a present ':' must
+    // introduce non-empty digits forming the port, and the authority host
+    // part must be exactly the parsed host. Catches `host:` (empty port),
+    // which Uri.port silently defaults.
+    final authority = rawAuthority;
+    final colon = authority.lastIndexOf(':');
+    if (colon >= 0) {
+      final portPart = authority.substring(colon + 1);
+      if (portPart.isEmpty || !portPart.contains(RegExp(r'^[0-9]+$'))) {
+        return false;
+      }
+      final portValue = int.tryParse(portPart);
+      if (portValue == null || portValue > 65535) return false;
+      if (authority.substring(0, colon).toLowerCase() != host) return false;
+    } else if (authority.toLowerCase() != host) {
+      return false;
+    }
+    return true;
+  }
+
+  static final RegExp _validHostLabel = RegExp(
+    r'^[a-z0-9]([a-z0-9-]*[a-z0-9])?$',
+  );
+
+  static bool _isValidHostName(String host) =>
+      host.isNotEmpty &&
+      host.split('.').every((label) => _validHostLabel.hasMatch(label));
+
+  /// Normalized allow-list entry, or null when the entry is blank or not a
+  /// plain hostname (scheme/path/port/wildcard/underscore junk is ignored,
+  /// mirroring the Kotlin gate exactly).
+  static String? _normalizeAllowEntry(String raw) {
+    final entry = raw
+        .trim()
+        .toLowerCase()
+        .replaceFirst(RegExp(r'^\.+'), '')
+        .replaceFirst(RegExp(r'\.+$'), '');
+    if (entry.isEmpty || !_isValidHostName(entry)) return null;
+    return entry;
+  }
+
   static const _streamtapeHosts = <String>{
     'streamtape.net',
     'streamtape.to',

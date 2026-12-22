@@ -392,6 +392,10 @@ class ProxyWebViewHandler(
         // Explicit ad hosts win over [allowedHosts] in [AdBlocker.isStreamAd];
         // empty (Dart does not send it yet) keeps prior sniff behavior.
         extraAdHosts: List<String> = emptyList(),
+        // Config-only host list for the collected-media gate. Deliberately
+        // separate from [allowedHosts] (which Dart augments with page/embed
+        // hosts for the main-frame gate): empty = permissive collection.
+        enforceAllowedHosts: List<String> = emptyList(),
         profile: String? = null,
         requestId: String? = null,
         onResult: (List<Map<String, Any?>>) -> Unit,
@@ -419,6 +423,10 @@ class ProxyWebViewHandler(
                 .filter { it.isNotEmpty() }
                 .toMutableSet()
             val extraAdSet = extraAdHosts
+                .map { it.trim().lowercase() }
+                .filter { it.isNotEmpty() }
+                .toSet()
+            val collectionGateSet = enforceAllowedHosts
                 .map { it.trim().lowercase() }
                 .filter { it.isNotEmpty() }
                 .toSet()
@@ -668,11 +676,27 @@ class ProxyWebViewHandler(
                                     val unescaped = org.json.JSONTokener(rawJson).nextValue()?.toString() ?: return@runCatching
                                     val arr = org.json.JSONArray(unescaped)
                                     if (arr.length() == 0) return@runCatching
+                                    val rawPairs = mutableListOf<Pair<String, org.json.JSONObject>>()
+                                    for (k in 0 until arr.length()) {
+                                        val item = arr.optJSONObject(k) ?: continue
+                                        val sUrl = item.optString("url").trim()
+                                        if (sUrl.startsWith("http", ignoreCase = true)) {
+                                            rawPairs.add(sUrl to item)
+                                        }
+                                    }
+                                    // Explicit ad check + collection gate on
+                                    // EVERY candidate before it can enter
+                                    // `collected` or trigger an early settle.
+                                    val acceptedUrls = filterManifestCandidates(
+                                        rawPairs.map { it.first },
+                                        allowedSet,
+                                        extraAdSet,
+                                        collectionGateSet,
+                                    ).toSet()
+                                    var acceptedNew = false
                                     synchronized(collected) {
-                                        for (k in 0 until arr.length()) {
-                                            val item = arr.optJSONObject(k) ?: continue
-                                            val sUrl = item.optString("url").trim()
-                                            if (!sUrl.startsWith("http")) continue
+                                        for ((sUrl, item) in rawPairs) {
+                                            if (sUrl !in acceptedUrls) continue
                                             val h = item.optInt("height", 0)
                                             val mime = item.optString("mime", "application/vnd.apple.mpegurl")
                                             val entry = mutableMapOf<String, Any>(
@@ -682,11 +706,16 @@ class ProxyWebViewHandler(
                                                 "mimeHint" to mime,
                                             )
                                             if (h > 0) entry["qualityHeight"] = h
-                                            collected[sUrl] = entry
+                                            if (collected.put(sUrl, entry) == null) {
+                                                acceptedNew = true
+                                            }
                                         }
                                     }
-                                    // Drop any non-Hanime stream entries if manifest resolved cleanly.
-                                    if (!m3u8Scheduled) {
+                                    // Settle early only when at least one
+                                    // candidate actually resolved; a manifest
+                                    // whose candidates were all rejected must
+                                    // not cut the sniff short.
+                                    if (acceptedNew && !m3u8Scheduled) {
                                         m3u8Scheduled = true
                                         scheduleSettle(800L)
                                     }
@@ -717,7 +746,9 @@ class ProxyWebViewHandler(
                     if (AdBlocker.isStreamAd(reqUrl, allowedSet, extraAdSet)) {
                         return AdBlocker.createEmptyResponse()
                     }
-                    if (!settled() && isSubtitleCandidate(reqUrl)) {
+                    if (!settled() && isSubtitleCandidate(reqUrl) &&
+                        isCollectedMediaAllowed(reqUrl, collectionGateSet)
+                    ) {
                         synchronized(collectedSubtitles) { collectedSubtitles.add(reqUrl) }
                     }
                     val isHanimeProfile = profile == "hanime"
@@ -727,7 +758,9 @@ class ProxyWebViewHandler(
                             reqUrl.contains("htv-services.com", ignoreCase = true)) &&
                         reqUrl.contains(".m3u8", ignoreCase = true)
                     val match = if (isHanimeProfile) null else STREAM_URL_REGEX.find(reqUrl)
-                    if ((match != null || isHanimeHls || isHanimeHostM3u8) && !settled()) {
+                    if ((match != null || isHanimeHls || isHanimeHostM3u8) && !settled() &&
+                        isCollectedMediaAllowed(reqUrl, collectionGateSet)
+                    ) {
                         val ext = if (isHanimeProfile) "m3u8" else match!!.groupValues[1].lowercase()
                         val mimeHint = when (ext) {
                             "m3u8" -> "application/vnd.apple.mpegurl"
@@ -837,6 +870,95 @@ class ProxyWebViewHandler(
         // Optional "/" before the query: tokenized links look like
         // `.../4294.mp4/?v-acctoken=...` and must still sniff as media.
         internal val STREAM_URL_REGEX = Regex("""\.(m3u8|mpd|mp4|webm)/?(?:\?|$)""", RegexOption.IGNORE_CASE)
+
+        /**
+         * Gate for collected sniffed media: empty [allowedHosts] is
+         * permissive (backward compat); otherwise the URL's parsed host
+         * must equal an entry or be a subdomain of it. Lookalikes
+         * (`evileporner.com`) and userinfo spoofs (real host after `@`)
+         * never match; malformed/hostless URLs are rejected. Delegates
+         * host comparison to [VideoPlayerActivity.isHostAllowed] after
+         * normalizing entries (leading/trailing dots stripped there too).
+         */
+        private val HOST_LABEL_REGEX = Regex("""[a-z0-9]([a-z0-9-]*[a-z0-9])?""")
+
+        private fun isValidHostName(host: String): Boolean =
+            host.isNotEmpty() &&
+                host.split('.').all { HOST_LABEL_REGEX.matches(it) }
+
+        /**
+         * Normalized allow-list entry, or null when blank/malformed
+         * (scheme/path/port/wildcard/underscore junk is ignored, mirroring
+         * the Dart gate exactly).
+         */
+        private fun normalizeAllowEntry(raw: String): String? {
+            val entry = raw.trim().lowercase().trim('.')
+            if (entry.isEmpty() || !isValidHostName(entry)) return null
+            return entry
+        }
+
+        internal fun isCollectedMediaAllowed(
+            url: String?,
+            allowedHosts: Set<String>,
+        ): Boolean {
+            if (allowedHosts.isEmpty()) return true
+            // Invalid entries are ignored; if none survive, the gate is
+            // permissive rather than rejecting everything (parity w/ Dart).
+            val normalized = allowedHosts.mapNotNull { normalizeAllowEntry(it) }.toSet()
+            if (normalized.isEmpty()) return true
+            if (url.isNullOrBlank()) return false
+            val uri = runCatching { android.net.Uri.parse(url) }.getOrNull()
+                ?: return false
+            // Strict authority gate (Dart/Kotlin parity): http/https only
+            // (case-insensitive, incl. raw uppercase schemes), no userinfo,
+            // valid hostname, well-formed port when present. Authority is
+            // taken from the RAW url substring (between `://` and the first
+            // `/`/`?`/`#`), never Uri's decoded authority — encoded
+            // smuggling (`eporner%2ecom`, `host%3a443`) must not reconcile.
+            val rawUrl = url.trim()
+            val schemeEnd = rawUrl.indexOf("://")
+            if (schemeEnd < 0) return false
+            val rawScheme = rawUrl.substring(0, schemeEnd).lowercase()
+            if (rawScheme != "http" && rawScheme != "https") return false
+            if (!uri.userInfo.isNullOrEmpty()) return false
+            val rest = rawUrl.substring(schemeEnd + 3)
+            val authority = rest.takeWhile { it != '/' && it != '?' && it != '#' }
+            if (authority.isEmpty() || authority.contains('@')) return false
+            val host = uri.host?.trim()?.lowercase().orEmpty()
+            if (host.isEmpty() || !isValidHostName(host)) return false
+            if (authority.contains(':')) {
+                val portPart = authority.substringAfterLast(':')
+                if (portPart.isEmpty() || !portPart.all { it.isDigit() }) return false
+                val portValue = portPart.toIntOrNull() ?: return false
+                if (portValue > 65535) return false
+                val authorityHost = authority.substringBeforeLast(':')
+                if (!authorityHost.equals(host, ignoreCase = true)) return false
+            } else if (!authority.equals(host, ignoreCase = true)) {
+                return false
+            }
+            val parsedPort = uri.port
+            if (parsedPort != -1 && parsedPort > 65535) return false
+            return VideoPlayerActivity.isHostAllowed(host, normalized)
+        }
+
+        /**
+         * Filters raw manifest candidate URLs through BOTH gates: the
+         * explicit ad check ([AdBlocker.isStreamAd], with [extraAdHosts]
+         * winning over [allowedHosts]) and the collected-media host gate.
+         * Returns only accepted candidates, in input order — callers must
+         * not settle early when the result is empty (every candidate was
+         * rejected, nothing resolved cleanly).
+         */
+        internal fun filterManifestCandidates(
+            urls: List<String>,
+            allowedHosts: Set<String>,
+            extraAdHosts: Set<String>,
+            collectionGateHosts: Set<String>,
+        ): List<String> = urls.filter { candidate ->
+            candidate.isNotBlank() &&
+                !AdBlocker.isStreamAd(candidate, allowedHosts, extraAdHosts) &&
+                isCollectedMediaAllowed(candidate, collectionGateHosts)
+        }
         private val SUBTITLE_URL_REGEX = Regex("""\.(ass|vtt|srt)(\?|$)""", RegexOption.IGNORE_CASE)
         private val HANIME_HLS_REGEX = Regex("""^https?://[^/]*hanime\.tv/hls/[^/?#]+/[^?#]+""", RegexOption.IGNORE_CASE)
         private val EXTENSIONLESS_SUB_REGEX = Regex("""/(?:sub|subs|subtitle|subtitles|caption|captions|vtt)/[^/?#]+""", RegexOption.IGNORE_CASE)

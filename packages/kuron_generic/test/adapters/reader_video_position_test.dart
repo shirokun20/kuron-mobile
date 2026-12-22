@@ -754,18 +754,26 @@ void main() {
       List<String>? sniffedHosts;
       final adapter = buildAdapter(
         dio,
-        sniffer: ({required url, headers, timeoutMs, allowedHosts}) async {
-          sniffedUrl = url;
-          sniffedHeaders = headers;
-          sniffedTimeout = timeoutMs;
-          sniffedHosts = allowedHosts;
-          return [
-            {
-              'url': 'https://sniffed.example.com/v/master.m3u8',
-              'referer': 'https://player.example.com/',
+        sniffer:
+            ({
+              required url,
+              headers,
+              timeoutMs,
+              allowedHosts,
+              extraAdHosts,
+              enforceAllowedHosts,
+            }) async {
+              sniffedUrl = url;
+              sniffedHeaders = headers;
+              sniffedTimeout = timeoutMs;
+              sniffedHosts = allowedHosts;
+              return [
+                {
+                  'url': 'https://sniffed.example.com/v/master.m3u8',
+                  'referer': 'https://player.example.com/',
+                },
+              ];
             },
-          ];
-        },
       );
 
       final chapter = await adapter.fetchChapterImages(
@@ -787,12 +795,20 @@ void main() {
       var sniffed = false;
       final adapter = buildAdapter(
         dio,
-        sniffer: ({required url, headers, timeoutMs, allowedHosts}) async {
-          sniffed = true;
-          return [
-            {'url': 'https://sniffed.example.com/v/alt.m3u8'},
-          ];
-        },
+        sniffer:
+            ({
+              required url,
+              headers,
+              timeoutMs,
+              allowedHosts,
+              extraAdHosts,
+              enforceAllowedHosts,
+            }) async {
+              sniffed = true;
+              return [
+                {'url': 'https://sniffed.example.com/v/alt.m3u8'},
+              ];
+            },
       );
 
       final chapter = await adapter.fetchChapterImages(
@@ -814,9 +830,17 @@ void main() {
       mockEpisode(dio, noStreamHtml);
       final adapter = buildAdapter(
         dio,
-        sniffer: ({required url, headers, timeoutMs, allowedHosts}) async {
-          throw StateError('webview gone');
-        },
+        sniffer:
+            ({
+              required url,
+              headers,
+              timeoutMs,
+              allowedHosts,
+              extraAdHosts,
+              enforceAllowedHosts,
+            }) async {
+              throw StateError('webview gone');
+            },
       );
 
       final chapter = await adapter.fetchChapterImages(
@@ -836,12 +860,20 @@ void main() {
       var sniffed = false;
       final adapter = buildAdapter(
         dio,
-        sniffer: ({required url, headers, timeoutMs, allowedHosts}) async {
-          sniffed = true;
-          return [
-            {'url': 'https://sniffed.example.com/v/alt.m3u8'},
-          ];
-        },
+        sniffer:
+            ({
+              required url,
+              headers,
+              timeoutMs,
+              allowedHosts,
+              extraAdHosts,
+              enforceAllowedHosts,
+            }) async {
+              sniffed = true;
+              return [
+                {'url': 'https://sniffed.example.com/v/alt.m3u8'},
+              ];
+            },
       );
 
       final chapter = await adapter.fetchChapterImages(

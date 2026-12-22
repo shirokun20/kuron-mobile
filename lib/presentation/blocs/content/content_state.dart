@@ -298,6 +298,8 @@ class ContentError extends ContentState {
         return '🛡️';
       case ContentErrorType.rateLimit:
         return '⏱️';
+      case ContentErrorType.notFound:
+        return '🔍';
       case ContentErrorType.unknown:
         return '❌';
     }
@@ -316,6 +318,8 @@ class ContentError extends ContentState {
         return 'Cloudflare protection detected. Please wait and try again.';
       case ContentErrorType.rateLimit:
         return 'Too many requests. Please wait a moment before trying again.';
+      case ContentErrorType.notFound:
+        return 'Not found. This content may have been removed or the link is stale.';
       case ContentErrorType.unknown:
         return message;
     }
@@ -404,6 +408,7 @@ enum ContentErrorType {
   parsing,
   cloudflare,
   rateLimit,
+  notFound,
   unknown,
 }
 
@@ -421,6 +426,8 @@ extension ContentErrorTypeExtension on ContentErrorType {
         return 'Cloudflare Protection';
       case ContentErrorType.rateLimit:
         return 'Rate Limited';
+      case ContentErrorType.notFound:
+        return 'Not Found';
       case ContentErrorType.unknown:
         return 'Unknown Error';
     }
@@ -432,6 +439,7 @@ extension ContentErrorTypeExtension on ContentErrorType {
       case ContentErrorType.server:
       case ContentErrorType.cloudflare:
       case ContentErrorType.rateLimit:
+      case ContentErrorType.notFound:
         return true;
       case ContentErrorType.parsing:
       case ContentErrorType.unknown:

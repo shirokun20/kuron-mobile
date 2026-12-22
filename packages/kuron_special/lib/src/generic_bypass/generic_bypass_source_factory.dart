@@ -31,6 +31,17 @@ class GenericBypassSourceFactory implements SourceFactory {
     this.webViewDomPageExtractor,
   });
 
+  /// String-keyed copy of the config `network` block, or null when the
+  /// block is absent or not a map. Never throws on malformed shapes.
+  static Map<String, dynamic>? _networkBlockOf(Map<String, dynamic> config) {
+    final raw = config['network'];
+    if (raw is! Map) return null;
+    return <String, dynamic>{
+      for (final entry in raw.entries)
+        if (entry.key is String) entry.key as String: entry.value,
+    };
+  }
+
   @override
   String get sourceId => _sourceId;
 
@@ -52,10 +63,19 @@ class GenericBypassSourceFactory implements SourceFactory {
       logger: _logger,
     );
 
+    // Mirror GenericSourceFactory: honor a declared `network.rateLimit`
+    // block here too, otherwise bypass sources silently ignore it.
+    // Malformed `network` shapes degrade to no limiter, never a throw.
+    final rateLimiter = RateLimiter.fromNetwork(_networkBlockOf(config));
+    if (rateLimiter != null) {
+      _logger.d('$_sourceId: rate limiter enabled (${rateLimiter.delay})');
+    }
+
     final inner = GenericHttpSource(
       rawConfig: config,
       dio: interceptingDio,
       logger: _logger,
+      rateLimiter: rateLimiter,
       bypassCookieProvider: WebViewSessionAdapter.getCachedCookieHeaderForUrl,
       bypassUaProvider: WebViewSessionAdapter.getCachedUserAgentForUrl,
       videoStreamSniffer: videoStreamSniffer,

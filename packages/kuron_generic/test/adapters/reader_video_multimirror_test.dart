@@ -96,7 +96,14 @@ void main() {
         logger: Logger(level: Level.off),
         sourceId: 'lk21',
         videoStreamSniffer:
-            ({required url, headers, timeoutMs, allowedHosts}) async {
+            ({
+              required url,
+              headers,
+              timeoutMs,
+              allowedHosts,
+              extraAdHosts,
+              enforceAllowedHosts,
+            }) async {
               sniffed = true;
               return const [];
             },

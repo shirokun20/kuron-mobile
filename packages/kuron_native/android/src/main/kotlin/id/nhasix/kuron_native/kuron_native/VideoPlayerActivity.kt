@@ -294,7 +294,7 @@ class VideoPlayerActivity : AppCompatActivity() {
             val h = host?.trim()?.lowercase().orEmpty()
             if (h.isEmpty()) return false
             return allowedHosts.any { raw ->
-                val allowed = raw.trim().lowercase()
+                val allowed = raw.trim().lowercase().trim('.')
                 allowed.isNotEmpty() && (h == allowed || h.endsWith(".$allowed"))
             }
         }

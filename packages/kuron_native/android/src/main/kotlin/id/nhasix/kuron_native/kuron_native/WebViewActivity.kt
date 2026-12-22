@@ -51,6 +51,54 @@ class WebViewActivity : AppCompatActivity() {
         const val MAX_HIDE_SELECTOR_LENGTH = 64
         const val MAX_HIDE_SCRIPT_LENGTH = 2048
 
+        /**
+         * Temporary verification cookie issued during challenge solving.
+         * Never satisfies [matchesAutoCloseCookie]: it appears before the
+         * real clearance cookie and closing on it would skip the challenge.
+         * (Wire-protocol name, not a per-source config value.)
+         */
+        const val VERIFICATION_COOKIE = "cookie-verification"
+
+        /**
+         * True when [cookieHeader] carries a cookie satisfying the
+         * config-driven [pattern]: exact name match, or prefix match when
+         * the pattern ends with `*` (e.g. `techaro.lol-anubis-auth-*`
+         * written as `techaro.lol-anubis-auth-` + `*`). A `*` anywhere
+         * else is literal. The temporary [VERIFICATION_COOKIE] never
+         * matches. Cookie names are compared exactly (case-sensitive,
+         * per RFC 6265). Pure — unit-testable.
+         */
+        internal fun matchesAutoCloseCookie(
+            cookieHeader: String?,
+            pattern: String?,
+        ): Boolean {
+            // Strict pattern validation: no surrounding whitespace, no
+            // separators/assignments inside, and a trailing `*` requires a
+            // non-empty prefix (bare `*` never matches).
+            if (cookieHeader.isNullOrBlank() || pattern.isNullOrBlank()) return false
+            if (pattern != pattern.trim()) return false
+            if (pattern.any { it == ';' || it == '=' || it.isWhitespace() }) return false
+            val prefix = pattern.endsWith("*")
+            val needle = if (prefix) pattern.dropLast(1) else pattern
+            if (needle.isEmpty()) return false
+            return cookieHeader.split(';').any { part ->
+                // Malformed segments (no `=` or empty name) never match.
+                val eq = part.indexOf('=')
+                if (eq < 0) {
+                    false
+                } else {
+                    val name = part.substring(0, eq).trim()
+                    if (name.isEmpty() || name == VERIFICATION_COOKIE) {
+                        false
+                    } else if (prefix) {
+                        name.startsWith(needle)
+                    } else {
+                        name == needle
+                    }
+                }
+            }
+        }
+
         const val RESULT_USED_SSL_FALLBACK = "result_used_ssl_fallback"
         const val RESULT_COOKIES = "result_cookies" // ArrayList<String>
         const val RESULT_USER_AGENT = "result_user_agent"
@@ -622,7 +670,7 @@ class WebViewActivity : AppCompatActivity() {
                 // Check for Auto-Close Cookie (Generic)
                 if (autoCloseOnCookie != null) {
                     val cookies = CookieManager.getInstance().getCookie(url)
-                    if (cookies != null && cookies.contains(autoCloseOnCookie!!)) {
+                    if (matchesAutoCloseCookie(cookies, autoCloseOnCookie)) {
                         // Skip auto-close if the page is still a CF challenge page.
                         // Turnstile sets cf_clearance pre-challenge — closing early
                         // would skip user-interactive challenge solving.

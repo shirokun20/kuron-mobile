@@ -959,11 +959,15 @@ void _setupDataSources() {
               Map<String, String>? headers,
               int? timeoutMs,
               List<String>? allowedHosts,
+              List<String>? extraAdHosts,
+              List<String>? enforceAllowedHosts,
             }) => KuronNative.instance.sniffVideoStreams(
               url: url,
               headers: headers ?? const {},
               timeoutMs: timeoutMs ?? 20000,
               allowedHosts: allowedHosts ?? const [],
+              extraAdHosts: extraAdHosts ?? const [],
+              enforceAllowedHosts: enforceAllowedHosts ?? const [],
             )
           : null,
       // Keep multi-page webviewDom extraction disabled by default until
@@ -1077,6 +1081,14 @@ void _setupDataSources() {
                     headers: const {'Referer': 'https://hanime.tv/'},
                     timeoutMs: 20000,
                     allowedHosts: const [
+                      'hanime.tv',
+                      'auth.hanime.tv',
+                      'htv-services.com',
+                      'ct.htv-services.com',
+                    ],
+                    extraAdHosts: WebPlayerConfig.fromRawConfig(rawConfig)
+                        .extraAdHosts,
+                    enforceAllowedHosts: const [
                       'hanime.tv',
                       'auth.hanime.tv',
                       'htv-services.com',

@@ -826,6 +826,8 @@ class MethodChannelKuronNative extends KuronNativePlatform {
     Map<String, String> headers = const {},
     int timeoutMs = 15000,
     List<String> allowedHosts = const [],
+    List<String> extraAdHosts = const [],
+    List<String> enforceAllowedHosts = const [],
     String? profile,
     String? requestId,
   }) async {
@@ -836,6 +838,9 @@ class MethodChannelKuronNative extends KuronNativePlatform {
         'headers': headers,
         'timeoutMs': timeoutMs,
         'allowedHosts': allowedHosts,
+        if (extraAdHosts.isNotEmpty) 'extraAdHosts': extraAdHosts,
+        if (enforceAllowedHosts.isNotEmpty)
+          'enforceAllowedHosts': enforceAllowedHosts,
         'profile': ?profile,
         'requestId': ?requestId,
       },

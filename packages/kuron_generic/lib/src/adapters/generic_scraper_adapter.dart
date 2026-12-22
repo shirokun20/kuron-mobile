@@ -125,6 +125,8 @@ typedef VideoStreamSniffer = Future<List<Map<String, dynamic>>> Function({
   Map<String, String>? headers,
   int? timeoutMs,
   List<String>? allowedHosts,
+  List<String>? extraAdHosts,
+  List<String>? enforceAllowedHosts,
 });
 
 /// Result of extracting a single page's DOM via [WebViewDomPageExtractor].

@@ -108,12 +108,20 @@ void main() {
       final chapter =
           await _adapter(
             dio,
-            sniffer: ({required url, headers, timeoutMs, allowedHosts}) async {
-              sniffed = true;
-              return [
-                {'url': 'https://sniffed.example.com/alt.m3u8'},
-              ];
-            },
+            sniffer:
+                ({
+                  required url,
+                  headers,
+                  timeoutMs,
+                  allowedHosts,
+                  extraAdHosts,
+                  enforceAllowedHosts,
+                }) async {
+                  sniffed = true;
+                  return [
+                    {'url': 'https://sniffed.example.com/alt.m3u8'},
+                  ];
+                },
           ).fetchChapterImages(
             'ep-1/',
             _config({
@@ -204,7 +212,14 @@ void main() {
             await _adapter(
               dio,
               sniffer:
-                  ({required url, headers, timeoutMs, allowedHosts}) async {
+                  ({
+                    required url,
+                    headers,
+                    timeoutMs,
+                    allowedHosts,
+                    extraAdHosts,
+                    enforceAllowedHosts,
+                  }) async {
                     sniffed = true;
                     return [
                       {'url': 'https://sniffed.example.com/alt.m3u8'},
@@ -300,7 +315,14 @@ void main() {
         logger: Logger(level: Level.off),
         sourceId: 'ngefilm',
         videoStreamSniffer:
-            ({required url, headers, timeoutMs, allowedHosts}) async {
+            ({
+              required url,
+              headers,
+              timeoutMs,
+              allowedHosts,
+              extraAdHosts,
+              enforceAllowedHosts,
+            }) async {
               sniffed = true;
               return [
                 {'url': 'https://sniffed.example.com/alt.m3u8'},
@@ -439,12 +461,20 @@ void main() {
         var sniffed = false;
         final chapter = await ngefilmAdapter(
           dio,
-          sniffer: ({required url, headers, timeoutMs, allowedHosts}) async {
-            sniffed = true;
-            return [
-              {'url': 'https://sniffed.example.com/alt.m3u8'},
-            ];
-          },
+          sniffer:
+              ({
+                required url,
+                headers,
+                timeoutMs,
+                allowedHosts,
+                extraAdHosts,
+                enforceAllowedHosts,
+              }) async {
+                sniffed = true;
+                return [
+                  {'url': 'https://sniffed.example.com/alt.m3u8'},
+                ];
+              },
         ).fetchChapterImages('', ngefilmConfig(includeUnresolved: true));
 
         expect(chapter, isNotNull);
@@ -486,10 +516,18 @@ void main() {
       var sniffed = false;
       final chapter = await ngefilmAdapter(
         dio,
-        sniffer: ({required url, headers, timeoutMs, allowedHosts}) async {
-          sniffed = true;
-          return const [];
-        },
+        sniffer:
+            ({
+              required url,
+              headers,
+              timeoutMs,
+              allowedHosts,
+              extraAdHosts,
+              enforceAllowedHosts,
+            }) async {
+              sniffed = true;
+              return const [];
+            },
       ).fetchChapterImages('', ngefilmConfig(includeUnresolved: true));
 
       expect(chapter, isNotNull);
@@ -516,8 +554,14 @@ void main() {
 
       final chapter = await ngefilmAdapter(
         dio,
-        sniffer: ({required url, headers, timeoutMs, allowedHosts}) async =>
-            const [],
+        sniffer: ({
+          required url,
+          headers,
+          timeoutMs,
+          allowedHosts,
+          extraAdHosts,
+          enforceAllowedHosts,
+        }) async => const [],
       ).fetchChapterImages('', ngefilmConfig(includeUnresolved: true));
 
       expect(chapter, isNotNull);
@@ -551,8 +595,14 @@ void main() {
 
         final chapter = await ngefilmAdapter(
           dio,
-          sniffer: ({required url, headers, timeoutMs, allowedHosts}) async =>
-              const [],
+          sniffer: ({
+            required url,
+            headers,
+            timeoutMs,
+            allowedHosts,
+            extraAdHosts,
+            enforceAllowedHosts,
+          }) async => const [],
         ).fetchChapterImages('', ngefilmConfig(includeUnresolved: true));
 
         expect(chapter, isNotNull);
@@ -587,8 +637,14 @@ void main() {
       final chapter =
           await ngefilmAdapter(
             dio,
-            sniffer: ({required url, headers, timeoutMs, allowedHosts}) async =>
-                const [],
+            sniffer: ({
+              required url,
+              headers,
+              timeoutMs,
+              allowedHosts,
+              extraAdHosts,
+              enforceAllowedHosts,
+            }) async => const [],
           ).fetchChapterImages(
             '',
             ngefilmConfig(
@@ -621,15 +677,23 @@ void main() {
       final chapter =
           await ngefilmAdapter(
             dio,
-            sniffer: ({required url, headers, timeoutMs, allowedHosts}) async {
-              sniffedUrls.add(url);
-              if (url == 'https://unknownhost.example/e/1') {
-                return [
-                  {'url': sniffHls, 'referer': url},
-                ];
-              }
-              return const [];
-            },
+            sniffer:
+                ({
+                  required url,
+                  headers,
+                  timeoutMs,
+                  allowedHosts,
+                  extraAdHosts,
+                  enforceAllowedHosts,
+                }) async {
+                  sniffedUrls.add(url);
+                  if (url == 'https://unknownhost.example/e/1') {
+                    return [
+                      {'url': sniffHls, 'referer': url},
+                    ];
+                  }
+                  return const [];
+                },
           ).fetchChapterImages(
             '',
             ngefilmConfig(
@@ -677,8 +741,14 @@ void main() {
       final chapter =
           await ngefilmAdapter(
             dio,
-            sniffer: ({required url, headers, timeoutMs, allowedHosts}) async =>
-                const [],
+            sniffer: ({
+              required url,
+              headers,
+              timeoutMs,
+              allowedHosts,
+              extraAdHosts,
+              enforceAllowedHosts,
+            }) async => const [],
           ).fetchChapterImages(
             '',
             ngefilmConfig(
@@ -714,8 +784,14 @@ void main() {
 
       final chapter = await ngefilmAdapter(
         dio,
-        sniffer: ({required url, headers, timeoutMs, allowedHosts}) async =>
-            const [],
+        sniffer: ({
+          required url,
+          headers,
+          timeoutMs,
+          allowedHosts,
+          extraAdHosts,
+          enforceAllowedHosts,
+        }) async => const [],
       ).fetchChapterImages('', ngefilmConfig(includeUnresolved: false));
 
       expect(chapter, isNotNull);
@@ -741,8 +817,14 @@ void main() {
       await expectLater(
         ngefilmAdapter(
           dio,
-          sniffer: ({required url, headers, timeoutMs, allowedHosts}) async =>
-              const [],
+          sniffer: ({
+            required url,
+            headers,
+            timeoutMs,
+            allowedHosts,
+            extraAdHosts,
+            enforceAllowedHosts,
+          }) async => const [],
         ).fetchChapterImages(
           '',
           ngefilmConfig(includeUnresolved: true),

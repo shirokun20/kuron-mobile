@@ -107,31 +107,44 @@ class RateLimiter {
   /// `rateLimit: {enabled, minDelayMs, requestsPerSecond, requestsPerMinute,
   /// maxConcurrentRequests}`.
   static RateLimiter? fromNetwork(Map<String, dynamic>? network) {
-    final rateLimit =
-        (network?['rateLimit'] as Map?)?.cast<String, dynamic>();
-    if (rateLimit == null) return null;
-    final enabled = rateLimit['enabled'];
-    if (enabled is bool && !enabled) return null;
+    try {
+      final raw = network?['rateLimit'];
+      if (raw is! Map) return null;
+      // Copy with String keys only: a malformed block (non-String keys,
+      // nested junk) must degrade to null, never throw during source
+      // creation.
+      final rateLimit = <String, dynamic>{
+        for (final entry in raw.entries)
+          if (entry.key is String) entry.key as String: entry.value,
+      };
+      final enabled = rateLimit['enabled'];
+      if (enabled is bool && !enabled) return null;
 
-    final minDelayMs = _resolveMinDelayMs(rateLimit);
-    if (minDelayMs == null || minDelayMs <= 0) return null;
+      final minDelayMs = _resolveMinDelayMs(rateLimit);
+      if (minDelayMs == null || minDelayMs <= 0) return null;
 
-    return RateLimiter(
-      delay: Duration(milliseconds: minDelayMs),
-      maxConcurrent: _readPositiveInt(rateLimit['maxConcurrentRequests']) ?? 1,
-    );
+      return RateLimiter(
+        delay: Duration(milliseconds: minDelayMs),
+        maxConcurrent:
+            _readPositiveInt(rateLimit['maxConcurrentRequests']) ?? 1,
+      );
+    } catch (_) {
+      return null;
+    }
   }
 
   static int? _resolveMinDelayMs(Map<String, dynamic> rateLimit) {
     final configuredDelay = _readPositiveInt(rateLimit['minDelayMs']);
     if (configuredDelay != null) return configuredDelay;
 
-    final requestsPerSecond =
-        _readPositiveDouble(rateLimit['requestsPerSecond']);
+    final requestsPerSecond = _readPositiveDouble(
+      rateLimit['requestsPerSecond'],
+    );
     if (requestsPerSecond != null) return (1000 / requestsPerSecond).ceil();
 
-    final requestsPerMinute =
-        _readPositiveDouble(rateLimit['requestsPerMinute']);
+    final requestsPerMinute = _readPositiveDouble(
+      rateLimit['requestsPerMinute'],
+    );
     if (requestsPerMinute != null) return (60000 / requestsPerMinute).ceil();
 
     return null;
@@ -139,12 +152,16 @@ class RateLimiter {
 
   static int? _readPositiveInt(Object? value) {
     if (value is int && value > 0) return value;
-    if (value is num && value > 0) return value.toInt();
+    if (value is double && value.isFinite && value > 0) {
+      return value.toInt();
+    }
     return null;
   }
 
   static double? _readPositiveDouble(Object? value) {
-    if (value is num && value > 0) return value.toDouble();
+    if (value is num && value.isFinite && value > 0) {
+      return value.toDouble();
+    }
     return null;
   }
 }

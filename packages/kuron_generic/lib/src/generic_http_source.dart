@@ -34,6 +34,9 @@ class GenericHttpSource implements ContentSource {
   final HeadersGenerator? _headersGenerator;
   final DelayApplier? _delayApplier;
   final RateLimiter? _rateLimiter;
+
+  /// Test-only view of the wired limiter (factory wiring coverage).
+  RateLimiter? get debugRateLimiter => _rateLimiter;
   final GenericAdapter _adapter;
   final GenericFilterTransformer filterTransformer;
   final Logger _logger;
@@ -76,10 +79,7 @@ class GenericHttpSource implements ContentSource {
            rawConfig['iconPath'] as String? ??
            (rawConfig['ui'] as Map<String, dynamic>?)?['iconPath'] as String? ??
            'assets/images/sources/generic.png',
-       _requiresBypass =
-           (rawConfig['network'] as Map<String, dynamic>?)?['requiresBypass']
-               as bool? ??
-           false,
+       _requiresBypass = _networkValue(rawConfig, 'requiresBypass') == true,
        _defaultHeaders = _resolveHeaders(rawConfig),
        _brandColorValue = _resolveBrandColor(rawConfig),
        _adapter =
@@ -744,9 +744,7 @@ class GenericHttpSource implements ContentSource {
 
     // Image CDN needs cross-site Sec-Fetch hints — config-driven via
     // `network.imageHeaders` (HentaiRead/ManhwaRead).
-    final imageHeaders =
-        (_rawConfig['network'] as Map<String, dynamic>?)?['imageHeaders']
-            as Map<String, dynamic>?;
+    final imageHeaders = _networkStringMap(_rawConfig, 'imageHeaders');
     if (imageHeaders != null && imageHeaders.isNotEmpty) {
       for (final entry in imageHeaders.entries) {
         headers[entry.key] = entry.value.toString();
@@ -824,12 +822,28 @@ class GenericHttpSource implements ContentSource {
   }
 
   static Map<String, String> _resolveHeaders(Map<String, dynamic> config) {
-    final network = config['network'] as Map<String, dynamic>?;
-    final headers =
-        (network?['headers'] as Map<String, dynamic>?)
-            ?.cast<String, String>() ??
-        {};
-    return headers;
+    return _networkStringMap(config, 'headers') ?? const {};
+  }
+
+  /// Malformed-shape-safe `network[key]` read: non-Map network blocks
+  /// degrade to null instead of throwing during source creation.
+  static Object? _networkValue(Map<String, dynamic> config, String key) {
+    final network = config['network'];
+    return network is Map ? network[key] : null;
+  }
+
+  /// String-keyed `network[key]` sub-map copy, or null when absent or
+  /// malformed. Never throws on non-String keys/values.
+  static Map<String, String>? _networkStringMap(
+    Map<String, dynamic> config,
+    String key,
+  ) {
+    final raw = _networkValue(config, key);
+    if (raw is! Map) return null;
+    return <String, String>{
+      for (final entry in raw.entries)
+        if (entry.key is String) entry.key as String: entry.value.toString(),
+    };
   }
 
   static int? _resolveBrandColor(Map<String, dynamic> config) {

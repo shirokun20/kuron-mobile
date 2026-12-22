@@ -78,10 +78,18 @@ void main() {
           'jsonAssignment': _assignmentConfig,
           'fallbackToPage': true,
         },
-        sniffer: ({required url, headers, timeoutMs, allowedHosts}) async {
-          sniffCalls++;
-          return [];
-        },
+        sniffer:
+            ({
+              required url,
+              headers,
+              timeoutMs,
+              allowedHosts,
+              extraAdHosts,
+              enforceAllowedHosts,
+            }) async {
+              sniffCalls++;
+              return [];
+            },
       );
       const streamUrl =
           'https://media.test/episode-1/play.m3u8?token=abc&expires=123';
@@ -172,10 +180,18 @@ void main() {
           'referer': 'https://player.test/',
           'fallbackToPage': true,
         },
-        sniffer: ({required url, headers, timeoutMs, allowedHosts}) async {
-          sniffCalls++;
-          return [];
-        },
+        sniffer:
+            ({
+              required url,
+              headers,
+              timeoutMs,
+              allowedHosts,
+              extraAdHosts,
+              enforceAllowedHosts,
+            }) async {
+              sniffCalls++;
+              return [];
+            },
       );
       expect(sniffCalls, 0);
       final stream = chapter.videoSources.single;
@@ -191,10 +207,18 @@ void main() {
     final chapter = await _fetch(
       '<script>var clip = "http://media.test/clip.m3u8";</script>',
       {'inlineEmbedPattern': r'var clip = "([^"]+)"', 'fallbackToPage': true},
-      sniffer: ({required url, headers, timeoutMs, allowedHosts}) async {
-        sniffedUrl = url;
-        return [];
-      },
+      sniffer:
+          ({
+            required url,
+            headers,
+            timeoutMs,
+            allowedHosts,
+            extraAdHosts,
+            enforceAllowedHosts,
+          }) async {
+            sniffedUrl = url;
+            return [];
+          },
     );
     expect(sniffedUrl, _chapterUrl);
     expect(chapter.videoSources, isEmpty);

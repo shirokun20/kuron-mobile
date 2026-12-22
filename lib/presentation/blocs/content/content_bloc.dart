@@ -62,11 +62,18 @@ class ContentBloc extends Bloc<ContentEvent, ContentState> {
   /// cancelled while still the newest (inherited a superseded shared
   /// deduplicated request), it retries once as a fresh first-mover.
   Future<T> _runCancellableFetch<T>(
-    Future<T> Function(core.OnCancelRegister? onCancel) run,
-  ) async {
+    Future<T> Function(core.OnCancelRegister? onCancel) run, {
+    void Function(int generation)? onGenerationCaptured,
+    int? generationOverride,
+  }) async {
     _cancelInFlight?.call();
     _cancelInFlight = null;
-    final generation = ++_fetchGeneration;
+    // With an override the caller already owns the current generation
+    // (captured at its handler entry): allocating a fresh one here would
+    // supersede any newer request that started during the caller's
+    // pre-fetch awaits.
+    final generation = generationOverride ?? ++_fetchGeneration;
+    onGenerationCaptured?.call(generation);
     try {
       return await run((abort) {
         if (generation == _fetchGeneration) {
@@ -703,6 +710,14 @@ class ContentBloc extends Bloc<ContentEvent, ContentState> {
     ContentClearSearchEvent event,
     Emitter<ContentState> emit,
   ) async {
+    // Capture the entry generation (never the zero sentinel): clearing is
+    // the newest user intent at dispatch, so this token invalidates any
+    // in-flight fetch up front AND remains the fetch's generation below —
+    // a newer request started during the preference await supersedes this
+    // handler instead of being overwritten by a freshly allocated gen.
+    var generation = ++_fetchGeneration;
+    _cancelInFlight?.call();
+    _cancelInFlight = null;
     try {
       _logger.i(
         'ContentBloc: Clearing search results and loading normal content',
@@ -724,6 +739,7 @@ class ContentBloc extends Bloc<ContentEvent, ContentState> {
       // Clear saved search filter via UserDataRepository
       final userDataRepository = GetIt.instance<UserDataRepository>();
       await userDataRepository.clearSearchFilter(event.sourceId);
+      if (_isSuperseded(generation)) return;
       _logger.i(
         'ContentBloc: Cleared search filter from local storage for source: ${event.sourceId}',
       );
@@ -734,7 +750,11 @@ class ContentBloc extends Bloc<ContentEvent, ContentState> {
       final result = await _runCancellableFetch(
         (onCancel) =>
             _getContentListUseCase(params.copyWith(onCancel: onCancel)),
+        onGenerationCaptured: (g) => generation = g,
+        generationOverride: generation,
       );
+
+      if (_isSuperseded(generation)) return;
 
       if (result.isEmpty) {
         emit(const ContentEmpty(message: 'noContentAtMoment'));
@@ -766,6 +786,7 @@ class ContentBloc extends Bloc<ContentEvent, ContentState> {
       // error UI, no stale emit.
       return;
     } catch (e, stackTrace) {
+      if (_isSuperseded(generation)) return;
       _logger.e(
         'ContentBloc: Error clearing search results',
         error: e,
@@ -792,6 +813,7 @@ class ContentBloc extends Bloc<ContentEvent, ContentState> {
     ContentSearchEvent event,
     Emitter<ContentState> emit,
   ) async {
+    var generation = 0;
     try {
       _logger.i(
         'ContentBloc: Searching content with filter: ${event.filter.toQueryString()}',
@@ -802,7 +824,12 @@ class ContentBloc extends Bloc<ContentEvent, ContentState> {
 
       final result = await _runCancellableFetch(
         (onCancel) => _searchContentUseCase(event.filter, onCancel: onCancel),
+        onGenerationCaptured: (g) => generation = g,
       );
+
+      // A newer request superseded this one: never let an older success
+      // overwrite the newer state (e.g. a typed 404 or a newer query).
+      if (_isSuperseded(generation)) return;
 
       if (result.isEmpty) {
         emit(
@@ -840,6 +867,9 @@ class ContentBloc extends Bloc<ContentEvent, ContentState> {
       // error UI, no stale emit.
       return;
     } catch (e, stackTrace) {
+      // A newer fetch superseded this one while it was in flight: its
+      // failure must not overwrite the newer request's state.
+      if (_isSuperseded(generation)) return;
       _logger.e(
         'ContentBloc: Error searching content',
         error: e,
@@ -972,6 +1002,7 @@ class ContentBloc extends Bloc<ContentEvent, ContentState> {
     ContentLoadByTagEvent event,
     Emitter<ContentState> emit,
   ) async {
+    var generation = 0;
     try {
       _logger.i('ContentBloc: Loading content by tag: ${event.tag.name}');
 
@@ -989,7 +1020,10 @@ class ContentBloc extends Bloc<ContentEvent, ContentState> {
             onCancel: onCancel,
           ),
         ),
+        onGenerationCaptured: (g) => generation = g,
       );
+
+      if (_isSuperseded(generation)) return;
 
       if (result.isEmpty) {
         emit(
@@ -1029,6 +1063,7 @@ class ContentBloc extends Bloc<ContentEvent, ContentState> {
       // error UI, no stale emit.
       return;
     } catch (e, stackTrace) {
+      if (_isSuperseded(generation)) return;
       _logger.e(
         'ContentBloc: Error loading content by tag',
         error: e,
@@ -1063,11 +1098,43 @@ class ContentBloc extends Bloc<ContentEvent, ContentState> {
     }
   }
 
+  /// Strict 404 detection: only the typed not-found exception (exact type
+  /// name), an exception carrying `code == '404'`, or a response-shaped
+  /// error with status 404. Unrelated messages that merely contain the
+  /// digits `404` or the words `not found` never qualify. Access is
+  /// dynamic + guarded so no data-layer/Dio type leaks into presentation.
+  bool _isStrictNotFound(dynamic error) {
+    if (error.runtimeType.toString() == 'ContentNotFoundException') {
+      return true;
+    }
+    try {
+      if ((error as dynamic).code?.toString() == '404') return true;
+    } catch (_) {
+      // No `code` member: not a typed remote exception.
+    }
+    try {
+      final response = (error as dynamic).response;
+      if (response != null && (response as dynamic).statusCode == 404) {
+        return true;
+      }
+    } catch (_) {
+      // No response member: not an HTTP-shaped error.
+    }
+    return false;
+  }
+
+  /// True when [generation] was captured for a fetch that a newer fetch
+  /// has since superseded; its handlers must not emit stale results.
+  bool _isSuperseded(int generation) =>
+      generation != 0 && generation != _fetchGeneration;
+
   // Determine error type from exception
   ContentErrorType _determineErrorType(dynamic error) {
     final errorString = error.toString().toLowerCase();
 
-    if (errorString.contains('network') ||
+    if (_isStrictNotFound(error)) {
+      return ContentErrorType.notFound;
+    } else if (errorString.contains('network') ||
         errorString.contains('connection') ||
         errorString.contains('timeout')) {
       return ContentErrorType.network;
@@ -1155,6 +1222,7 @@ class ContentBloc extends Bloc<ContentEvent, ContentState> {
     ContentLoaded currentState,
     Emitter<ContentState> emit,
   ) async {
+    var generation = 0;
     try {
       // Show minimal loading state for pagination (include target page for localization)
       emit(
@@ -1174,6 +1242,7 @@ class ContentBloc extends Bloc<ContentEvent, ContentState> {
         final pageFilter = currentState.searchFilter!.copyWith(page: page);
         result = await _runCancellableFetch(
           (onCancel) => _searchContentUseCase(pageFilter, onCancel: onCancel),
+          onGenerationCaptured: (g) => generation = g,
         );
       } else if (currentState.tag != null) {
         // Load content by tag page
@@ -1186,6 +1255,7 @@ class ContentBloc extends Bloc<ContentEvent, ContentState> {
               onCancel: onCancel,
             ),
           ),
+          onGenerationCaptured: (g) => generation = g,
         );
       } else if (currentState.timeframe != null) {
         // Load popular content page
@@ -1197,6 +1267,7 @@ class ContentBloc extends Bloc<ContentEvent, ContentState> {
               onCancel: onCancel,
             ),
           ),
+          onGenerationCaptured: (g) => generation = g,
         );
       } else {
         // Load regular content page
@@ -1207,8 +1278,11 @@ class ContentBloc extends Bloc<ContentEvent, ContentState> {
         result = await _runCancellableFetch(
           (onCancel) =>
               _getContentListUseCase(params.copyWith(onCancel: onCancel)),
+          onGenerationCaptured: (g) => generation = g,
         );
       }
+
+      if (_isSuperseded(generation)) return;
 
       emit(
         ContentLoading(
@@ -1264,6 +1338,7 @@ class ContentBloc extends Bloc<ContentEvent, ContentState> {
       // error UI, no stale emit.
       return;
     } catch (e, stackTrace) {
+      if (_isSuperseded(generation)) return;
       _logger.e(
         'ContentBloc: Error loading page $page',
         error: e,

@@ -42,6 +42,14 @@ class ContentByTagScreen extends StatefulWidget {
   @override
   State<ContentByTagScreen> createState() => _ContentByTagScreenState();
 
+  /// True only for a strictly-typed [ContentErrorType.notFound] error.
+  /// Message heuristics are deliberately absent: the bloc classifies 404s
+  /// strictly (typed exception / HTTP status), and this screen trusts
+  /// that single source instead of re-guessing from copy.
+  @visibleForTesting
+  static bool isNotFoundErrorState(ContentState state) =>
+      state is ContentError && state.errorType == ContentErrorType.notFound;
+
   /// Split an incoming tag query into typed filter items.
   ///
   /// `author:name` / `artist:name` keep their creator type (routed to
@@ -439,6 +447,19 @@ class _ContentByTagScreenState extends State<ContentByTagScreen> {
             _ensureBlacklistForLoadedSource(state.contents.first.sourceId);
           }
 
+          // Explicit 404: a missing tag/page must not fall through to the
+          // generic list (silent empty state). Dedicated not-found surface.
+          if (ContentByTagScreen.isNotFoundErrorState(state)) {
+            return Column(
+              children: [
+                const OfflineBanner(),
+                Expanded(
+                  child: _buildNotFoundState(context, state as ContentError),
+                ),
+              ],
+            );
+          }
+
           // Show loading indicator when loading
           if (state is ContentLoading) {
             return Column(
@@ -491,6 +512,41 @@ class _ContentByTagScreenState extends State<ContentByTagScreen> {
             ],
           );
         },
+      ),
+    );
+  }
+
+  Widget _buildNotFoundState(BuildContext context, ContentError state) {
+    final l10n = AppLocalizations.of(context)!;
+    return Center(
+      key: const Key('contentByTagNotFound'),
+      child: Padding(
+        padding: const EdgeInsets.all(DesignTokens.spaceLg),
+        child: Column(
+          mainAxisAlignment: MainAxisAlignment.center,
+          children: [
+            Icon(
+              Icons.search_off_outlined,
+              size: 64,
+              color: Theme.of(context).colorScheme.onSurface
+                  .withValues(alpha: 0.6),
+            ),
+            const SizedBox(height: DesignTokens.spaceLg),
+            Text(
+              l10n.noContentForTag,
+              textAlign: TextAlign.center,
+              style: TextStyleConst.bodyMedium.copyWith(
+                color: Theme.of(context).colorScheme.onSurface,
+              ),
+            ),
+            const SizedBox(height: DesignTokens.spaceLg),
+            ElevatedButton(
+              onPressed: () =>
+                  context.read<ContentBloc>().add(const ContentRetryEvent()),
+              child: Text(l10n.tryAgain),
+            ),
+          ],
+        ),
       ),
     );
   }

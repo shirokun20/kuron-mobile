@@ -52,6 +52,43 @@ class VideoDownloadUpdate {
   final int reason;
 }
 
+/// Adaptive delay between native download-status polls.
+///
+/// Starts at [base] (500ms by default), doubles on every unchanged poll up
+/// to [maxDelay] (5s by default), and resets to [base] immediately when the
+/// caller reports a progress/status change. Pure value logic — the caller
+/// owns the timer and the overall tick/timeout budget.
+class AdaptivePollBackoff {
+  AdaptivePollBackoff({
+    this.base = const Duration(milliseconds: 500),
+    this.maxDelay = const Duration(seconds: 5),
+  }) : _current = base <= maxDelay ? base : maxDelay;
+
+  final Duration base;
+  final Duration maxDelay;
+  Duration _current;
+
+  Duration get current => _current;
+
+  /// Returns the delay to wait before the next poll, then updates state:
+  /// a changed poll resets to [base] and returns it immediately (no
+  /// lingering slow wait); an unchanged poll returns the current delay
+  /// and backs off (x2, capped) for the following one.
+  Duration advance({required bool changed}) {
+    final floor = base <= maxDelay ? base : maxDelay;
+    if (changed) {
+      _current = floor;
+      return _current;
+    }
+    final delay = _current;
+    final doubled = _current * 2;
+    _current = doubled <= maxDelay ? doubled : maxDelay;
+    return delay;
+  }
+
+  void reset() => _current = base <= maxDelay ? base : maxDelay;
+}
+
 /// Lifecycle-independent coordinator for progressive MP4 and HLS video saves.
 ///
 /// Continues polling native download status even if the initiating widget
@@ -67,12 +104,29 @@ class VideoDownloadCoordinator {
     this._pollInterval = const Duration(milliseconds: 500),
     Logger? logger,
     this._maxPollTicks = _defaultMaxPollTicks,
-  }) : _getCustomRootPath =
+    Duration? statusTimeout,
+  }) : _statusTimeout = statusTimeout ?? _defaultStatusTimeout(_pollInterval),
+       _getCustomRootPath =
            getCustomRootPath ?? StorageSettings.getCustomRootPath,
        _logger = logger ?? Logger();
 
   static const String videoOpenPrefix = 'video_open|';
   static const int _defaultMaxPollTicks = 7200;
+
+  /// Consecutive status-read timeouts tolerated before a download is
+  /// declared timed out. A single transient timeout never abandons an
+  /// otherwise active download.
+  static const int _maxConsecutiveStatusTimeouts = 3;
+
+  /// Default bound for one native status round-trip: 10x the poll interval,
+  /// floored at 2s so legitimately slow providers still answer. An explicit
+  /// constructor value always wins.
+  static Duration _defaultStatusTimeout(Duration pollInterval) {
+    final scaled = pollInterval * 10;
+    return scaled < const Duration(seconds: 2)
+        ? const Duration(seconds: 2)
+        : scaled;
+  }
 
   final KuronNative? _native;
   final UserDataRepository? _userDataRepository;
@@ -82,6 +136,7 @@ class VideoDownloadCoordinator {
   final Duration _pollInterval;
   final Logger _logger;
   final int _maxPollTicks;
+  final Duration _statusTimeout;
 
   KuronNative get _platform => _native ?? KuronNative.instance;
 
@@ -232,10 +287,45 @@ class VideoDownloadCoordinator {
 
       var lastNotifiedPct = -1;
       var lastNotifiedMb = -1;
+      var consecutiveTimeouts = 0;
+      final backoff = AdaptivePollBackoff(
+        base: _pollInterval,
+        maxDelay: _pollInterval >= const Duration(seconds: 5)
+            ? _pollInterval
+            : const Duration(seconds: 5),
+      );
+      var nextDelay = backoff.current;
+      String? lastSignature;
+      // Overall budget preserved from the fixed-rate era: tick count alone
+      // must not stretch a stuck download from ~1h to ~10h at max backoff.
+      final deadline = startTime.add(
+        Duration(milliseconds: _pollInterval.inMilliseconds * _maxPollTicks),
+      );
 
-      for (var tick = 0; tick < _maxPollTicks; tick++) {
-        await Future<void>.delayed(_pollInterval);
-        final info = await _platform.getDownloadStatus(downloadId);
+      for (
+        var tick = 0;
+        tick < _maxPollTicks && DateTime.now().isBefore(deadline);
+        tick++
+      ) {
+        await Future<void>.delayed(nextDelay);
+        Map<String, dynamic>? info;
+        try {
+          info = await _platform
+              .getDownloadStatus(downloadId)
+              .timeout(_statusTimeout);
+        } on TimeoutException {
+          consecutiveTimeouts++;
+          if (consecutiveTimeouts >= _maxConsecutiveStatusTimeouts) {
+            rethrow;
+          }
+          _logger.w(
+            'VideoDownloadCoordinator: transient status timeout '
+            'x$consecutiveTimeouts for $downloadId',
+          );
+          nextDelay = backoff.advance(changed: false);
+          continue;
+        }
+        consecutiveTimeouts = 0;
         if (info == null) {
           _emitUpdate(
             downloadId,
@@ -248,6 +338,10 @@ class VideoDownloadCoordinator {
 
         final update = _parseUpdate(info);
         _emitUpdate(downloadId, update);
+        nextDelay = backoff.advance(
+          changed: _pollSignature(update) != lastSignature,
+        );
+        lastSignature = _pollSignature(update);
 
         if (update.status == 'successful') {
           final localUri = update.localUri;
@@ -346,6 +440,10 @@ class VideoDownloadCoordinator {
     }
   }
 
+  static String _pollSignature(VideoDownloadUpdate update) =>
+      '${update.status}|${update.bytesDownloaded}|${update.totalBytes}|'
+      '${update.localUri}|${update.reason}|${update.errorCode}';
+
   Future<void> _pollHls({
     required String downloadId,
     required String fileName,
@@ -354,8 +452,58 @@ class VideoDownloadCoordinator {
     VideoDownloadMetadata? metadata,
   }) async {
     try {
+      final backoff = AdaptivePollBackoff(
+        base: _pollInterval,
+        maxDelay: _pollInterval >= const Duration(seconds: 5)
+            ? _pollInterval
+            : const Duration(seconds: 5),
+      );
+      String? lastSignature;
+      var consecutiveTimeouts = 0;
+      final deadline = startTime.add(
+        Duration(milliseconds: _pollInterval.inMilliseconds * _maxPollTicks),
+      );
       for (var tick = 0; tick < _maxPollTicks; tick++) {
-        final info = await _platform.getDownloadStatus(downloadId);
+        Map<String, dynamic>? info;
+        try {
+          info = await _platform
+              .getDownloadStatus(downloadId)
+              .timeout(_statusTimeout);
+        } on TimeoutException {
+          consecutiveTimeouts++;
+          // Deadline first: if expiry already passed while this read was
+          // in flight, fail immediately — zero extra sleeps or reads.
+          final expired = !DateTime.now().isBefore(deadline);
+          if (expired || consecutiveTimeouts >= _maxConsecutiveStatusTimeouts) {
+            _emitUpdate(
+              downloadId,
+              const VideoDownloadUpdate(
+                status: 'failed',
+                errorCode: 'HLS_TIMEOUT',
+              ),
+            );
+            return;
+          }
+          _logger.w(
+            'VideoDownloadCoordinator: transient HLS status timeout '
+            'x$consecutiveTimeouts for $downloadId',
+          );
+          await Future<void>.delayed(backoff.advance(changed: false));
+          // The retry sleep itself may have crossed expiry: surface it
+          // now instead of starting an ordinary retry read.
+          if (!DateTime.now().isBefore(deadline)) {
+            _emitUpdate(
+              downloadId,
+              const VideoDownloadUpdate(
+                status: 'failed',
+                errorCode: 'HLS_TIMEOUT',
+              ),
+            );
+            return;
+          }
+          continue;
+        }
+        consecutiveTimeouts = 0;
         if (info == null) {
           _emitUpdate(
             downloadId,
@@ -368,6 +516,8 @@ class VideoDownloadCoordinator {
         }
         final update = _parseUpdate(info);
         _emitUpdate(downloadId, update);
+        final changed = _pollSignature(update) != lastSignature;
+        lastSignature = _pollSignature(update);
 
         if (update.status == 'successful') {
           final localUri = update.localUri;
@@ -386,8 +536,65 @@ class VideoDownloadCoordinator {
         if (update.status != 'running' && update.status != 'pending') {
           return;
         }
-        await Future<void>.delayed(_pollInterval);
+        await Future<void>.delayed(backoff.advance(changed: changed));
+        if (DateTime.now().isBefore(deadline)) continue;
+        // The sleep crossed expiry: perform ONE final bounded status read
+        // instead of silently skipping the last check — the download may
+        // have completed while we slept.
+        Map<String, dynamic>? finalInfo;
+        try {
+          finalInfo = await _platform
+              .getDownloadStatus(downloadId)
+              .timeout(_statusTimeout);
+        } on TimeoutException {
+          _emitUpdate(
+            downloadId,
+            const VideoDownloadUpdate(
+              status: 'failed',
+              errorCode: 'HLS_TIMEOUT',
+            ),
+          );
+          return;
+        }
+        if (finalInfo == null) {
+          _emitUpdate(
+            downloadId,
+            const VideoDownloadUpdate(
+              status: 'failed',
+              errorCode: 'HLS_FAILED',
+            ),
+          );
+          return;
+        }
+        final finalUpdate = _parseUpdate(finalInfo);
+        _emitUpdate(downloadId, finalUpdate);
+        if (finalUpdate.status == 'successful') {
+          final localUri = finalUpdate.localUri;
+          if (localUri != null && localUri.isNotEmpty) {
+            await _recordCompletedDownload(
+              fileName: fileName,
+              displayTitle: displayTitle,
+              localUri: localUri,
+              fileSize: finalUpdate.bytesDownloaded,
+              startTime: startTime,
+              metadata: metadata,
+            );
+          }
+          return;
+        }
+        if (finalUpdate.status != 'running' &&
+            finalUpdate.status != 'pending') {
+          return;
+        }
+        break;
       }
+      // Poll budget/deadline exhausted without a terminal state: surface
+      // the expiry explicitly instead of closing the stream silently.
+      _logger.w('VideoDownloadCoordinator HLS poll exhausted for $downloadId');
+      _emitUpdate(
+        downloadId,
+        const VideoDownloadUpdate(status: 'failed', errorCode: 'HLS_TIMEOUT'),
+      );
     } catch (e) {
       _logger.w('VideoDownloadCoordinator HLS poll error: $e');
       _emitUpdate(

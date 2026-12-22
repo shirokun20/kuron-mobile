@@ -1488,6 +1488,13 @@ extension _GenericScraperReader on GenericScraperAdapter {
                     ..._readAllowedHosts(videoMap['allowedHosts']),
                     ...embedAllowed,
                   ],
+                  // Collected-media enforcement keys off the configured
+                  // `reader.video.allowedHosts` ONLY — the merged sniff
+                  // gate above also carries embed-page hosts, and sniffed
+                  // CDN media legitimately lives off the embed host.
+                  'hostEnforcementAllowedHosts': _readAllowedHosts(
+                    videoMap['allowedHosts'],
+                  ),
                 },
                 rawConfig: rawConfig,
                 cookieId: normalizedId,
@@ -2295,9 +2302,29 @@ extension _GenericScraperReader on GenericScraperAdapter {
         }
       }
     }
+    // Configured gate only: when `reader.video.allowedHosts` is absent the
+    // page-host fallback below still feeds the native sniffer, but the
+    // collected-media filter stays permissive (backward compat). The embed
+    // call site passes `hostEnforcementAllowedHosts` (config-only) because
+    // its `allowedHosts` merges in embed-page hosts for the sniff gate.
+    final enforcementRaw = videoConfig['hostEnforcementAllowedHosts'];
+    final configuredHosts = enforcementRaw is List
+        ? _readAllowedHosts(enforcementRaw)
+        : List<String>.from(allowedHosts);
     if (allowedHosts.isEmpty) {
       final host = Uri.tryParse(pageUrl)?.host.trim().toLowerCase() ?? '';
       if (host.isNotEmpty) allowedHosts.add(host);
+    }
+
+    final extraAdHosts = <String>[];
+    final configuredAdHosts = videoConfig['extraAdHosts'];
+    if (configuredAdHosts is List) {
+      for (final host in configuredAdHosts) {
+        final value = host.toString().trim().toLowerCase();
+        if (value.isNotEmpty && !extraAdHosts.contains(value)) {
+          extraAdHosts.add(value);
+        }
+      }
     }
 
     final timeoutRaw = videoConfig['sniffTimeoutMs'];
@@ -2311,9 +2338,21 @@ extension _GenericScraperReader on GenericScraperAdapter {
         headers: headers,
         timeoutMs: timeoutMs,
         allowedHosts: allowedHosts,
+        extraAdHosts: extraAdHosts.isEmpty ? null : extraAdHosts,
+        enforceAllowedHosts: configuredHosts.isEmpty ? null : configuredHosts,
       );
       _throwIfCancelled(cancelToken, pageUrl);
-      return sniffed;
+      // Defense in depth (native gate is primary): never collect sniffed
+      // media whose parsed host is outside the configured allow-list, so
+      // eporner/xhamster-style fallbacks cannot pick up ad/foreign media.
+      return [
+        for (final entry in sniffed)
+          if (EmbedHostExtractor.isSniffedMediaHostAllowed(
+            entry['url']?.toString() ?? '',
+            configuredHosts,
+          ))
+            entry,
+      ];
     } catch (e) {
       if (e is DioException && e.type == DioExceptionType.cancel) rethrow;
       _logger.w('$_sourceId webviewSniff failed for $pageUrl: $e');

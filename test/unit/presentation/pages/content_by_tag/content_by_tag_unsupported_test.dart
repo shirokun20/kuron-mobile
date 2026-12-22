@@ -50,6 +50,14 @@ class _MockTagBlacklistService extends Mock implements TagBlacklistService {}
 
 class _MockContentSource extends Mock implements core.ContentSource {}
 
+// Name intentionally matches the data-layer typed exception: the bloc
+// classifies strictly by exact type name / `code == '404'`.
+class ContentNotFoundException implements Exception {
+  const ContentNotFoundException();
+  @override
+  String toString() => 'Content not found: https://example.test/tag/x';
+}
+
 /// SekteDoujin v1.0.6 shape: REST list/search/detail/images only, no
 /// tag/genre route, no navigation block, no contentByTag feature.
 Map<String, dynamic> _sektedoujinLikeConfig() => {
@@ -222,6 +230,34 @@ void main() {
       findsNothing,
     );
     verify(() => mockSearch(any(), onCancel: any(named: 'onCancel'))).called(1);
+  });
+
+  testWidgets('unrelated 404-looking errors are NOT classified as not-found', (
+    tester,
+  ) async {
+    when(() => mockRemoteConfig.getRawConfig(any()))
+        .thenReturn(_genreRoutedConfig());
+    when(() => mockSearch(any(), onCancel: any(named: 'onCancel')))
+        .thenThrow(Exception('video 4040 not found in cache for item 404404'));
+
+    await tester.pumpWidget(buildScreen('genre:ecchi'));
+    await tester.pumpAndSettle();
+
+    expect(find.byKey(const Key('contentByTagNotFound')), findsNothing);
+  });
+
+  testWidgets('404 surfaces explicit not-found state instead of empty list', (
+    tester,
+  ) async {
+    when(() => mockRemoteConfig.getRawConfig(any()))
+        .thenReturn(_genreRoutedConfig());
+    when(() => mockSearch(any(), onCancel: any(named: 'onCancel')))
+        .thenThrow(const ContentNotFoundException());
+
+    await tester.pumpWidget(buildScreen('genre:ecchi'));
+    await tester.pumpAndSettle();
+
+    expect(find.byKey(const Key('contentByTagNotFound')), findsOneWidget);
   });
 
   testWidgets('explicit raw routing on a routeless source stays supported', (

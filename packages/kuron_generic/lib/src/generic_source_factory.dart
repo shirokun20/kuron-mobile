@@ -152,8 +152,11 @@ class GenericSourceFactory implements SourceFactory {
   }
 
   RateLimiter? _createRateLimiter(Map<String, dynamic> config) {
-    return RateLimiter.fromNetwork(
-      (config['network'] as Map?)?.cast<String, dynamic>(),
-    );
+    final raw = config['network'];
+    if (raw is! Map) return null;
+    return RateLimiter.fromNetwork(<String, dynamic>{
+      for (final entry in raw.entries)
+        if (entry.key is String) entry.key as String: entry.value,
+    });
   }
 }
