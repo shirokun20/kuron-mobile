@@ -928,8 +928,74 @@ class ProxyWebViewHandler(
                         if (rewritten != null) {
                             val host = runCatching { URI(rewritten).host }.getOrNull()
                             val refetched = fetchSniffQueryStripRewritten(
-                                rewritten,
-                                request.requestHeaders,
+                                rewritten = rewritten,
+                                reqHeaders = request.requestHeaders,
+                                onJsonBody = { jsonBody ->
+                                    if (!settled()) {
+                                        val candidates = extractStreamUrlsFromJsonBody(jsonBody)
+                                        val isHanimeProfile = profile == "hanime"
+                                        var addedHls = false
+                                        var addedAny = false
+                                        for (cand in candidates) {
+                                            if (AdBlocker.isStreamAd(cand, allowedSet, extraAdSet)) continue
+                                            if (!isCollectedMediaAllowed(cand, collectionGateSet)) continue
+                                            val m = if (isHanimeProfile) null else STREAM_URL_REGEX.find(cand)
+                                            val ext = if (isHanimeProfile) "m3u8" else m?.groupValues?.get(1)?.lowercase() ?: continue
+                                            val mimeHint = when (ext) {
+                                                "m3u8" -> "application/vnd.apple.mpegurl"
+                                                "mpd" -> "application/dash+xml"
+                                                "mp4" -> "video/mp4"
+                                                "webm" -> "video/webm"
+                                                else -> "application/octet-stream"
+                                            }
+                                            val reqReferer = request.requestHeaders?.entries
+                                                ?.firstOrNull { it.key.equals("Referer", ignoreCase = true) }
+                                                ?.value
+                                                ?: headerReferer
+                                                ?: url
+                                            val reqUa = request.requestHeaders?.entries
+                                                ?.firstOrNull { it.key.equals("User-Agent", ignoreCase = true) }
+                                                ?.value
+                                                ?: effectiveUserAgent
+                                            val isNew = synchronized(collected) {
+                                                if (collected.containsKey(cand)) {
+                                                    false
+                                                } else {
+                                                    collected[cand] = mapOf(
+                                                        "url" to cand,
+                                                        "referer" to reqReferer,
+                                                        "userAgent" to reqUa,
+                                                        "mimeHint" to mimeHint,
+                                                    )
+                                                    true
+                                                }
+                                            }
+                                            if (isNew) {
+                                                addedAny = true
+                                                if (ext == "m3u8" || ext == "mpd") addedHls = true
+                                                android.util.Log.d(
+                                                    TAG,
+                                                    "sniff collectedJson ext=$ext host=${
+                                                        runCatching { URI(cand).host }.getOrNull()
+                                                    }",
+                                                )
+                                            }
+                                        }
+                                        if (addedAny) {
+                                            main.post {
+                                                if (settled()) return@post
+                                                if (addedHls) {
+                                                    if (!m3u8Scheduled) {
+                                                        m3u8Scheduled = true
+                                                        scheduleSettle(800L)
+                                                    }
+                                                } else if (!m3u8Scheduled && settleRunnable == null) {
+                                                    scheduleSettle(MEDIA_SETTLE_DELAY_MS)
+                                                }
+                                            }
+                                        }
+                                    }
+                                },
                             )
                             android.util.Log.d(
                                 TAG,
@@ -1031,11 +1097,12 @@ class ProxyWebViewHandler(
      * WebViewClient background thread; the response is always closed.
      */
     private fun fetchSniffQueryStripRewritten(
-        rewrittenUrl: String,
+        rewritten: String,
         reqHeaders: Map<String, String>?,
+        onJsonBody: ((String) -> Unit)? = null,
     ): WebResourceResponse? {
         val skipped = setOf("host", "content-length", "accept-encoding")
-        val builder = Request.Builder().url(rewrittenUrl)
+        val builder = Request.Builder().url(rewritten)
         var hasCookie = false
         reqHeaders?.forEach { (name, value) ->
             val lower = name.lowercase()
@@ -1044,7 +1111,7 @@ class ProxyWebViewHandler(
             builder.header(name, value)
         }
         if (!hasCookie) {
-            runCatching { CookieManager.getInstance().getCookie(rewrittenUrl) }
+            runCatching { CookieManager.getInstance().getCookie(rewritten) }
                 .getOrNull()
                 ?.takeIf { it.isNotBlank() }
                 ?.let { builder.header("Cookie", it) }
@@ -1080,6 +1147,11 @@ class ProxyWebViewHandler(
                 .ifEmpty { "application/octet-stream" }
             val charset = contentType.substringAfter("charset=", "")
                 .trim().trim('"').ifEmpty { "utf-8" }
+            if (onJsonBody != null &&
+                (mime.contains("json", ignoreCase = true) || bytes.firstOrNull() == '{'.code.toByte())
+            ) {
+                runCatching { onJsonBody(bytes.toString(Charsets.UTF_8)) }
+            }
             val reason = resp.message
                 .filter { it.code in 32..126 }.trim().ifEmpty { "OK" }
             return WebResourceResponse(mime, charset, ByteArrayInputStream(bytes))
@@ -1136,6 +1208,53 @@ class ProxyWebViewHandler(
         private const val TRIGGER_INTERVAL_MS = 1200L
         // Sniff query-strip refetch body cap (xhr JSON / manifests are small).
         internal const val SNIFF_QUERY_STRIP_MAX_BYTES = 2 * 1024 * 1024
+        private val JSON_HTTP_STRING_REGEX =
+            Regex(""""(https?://[^"\\\s]{1,2048})"""", RegexOption.IGNORE_CASE)
+
+        /**
+         * Pure-JVM bounded extraction of media URLs directly from a
+         * rewritten XHR JSON response (e.g. player `sources` payloads).
+         * Avoids racing `onPageFinished`/`triggerJs` against the player XHR:
+         * once the JSON arrives, HLS/MP4 URLs matching [STREAM_URL_REGEX]
+         * are returned immediately (deduplicated, HLS/MPD ordered first).
+         * Never throws; caller still applies ad and host gates.
+         */
+        internal fun extractStreamUrlsFromJsonBody(
+            body: String,
+            maxUrls: Int = 64,
+        ): List<String> {
+            if (body.isBlank() || body.length > SNIFF_QUERY_STRIP_MAX_BYTES) {
+                return emptyList()
+            }
+            val unescaped = body
+                .replace("\\/", "/")
+                .replace("\\u0026", "&")
+                .replace("\\u003d", "=")
+                .replace("\\u003D", "=")
+                .replace("\\u002f", "/")
+                .replace("\\u002F", "/")
+            val cap = maxUrls.coerceIn(1, 256)
+            val hls = LinkedHashSet<String>()
+            val other = LinkedHashSet<String>()
+            var scanned = 0
+            for (match in JSON_HTTP_STRING_REGEX.findAll(unescaped)) {
+                scanned++
+                if (scanned > cap * 4) break
+                val raw = match.groupValues[1].trim()
+                val m = STREAM_URL_REGEX.find(raw) ?: continue
+                val ext = m.groupValues[1].lowercase()
+                if (ext == "m3u8" || ext == "mpd") {
+                    hls.add(raw)
+                } else {
+                    other.add(raw)
+                }
+                if (hls.size + other.size >= cap) break
+            }
+            val result = ArrayList<String>(hls.size + other.size)
+            result.addAll(hls)
+            result.addAll(other)
+            return result
+        }
 
         /**
          * Pure URL rewrite for [SniffQueryStripRule]: when [rawUrl] is a

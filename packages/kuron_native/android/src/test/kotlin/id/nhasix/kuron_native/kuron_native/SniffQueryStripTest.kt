@@ -3,6 +3,7 @@ package id.nhasix.kuron_native.kuron_native
 import org.junit.jupiter.api.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertNull
+import kotlin.test.assertTrue
 
 internal class SniffQueryStripTest {
 
@@ -135,5 +136,43 @@ internal class SniffQueryStripTest {
             "https://h.example/xhr/video/V?supportedFormats=hls,mp4",
             rewrite("https://h.example/xhr/video/V?supportedFormats=hls%2Cav1%2Cmp4"),
         )
+    }
+
+    @Test
+    fun `extractStreamUrlsFromJsonBody unescapes slashes and orders hls first`() {
+        val json = """
+            {
+              "available": true,
+              "sources": {
+                "mp4": {
+                  "720p": {"src": "https:\/\/vid-s21.eporner.com\/v1\/tok\/123-720p.mp4"}
+                },
+                "hls": {
+                  "auto": {"src": "https:\/\/dash-s21.eporner.com\/hls\/v1\/123-.mp4.urlset\/master.m3u8?hash=abc\u0026expires=999\u0026ip=1.2.3.4"}
+                }
+              },
+              "thumb": "https:\/\/static.eporner.com\/thumb.jpg"
+            }
+        """.trimIndent()
+        val urls = ProxyWebViewHandler.extractStreamUrlsFromJsonBody(json)
+        assertEquals(
+            listOf(
+                "https://dash-s21.eporner.com/hls/v1/123-.mp4.urlset/master.m3u8?hash=abc&expires=999&ip=1.2.3.4",
+                "https://vid-s21.eporner.com/v1/tok/123-720p.mp4",
+            ),
+            urls,
+        )
+    }
+
+    @Test
+    fun `extractStreamUrlsFromJsonBody ignores non-media and oversized bodies`() {
+        assertTrue(ProxyWebViewHandler.extractStreamUrlsFromJsonBody("").isEmpty())
+        assertTrue(
+            ProxyWebViewHandler.extractStreamUrlsFromJsonBody(
+                """{"page":"https://eporner.com/video-abc/slug/"}""",
+            ).isEmpty(),
+        )
+        val huge = "a".repeat(ProxyWebViewHandler.SNIFF_QUERY_STRIP_MAX_BYTES + 1)
+        assertTrue(ProxyWebViewHandler.extractStreamUrlsFromJsonBody(huge).isEmpty())
     }
 }
