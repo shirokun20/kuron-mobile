@@ -205,13 +205,20 @@ extension _GenericScraperRawSearch on GenericScraperAdapter {
         ? filter.includeTags.first.name
         : rawQuery;
     final tagValue = _transformTagValue(patternValue, rawTagValue);
+    // 0-indexed sites: form `{page}` emits the site page, mirroring
+    // `_resolvePattern` (base resolved through the inherits chain).
+    final pageBase = _searchRouting.resolvePatternPageBase(
+      urlPatternsCfg,
+      patternKey,
+    );
+    final sitePage = math.max(pageBase, pageBase + filter.page - 1);
     return {
       for (final entry in form.entries)
         entry.key: entry.value
             .toString()
             .replaceAll('{query}', rawQuery)
             .replaceAll('{tag}', tagValue)
-            .replaceAll('{page}', filter.page.toString()),
+            .replaceAll('{page}', sitePage.toString()),
     };
   }
 
@@ -543,8 +550,16 @@ extension _GenericScraperRawSearch on GenericScraperAdapter {
     final hasPageInQueryTemplate = _searchRouting.queryContainsPagePlaceholder(
       templateQuery,
     );
+    // 0-indexed sites (`startPage/pageBase: 0`): raw `{page}` slots and
+    // the appended page param emit the site page, mirroring
+    // `_resolvePattern`. Cache keys stay keyed by UI page.
+    final rawPageBase = _searchRouting.resolvePatternPageBase(
+      urlPatternsCfg,
+      patternKey,
+    );
+    final sitePage = math.max(rawPageBase, rawPageBase + page - 1);
     // Substitute {page} if present in path (some sources embed page in path).
-    basePath = basePath.replaceAll('{page}', page.toString());
+    basePath = basePath.replaceAll('{page}', sitePage.toString());
 
     // Clean unreplaced placeholders in path to avoid `%7Bquery%7D` leak.
     basePath = basePath.replaceAll('{query}', '');
@@ -623,7 +638,7 @@ extension _GenericScraperRawSearch on GenericScraperAdapter {
           mergedParams[key] = <String>[value];
           continue;
         } else if (decodedValue == '{page}') {
-          value = page.toString();
+          value = sitePage.toString();
         }
         mergedParams[key] = <String>[value];
       }
@@ -665,13 +680,20 @@ extension _GenericScraperRawSearch on GenericScraperAdapter {
       }
     });
 
+    final baseUrl = _urlBuilder.resolve(basePath, {});
+
+    // Page-1/start URL (no fallback page param) — the correct seed
+    // for cursor-only priming below.
+    final startUrl = queryParts.isEmpty
+        ? baseUrl
+        : '$baseUrl?${queryParts.join('&')}';
+
     // Only append page query param when actually paginating and path does not
     // already encode page (many WordPress routes reject `page=1`).
     if (page > 1 && !hasPageInPathTemplate && !hasPageInQueryTemplate) {
-      queryParts.add('$pageParam=${Uri.encodeComponent(page.toString())}');
+      queryParts.add('$pageParam=${Uri.encodeComponent(sitePage.toString())}');
     }
 
-    final baseUrl = _urlBuilder.resolve(basePath, {});
     final finalUrl = queryParts.isEmpty
         ? baseUrl
         : '$baseUrl?${queryParts.join('&')}';
@@ -681,18 +703,30 @@ extension _GenericScraperRawSearch on GenericScraperAdapter {
       cacheKey: paginationCacheKey,
     );
 
-    requestUrl =
-        await _tryPrimeCursorPagination(
-          requestUrl: requestUrl,
-          page: page,
-          patternKey: patternKey,
-          listConfig: listConfig,
-          rawConfig: rawConfig,
-          paginationCacheKey: paginationCacheKey,
-          initialUrl: finalUrl,
-          cancelToken: cancelToken,
-        ) ??
-        requestUrl;
+    // Cursor priming is only valid for cursor-only templates. When the
+    // raw template itself embeds `{page}` (path or query), [finalUrl]
+    // already addresses the requested page — priming would re-fetch it
+    // as page 1 and follow its next cursor one page too far. When the
+    // page rides the appended fallback param instead, the site may be
+    // cursor-driven: prime from the page-1 [startUrl] (never the
+    // page-carrying [finalUrl], which the site could honor as the
+    // requested page and then double-advance via its next cursor).
+    final pageEmbeddedInTemplate =
+        hasPageInPathTemplate || hasPageInQueryTemplate;
+    if (!pageEmbeddedInTemplate) {
+      requestUrl =
+          await _tryPrimeCursorPagination(
+            requestUrl: requestUrl,
+            page: page,
+            patternKey: patternKey,
+            listConfig: listConfig,
+            rawConfig: rawConfig,
+            paginationCacheKey: paginationCacheKey,
+            initialUrl: startUrl,
+            cancelToken: cancelToken,
+          ) ??
+          requestUrl;
+    }
 
     requestUrl ??= finalUrl;
 
@@ -708,6 +742,45 @@ extension _GenericScraperRawSearch on GenericScraperAdapter {
     );
   }
 
+  /// GET whose permissive `validateStatus < 500` would otherwise swallow
+  /// a 429 as a plain Response (parsed as an empty list). A 429 response
+  /// is rethrown as a bad-response [DioException] inside the bounded
+  /// retry helper, so `Retry-After` is honored and a persistent 429
+  /// surfaces as a clear rate-limit error instead of silent emptiness.
+  Future<Response<String>> _getWith429Retry(
+    String url, {
+    required Map<String, dynamic> headers,
+    required bool followRedirects,
+    CancelToken? cancelToken,
+  }) {
+    return executeWithRateLimitRetry<Response<String>>(
+      () async {
+        final res = await _executeRequestOnce<Response<String>>(
+          () => _dio.get<String>(
+            url,
+            cancelToken: cancelToken,
+            options: Options(
+              responseType: ResponseType.plain,
+              headers: headers,
+              followRedirects: followRedirects,
+              validateStatus: (status) => status != null && status < 500,
+            ),
+          ),
+        );
+        if (res.statusCode == 429) {
+          throw DioException.badResponse(
+            statusCode: 429,
+            requestOptions: res.requestOptions,
+            response: res,
+          );
+        }
+        return res;
+      },
+      cancelToken: cancelToken,
+      logger: _logger,
+    );
+  }
+
   Future<Response<String>> _getWithRedirectFallback(
     String url, {
     required Map<String, dynamic> rawConfig,
@@ -715,17 +788,11 @@ extension _GenericScraperRawSearch on GenericScraperAdapter {
   }) async {
     final headers = _resolveRequestHeaders(rawConfig, fallbackReferer: url);
 
-    final initialResponse = await _executeRequest<Response<String>>(
-      () => _dio.get<String>(
-        url,
-        cancelToken: cancelToken,
-        options: Options(
-          responseType: ResponseType.plain,
-          headers: headers,
-          followRedirects: false,
-          validateStatus: (status) => status != null && status < 500,
-        ),
-      ),
+    final initialResponse = await _getWith429Retry(
+      url,
+      headers: headers,
+      followRedirects: false,
+      cancelToken: cancelToken,
     );
 
     final initialStatus = initialResponse.statusCode ?? 0;
@@ -765,16 +832,11 @@ extension _GenericScraperRawSearch on GenericScraperAdapter {
             response: initialResponse,
           );
         }
-        final resolvedResponse = await _executeRequest<Response<String>>(
-          () => _dio.get<String>(
-            resolvedUrl,
-            cancelToken: cancelToken,
-            options: Options(
-              responseType: ResponseType.plain,
-              headers: headers,
-              validateStatus: (status) => status != null && status < 500,
-            ),
-          ),
+        final resolvedResponse = await _getWith429Retry(
+          resolvedUrl,
+          headers: headers,
+          followRedirects: true,
+          cancelToken: cancelToken,
         );
 
         if (_isSuccessStatus(resolvedResponse.statusCode)) {

@@ -10,8 +10,11 @@ import 'package:kuron_special/src/webview_dom/webview_dom_reader_source.dart';
 import 'package:kuron_special/src/webview_session/webview_session_adapter.dart';
 import 'package:logger/logger.dart';
 
+final List<Directory> _createdTempDirs = [];
+
 WebViewSessionAdapter _sessionAdapter() {
   final dir = Directory.systemTemp.createTempSync('schale_factory_test');
+  _createdTempDirs.add(dir);
   return WebViewSessionAdapter(
     dio: Dio(),
     cookieJar: PersistCookieJar(storage: FileStorage(dir.path)),
@@ -52,6 +55,13 @@ Map<String, dynamic> _config({bool webviewDom = true, bool bypass = true}) {
 }
 
 void main() {
+  tearDown(() {
+    for (final dir in _createdTempDirs) {
+      if (dir.existsSync()) dir.deleteSync(recursive: true);
+    }
+    _createdTempDirs.clear();
+  });
+
   group('shouldDelegateToGenericBypass', () {
     test('true only for requiresBypass + webviewDom', () {
       expect(

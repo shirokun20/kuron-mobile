@@ -35,6 +35,124 @@ void main() {
       );
     });
 
+    test(
+      'extractChapterVideoUrls rejects .mp4.html / .mp4foo (no truncation)',
+      () {
+        final r = _resolver();
+        expect(
+          r.extractChapterVideoUrls(
+            '<a href="https://a/v/clip.mp4.html">x</a>',
+          ),
+          isEmpty,
+        );
+        expect(
+          r.extractChapterVideoUrls(
+            '<script>var u="https://a/v/clip.mp4foo";</script>',
+          ),
+          isEmpty,
+        );
+        expect(
+          r.extractChapterVideoUrls(
+            '<a href="https://a/v/clip.mp4foo?x=1">x</a>',
+          ),
+          isEmpty,
+        );
+        expect(
+          r.extractChapterVideoUrls(
+            '<a href="https://a/v/clip.m3u8.html">x</a>',
+          ),
+          isEmpty,
+        );
+      },
+    );
+
+    test(
+      'extractChapterVideoUrls accepts bare ext / trailing slash / query forms',
+      () {
+        final r = _resolver();
+        expect(
+          r.extractChapterVideoUrls('<a href="https://a/v/clip.mp4">x</a>'),
+          ['https://a/v/clip.mp4'],
+        );
+        expect(
+          r.extractChapterVideoUrls('<a href="https://a/v/clip.mp4/">x</a>'),
+          ['https://a/v/clip.mp4/'],
+        );
+        expect(
+          r.extractChapterVideoUrls(
+            '<a href="https://a/v/master.m3u8?token=1">x</a>',
+          ),
+          ['https://a/v/master.m3u8?token=1'],
+        );
+        expect(
+          r.extractChapterVideoUrls('<a href="https://a/v/manifest.mpd">x</a>'),
+          ['https://a/v/manifest.mpd'],
+        );
+        expect(
+          r.extractChapterVideoUrls(
+            '<a href="https://a/v/clip.webm/?v-acctoken=xyz">x</a>',
+          ),
+          ['https://a/v/clip.webm/?v-acctoken=xyz'],
+        );
+      },
+    );
+
+    test(
+      'extractChapterVideoUrls parenthesized delimiters stay out of the match',
+      () {
+        final r = _resolver();
+        expect(r.extractChapterVideoUrls('("https://a/v/clip.mp4?t=1")'), [
+          'https://a/v/clip.mp4?t=1',
+        ]);
+        expect(r.extractChapterVideoUrls('(https://a/v/clip.mp4)'), [
+          'https://a/v/clip.mp4',
+        ]);
+        expect(
+          r.extractChapterVideoUrls('["https://a/v/clip.mp4/?v-acctoken=xyz"]'),
+          ['https://a/v/clip.mp4/?v-acctoken=xyz'],
+        );
+      },
+    );
+
+    test(
+      'extractChapterVideoUrls preserves balanced parens in path and query',
+      () {
+        final r = _resolver();
+        expect(
+          r.extractChapterVideoUrls('<a href="https://a/v/clip(1).mp4">x</a>'),
+          ['https://a/v/clip(1).mp4'],
+        );
+        expect(
+          r.extractChapterVideoUrls(
+            '<a href="https://a/v/clip.mp4?t=a(b)c">x</a>',
+          ),
+          ['https://a/v/clip.mp4?t=a(b)c'],
+        );
+        expect(r.extractChapterVideoUrls('("https://a/v/clip.mp4?t=a(b)c")'), [
+          'https://a/v/clip.mp4?t=a(b)c',
+        ]);
+        expect(
+          r.extractChapterVideoUrls(
+            '<a href="https://a/v/clip.mp4?t=1&u=(x)">x</a>',
+          ),
+          ['https://a/v/clip.mp4?t=1&u=(x)'],
+        );
+      },
+    );
+
+    test('extractChapterVideoUrls dotted non-media token yields nothing', () {
+      final r = _resolver();
+      final dotted = List.filled(400, 'seg').join('.');
+      expect(
+        r.extractChapterVideoUrls('<a href="https://a/$dotted.html">x</a>'),
+        isEmpty,
+      );
+      expect(
+        r.extractChapterVideoUrls('<a href="https://a/$dotted.mp4foo">x</a>'),
+        isEmpty,
+      );
+    });
+
     test('decodeMaybeBase64Url passes https through, decodes, drops junk', () {
       final r = _resolver();
       expect(r.decodeMaybeBase64Url('https://a/1.jpg'), 'https://a/1.jpg');

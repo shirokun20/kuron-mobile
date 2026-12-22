@@ -142,8 +142,17 @@ class SearchQueryRouting {
       return resolvedUrl;
     }
 
+    // Mirror `_resolvePattern`: 0-indexed sites emit site page
+    // `pageBase + UI page - 1` instead of the raw UI page. The base is
+    // resolved through the `inherits` chain (a `searchPage` pattern
+    // typically inherits `list.pagination` from `search`).
+    final pageBase = resolvePatternPageBase(urlPatternsCfg, patternKey);
+    final sitePage = pageBase + filter.page - 1 < pageBase
+        ? pageBase
+        : pageBase + filter.page - 1;
+
     final separator = resolvedUrl.contains('?') ? '&' : '?';
-    return '$resolvedUrl$separator$pageParam=${Uri.encodeComponent(filter.page.toString())}';
+    return '$resolvedUrl$separator$pageParam=${Uri.encodeComponent(sitePage.toString())}';
   }
 
   String resolveBrowsePatternKey({
@@ -200,6 +209,78 @@ class SearchQueryRouting {
     }
 
     return candidate;
+  }
+
+  /// Resolves the keyword-search pattern for [filter], honoring a
+  /// per-category route when the selected category (or the configured
+  /// `defaultCategory`) declares `search`/`searchPage` patterns.
+  /// Falls back to the generic `search`/`searchPage` pair otherwise.
+  String resolveSearchPatternKey({
+    required SearchFilter filter,
+    required Map<String, dynamic> scraper,
+    required Map<String, dynamic> urlPatternsCfg,
+  }) {
+    final fallback = filter.page > 1 && urlPatternsCfg.containsKey('searchPage')
+        ? 'searchPage'
+        : 'search';
+
+    final routing = (scraper['routing'] as Map?)?.cast<String, dynamic>();
+    final categoryPatterns =
+        (routing?['categoryPatterns'] as Map?)?.cast<String, dynamic>() ??
+        const <String, dynamic>{};
+    if (categoryPatterns.isEmpty) return fallback;
+
+    var selectedCategory = (filter.category ?? '').trim();
+    if (selectedCategory.isEmpty) {
+      selectedCategory = (routing?['defaultCategory'] as String? ?? '').trim();
+    }
+    if (selectedCategory.isEmpty) return fallback;
+
+    final route = resolveCategoryRoute(
+      selectedCategory: selectedCategory,
+      categoryPatterns: categoryPatterns,
+    );
+    final searchKey = (route?['search'] ?? '').trim();
+    final searchPageKey = (route?['searchPage'] ?? '').trim();
+    final candidate = filter.page > 1 && searchPageKey.isNotEmpty
+        ? searchPageKey
+        : searchKey;
+    if (candidate.isEmpty || !urlPatternsCfg.containsKey(candidate)) {
+      return fallback;
+    }
+    return candidate;
+  }
+
+  /// Config-driven bare-slug fallback for hybrid sources whose content
+  /// ids became composite (`image/<slug>`, `video/<slug>`): when
+  /// `scraper.routing.bareSlugFallbackPrefix` is set (e.g. `"image"`),
+  /// a bare single-segment id (`legacy-slug`) resolves to
+  /// `<prefix>/<slug>` so `/{id}` detail/chapter templates keep working
+  /// for ids stored before the composite migration. Composite ids,
+  /// URLs, paths, and ids with whitespace pass through unchanged.
+  String normalizeBareContentId(
+    String contentId,
+    Map<String, dynamic>? scraper,
+  ) {
+    final routing = (scraper?['routing'] as Map?)?.cast<String, dynamic>();
+    final prefix =
+        (routing?['bareSlugFallbackPrefix'] as String? ??
+                routing?['bareIdPrefix'] as String? ??
+                '')
+            .trim()
+            .replaceAll(RegExp(r'^/+|/+$'), '');
+    if (prefix.isEmpty) return contentId;
+    final id = contentId.trim();
+    if (id.isEmpty ||
+        id.contains('/') ||
+        id.contains(r'\') ||
+        id.contains('://') ||
+        id.contains('?') ||
+        id.contains('#') ||
+        id.contains(RegExp(r'\s'))) {
+      return contentId;
+    }
+    return '$prefix/$id';
   }
 
   Map<String, String>? resolveCategoryRoute({
@@ -262,14 +343,24 @@ class SearchQueryRouting {
         (map['page'] as String?)?.trim() ??
         (map['pagedPattern'] as String?)?.trim() ??
         '';
+    final search =
+        (map['search'] as String?)?.trim() ??
+        (map['searchPattern'] as String?)?.trim() ??
+        '';
+    final searchPage = (map['searchPage'] as String?)?.trim() ?? '';
 
-    if (firstPage.isEmpty && paged.isEmpty) {
+    if (firstPage.isEmpty &&
+        paged.isEmpty &&
+        search.isEmpty &&
+        searchPage.isEmpty) {
       return null;
     }
 
     return <String, String>{
       if (firstPage.isNotEmpty) 'firstPage': firstPage,
       if (paged.isNotEmpty) 'paged': paged,
+      if (search.isNotEmpty) 'search': search,
+      if (searchPage.isNotEmpty) 'searchPage': searchPage,
     };
   }
 
@@ -293,6 +384,78 @@ class SearchQueryRouting {
     if (mode == 'upper') return letter.toUpperCase();
     if (mode == 'lower') return letter.toLowerCase();
     return letter;
+  }
+
+  /// The template `_resolvePattern` actually substitutes for
+  /// ([patternKey], [page]): a `pageOverrides[page]` entry replaces
+  /// the base template wholesale. [overrideApplied] marks that case —
+  /// the resolved URL then already targets the requested page, so
+  /// cursor priming must not treat it as the page-1 URL.
+  ({String template, bool overrideApplied}) effectiveTemplateForPage(
+    Map<String, dynamic> urlPatternsCfg,
+    String patternKey,
+    int page,
+  ) {
+    final value = urlPatternsCfg[patternKey];
+    if (value is Map<String, dynamic>) {
+      final overrides = (value['pageOverrides'] as Map?)
+          ?.cast<String, dynamic>();
+      final override = overrides?[page.toString()] as String?;
+      if (override != null && override.isNotEmpty) {
+        return (template: override, overrideApplied: true);
+      }
+    }
+    return (
+      template: patternUrl(urlPatternsCfg, patternKey),
+      overrideApplied: false,
+    );
+  }
+
+  /// Shared `pageBase`/`startPage` alias resolution for a pagination
+  /// map: `pageBase` wins when both are declared in the SAME map.
+  /// Returns null when neither is present (callers default to
+  /// 1-indexed). Every page-emitting path (GET `_resolvePattern`,
+  /// POST form, raw, and `ensurePageQueryForStandardSearch` fallback)
+  /// resolves its base through here or [resolvePatternPageBase],
+  /// which delegates here.
+  int? pageBaseFromPagination(Map<String, dynamic>? pagination) {
+    if (pagination == null) return null;
+    final base =
+        (pagination['pageBase'] as num?) ?? (pagination['startPage'] as num?);
+    return base?.toInt();
+  }
+
+  /// Effective `pagination.pageBase`/`startPage` for [patternKey],
+  /// walking the `inherits` chain: the NEAREST pagination map that
+  /// declares either alias wins (so a child `startPage` beats a parent
+  /// `pageBase`), with [pageBaseFromPagination] breaking ties inside
+  /// one map. Cycle-safe and hop-bounded. Defaults to 1 when no
+  /// pattern in the chain declares a pagination base. This is the
+  /// single precedence rule every page-emitting path shares — GET
+  /// resolution must use this chain walk, not a merged pagination map
+  /// (merging would let a parent `pageBase` outrank a child
+  /// `startPage`).
+  int resolvePatternPageBase(
+    Map<String, dynamic> urlPatternsCfg,
+    String patternKey,
+  ) {
+    final seen = <String>{};
+    var currentKey = patternKey;
+    // Hop bound: a sane config chain is a few links; the seen-set stops
+    // cycles, this caps pathological distinct-key chains.
+    for (var hop = 0; hop <= 32; hop++) {
+      if (!seen.add(currentKey)) break;
+      final value = urlPatternsCfg[currentKey];
+      if (value is! Map<String, dynamic>) break;
+      final pagination = ((value['list'] as Map?)?['pagination'] as Map?)
+          ?.cast<String, dynamic>();
+      final base = pageBaseFromPagination(pagination);
+      if (base != null) return base;
+      final parent = (value['inherits'] as String?)?.trim() ?? '';
+      if (parent.isEmpty) break;
+      currentKey = parent;
+    }
+    return 1;
   }
 
   String homeFallbackPatternKey({

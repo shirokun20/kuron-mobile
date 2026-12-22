@@ -13,6 +13,7 @@ export 'src/adapters/fetch_error_hook.dart';
 export 'src/readers/reader_image_resolver.dart';
 export 'src/readers/reader_content_filter.dart';
 export 'src/readers/reader_text_chapter_rule.dart';
+export 'src/network/rate_limit_retry.dart';
 export 'src/routing/search_query_routing.dart';
 export 'src/readers/base64_html_shell_decoder.dart';
 export 'src/readers/image_bytes_decryptor.dart';

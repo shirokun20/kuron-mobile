@@ -86,6 +86,7 @@ import '../readers/embed_host_extractor.dart';
 import '../readers/reader_image_resolver.dart';
 import '../readers/reader_text_chapter_rule.dart';
 import '../readers/server_tab_extractor.dart';
+import '../network/rate_limit_retry.dart';
 import '../routing/search_query_routing.dart';
 import '../url_builder/generic_url_builder.dart';
 import 'generic_adapter.dart';
@@ -272,12 +273,34 @@ class GenericScraperAdapter implements GenericAdapter {
     }
   }
 
-  Future<T> _executeRequest<T>(Future<T> Function() request) async {
+  /// One attempt: request delay + rate limiter, no retry. Kept separate
+  /// so status-aware callers (permissive `validateStatus < 500` paths
+  /// that receive 429 as a Response) can drive
+  /// [executeWithRateLimitRetry] themselves without nesting loops.
+  Future<T> _executeRequestOnce<T>(Future<T> Function() request) async {
     await _prepareRequestDelay();
     if (_rateLimiter == null) {
       return request();
     }
     return _rateLimiter.execute(request);
+  }
+
+  Future<T> _executeRequest<T>(Future<T> Function() request) {
+    return executeWithRateLimitRetry<T>(
+      () => _executeRequestOnce<T>(request),
+      logger: _logger,
+    );
+  }
+
+  /// Applies the config-driven bare-slug fallback (see
+  /// [SearchQueryRouting.normalizeBareContentId]) to a content/chapter
+  /// id before it is substituted into a `/{id}` detail/chapter template.
+  String _normalizedContentId(
+    String contentId,
+    Map<String, dynamic> rawConfig,
+  ) {
+    final scraper = (rawConfig['scraper'] as Map?)?.cast<String, dynamic>();
+    return _searchRouting.normalizeBareContentId(contentId, scraper);
   }
   // ── Adapter entrypoints (bodies live in part files) ────────────────────────
 

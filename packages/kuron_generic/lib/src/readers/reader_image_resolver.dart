@@ -100,8 +100,18 @@ class ReaderImageResolver {
     caseSensitive: false,
   );
 
+  // The extension must terminate the URL token: a trailing lookahead
+  // rejects lookalikes like `.mp4.html` / `.mp4foo` instead of
+  // truncating them to `.mp4`, while bare `.mp4`, `.mp4/`, `.mp4?query`
+  // and `.mp4/?query` (tokenized links) still match. The pre-extension
+  // run is lazy and stops at `?`/`#`; candidates stay token-bounded
+  // (no scan-backtracking across dotted non-media tokens). Balanced
+  // parens survive via a one-level `(...)` alternative in both path
+  // and query runs (`clip(1).mp4`, `?t=a(b)c`), while an unmatched
+  // `)` still terminates the token, so a parenthesized `(url)` keeps
+  // its closing paren out of the match.
   static final _videoUrlPattern = RegExp(
-    r'''["'(]\s*((?:https?:)?//[^"' <>\s]+\.(?:m3u8|mpd|mp4|webm|mov)(?:/\?[^"' <>\s]*|\?[^"' <>\s]*)?)''',
+    r'''["'(]\s*((?:https?:)?//(?:[^"' <>\s)#?()]|\([^"' <>\s()]*\))+?\.(?:m3u8|mpd|mp4|webm|mov)(?:/(?:\?(?:[^"' <>\s()]|\([^"' <>\s()]*\))*)?|\?(?:[^"' <>\s()]|\([^"' <>\s()]*\))*)?)(?=$|[\s"'<>\]\)\},;])''',
     caseSensitive: false,
   );
 

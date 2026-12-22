@@ -25,7 +25,10 @@ extension _GenericScraperDetail on GenericScraperAdapter {
       );
     }
 
-    final url = _urlBuilder.buildDetailUrl(detailTemplate, contentId);
+    final url = _urlBuilder.buildDetailUrl(
+      detailTemplate,
+      _normalizedContentId(contentId, rawConfig),
+    );
     Logger().i('[$_sourceId] getDetail: fetching URL=$url');
     _logger.d('$_sourceId scraper detail: $url');
     final requestHeaders = _resolveRequestHeaders(
@@ -378,7 +381,7 @@ extension _GenericScraperDetail on GenericScraperAdapter {
         try {
           final endpoint = _urlBuilder.buildDetailUrl(
             (chaptersCfg['url'] as String).trim(),
-            contentId,
+            _normalizedContentId(contentId, rawConfig),
           );
           // Streamed read with a hard byte ceiling: a giant or hostile
           // body must never buffer unboundedly in memory before decode.
@@ -546,7 +549,7 @@ extension _GenericScraperDetail on GenericScraperAdapter {
             if (chaptersTemplate.isNotEmpty) {
               final chaptersUrl = _urlBuilder.buildDetailUrl(
                 chaptersTemplate,
-                contentId,
+                _normalizedContentId(contentId, rawConfig),
               );
               try {
                 final chResponse = await _executeRequest<Response<String>>(
@@ -819,7 +822,10 @@ extension _GenericScraperDetail on GenericScraperAdapter {
       return const [];
     }
 
-    final url = _urlBuilder.buildDetailUrl(detailTemplate, contentId);
+    final url = _urlBuilder.buildDetailUrl(
+      detailTemplate,
+      _normalizedContentId(contentId, rawConfig),
+    );
     final requestHeaders = _resolveRequestHeaders(
       rawConfig,
       fallbackReferer: url,
@@ -922,7 +928,10 @@ extension _GenericScraperDetail on GenericScraperAdapter {
         (selectors['comments'] as Map<String, dynamic>?);
     if (commentsCfg == null) return const [];
 
-    final url = _urlBuilder.buildDetailUrl(detailTemplate, contentId);
+    final url = _urlBuilder.buildDetailUrl(
+      detailTemplate,
+      _normalizedContentId(contentId, rawConfig),
+    );
     String? cachedDetailHtml;
     final detailRequestHeaders = _resolveRequestHeaders(
       rawConfig,

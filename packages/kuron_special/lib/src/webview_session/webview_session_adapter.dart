@@ -10,6 +10,7 @@ import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:flutter/foundation.dart';
 import 'package:logger/logger.dart';
 import 'package:kuron_core/kuron_core.dart';
+import 'package:kuron_generic/kuron_generic.dart';
 import 'package:kuron_native/kuron_native.dart';
 
 /// F1 guard (mirrors `WebViewActivity.isTrustedSessionUrl`): a WebView result
@@ -467,10 +468,30 @@ class WebViewSessionAdapter {
       // 1. First attempt — through this adapter's own jar, so a previously
       // minted clearance is attached (shared Dio would send another source's
       // jar and re-trigger the challenge on every call).
-      final response = await _jarClient().get<T>(
-        url,
-        options: options,
+      // Bounded 429 policy (shared with kuron_generic): at most 2
+      // retries honoring `Retry-After` capped at 3s, cancel-guarded; a
+      // persistent 429 surfaces as a clear rate-limit DioException.
+      final response = await executeWithRateLimitRetry<Response<T>>(
+        () async {
+          final res = await _jarClient().get<T>(
+            url,
+            options: options,
+            cancelToken: cancelToken,
+          );
+          // Response-valued 429 (permissive caller `validateStatus`)
+          // must enter the same bounded retry as a thrown 429 instead
+          // of flowing into bypass detection as a normal response.
+          if (res.statusCode == 429) {
+            throw DioException.badResponse(
+              statusCode: 429,
+              requestOptions: res.requestOptions,
+              response: res,
+            );
+          }
+          return res;
+        },
         cancelToken: cancelToken,
+        logger: _logger,
       );
       if (!shouldTriggerBypass(response) || !_config.bypassEnabled) {
         unawaited(_seedImageHeaderCache(url));
@@ -649,6 +670,11 @@ class WebViewSessionAdapter {
       // The explicit SSL fail-closed rejection above must surface, not be
       // downgraded to a generic bypass-miss (which would discard the cause).
       if (e is DioException && e.type == DioExceptionType.badCertificate) {
+        rethrow;
+      }
+      // An exhausted 429 from verify must likewise surface as the clear
+      // rate-limit error, not degrade into a generic bypass-miss.
+      if (isRateLimitDioException(e)) {
         rethrow;
       }
       _logger.e('Native Bypass Error: $e');
@@ -846,6 +872,25 @@ class WebViewSessionAdapter {
             _logger.w(
               'Bypass verify attempt ${i + 1} got status ${response.statusCode}',
             );
+            // A 429 verify response honors `Retry-After` (capped)
+            // before the next attempt instead of hammering inline.
+            // On the FINAL attempt there is no next attempt: surface
+            // the exhausted 429 immediately (no trailing wait).
+            if (response.statusCode == 429) {
+              if (i >= 2) {
+                throw DioException(
+                  requestOptions: response.requestOptions,
+                  response: response,
+                  type: DioExceptionType.badResponse,
+                  message: rateLimitExceededMessage,
+                );
+              }
+              await _waitBeforeVerifyRetry(
+                rateLimitRetryDelay(response.headers),
+                cancelToken,
+                url,
+              );
+            }
             continue;
           }
 
@@ -865,9 +910,19 @@ class WebViewSessionAdapter {
           return response;
         } catch (e) {
           if (e is DioException && e.type == DioExceptionType.cancel) rethrow;
+          // Exhausted/injected 429s surface instead of being logged
+          // and discarded as a generic verify miss.
+          if (isRateLimitDioException(e)) rethrow;
           _logger.w('Verify attempt ${i + 1} failed: $e');
         }
-        await Future.delayed(const Duration(seconds: 1));
+        // No trailing wait after the final attempt.
+        if (i < 2) {
+          await _waitBeforeVerifyRetry(
+            const Duration(seconds: 1),
+            cancelToken,
+            url,
+          );
+        }
       }
       return null;
     } finally {
@@ -880,6 +935,26 @@ class WebViewSessionAdapter {
           // Best-effort purge; jar may not have written anything.
         }
       }
+    }
+  }
+
+  /// Bounded pause between bypass-verify attempts. Cancellation during
+  /// the wait surfaces as a cancel [DioException] (rethrown by the
+  /// verify loop's cancel guard) instead of firing another attempt.
+  Future<void> _waitBeforeVerifyRetry(
+    Duration wait,
+    CancelToken? cancelToken,
+    String url,
+  ) async {
+    if (wait <= Duration.zero) return;
+    await Future.delayed(wait);
+    if (cancelToken?.isCancelled ?? false) {
+      throw cancelToken!.cancelError ??
+          DioException(
+            requestOptions: RequestOptions(path: url),
+            type: DioExceptionType.cancel,
+            error: 'Cancelled during bypass verification retry wait',
+          );
     }
   }
 

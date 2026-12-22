@@ -1,3 +1,5 @@
+import 'dart:io';
+
 import 'package:cookie_jar/cookie_jar.dart';
 import 'package:dio/dio.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -36,10 +38,21 @@ class _FakeKuronNative extends KuronNative {
   }
 }
 
+final List<Directory> _cookieJarTempDirs = [];
+
+/// Isolated cookie storage per adapter: never touch the default
+/// on-disk jar location from tests. Dirs are tracked for [tearDown]
+/// cleanup in `main`.
+PersistCookieJar _isolatedCookieJar() {
+  final dir = Directory.systemTemp.createTempSync('age_gate_test');
+  _cookieJarTempDirs.add(dir);
+  return PersistCookieJar(storage: FileStorage(dir.path));
+}
+
 WebViewSessionAdapter _adapter({Dio? dio, _FakeKuronNative? native}) {
   return WebViewSessionAdapter(
     dio: dio ?? Dio(),
-    cookieJar: PersistCookieJar(),
+    cookieJar: _isolatedCookieJar(),
     native: native ?? _FakeKuronNative(),
     config: const WebViewSessionConfig(bypassEnabled: true),
     baseUrl: 'https://koakuma.moe',
@@ -56,6 +69,20 @@ Response<dynamic> _response(int status, dynamic data) {
 }
 
 void main() {
+  tearDown(() {
+    // Delete-only cleanup: remove every tracked temp dir that actually
+    // exists, create nothing, and clear the tracking list so neither
+    // dirs nor entries leak across tests.
+    for (final dir in _cookieJarTempDirs) {
+      try {
+        if (dir.existsSync()) dir.deleteSync(recursive: true);
+      } catch (_) {
+        // Best-effort test cleanup; a locked temp dir must not fail tests.
+      }
+    }
+    _cookieJarTempDirs.clear();
+  });
+
   group('isCloudflareChallenge Anubis/Turnstile', () {
     final adapter = _adapter();
 
@@ -448,4 +475,222 @@ void main() {
       expect(native.lastUrl, 'https://koakuma.moe/g/78804');
     },
   );
+
+  test('response-valued 429 retries bounded then succeeds', () async {
+    var calls = 0;
+    final dio = Dio();
+    dio.interceptors.add(
+      InterceptorsWrapper(
+        onRequest: (options, handler) {
+          calls++;
+          if (calls == 1) {
+            handler.resolve(
+              Response<dynamic>(
+                requestOptions: options,
+                statusCode: 429,
+                data: 'slow down',
+                headers: Headers.fromMap({
+                  'retry-after': ['0'],
+                }),
+              ),
+            );
+            return;
+          }
+          handler.resolve(
+            Response<String>(
+              requestOptions: options,
+              statusCode: 200,
+              data: 'ok',
+            ),
+          );
+        },
+      ),
+    );
+    final adapter = _adapter(dio: dio);
+
+    final response = await adapter.requestWithBypass<String>(
+      'https://koakuma.moe/api/v1/galleries',
+      options: Options(
+        responseType: ResponseType.plain,
+        validateStatus: (status) => status != null && status < 500,
+      ),
+    );
+
+    expect(response.data, 'ok');
+    expect(calls, 2);
+  });
+
+  test(
+    'persistent response-valued 429 surfaces clear rate-limit error',
+    () async {
+      var calls = 0;
+      final dio = Dio();
+      dio.interceptors.add(
+        InterceptorsWrapper(
+          onRequest: (options, handler) {
+            calls++;
+            handler.resolve(
+              Response<dynamic>(
+                requestOptions: options,
+                statusCode: 429,
+                data: 'slow down',
+                headers: Headers.fromMap({
+                  'retry-after': ['0'],
+                }),
+              ),
+            );
+          },
+        ),
+      );
+      final adapter = _adapter(dio: dio);
+
+      await expectLater(
+        adapter.requestWithBypass<dynamic>(
+          'https://koakuma.moe/api/v1/galleries',
+          options: Options(
+            responseType: ResponseType.plain,
+            validateStatus: (status) => status != null && status < 500,
+          ),
+        ),
+        throwsA(
+          isA<DioException>()
+              .having((e) => e.response?.statusCode, 'status', 429)
+              .having(
+                (e) => e.message ?? '',
+                'message',
+                contains('Rate limited'),
+              ),
+        ),
+      );
+      expect(calls, 3);
+    },
+  );
+
+  test('verify 429 honors Retry-After then succeeds', () async {
+    var calls = 0;
+    final dio = Dio();
+    dio.interceptors.add(
+      InterceptorsWrapper(
+        onRequest: (options, handler) {
+          calls++;
+          if (calls == 1) {
+            handler.resolve(
+              Response<dynamic>(
+                requestOptions: options,
+                statusCode: 403,
+                data: {
+                  'errors': [
+                    {'code': 'age-gate'},
+                  ],
+                },
+                headers: Headers(),
+              ),
+            );
+            return;
+          }
+          if (calls == 2) {
+            handler.resolve(
+              Response<dynamic>(
+                requestOptions: options,
+                statusCode: 429,
+                data: 'slow down',
+                headers: Headers.fromMap({
+                  'retry-after': ['0'],
+                }),
+              ),
+            );
+            return;
+          }
+          handler.resolve(
+            Response<String>(
+              requestOptions: options,
+              statusCode: 200,
+              data: 'verified',
+            ),
+          );
+        },
+      ),
+    );
+    final native = _FakeKuronNative()
+      ..result = {
+        'success': true,
+        'cookies': <String>['age_confirmed=1'],
+        'userAgent': 'ua',
+      };
+    final adapter = _adapter(dio: dio, native: native);
+
+    final response = await adapter.requestWithBypass<dynamic>(
+      'https://koakuma.moe/api/v1/galleries',
+    );
+
+    expect(response.data, 'verified');
+    expect(calls, 3);
+    expect(native.lastUrl, 'https://koakuma.moe/');
+  });
+
+  test('verify exhausted 429 surfaces without trailing wait', () async {
+    var calls = 0;
+    final dio = Dio();
+    dio.interceptors.add(
+      InterceptorsWrapper(
+        onRequest: (options, handler) {
+          calls++;
+          if (calls == 1) {
+            handler.resolve(
+              Response<dynamic>(
+                requestOptions: options,
+                statusCode: 403,
+                data: {
+                  'errors': [
+                    {'code': 'age-gate'},
+                  ],
+                },
+                headers: Headers(),
+              ),
+            );
+            return;
+          }
+          handler.resolve(
+            Response<dynamic>(
+              requestOptions: options,
+              statusCode: 429,
+              data: 'slow down',
+              headers: Headers.fromMap({
+                'retry-after': ['1'],
+              }),
+            ),
+          );
+        },
+      ),
+    );
+    final native = _FakeKuronNative()
+      ..result = {
+        'success': true,
+        'cookies': <String>['age_confirmed=1'],
+        'userAgent': 'ua',
+      };
+    final adapter = _adapter(dio: dio, native: native);
+
+    final sw = Stopwatch()..start();
+    await expectLater(
+      adapter.requestWithBypass<dynamic>(
+        'https://koakuma.moe/api/v1/galleries',
+      ),
+      throwsA(
+        isA<DioException>()
+            .having((e) => e.response?.statusCode, 'status', 429)
+            .having(
+              (e) => e.message ?? '',
+              'message',
+              contains('Rate limited'),
+            ),
+      ),
+    );
+
+    // Probe + 3 verify attempts; waits happen only BETWEEN verify
+    // attempts (2 x 1s Retry-After). A trailing wait after the final
+    // 429 would push elapsed past ~3s.
+    expect(calls, 4);
+    expect(sw.elapsed, lessThan(const Duration(milliseconds: 2900)));
+  });
 }

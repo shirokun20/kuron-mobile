@@ -228,7 +228,10 @@ extension _GenericScraperReader on GenericScraperAdapter {
       chapterId,
       chapterTemplate,
     );
-    final url = _urlBuilder.buildDetailUrl(chapterTemplate, normalizedId);
+    final url = _urlBuilder.buildDetailUrl(
+      chapterTemplate,
+      _normalizedContentId(normalizedId, rawConfig),
+    );
 
     final chapterRequestHeaders = _resolveRequestHeaders(
       rawConfig,

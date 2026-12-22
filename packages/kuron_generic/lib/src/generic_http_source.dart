@@ -14,6 +14,7 @@ import 'cancel_token_bridge.dart';
 import 'adapters/generic_rest_adapter.dart';
 import 'adapters/generic_scraper_adapter.dart';
 import 'filters/generic_filter_transformer.dart';
+import 'network/rate_limit_retry.dart';
 import 'parsers/generic_html_parser.dart';
 import 'parsers/generic_json_parser.dart';
 import 'plugins/source_plugin.dart';
@@ -937,10 +938,12 @@ class GenericHttpSource implements ContentSource {
   }
 
   Future<T> _executeRequest<T>(Future<T> Function() request) {
-    if (_rateLimiter == null) {
-      return request();
-    }
-    return _rateLimiter.execute(request);
+    return executeWithRateLimitRetry<T>(() {
+      if (_rateLimiter == null) {
+        return request();
+      }
+      return _rateLimiter.execute(request);
+    }, logger: _logger);
   }
 
   SortOption _timeframeToSort(PopularTimeframe timeframe) {

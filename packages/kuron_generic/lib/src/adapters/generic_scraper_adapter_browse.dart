@@ -104,9 +104,11 @@ extension _GenericScraperBrowse on GenericScraperAdapter {
           ? pageKey
           : baseKey;
     } else if (filter.query.trim().isNotEmpty) {
-      patternKey = filter.page > 1 && urlPatternsCfg.containsKey('searchPage')
-          ? 'searchPage'
-          : 'search';
+      patternKey = _searchRouting.resolveSearchPatternKey(
+        filter: filter,
+        scraper: scraper,
+        urlPatternsCfg: urlPatternsCfg,
+      );
     } else {
       patternKey = _searchRouting.resolveBrowsePatternKey(
         filter: filter,
@@ -169,18 +171,34 @@ extension _GenericScraperBrowse on GenericScraperAdapter {
       cacheKey: paginationCacheKey,
     );
 
-    pagedUrl =
-        await _tryPrimeCursorPagination(
-          requestUrl: pagedUrl,
-          page: filter.page,
-          patternKey: patternKey,
-          listConfig: listConfig,
-          rawConfig: rawConfig,
-          paginationCacheKey: paginationCacheKey,
-          initialUrl: url,
-          cancelToken: cancelToken,
-        ) ??
-        pagedUrl;
+    // Priming assumes [url] is the page-1 (cursor-only) URL. Guard
+    // against the ACTUAL resolved template (per-page overrides
+    // included): when it embeds `{page}` or a page override targets
+    // this page, [url] already addresses the requested page — priming
+    // would fetch it as page 1 and follow its next cursor one page
+    // too far (double-advance).
+    final effectiveTemplate = _searchRouting.effectiveTemplateForPage(
+      urlPatternsCfg,
+      patternKey,
+      filter.page,
+    );
+    final templateEmbedsPage =
+        effectiveTemplate.overrideApplied ||
+        effectiveTemplate.template.contains('{page}');
+    if (!templateEmbedsPage) {
+      pagedUrl =
+          await _tryPrimeCursorPagination(
+            requestUrl: pagedUrl,
+            page: filter.page,
+            patternKey: patternKey,
+            listConfig: listConfig,
+            rawConfig: rawConfig,
+            paginationCacheKey: paginationCacheKey,
+            initialUrl: url,
+            cancelToken: cancelToken,
+          ) ??
+          pagedUrl;
+    }
 
     pagedUrl ??= _searchRouting.ensurePageQueryForStandardSearch(
       resolvedUrl: url,
@@ -325,8 +343,23 @@ extension _GenericScraperBrowse on GenericScraperAdapter {
       rawTagValue = rawTagValue.substring(prefixIdx + 1);
     }
     final tagValue = _transformTagValue(patternMap, rawTagValue);
+    // 0-indexed sites (`pagination.startPage`/`pageBase: 0`, xvideos
+    // `p={page}`): UI page 1 is site page 0, so `{page}` emits the
+    // shifted site page. Cursor-cache entries stay keyed by UI page
+    // (`_paginationCacheEntryKey`), so warm paging still hits the real
+    // next-href; the shift only fixes the cold-cache template fallback,
+    // which otherwise skips one site page.
+    // Single precedence rule (see SearchQueryRouting): resolve the
+    // base through the inherits chain, NOT the merged list-config
+    // pagination map — merging would let a parent `pageBase` outrank
+    // a child `startPage`, disagreeing with form/raw/fallback paths.
+    final pageBase = _searchRouting.resolvePatternPageBase(
+      urlPatternsCfg,
+      patternKey,
+    );
+    final sitePage = math.max(pageBase, pageBase + filter.page - 1);
     final params = <String, String>{
-      'page': filter.page.toString(),
+      'page': sitePage.toString(),
       'query': Uri.encodeQueryComponent(rawQuery),
       'tag': tagValue,
     };
@@ -340,7 +373,7 @@ extension _GenericScraperBrowse on GenericScraperAdapter {
         if (value == '{query}') {
           value = Uri.encodeQueryComponent(rawQuery);
         } else if (value == '{page}') {
-          value = filter.page.toString();
+          value = sitePage.toString();
         } else if (value == '{tag}' && filter.includeTags.isNotEmpty) {
           value = tagValue;
         }
@@ -627,6 +660,23 @@ extension _GenericScraperBrowse on GenericScraperAdapter {
       );
     } catch (e) {
       if (e is DioException && e.type == DioExceptionType.cancel) rethrow;
+      // An exhausted 429 must surface as a clear rate-limit error, not
+      // be swallowed into a silent empty page (other errors keep the
+      // historical empty-result fallback below).
+      if (isRateLimitDioException(e)) {
+        _logger.w(
+          '$_sourceId rate limited (HTTP 429) fetching $url; '
+          'propagating rate-limit error instead of an empty page',
+        );
+        FetchErrorReporter.notify(
+          e,
+          sourceId: _sourceId,
+          url: url,
+          feature: 'list',
+          statusCode: 429,
+        );
+        rethrow;
+      }
       _logger.e('$_sourceId scraper list fetch failed: $url', error: e);
       FetchErrorReporter.notify(
         e,

@@ -15,6 +15,7 @@ import '../config/typed_config/dynamic_search_form.dart';
 import '../mappers/generic_content_mapper.dart';
 import '../nhentai/nhentai_shapes.dart';
 import '../models/source_config_runtime.dart';
+import '../network/rate_limit_retry.dart';
 import '../parsers/generic_html_parser.dart';
 import '../parsers/generic_json_parser.dart';
 import '../readers/iwara_relay.dart';
@@ -1491,10 +1492,12 @@ class GenericRestAdapter implements GenericAdapter {
   }
 
   Future<T> _executeRequest<T>(Future<T> Function() request) {
-    if (_rateLimiter == null) {
-      return request();
-    }
-    return _rateLimiter.execute(request);
+    return executeWithRateLimitRetry<T>(() {
+      if (_rateLimiter == null) {
+        return request();
+      }
+      return _rateLimiter.execute(request);
+    }, logger: _logger);
   }
 
   // Resolves a REST URL template with composite-ID awareness: positional
