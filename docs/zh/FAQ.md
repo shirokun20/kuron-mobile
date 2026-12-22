@@ -100,7 +100,7 @@ Kuron 默认内置 **nhentai**。其他内容源（如 MangaDex、E-Hentai、Hen
 
 前往 **关于 → 检查更新**，或使用 **Obtainium** 订阅 GitHub Releases。
 
-最新发布版本：https://github.com/shirokun20/nhasixapp/releases/latest
+最新发布版本：https://github.com/shirokun20/kuron-mobile/releases/latest
 
 ---
 

@@ -6,7 +6,7 @@
 
 ## Sideload-Only Distribution
 
-Kuron is **Android-only** and distributed exclusively via [GitHub Releases](https://github.com/shirokun20/nhasixapp/releases/latest) (not on Google Play).
+Kuron is **Android-only** and distributed exclusively via [GitHub Releases](https://github.com/shirokun20/kuron-mobile/releases/latest) (not on Google Play).
 
 1. **Download** the APK from the latest release (`kuron_<version>_<date>_release_<abi>.apk` or universal APK).
 2. **Verify integrity (recommended):** check the file against the published `.sha256.txt` checksum.
@@ -16,7 +16,7 @@ Kuron is **Android-only** and distributed exclusively via [GitHub Releases](http
 ### Automatic Updates with Obtainium
 
 You can track releases directly in **Obtainium** using the repository URL:
-`https://github.com/shirokun20/nhasixapp`
+`https://github.com/shirokun20/kuron-mobile`
 
 Release APKs follow the Obtainium-friendly naming convention (`kuron_<version>_<date>_<type>[_<abi>].apk`), use **v2+v3 signing**, and pass **Android 16 16KB page-size ELF alignment** checks.
 

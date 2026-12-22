@@ -6,7 +6,7 @@
 
 ## Distribusi Sideload-Only
 
-Kuron khusus **Android** dan didistribusikan secara eksklusif melalui [GitHub Releases](https://github.com/shirokun20/nhasixapp/releases/latest) (tidak tersedia di Google Play).
+Kuron khusus **Android** dan didistribusikan secara eksklusif melalui [GitHub Releases](https://github.com/shirokun20/kuron-mobile/releases/latest) (tidak tersedia di Google Play).
 
 1. **Unduh** APK dari rilis terbaru (`kuron_<version>_<date>_release_<abi>.apk` atau APK universal).
 2. **Verifikasi integritas (disarankan):** cocokkan file dengan checksum `.sha256.txt` yang dipublikasikan.
@@ -16,7 +16,7 @@ Kuron khusus **Android** dan didistribusikan secara eksklusif melalui [GitHub Re
 ### Pembaruan Otomatis dengan Obtainium
 
 Kamu bisa melacak rilis langsung di **Obtainium** memakai URL repositori:
-`https://github.com/shirokun20/nhasixapp`
+`https://github.com/shirokun20/kuron-mobile`
 
 APK rilis mengikuti konvensi penamaan ramah Obtainium (`kuron_<version>_<date>_<type>[_<abi>].apk`), menggunakan **tanda tangan v2+v3**, dan lolos pemeriksaan **alignment halaman ELF 16KB Android 16**.
 

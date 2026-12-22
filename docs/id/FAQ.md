@@ -188,7 +188,7 @@ Buka **Pengaturan → Backup & Restore → Backup now** untuk mengekspor `KuronB
 
 Pergi ke **Tentang → Periksa Pembaruan**, atau gunakan **Obtainium** yang mengarah ke GitHub Releases. Kamu akan diberi tahu ketika versi baru tersedia.
 
-Rilis terbaru: https://github.com/shirokun20/nhasixapp/releases/latest
+Rilis terbaru: https://github.com/shirokun20/kuron-mobile/releases/latest
 
 ---
 

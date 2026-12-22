@@ -1,6 +1,6 @@
 <div align="center">
 
-<img src="https://socialify.git.ci/shirokun20/nhasixapp/image?description=1&font=Source+Code+Pro&forks=1&issues=1&logo=https://github.com/shirokun20/nhasixapp/blob/master/assets/icons/logo_app.png%3Fraw%3Dtrue&name=1&owner=1&pattern=Floating+Cogs&pulls=1&stargazers=1&theme=Auto" alt="Kuron" width="100%"/>
+<img src="https://socialify.git.ci/shirokun20/kuron-mobile/image?description=1&font=Source+Code+Pro&forks=1&issues=1&logo=https://github.com/shirokun20/kuron-mobile/blob/master/assets/icons/logo_app.png%3Fraw%3Dtrue&name=1&owner=1&pattern=Floating+Cogs&pulls=1&stargazers=1&theme=Auto" alt="Kuron" width="100%"/>
 
 # 📱 Kuron
 
@@ -14,10 +14,10 @@
 <a href="https://dart.dev"><img src="https://img.shields.io/badge/Dart-3.14+-0175C2?style=for-the-badge&logo=dart&logoColor=white" alt="Dart" height="28"/></a>
 <a href="https://www.android.com"><img src="https://img.shields.io/badge/Android-3DDC84?style=for-the-badge&logo=android&logoColor=white" alt="Android" height="28"/></a>
 <a href="#-lisensi--legal"><img src="https://img.shields.io/badge/Age_Restriction-18%2B-red?style=for-the-badge&logo=warning&logoColor=white" alt="18+" height="28"/></a>
-<a href="https://github.com/shirokun20/nhasixapp/releases/tag/v0.11.0%2B41"><img src="https://img.shields.io/badge/Release-v0.11.0%2B41-green?style=for-the-badge&logo=android&logoColor=white" alt="Rilis v0.11.0+41" height="28"/></a>
+<a href="https://github.com/shirokun20/kuron-mobile/releases/tag/v0.11.0%2B41"><img src="https://img.shields.io/badge/Release-v0.11.0%2B41-green?style=for-the-badge&logo=android&logoColor=white" alt="Rilis v0.11.0+41" height="28"/></a>
 <br/>
-<a href="https://github.com/shirokun20/nhasixapp/releases"><img src="https://img.shields.io/github/downloads/shirokun20/nhasixapp/total?style=for-the-badge&logo=github&logoColor=white&color=007ec6" alt="Unduhan" height="28"/></a>
-<a href="https://github.com/shirokun20/nhasixapp/stargazers"><img src="https://img.shields.io/github/stars/shirokun20/nhasixapp?style=for-the-badge&logo=github&logoColor=white&color=yellow" alt="Stars" height="28"/></a>
+<a href="https://github.com/shirokun20/kuron-mobile/releases"><img src="https://img.shields.io/github/downloads/shirokun20/kuron-mobile/total?style=for-the-badge&logo=github&logoColor=white&color=007ec6" alt="Unduhan" height="28"/></a>
+<a href="https://github.com/shirokun20/kuron-mobile/stargazers"><img src="https://img.shields.io/github/stars/shirokun20/kuron-mobile?style=for-the-badge&logo=github&logoColor=white&color=yellow" alt="Stars" height="28"/></a>
 <a href="https://trakteer.id/shirokun20" target="_blank"><img src="https://img.shields.io/badge/Support_Me-Trakteer-be1e2d?style=for-the-badge&logo=ko-fi&logoColor=white" alt="Dukung Saya di Trakteer" height="28"/></a>
 
 <br/><br/>
@@ -36,9 +36,9 @@
 
 ## 📥 Unduh
 
-**[Dapatkan v0.11.0+41 (Rilis Terbaru)](https://github.com/shirokun20/nhasixapp/releases/latest)**
+**[Dapatkan v0.11.0+41 (Rilis Terbaru)](https://github.com/shirokun20/kuron-mobile/releases/latest)**
 
-> **Sideload-only (Android):** Tidak tersedia di Google Play. Verifikasi unduhan memakai checksum `.sha256.txt` yang dipublikasikan. APK rilis memakai **tanda tangan v2+v3**, lolos **alignment halaman 16KB Android 16**, dan mendukung Obtainium (`https://github.com/shirokun20/nhasixapp`).
+> **Sideload-only (Android):** Tidak tersedia di Google Play. Verifikasi unduhan memakai checksum `.sha256.txt` yang dipublikasikan. APK rilis memakai **tanda tangan v2+v3**, lolos **alignment halaman 16KB Android 16**, dan mendukung Obtainium (`https://github.com/shirokun20/kuron-mobile`).
 > Panduan instalasi lengkap → [docs/id/GETTING-STARTED.md](docs/id/GETTING-STARTED.md)
 
 ---
@@ -110,7 +110,7 @@ Dokumen proyek tambahan: [CHANGELOG.md](CHANGELOG.md) (khusus bahasa Inggris) ·
 ## 🚀 Mulai Cepat
 
 ```bash
-git clone https://github.com/shirokun20/nhasixapp.git
+git clone https://github.com/shirokun20/kuron-mobile.git
 cd nhasixapp
 ./kuron pub-get
 fvm flutter run --debug --flavor dev --dart-define=cronetHttpNoPlay=true
@@ -160,8 +160,8 @@ Jawaban lengkap → [docs/id/FAQ.md](docs/id/FAQ.md)
 
 ## 👥 Kontributor
 
-<a href="https://github.com/shirokun20/nhasixapp/graphs/contributors">
-  <img src="https://contrib.rocks/image?repo=shirokun20/nhasixapp&max=150&columns=15&anon=1&v=20260309" alt="Kontributor"/>
+<a href="https://github.com/shirokun20/kuron-mobile/graphs/contributors">
+  <img src="https://contrib.rocks/image?repo=shirokun20/kuron-mobile&max=150&columns=15&anon=1&v=20260309" alt="Kontributor"/>
 </a>
 
 ---

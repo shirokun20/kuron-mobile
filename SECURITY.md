@@ -27,7 +27,7 @@ If you're on an older version, updating to the latest release is the fastest way
 ### Preferred: Private Security Advisory (fastest & fully private)
 
 1. Go to **Security → Advisories** on GitHub:
-   👉 [Open the Advisories page](https://github.com/shirokun20/nhasixapp/security/advisories)
+   👉 [Open the Advisories page](https://github.com/shirokun20/kuron-mobile/security/advisories)
 2. Click **"Report a vulnerability"** and fill in the details.
 3. Submit — only maintainers can see it. You can add comments and updates privately.
 
@@ -103,4 +103,4 @@ Thanks again for making Kuron safer for everyone. 💙
 
 ---
 
-*For non-security bugs and feature ideas, please use the [Issue Templates](https://github.com/shirokun20/nhasixapp/issues/new/choose) — they're designed to be quick and friendly.*
+*For non-security bugs and feature ideas, please use the [Issue Templates](https://github.com/shirokun20/kuron-mobile/issues/new/choose) — they're designed to be quick and friendly.*

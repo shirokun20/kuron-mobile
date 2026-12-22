@@ -188,7 +188,7 @@ Go to **Settings → Backup & Restore → Backup now** to export a `KuronBackup_
 
 Go to **About → Check for Updates**, or use **Obtainium** pointing at GitHub releases. You'll be notified when a new version is available.
 
-Latest release: https://github.com/shirokun20/nhasixapp/releases/latest
+Latest release: https://github.com/shirokun20/kuron-mobile/releases/latest
 
 ---
 
