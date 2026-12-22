@@ -208,6 +208,25 @@ void main() {
   group('shouldTriggerBypass 200 interstitial', () {
     final adapter = _adapter();
 
+    // Verbatim live koakuma.moe Anubis body (curl 2026-12-22, HTTP 200,
+    // 7123 bytes): apostrophe is the `&#39;` entity and the body carries
+    // NO `techaro.lol-anubis` string (that name exists only in the
+    // Set-Cookie header). Item 194 screenshot scraped this as the detail.
+    const liveAnubis =
+        '<!doctype html><html lang="en"><head>'
+        '<title>Making sure you&#39;re not a bot!</title>'
+        '<script id="anubis_version" type="application/json">"v1.28.2"</script>'
+        '<script id="anubis_challenge" type="application/json">'
+        '{"rules":{"algorithm":"fast","difficulty":4},"challenge":{"id":"x"}}'
+        '</script></head><body><main>'
+        '<h1 id="title" class="centered-div">Making sure you&#39;re not a bot!</h1>'
+        '</main></body></html>';
+
+    test('200 live Anubis HTML (&#39; entity, anubis_challenge) triggers', () {
+      expect(adapter.shouldTriggerBypass(_response(200, liveAnubis)), isTrue);
+      expect(adapter.isCloudflareChallenge(liveAnubis), isTrue);
+    });
+
     // Cold cookie jar on koakuma.moe HTML `/g/{id}`: Anubis PoW wall is
     // served HTTP 200, not 403 — detail parse must not silently eat it.
     test('200 Anubis PoW HTML triggers', () {
@@ -382,6 +401,51 @@ void main() {
 
       expect(response.data, 'verified');
       expect(native.lastUrl, 'https://koakuma.moe/');
+    },
+  );
+
+  // Item 194 verify hole: probe draws the live 200 Anubis wall, bypass
+  // launches the WebView, but the first verify response is STILL the
+  // 200 Anubis wall (cookie not yet accepted). Pre-fix `_verifyBypass`
+  // returned any <400 as success, so the wall was served as the detail.
+  test(
+    '200 Anubis verify response is not accepted as bypass success',
+    () async {
+      const anubis =
+          '<html><head><title>Making sure you&#39;re not a bot!</title>'
+          '<script id="anubis_challenge" type="application/json">{}</script>'
+          '</head></html>';
+      var calls = 0;
+      final dio = Dio();
+      dio.interceptors.add(
+        InterceptorsWrapper(
+          onRequest: (options, handler) {
+            calls++;
+            handler.resolve(
+              Response<dynamic>(
+                requestOptions: options,
+                statusCode: 200,
+                data: calls == 3 ? 'verified-gallery' : anubis,
+                headers: Headers(),
+              ),
+            );
+          },
+        ),
+      );
+      final native = _FakeKuronNative()
+        ..result = {
+          'success': true,
+          'cookies': <String>['techaro.lol-anubis-auth=1'],
+          'userAgent': 'ua',
+        };
+      final adapter = _adapter(dio: dio, native: native);
+
+      final response = await adapter.requestWithBypass<dynamic>(
+        'https://koakuma.moe/g/78804',
+      );
+
+      expect(response.data, 'verified-gallery');
+      expect(native.lastUrl, 'https://koakuma.moe/g/78804');
     },
   );
 }

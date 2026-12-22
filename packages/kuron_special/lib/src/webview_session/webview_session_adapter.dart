@@ -283,9 +283,14 @@ class WebViewSessionAdapter {
       '<title>Attention Required! | Cloudflare</title>',
       '<div id="cf-please-wait">',
       // Anubis PoW wall (koakuma.moe HTML) + Cloudflare Turnstile script.
+      // Live body spells the apostrophe `&#39;` and carries NO
+      // `techaro.lol-anubis` string (cookie-header name only); its stable
+      // whole-page marker is the `anubis_challenge` script id.
       'techaro.lol-anubis',
       'making sure you are not a bot',
       "making sure you're not a bot",
+      'making sure you&#39;re not a bot',
+      'id="anubis_challenge"',
       'challenges.cloudflare.com',
     ];
 
@@ -391,6 +396,9 @@ class WebViewSessionAdapter {
       'techaro.lol-anubis',
       'making sure you are not a bot',
       "making sure you're not a bot",
+      // Live Anubis entity spelling (see isCloudflareChallenge).
+      'making sure you&#39;re not a bot',
+      'id="anubis_challenge"',
       '<title>just a moment...</title>',
       '<title>attention required! | cloudflare</title>',
       '<div id="cf-please-wait">',
@@ -617,7 +625,9 @@ class WebViewSessionAdapter {
         // use it directly instead of re-verifying with Dio.
         if (bypassOptions.preferCapturedHtml && _hasCapturedHtml(pageHtml)) {
           final htmlContent = await _readCapturedHtml(pageHtml!);
-          if (htmlContent != null) {
+          // A captured Anubis/CF wall is not content: fall through to the
+          // Dio verify instead of serving the interstitial as the page.
+          if (htmlContent != null && !_isInterstitialChallenge(htmlContent)) {
             _logger.i(
               '📄 Using WebView-captured HTML (${htmlContent.length} chars) — skipping Dio verify',
             );
@@ -839,10 +849,19 @@ class WebViewSessionAdapter {
             continue;
           }
 
-          // Status < 400 means bypass worked — return immediately.
-          // Don't re-check isCloudflareChallenge here because normal pages
-          // can contain CF-related strings (Ray ID in footer, challenge-platform
-          // in Turnstile scripts) causing false positives.
+          // A 2xx interstitial is NOT success: the WebView cookie may not
+          // be accepted yet, so the verify draw can be the same Anubis/CF
+          // wall the bypass was launched for. Only the narrow whole-page
+          // markers are re-checked (not isCloudflareChallenge — normal
+          // pages embed Turnstile iframes / Ray IDs and must still pass).
+          final data = response.data;
+          if (data is String && _isInterstitialChallenge(data)) {
+            _logger.w(
+              'Bypass verify attempt ${i + 1} still on challenge interstitial',
+            );
+            continue;
+          }
+
           return response;
         } catch (e) {
           if (e is DioException && e.type == DioExceptionType.cancel) rethrow;
