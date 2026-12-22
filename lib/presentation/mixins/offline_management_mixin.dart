@@ -240,6 +240,15 @@ mixin OfflineManagementMixin<T extends StatefulWidget> on State<T> {
       if (shouldPick == true && context.mounted) {
         final pickedPath = await StorageSettings.pickAndSaveCustomRoot(context);
         if (pickedPath != null && context.mounted) {
+          // Keep DownloadBloc's live root aligned with the just-picked
+          // folder before scanning/refreshing against it.
+          try {
+            context.read<DownloadBloc>().add(
+              DownloadSettingsUpdateEvent(customStorageRoot: pickedPath),
+            );
+          } catch (_) {
+            // Bloc not in this subtree: refresh/init re-reads the root.
+          }
           await _autoScanBackupFolder(context, sourceId: sourceId);
           return;
         }

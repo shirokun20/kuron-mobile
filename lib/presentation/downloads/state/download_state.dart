@@ -280,7 +280,9 @@ class DownloadSettings extends Equatable {
     pauseOnOnlineReaderOnly,
   ];
 
-  // Copy with updated values
+  // Copy with updated values. [clearCustomStorageRoot] exists because a
+  // nullable field cannot be reset to null through `?? this` — without
+  // it, resetting the download folder could never take effect live.
   DownloadSettings copyWith({
     int? maxConcurrentDownloads,
     String? imageQuality,
@@ -291,6 +293,7 @@ class DownloadSettings extends Equatable {
     bool? enableNotifications,
     bool? wifiOnly,
     String? customStorageRoot,
+    bool clearCustomStorageRoot = false,
     bool? pauseOnOnlineReaderOnly,
   }) {
     return DownloadSettings(
@@ -303,7 +306,9 @@ class DownloadSettings extends Equatable {
       timeoutDuration: timeoutDuration ?? this.timeoutDuration,
       enableNotifications: enableNotifications ?? this.enableNotifications,
       wifiOnly: wifiOnly ?? this.wifiOnly,
-      customStorageRoot: customStorageRoot ?? this.customStorageRoot,
+      customStorageRoot: clearCustomStorageRoot
+          ? null
+          : (customStorageRoot ?? this.customStorageRoot),
       pauseOnOnlineReaderOnly:
           pauseOnOnlineReaderOnly ?? this.pauseOnOnlineReaderOnly,
     );

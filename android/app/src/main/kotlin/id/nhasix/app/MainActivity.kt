@@ -121,9 +121,19 @@ class MainActivity: FlutterFragmentActivity() {
                             Log.d("AppDisguise", "Setting disguise mode to: $mode")
 
                             if (mode != null) {
-                                setAppDisguise(mode)
-                                result.success("Mode set to: $mode")
-                                Log.d("AppDisguise", "setDisguiseMode completed for mode: $mode")
+                                // Only report success when the platform
+                                // actually applied the switch; Dart must
+                                // never persist a mode Android rejected.
+                                if (setAppDisguise(mode)) {
+                                    result.success("Mode set to: $mode")
+                                    Log.d("AppDisguise", "setDisguiseMode completed for mode: $mode")
+                                } else {
+                                    result.error(
+                                        "APPLY_FAILED",
+                                        "Failed to apply disguise mode: $mode",
+                                        null
+                                    )
+                                }
                             } else {
                                 result.error("INVALID_MODE", "Mode cannot be null", null)
                             }
@@ -316,14 +326,49 @@ class MainActivity: FlutterFragmentActivity() {
         }
     }
 
-    private fun setAppDisguise(mode: String) {
+    private fun setAppDisguise(mode: String): Boolean {
+        var ok = true
+        // Snapshot every component we may touch BEFORE switching: a
+        // partial failure must roll back, never leave the launcher
+        // with no enabled entry point (disabled icons).
+        val components = listOf(
+            "MainActivity", "CalculatorActivity", "NotesActivity", "WeatherActivity"
+        )
+        val snapshot = mutableMapOf<String, Int>()
+        try {
+            for (name in components) {
+                val cn = ComponentName(packageName, "id.nhasix.app.$name")
+                snapshot[name] = packageManager.getComponentEnabledSetting(cn)
+            }
+        } catch (e: Exception) {
+            Log.e("AppDisguise", "Error snapshotting component states", e)
+            return false
+        }
+        fun rollback() {
+            for (name in components) {
+                val previous = snapshot[name] ?: continue
+                try {
+                    val cn = ComponentName(packageName, "id.nhasix.app.$name")
+                    packageManager.setComponentEnabledSetting(
+                        cn,
+                        previous,
+                        PackageManager.DONT_KILL_APP
+                    )
+                } catch (e: Exception) {
+                    Log.e("AppDisguise", "Error rolling back $name", e)
+                }
+            }
+        }
         try {
             Log.d("AppDisguise", "setAppDisguise called with mode: $mode")
 
-            // Disable all aliases first
+            // ENABLE the target launcher entry FIRST, only then disable
+            // the others: at every instant at least one entry point is
+            // enabled, so even a later failure/rollback can never leave
+            // the app without a launcher icon.
             val aliases = listOf("CalculatorActivity", "NotesActivity", "WeatherActivity")
-            aliases.forEach { alias ->
-                try {
+            fun disableAlias(alias: String): Boolean {
+                return try {
                     val componentName = ComponentName(packageName, "id.nhasix.app.$alias")
                     packageManager.setComponentEnabledSetting(
                         componentName,
@@ -331,38 +376,77 @@ class MainActivity: FlutterFragmentActivity() {
                         PackageManager.DONT_KILL_APP
                     )
                     Log.d("AppDisguise", "Disabled alias: $alias")
+                    true
                 } catch (e: Exception) {
                     Log.e("AppDisguise", "Error disabling alias $alias", e)
+                    false
                 }
             }
 
-            // Handle main activity and selected alias
+            // If enabling the target fails, roll back and bail BEFORE
+            // disabling anything else: working entries stay working.
             when (mode) {
                 "calculator" -> {
-                    disableMainActivity()
-                    enableAlias("CalculatorActivity")
+                    if (!enableAlias("CalculatorActivity")) {
+                        rollback()
+                        return false
+                    }
+                    ok = disableMainActivity() && ok
+                    for (alias in aliases) {
+                        if (alias != "CalculatorActivity") {
+                            ok = disableAlias(alias) && ok
+                        }
+                    }
                 }
                 "notes" -> {
-                    disableMainActivity()
-                    enableAlias("NotesActivity")
+                    if (!enableAlias("NotesActivity")) {
+                        rollback()
+                        return false
+                    }
+                    ok = disableMainActivity() && ok
+                    for (alias in aliases) {
+                        if (alias != "NotesActivity") {
+                            ok = disableAlias(alias) && ok
+                        }
+                    }
                 }
                 "weather" -> {
-                    disableMainActivity()
-                    enableAlias("WeatherActivity")
+                    if (!enableAlias("WeatherActivity")) {
+                        rollback()
+                        return false
+                    }
+                    ok = disableMainActivity() && ok
+                    for (alias in aliases) {
+                        if (alias != "WeatherActivity") {
+                            ok = disableAlias(alias) && ok
+                        }
+                    }
                 }
                 else -> {
-                    // Default mode - enable main activity
-                    enableMainActivity()
+                    // Default mode - enable main activity FIRST, then
+                    // disable every disguise alias.
+                    if (!enableMainActivity()) {
+                        rollback()
+                        return false
+                    }
                     Log.d("AppDisguise", "Default mode - main activity enabled")
+                    for (alias in aliases) {
+                        ok = disableAlias(alias) && ok
+                    }
                 }
             }
         } catch (e: Exception) {
+            ok = false
             Log.e("AppDisguise", "Error in setAppDisguise", e)
         }
+        if (!ok) {
+            rollback()
+        }
+        return ok
     }
 
-    private fun disableMainActivity() {
-        try {
+    private fun disableMainActivity(): Boolean {
+        return try {
             val mainComponent = ComponentName(packageName, "id.nhasix.app.MainActivity")
             packageManager.setComponentEnabledSetting(
                 mainComponent,
@@ -370,13 +454,15 @@ class MainActivity: FlutterFragmentActivity() {
                 PackageManager.DONT_KILL_APP
             )
             Log.d("AppDisguise", "Disabled main activity")
+            true
         } catch (e: Exception) {
             Log.e("AppDisguise", "Error disabling main activity", e)
+            false
         }
     }
 
-    private fun enableMainActivity() {
-        try {
+    private fun enableMainActivity(): Boolean {
+        return try {
             val mainComponent = ComponentName(packageName, "id.nhasix.app.MainActivity")
             packageManager.setComponentEnabledSetting(
                 mainComponent,
@@ -384,13 +470,15 @@ class MainActivity: FlutterFragmentActivity() {
                 PackageManager.DONT_KILL_APP
             )
             Log.d("AppDisguise", "Enabled main activity")
+            true
         } catch (e: Exception) {
             Log.e("AppDisguise", "Error enabling main activity", e)
+            false
         }
     }
-    
-    private fun enableAlias(aliasName: String) {
-        try {
+
+    private fun enableAlias(aliasName: String): Boolean {
+        return try {
             val componentName = ComponentName(packageName, "id.nhasix.app.$aliasName")
             packageManager.setComponentEnabledSetting(
                 componentName,
@@ -398,8 +486,10 @@ class MainActivity: FlutterFragmentActivity() {
                 PackageManager.DONT_KILL_APP
             )
             Log.d("AppDisguise", "Enabled alias: $aliasName")
+            true
         } catch (e: Exception) {
             Log.e("AppDisguise", "Error enabling alias $aliasName", e)
+            false
         }
     }
     

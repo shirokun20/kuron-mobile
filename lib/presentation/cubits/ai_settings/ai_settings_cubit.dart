@@ -16,7 +16,7 @@ class AiSettingsCubit extends BaseCubit<AiSettingsState> {
     required this._modelCatalog,
     required super.logger,
     this.localizations,
-  })  : super(initialState: const AiSettingsInitial()) {
+  }) : super(initialState: const AiSettingsInitial()) {
     loadProviders();
   }
 
@@ -27,6 +27,13 @@ class AiSettingsCubit extends BaseCubit<AiSettingsState> {
   final AiModelCatalogRepository _modelCatalog;
   final AppLocalizations? localizations;
 
+  /// Bumped per [loadProviders] call; a slower older load must not
+  /// overwrite a newer one, and nothing may emit after [close].
+  int _loadGeneration = 0;
+
+  bool _isActiveLoad(int generation) =>
+      !isClosed && generation == _loadGeneration;
+
   static const List<String> supportedLanguages = [
     'Indonesian',
     'English',
@@ -36,6 +43,7 @@ class AiSettingsCubit extends BaseCubit<AiSettingsState> {
   ];
 
   Future<void> loadProviders() async {
+    final generation = ++_loadGeneration;
     try {
       emitLoading();
       final providers = await _providerRepository.getProviders();
@@ -43,14 +51,18 @@ class AiSettingsCubit extends BaseCubit<AiSettingsState> {
       final style = await _preferencesRepository.getTranslationStyle();
       final skipSfx = await _preferencesRepository.getSkipSfx();
       final mosaicQuality = await _preferencesRepository.getMosaicQuality();
-      emit(AiSettingsLoaded(
-        providers: providers,
-        targetLang: targetLang,
-        style: style,
-        skipSfx: skipSfx,
-        mosaicQuality: mosaicQuality,
-      ));
+      if (!_isActiveLoad(generation)) return;
+      emit(
+        AiSettingsLoaded(
+          providers: providers,
+          targetLang: targetLang,
+          style: style,
+          skipSfx: skipSfx,
+          mosaicQuality: mosaicQuality,
+        ),
+      );
     } catch (e, st) {
+      if (!_isActiveLoad(generation)) return;
       handleError(e, st, 'load AI settings');
       emit(AiSettingsError(message: 'Failed to load AI settings: $e'));
     }
@@ -61,6 +73,7 @@ class AiSettingsCubit extends BaseCubit<AiSettingsState> {
       await _providerRepository.saveProvider(provider);
       await loadProviders();
     } catch (e, stackTrace) {
+      if (isClosed) return;
       logError(e, stackTrace, 'add provider');
       emit(AiSettingsError(message: 'Failed to add provider: $e'));
     }
@@ -80,6 +93,7 @@ class AiSettingsCubit extends BaseCubit<AiSettingsState> {
       await _providerRepository.deleteProvider(id);
       await loadProviders();
     } catch (e, stackTrace) {
+      if (isClosed) return;
       logError(e, stackTrace, 'delete provider');
       emit(AiSettingsError(message: 'Failed to delete provider: $e'));
     }
@@ -90,6 +104,7 @@ class AiSettingsCubit extends BaseCubit<AiSettingsState> {
       await _providerRepository.setDefault(id);
       await loadProviders();
     } catch (e, stackTrace) {
+      if (isClosed) return;
       logError(e, stackTrace, 'set default provider');
       emit(AiSettingsError(message: 'Failed to set default: $e'));
     }
@@ -118,9 +133,7 @@ class AiSettingsCubit extends BaseCubit<AiSettingsState> {
   }
 
   /// Round-robin fallback: same-type keys first, then different providers.
-  Future<AiProviderConfig?> getNextFallbackProvider(
-    String currentId,
-  ) async {
+  Future<AiProviderConfig?> getNextFallbackProvider(String currentId) async {
     final providers = await _providerRepository.getProviders();
     final current = providers.where((p) => p.id == currentId).firstOrNull;
     if (current == null) return null;
@@ -139,6 +152,7 @@ class AiSettingsCubit extends BaseCubit<AiSettingsState> {
 
   Future<void> setTargetLanguage(String language) async {
     await _preferencesRepository.setTargetLanguage(language);
+    if (isClosed) return;
     final s = state;
     if (s is AiSettingsLoaded) {
       emit(s.copyWith(targetLang: language));
@@ -147,6 +161,7 @@ class AiSettingsCubit extends BaseCubit<AiSettingsState> {
 
   Future<void> setTranslationStyle(TranslationStyle style) async {
     await _preferencesRepository.setTranslationStyle(style);
+    if (isClosed) return;
     final s = state;
     if (s is AiSettingsLoaded) {
       emit(s.copyWith(style: style));
@@ -159,6 +174,7 @@ class AiSettingsCubit extends BaseCubit<AiSettingsState> {
 
   Future<void> setSkipSfx(bool value) async {
     await _preferencesRepository.setSkipSfx(value);
+    if (isClosed) return;
     final s = state;
     if (s is AiSettingsLoaded) {
       emit(s.copyWith(skipSfx: value));
@@ -167,6 +183,7 @@ class AiSettingsCubit extends BaseCubit<AiSettingsState> {
 
   Future<void> setMosaicQuality(MosaicQuality quality) async {
     await _preferencesRepository.setMosaicQuality(quality);
+    if (isClosed) return;
     final s = state;
     if (s is AiSettingsLoaded) {
       emit(s.copyWith(mosaicQuality: quality));
@@ -180,6 +197,7 @@ class AiSettingsCubit extends BaseCubit<AiSettingsState> {
       _preferencesRepository.setPrivacyAcknowledged();
 
   void emitLoading() {
+    if (isClosed) return;
     if (state is! AiSettingsLoaded) {
       emit(const AiSettingsLoading());
     }

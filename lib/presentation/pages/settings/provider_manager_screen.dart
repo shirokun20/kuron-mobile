@@ -10,10 +10,26 @@ import 'settings_theme_widgets.dart';
 /// Dedicated AI provider (BYOK) manager: list, CRUD, set-default, validate.
 /// Reuses [AiSettingsCubit] — no separate cubit.
 class ProviderManagerScreen extends StatelessWidget {
-  const ProviderManagerScreen({super.key});
+  const ProviderManagerScreen({super.key, this.cubit});
+
+  /// Shared owner (the AI settings route's cubit) when pushed from
+  /// there, so edits here refresh the parent route on return instead
+  /// of a throwaway second cubit. Null when opened standalone.
+  final AiSettingsCubit? cubit;
 
   @override
   Widget build(BuildContext context) {
+    final scaffold = Scaffold(
+      appBar: AppBar(title: const Text('AI Providers')),
+      body: const _ProviderManagerBody(),
+    );
+    final shared = cubit;
+    if (shared != null) {
+      return BlocProvider<AiSettingsCubit>.value(
+        value: shared,
+        child: scaffold,
+      );
+    }
     return BlocProvider(
       create: (_) => AiSettingsCubit(
         providerRepository: getIt(),
@@ -24,10 +40,7 @@ class ProviderManagerScreen extends StatelessWidget {
         logger: getIt(),
         localizations: AppLocalizations.of(context),
       ),
-      child: Scaffold(
-        appBar: AppBar(title: const Text('AI Providers')),
-        body: const _ProviderManagerBody(),
-      ),
+      child: scaffold,
     );
   }
 }
@@ -165,6 +178,10 @@ class _ProviderFormSheetState extends State<_ProviderFormSheet> {
   String _modelFilter = 'all';
   String _searchQuery = '';
 
+  /// Bumped per model fetch/type change; completions for an older
+  /// type/fetch must never populate the current form.
+  int _modelsGeneration = 0;
+
   bool get _isEditing => widget.provider != null;
 
   @override
@@ -211,6 +228,8 @@ class _ProviderFormSheetState extends State<_ProviderFormSheet> {
 
   Future<void> _loadModels() async {
     if (_type == AiProviderType.custom) return;
+    final generation = ++_modelsGeneration;
+    final requestedType = _type;
     setState(() {
       _isLoadingModels = true;
       _modelsError = null;
@@ -220,16 +239,24 @@ class _ProviderFormSheetState extends State<_ProviderFormSheet> {
           ? null
           : _keyController.text.trim();
       final models = await context.read<AiSettingsCubit>().fetchModels(
-        type: _type,
+        type: requestedType,
         apiKey: apiKey,
       );
-      if (!mounted) return;
+      if (!mounted ||
+          generation != _modelsGeneration ||
+          _type != requestedType) {
+        return;
+      }
       setState(() {
         _models = models;
         _isLoadingModels = false;
       });
     } catch (e) {
-      if (!mounted) return;
+      if (!mounted ||
+          generation != _modelsGeneration ||
+          _type != requestedType) {
+        return;
+      }
       setState(() {
         _modelsError = e.toString();
         _isLoadingModels = false;
@@ -397,9 +424,11 @@ class _ProviderFormSheetState extends State<_ProviderFormSheet> {
           )
         else
           DropdownButtonFormField<String>(
-            initialValue: _modelController.text.isEmpty
-                ? null
-                : _modelController.text,
+            // A stale/legacy model id absent from [filtered] would
+            // assert in DropdownButton; show no selection instead.
+            initialValue: filtered.any((m) => m.id == _modelController.text)
+                ? _modelController.text
+                : null,
             decoration: InputDecoration(labelText: l10n.aiModel),
             isExpanded: true,
             items: filtered
@@ -430,7 +459,8 @@ class _ProviderFormSheetState extends State<_ProviderFormSheet> {
                 .toList(),
             onChanged: (v) {
               if (v == null) return;
-              final opt = filtered.firstWhere((e) => e.id == v);
+              final opt = filtered.where((e) => e.id == v).firstOrNull;
+              if (opt == null) return;
               setState(() {
                 _modelController.text = v;
                 _selectedVision = opt.isVision;
@@ -600,6 +630,8 @@ class _ProviderFormSheetState extends State<_ProviderFormSheet> {
                     .toList(),
                 onChanged: (v) {
                   if (v == null) return;
+                  // Invalidate any in-flight fetch for the old type.
+                  _modelsGeneration++;
                   setState(() {
                     _type = v;
                     _modelController.clear();

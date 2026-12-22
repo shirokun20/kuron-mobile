@@ -427,6 +427,12 @@ class SettingsCubit extends BaseCubit<SettingsState> {
           _emitGuarded(currentState.copyWith(isUpdatingDisguiseMode: true));
         }
 
+        // Apply to Android FIRST: persisted preferences must never claim
+        // a disguise mode the platform rejected. If the later save fails,
+        // the startup load reconciles prefs from the Android mode.
+        await AppDisguiseService.setDisguiseMode(disguiseMode);
+        if (isClosed) return;
+
         // Update preferences directly (without calling _updateSetting to avoid double emit)
         final currentState2 = state;
         if (currentState2 is SettingsLoaded) {
@@ -451,12 +457,6 @@ class SettingsCubit extends BaseCubit<SettingsState> {
             );
           }
         }
-
-        // Apply disguise mode to Android
-        await AppDisguiseService.setDisguiseMode(disguiseMode);
-
-        // Small delay for UI feedback
-        await Future.delayed(const Duration(milliseconds: 800));
       } catch (e) {
         logWarning('Failed to update disguise mode: $e');
       } finally {
@@ -524,36 +524,70 @@ class SettingsCubit extends BaseCubit<SettingsState> {
         handleError(e, stackTrace, 'update setting');
         if (isClosed) return;
 
-        _emitGuarded(
-          SettingsError(
-            message:
-                localizations?.failedToUpdateSetting(e.toString()) ??
-                'Failed to update setting: ${e.toString()}',
-            errorType: determineErrorType(e),
-          ),
-        );
+        // Keep the last good preferences on screen: surface the failure
+        // as a transient field-level error instead of replacing the
+        // entire Settings body with a text-only error state. The next
+        // successful mutation clears it (copyWith default).
+        final message =
+            localizations?.failedToUpdateSetting(e.toString()) ??
+            'Failed to update setting: ${e.toString()}';
+        final latest = state;
+        if (latest is SettingsLoaded) {
+          _emitGuarded(latest.copyWith(transientError: message));
+        } else {
+          _emitGuarded(
+            SettingsError(message: message, errorType: determineErrorType(e)),
+          );
+        }
       }
     });
   }
 
-  // Reset all settings to default
-  Future<void> resetToDefaults() async {
+  // Reset all settings to default. Returns whether the reset actually
+  // succeeded: callers (e.g. Reset All dispatching DownloadBloc
+  // defaults) must only act on a real success, never after a caught
+  // failure.
+  Future<bool> resetToDefaults() async {
+    var succeeded = false;
     await _enqueueMutation(() async {
       if (isClosed) return;
       try {
         logInfo('Resetting all settings to defaults');
 
-        // Clear all settings via PreferencesService
+        // Scoped clear: removes only owned settings keys (including the
+        // persisted custom-storage key), preserving unrelated app state.
         await _preferencesService.clear();
-        // The clear wipes the persisted custom-storage key, but
-        // StorageSettings also memory-caches it: drop that cache so no
-        // stale path can be displayed or reused after the reset.
-        StorageSettings.invalidateCustomRootCache();
+        // Drop StorageSettings' memory cache + notify listeners so no
+        // stale download path is displayed or reused after the reset.
+        await StorageSettings.clearCustomRoot();
         if (isClosed) return;
+
+        // Relay preferences live in SettingsRepository (not the scoped
+        // SharedPreferences keys above): Reset All must clear them too,
+        // preserving only the unrelated timeout/proxy/UA fields.
+        final repo = settingsRepository;
+        if (repo != null) {
+          // Direct read (not the error-swallowing _loadNetworkSettings):
+          // a failed read/write must fail the reset, never report true.
+          final current = await repo.getNetworkSettings();
+          await repo.updateNetworkSettings(
+            NetworkSettings(
+              connectionTimeout: current.connectionTimeout,
+              readTimeout: current.readTimeout,
+              maxRetries: current.maxRetries,
+              useProxy: current.useProxy,
+              userAgent: current.userAgent,
+              iwaraProxyEnabled: false,
+              iwaraProxyUrlTemplate: null,
+            ),
+          );
+          if (isClosed) return;
+        }
 
         // Reload settings (will use defaults)
         await _loadSettings();
 
+        succeeded = true;
         logInfo('Successfully reset all settings to defaults');
       } catch (e, stackTrace) {
         handleError(e, stackTrace, 'reset settings');
@@ -569,6 +603,7 @@ class SettingsCubit extends BaseCubit<SettingsState> {
         );
       }
     });
+    return succeeded;
   }
 
   // Export settings as JSON string

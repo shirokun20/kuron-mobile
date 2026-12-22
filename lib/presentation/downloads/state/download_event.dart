@@ -234,6 +234,7 @@ class DownloadSettingsUpdateEvent extends DownloadEvent {
     this.enableNotifications,
     this.wifiOnly,
     this.customStorageRoot,
+    this.clearCustomStorageRoot = false,
     this.pauseOnOnlineReaderOnly,
   });
 
@@ -246,6 +247,10 @@ class DownloadSettingsUpdateEvent extends DownloadEvent {
   final bool? enableNotifications;
   final bool? wifiOnly;
   final String? customStorageRoot;
+
+  /// True when the custom root must be cleared to null; a null
+  /// [customStorageRoot] alone means "unchanged", not "clear".
+  final bool clearCustomStorageRoot;
   final bool? pauseOnOnlineReaderOnly;
 
   @override
@@ -259,6 +264,7 @@ class DownloadSettingsUpdateEvent extends DownloadEvent {
     enableNotifications,
     wifiOnly,
     customStorageRoot,
+    clearCustomStorageRoot,
     pauseOnOnlineReaderOnly,
   ];
 }

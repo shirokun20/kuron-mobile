@@ -148,7 +148,13 @@ class PreferencesService {
           ),
       ];
 
-      await Future.wait(futures);
+      final results = await Future.wait(futures);
+      if (results.contains(false)) {
+        // SharedPreferences reports write failure as `false`, not by
+        // throwing: surface it so callers never emit state that was
+        // not actually persisted.
+        throw StateError('SharedPreferences rejected one or more writes');
+      }
       _logger.d('PREFS_SAVED: blur=${preferences.blurThumbnails}');
     } catch (e) {
       _logger.e('PREFS_ERROR: $e');
@@ -317,9 +323,41 @@ class PreferencesService {
     }
   }
 
-  // Clear all preferences
+  /// Every key owned by this service (plus the custom storage root, which
+  /// Reset All also clears) — the exact scope of [clear]. Unrelated
+  /// SharedPreferences state (auth, cookies, downloads, favorites,
+  /// onboarding, glossary, ...) is never touched.
+  static const List<String> ownedKeys = [
+    _keyAutoCleanupHistory,
+    _keyHistoryCleanupInterval,
+    _keyMaxHistoryDays,
+    _keyCleanupOnInactivity,
+    _keyInactivityCleanupDays,
+    _keyLastHistoryCleanup,
+    _keyLastAppAccess,
+    _keyTheme,
+    _keyDefaultLanguage,
+    _keyShowNsfwContent,
+    _keyImageQuality,
+    _keyBlurThumbnails,
+    _keyShowTitles,
+    _keyBlacklistedTags,
+    _keyBlacklistedTagMetadata,
+    _keyKuronFxMode,
+    // Mirrors StorageSettings' persisted custom root: Reset All returns
+    // downloads to the default location, so the key goes with the reset.
+    'custom_storage_root',
+  ];
+
+  /// Reset settings to defaults by removing ONLY [ownedKeys]. Never use
+  /// `SharedPreferences.clear()` here: it wipes unrelated app state.
   Future<void> clear() async {
-    await _prefs.clear();
+    final results = await Future.wait([
+      for (final key in ownedKeys) _prefs.remove(key),
+    ]);
+    if (results.contains(false)) {
+      throw StateError('Failed to clear one or more preference keys');
+    }
   }
 
   // Update last app access timestamp

@@ -21,6 +21,8 @@ class _GlossaryScreenState extends State<GlossaryScreen> {
   }
 
   void _reload() {
+    // Delete/reload completions landing after dispose must not setState.
+    if (!mounted) return;
     setState(() {
       _future = getIt<GlossaryRepository>().getAll();
     });

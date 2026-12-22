@@ -11,6 +11,7 @@ import 'package:nhasixapp/core/services/notification_service.dart';
 import 'package:nhasixapp/core/services/pdf_conversion_queue_manager.dart';
 import 'package:nhasixapp/core/services/pdf_conversion_service.dart';
 import 'package:nhasixapp/core/utils/offline_content_manager.dart';
+import 'package:nhasixapp/core/utils/storage_settings.dart';
 import 'package:nhasixapp/domain/entities/entities.dart';
 import 'package:nhasixapp/domain/repositories/repositories.dart';
 import 'package:nhasixapp/domain/usecases/content/content_usecases.dart';
@@ -36,14 +37,14 @@ class _MockNotificationService extends Mock implements NotificationService {}
 class _MockPdfConversionQueueManager extends Mock
     implements PdfConversionQueueManager {}
 
-class _MockPdfConversionService extends Mock
-    implements PdfConversionService {}
+class _MockPdfConversionService extends Mock implements PdfConversionService {}
 
 class _MockRemoteConfigService extends Mock implements RemoteConfigService {}
 
 class _MockDownloadManager extends Mock implements DownloadManager {}
 
-class _MockOfflineContentManager extends Mock implements OfflineContentManager {}
+class _MockOfflineContentManager extends Mock
+    implements OfflineContentManager {}
 
 class _MockLogger extends Mock implements Logger {}
 
@@ -51,12 +52,14 @@ void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
 
   setUpAll(() {
-    registerFallbackValue(const DownloadStatus(
-      contentId: 'fallback',
-      state: DownloadState.downloading,
-      downloadedPages: 0,
-      totalPages: 1,
-    ));
+    registerFallbackValue(
+      const DownloadStatus(
+        contentId: 'fallback',
+        state: DownloadState.downloading,
+        downloadedPages: 0,
+        totalPages: 1,
+      ),
+    );
     registerFallbackValue(const UserPreferences());
   });
 
@@ -70,13 +73,13 @@ void main() {
     late _MockUserDataRepository mockRepo;
 
     DownloadStatus status(String id, DownloadState state) => DownloadStatus(
-          contentId: id,
-          state: state,
-          downloadedPages: state == DownloadState.downloading ? 3 : 0,
-          totalPages: 10,
-          title: 'T $id',
-          sourceId: 'src',
-        );
+      contentId: id,
+      state: state,
+      downloadedPages: state == DownloadState.downloading ? 3 : 0,
+      totalPages: 10,
+      title: 'T $id',
+      sourceId: 'src',
+    );
 
     setUp(() async {
       final mockContent = _MockDownloadContentUseCase();
@@ -89,8 +92,7 @@ void main() {
       final mockRemote = _MockRemoteConfigService();
       final mockOffline = _MockOfflineContentManager();
       mockManager = _MockDownloadManager();
-      progressController =
-          StreamController<DownloadProgressUpdate>.broadcast();
+      progressController = StreamController<DownloadProgressUpdate>.broadcast();
 
       db = {
         'dl-1': status('dl-1', DownloadState.downloading),
@@ -100,18 +102,18 @@ void main() {
 
       when(() => mockManager.progressStream)
           .thenAnswer((_) => progressController.stream);
-      when(() => mockManager.pauseDownload(any()))
-          .thenAnswer((_) async => {});
-      when(() => mockManager.cancelDownload(any()))
-          .thenAnswer((_) async => {});
+      when(() => mockManager.pauseDownload(any())).thenAnswer((_) async => {});
+      when(() => mockManager.cancelDownload(any())).thenAnswer((_) async => {});
       when(() => mockManager.resumeDownload(any())).thenReturn(null);
       when(() => mockManager.unregisterTask(any())).thenReturn(null);
-      when(() => mockRepo.getAllDownloads(
-            state: any(named: 'state'),
-            sourceId: any(named: 'sourceId'),
-            limit: any(named: 'limit'),
-            offset: any(named: 'offset'),
-          )).thenAnswer((_) async => db.values.toList());
+      when(
+        () => mockRepo.getAllDownloads(
+          state: any(named: 'state'),
+          sourceId: any(named: 'sourceId'),
+          limit: any(named: 'limit'),
+          offset: any(named: 'offset'),
+        ),
+      ).thenAnswer((_) async => db.values.toList());
       when(() => mockRepo.saveDownloadStatus(any())).thenAnswer((inv) async {
         final s = inv.positionalArguments.first as DownloadStatus;
         db[s.contentId] = s;
@@ -119,24 +121,29 @@ void main() {
       when(() => mockRepo.getUserPreferences()).thenAnswer(
         (_) async => const UserPreferences(pauseOnOnlineReaderOnly: true),
       );
-      when(() => mockRepo.saveUserPreferences(any())).thenAnswer((_) async => {});
+      when(() => mockRepo.saveUserPreferences(any()))
+          .thenAnswer((_) async => {});
       when(() => mockNotifications.initialize()).thenAnswer((_) async => {});
-      when(() => mockNotifications.setCallbacks(
-            onDownloadPause: any(named: 'onDownloadPause'),
-            onDownloadResume: any(named: 'onDownloadResume'),
-            onDownloadCancel: any(named: 'onDownloadCancel'),
-            onDownloadRetry: any(named: 'onDownloadRetry'),
-            onPdfRetry: any(named: 'onPdfRetry'),
-            onOpenDownload: any(named: 'onOpenDownload'),
-            onNavigateToDownloads: any(named: 'onNavigateToDownloads'),
-          )).thenReturn(null);
+      when(
+        () => mockNotifications.setCallbacks(
+          onDownloadPause: any(named: 'onDownloadPause'),
+          onDownloadResume: any(named: 'onDownloadResume'),
+          onDownloadCancel: any(named: 'onDownloadCancel'),
+          onDownloadRetry: any(named: 'onDownloadRetry'),
+          onPdfRetry: any(named: 'onPdfRetry'),
+          onOpenDownload: any(named: 'onOpenDownload'),
+          onNavigateToDownloads: any(named: 'onNavigateToDownloads'),
+        ),
+      ).thenReturn(null);
       when(() => mockNotifications.cancelDownloadGroup())
           .thenAnswer((_) async => {});
-      when(() => mockNotifications.updateDownloadGroupProgress(
-            activeCount: any(named: 'activeCount'),
-            totalProgress: any(named: 'totalProgress'),
-            speedText: any(named: 'speedText'),
-          )).thenAnswer((_) async => {});
+      when(
+        () => mockNotifications.updateDownloadGroupProgress(
+          activeCount: any(named: 'activeCount'),
+          totalProgress: any(named: 'totalProgress'),
+          speedText: any(named: 'speedText'),
+        ),
+      ).thenAnswer((_) async => {});
       when(() => mockConnectivity.checkConnectivity())
           .thenAnswer((_) async => [ConnectivityResult.mobile]);
 
@@ -165,14 +172,16 @@ void main() {
         await progressController.close();
       });
 
-      bloc.emit(DownloadLoaded(
-        downloads: db.values.toList(),
-        settings: const DownloadSettings(
-          wifiOnly: true,
-          enableNotifications: false,
-          pauseOnOnlineReaderOnly: true,
+      bloc.emit(
+        DownloadLoaded(
+          downloads: db.values.toList(),
+          settings: const DownloadSettings(
+            wifiOnly: true,
+            enableNotifications: false,
+            pauseOnOnlineReaderOnly: true,
+          ),
         ),
-      ));
+      );
     });
 
     test('offline reader does NOT pause running downloads when pauseOnOnlineReaderOnly is true', () async {
@@ -192,10 +201,12 @@ void main() {
       anyReaderNotifier.value = true;
       onlineReaderNotifier.value = true;
 
-      for (var i = 0;
-          i < 200 &&
-              db.values.where((d) => d.state == DownloadState.paused).length < 3;
-          i++) {
+      for (
+        var i = 0;
+        i < 200 &&
+            db.values.where((d) => d.state == DownloadState.paused).length < 3;
+        i++
+      ) {
         await Future<void>.delayed(const Duration(milliseconds: 20));
       }
 
@@ -205,61 +216,173 @@ void main() {
       verify(() => mockManager.pauseDownload('dl-2')).called(1);
     });
 
-    test('transition from offline to online pauses, transition back resumes', () async {
-      // 1. Enter offline
-      anyReaderNotifier.value = true;
-      onlineReaderNotifier.value = false;
-      await Future<void>.delayed(const Duration(milliseconds: 50));
-      expect(bloc.readerAutoPaused, isEmpty);
+    test(
+      'transition from offline to online pauses, transition back resumes',
+      () async {
+        // 1. Enter offline
+        anyReaderNotifier.value = true;
+        onlineReaderNotifier.value = false;
+        await Future<void>.delayed(const Duration(milliseconds: 50));
+        expect(bloc.readerAutoPaused, isEmpty);
 
-      // 2. Transition to online chapter
-      onlineReaderNotifier.value = true;
-      for (var i = 0;
+        // 2. Transition to online chapter
+        onlineReaderNotifier.value = true;
+        for (
+          var i = 0;
           i < 200 &&
               ((bloc.state is! DownloadLoaded) ||
-                  (bloc.state as DownloadLoaded)
-                          .downloads
+                  (bloc.state as DownloadLoaded).downloads
                           .where((d) => d.state == DownloadState.paused)
                           .length <
                       3);
-          i++) {
-        await Future<void>.delayed(const Duration(milliseconds: 20));
-      }
-      expect(bloc.readerAutoPaused, {'dl-1', 'dl-2'});
+          i++
+        ) {
+          await Future<void>.delayed(const Duration(milliseconds: 20));
+        }
+        expect(bloc.readerAutoPaused, {'dl-1', 'dl-2'});
 
-      // 3. Transition back to offline chapter
-      onlineReaderNotifier.value = false;
-      for (var i = 0; i < 200; i++) {
-        await Future<void>.delayed(const Duration(milliseconds: 20));
-        if (bloc.readerAutoPaused.isEmpty) break;
-      }
-      expect(bloc.isReaderDownloadBlocked, isFalse);
-      expect(bloc.readerAutoPaused, isEmpty);
+        // 3. Transition back to offline chapter
+        onlineReaderNotifier.value = false;
+        for (var i = 0; i < 200; i++) {
+          await Future<void>.delayed(const Duration(milliseconds: 20));
+          if (bloc.readerAutoPaused.isEmpty) break;
+        }
+        expect(bloc.isReaderDownloadBlocked, isFalse);
+        expect(bloc.readerAutoPaused, isEmpty);
 
-      for (var i = 0; i < 200; i++) {
+        for (var i = 0; i < 200; i++) {
+          await Future<void>.delayed(const Duration(milliseconds: 20));
+          try {
+            verify(() => mockManager.resumeDownload('dl-1')).called(1);
+            verify(() => mockManager.resumeDownload('dl-2')).called(1);
+            break;
+          } catch (_) {}
+        }
+        verifyNever(() => mockManager.resumeDownload('dl-paused'));
+      },
+    );
+
+    test(
+      'storage root change/reset updates live DownloadSettings immediately',
+      () async {
+        // Changing the folder must be visible to the very next download start,
+        // which reads currentState.settings.customStorageRoot.
+        bloc.add(
+          const DownloadSettingsUpdateEvent(customStorageRoot: '/tmp/new-root'),
+        );
+        for (var i = 0; i < 200; i++) {
+          await Future<void>.delayed(const Duration(milliseconds: 20));
+          final s = bloc.state;
+          if (s is DownloadLoaded &&
+              s.settings.customStorageRoot == '/tmp/new-root') {
+            break;
+          }
+        }
+        expect(
+          (bloc.state as DownloadLoaded).settings.customStorageRoot,
+          '/tmp/new-root',
+        );
+
+        // Resetting the folder clears it back to null (default storage).
+        bloc.add(
+          const DownloadSettingsUpdateEvent(clearCustomStorageRoot: true),
+        );
+        for (var i = 0; i < 200; i++) {
+          await Future<void>.delayed(const Duration(milliseconds: 20));
+          final s = bloc.state;
+          if (s is DownloadLoaded && s.settings.customStorageRoot == null) {
+            break;
+          }
+        }
+        expect(
+          (bloc.state as DownloadLoaded).settings.customStorageRoot,
+          isNull,
+        );
+      },
+    );
+
+    test('settings update is not dropped before DownloadLoaded', () async {
+      // Reset All during init: state is not Loaded yet, but the defaults
+      // event must still apply (and persist) instead of being dropped.
+      bloc.emit(const DownloadInitializing());
+      bloc.add(
+        const DownloadSettingsUpdateEvent(
+          maxConcurrentDownloads: 1,
+          wifiOnly: true,
+          clearCustomStorageRoot: true,
+        ),
+      );
+      // The event must reach persistence even while not Loaded: that is
+      // what init reloads defaults from, and what a dropped event loses.
+      UserPreferences? saved;
+      for (var i = 0; i < 200 && saved == null; i++) {
         await Future<void>.delayed(const Duration(milliseconds: 20));
         try {
-          verify(() => mockManager.resumeDownload('dl-1')).called(1);
-          verify(() => mockManager.resumeDownload('dl-2')).called(1);
-          break;
-        } catch (_) {}
+          saved = verify(() => mockRepo.saveUserPreferences(captureAny()))
+              .captured
+              .cast<UserPreferences>()
+              .firstWhere((p) => p.maxConcurrentDownloads == 1);
+        } catch (_) {
+          // Not persisted yet; keep polling.
+        }
       }
-      verifyNever(() => mockManager.resumeDownload('dl-paused'));
+      expect(saved, isNotNull);
+      expect(saved!.wifiOnly, isTrue);
+      expect(saved.customStorageRoot, '');
     });
+
+    test(
+      'queue refresh publishes the live storage root, incl. reset',
+      () async {
+        StorageSettings.setCustomRootForTesting('/tmp/refresh-root');
+        bloc.add(const DownloadRefreshEvent());
+        for (var i = 0; i < 200; i++) {
+          await Future<void>.delayed(const Duration(milliseconds: 20));
+          final s = bloc.state;
+          if (s is DownloadLoaded &&
+              s.settings.customStorageRoot == '/tmp/refresh-root') {
+            break;
+          }
+        }
+        expect(
+          (bloc.state as DownloadLoaded).settings.customStorageRoot,
+          '/tmp/refresh-root',
+        );
+
+        StorageSettings.setCustomRootForTesting(null);
+        bloc.add(const DownloadRefreshEvent());
+        for (var i = 0; i < 200; i++) {
+          await Future<void>.delayed(const Duration(milliseconds: 20));
+          final s = bloc.state;
+          if (s is DownloadLoaded && s.settings.customStorageRoot == null) {
+            break;
+          }
+        }
+        expect(
+          (bloc.state as DownloadLoaded).settings.customStorageRoot,
+          isNull,
+          reason: 'cleared root must not resurrect from the stale snapshot',
+        );
+      },
+    );
 
     test('when pauseOnOnlineReaderOnly is false, offline reader DOES pause downloads', () async {
       // Update setting to false
-      bloc.add(const DownloadSettingsUpdateEvent(pauseOnOnlineReaderOnly: false));
+      bloc.add(
+        const DownloadSettingsUpdateEvent(pauseOnOnlineReaderOnly: false),
+      );
       await Future<void>.delayed(const Duration(milliseconds: 100));
 
       // Offline reader active
       anyReaderNotifier.value = true;
       onlineReaderNotifier.value = false;
 
-      for (var i = 0;
-          i < 200 &&
-              db.values.where((d) => d.state == DownloadState.paused).length < 3;
-          i++) {
+      for (
+        var i = 0;
+        i < 200 &&
+            db.values.where((d) => d.state == DownloadState.paused).length < 3;
+        i++
+      ) {
         await Future<void>.delayed(const Duration(milliseconds: 20));
       }
 

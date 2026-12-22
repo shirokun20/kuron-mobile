@@ -14,6 +14,12 @@ class _DohTestPageState extends State<DohTestPage> {
   int _selectedProvider = DohProvider.disabled;
   bool _testing = false;
 
+  /// Bumped per test/provider action; completions carrying an older
+  /// generation (or arriving after dispose) must not setState/emits.
+  int _generation = 0;
+
+  bool _isActive(int generation) => mounted && generation == _generation;
+
   @override
   void initState() {
     super.initState();
@@ -23,13 +29,18 @@ class _DohTestPageState extends State<DohTestPage> {
   Future<void> _loadProvider() async {
     // Debug page only: native DNS bridge is Android-only. Stay on the
     // default instead of throwing during init on desktop.
+    final generation = ++_generation;
     try {
       final provider = await KuronNative.instance.getDohProvider();
-      if (mounted) setState(() => _selectedProvider = provider);
+      if (_isActive(generation)) {
+        setState(() => _selectedProvider = provider);
+      }
     } catch (_) {}
   }
 
   Future<void> _testNhentai() async {
+    final generation = ++_generation;
+    if (!mounted) return;
     setState(() => _testing = true);
 
     try {
@@ -44,6 +55,7 @@ class _DohTestPageState extends State<DohTestPage> {
         },
       );
 
+      if (!_isActive(generation)) return;
       final statusCode = response['statusCode'] as int;
 
       if (statusCode == 200) {
@@ -55,13 +67,15 @@ class _DohTestPageState extends State<DohTestPage> {
         setState(() => _status = '✗ Failed. Status: $statusCode');
       }
     } catch (e) {
-      setState(() => _status = '✗ Error: $e');
+      if (_isActive(generation)) setState(() => _status = '✗ Error: $e');
     } finally {
-      setState(() => _testing = false);
+      if (_isActive(generation)) setState(() => _testing = false);
     }
   }
 
   Future<void> _testImageDownload() async {
+    final generation = ++_generation;
+    if (!mounted) return;
     setState(() => _testing = true);
 
     try {
@@ -75,14 +89,17 @@ class _DohTestPageState extends State<DohTestPage> {
         },
       );
 
+      if (!_isActive(generation)) return;
       setState(
         () => _status =
             '✓ Downloaded ${bytes.length} bytes\nProvider: ${DohProvider.getName(_selectedProvider)}',
       );
     } catch (e) {
-      setState(() => _status = '✗ Download failed: $e');
+      if (_isActive(generation)) {
+        setState(() => _status = '✗ Download failed: $e');
+      }
     } finally {
-      setState(() => _testing = false);
+      if (_isActive(generation)) setState(() => _testing = false);
     }
   }
 
@@ -109,8 +126,11 @@ class _DohTestPageState extends State<DohTestPage> {
                 onTap: _testing
                     ? null
                     : () async {
+                        final generation = ++_generation;
                         await KuronNative.instance.setDohProvider(provider);
-                        setState(() => _selectedProvider = provider);
+                        if (_isActive(generation)) {
+                          setState(() => _selectedProvider = provider);
+                        }
                       },
               );
             }),

@@ -668,6 +668,11 @@ class _SettingsStorageSectionState extends State<SettingsStorageSection> {
               context,
             );
             if (newPath != null && context.mounted) {
+              // Live root contract: the very next download must use the
+              // new folder, without waiting for a DownloadBloc re-init.
+              _tryRead<DownloadBloc>()?.add(
+                DownloadSettingsUpdateEvent(customStorageRoot: newPath),
+              );
               ScaffoldMessenger.of(context).showSnackBar(
                 SnackBar(
                   content: Text(l10n.downloadDirectoryUpdated),
@@ -733,6 +738,13 @@ class _SettingsStorageSectionState extends State<SettingsStorageSection> {
             if (confirmed == true) {
               await StorageSettings.clearCustomRoot();
               if (context.mounted) {
+                // Live root contract: clear DownloadBloc's root too, so
+                // the next download start sees "no custom root" now.
+                _tryRead<DownloadBloc>()?.add(
+                  const DownloadSettingsUpdateEvent(
+                    clearCustomStorageRoot: true,
+                  ),
+                );
                 ScaffoldMessenger.of(context).showSnackBar(
                   SnackBar(content: Text(l10n.downloadDirectoryReset)),
                 );
@@ -783,7 +795,32 @@ Widget buildResetButton(
         ),
       );
       if (confirm == true) {
-        await settingsCubit.resetToDefaults();
+        final resetOk = await settingsCubit.resetToDefaults();
+        // Reset All also resets the live DownloadBloc settings/defaults
+        // (and its custom root) instead of waiting for a bloc re-init —
+        // ONLY when the reset actually succeeded.
+        if (resetOk && context.mounted) {
+          const defaults = DownloadSettings();
+          try {
+            context.read<DownloadBloc>().add(
+              DownloadSettingsUpdateEvent(
+                maxConcurrentDownloads: defaults.maxConcurrentDownloads,
+                imageQuality: defaults.imageQuality,
+                autoRetry: defaults.autoRetry,
+                retryAttempts: defaults.retryAttempts,
+                retryDelay: defaults.retryDelay,
+                timeoutDuration: defaults.timeoutDuration,
+                enableNotifications: defaults.enableNotifications,
+                wifiOnly: defaults.wifiOnly,
+                clearCustomStorageRoot: true,
+                pauseOnOnlineReaderOnly: defaults.pauseOnOnlineReaderOnly,
+              ),
+            );
+          } catch (_) {
+            // DownloadBloc not in this subtree (tests/previews): the
+            // persisted defaults already apply on next bloc init.
+          }
+        }
       }
     },
     icon: const Icon(Icons.refresh),

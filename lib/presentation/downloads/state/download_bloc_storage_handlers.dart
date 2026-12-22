@@ -239,8 +239,36 @@ extension _DownloadStorageHandlers on DownloadBloc {
     Emitter<DownloadBlocState> emit,
   ) async {
     final currentState = state;
-    if (currentState is! DownloadLoaded) return;
-
+    // Record touched fields SYNCHRONOUSLY first — before any logging or
+    // persistence await — so a cold-init merge that runs while this
+    // write is still in flight can never overwrite the live values
+    // with its stale persisted snapshot.
+    if (event.maxConcurrentDownloads != null) {
+      _liveSettingsFields.add('maxConcurrentDownloads');
+    }
+    if (event.imageQuality != null) _liveSettingsFields.add('imageQuality');
+    if (event.autoRetry != null) _liveSettingsFields.add('autoRetry');
+    if (event.retryAttempts != null) {
+      _liveSettingsFields.add('retryAttempts');
+    }
+    if (event.retryDelay != null) _liveSettingsFields.add('retryDelay');
+    if (event.timeoutDuration != null) {
+      _liveSettingsFields.add('timeoutDuration');
+    }
+    if (event.enableNotifications != null) {
+      _liveSettingsFields.add('enableNotifications');
+    }
+    if (event.wifiOnly != null) _liveSettingsFields.add('wifiOnly');
+    if (event.customStorageRoot != null || event.clearCustomStorageRoot) {
+      _liveSettingsFields.add('customStorageRoot');
+    }
+    if (event.pauseOnOnlineReaderOnly != null) {
+      _liveSettingsFields.add('pauseOnOnlineReaderOnly');
+    }
+    // Never drop the event just because the bloc has not reached
+    // DownloadLoaded yet (e.g. Reset All during init): _settings is the
+    // live contract start handlers read, and the persisted prefs below
+    // are what init reloads — both must apply regardless of state.
     try {
       _logger.i('DownloadBloc: Updating download settings');
 
@@ -255,16 +283,24 @@ extension _DownloadStorageHandlers on DownloadBloc {
         enableNotifications: event.enableNotifications,
         wifiOnly: event.wifiOnly,
         customStorageRoot: event.customStorageRoot,
+        clearCustomStorageRoot: event.clearCustomStorageRoot,
         pauseOnOnlineReaderOnly: event.pauseOnOnlineReaderOnly,
       );
 
-      emit(currentState.copyWith(settings: _settings));
+      if (currentState is DownloadLoaded) {
+        emit(currentState.copyWith(settings: _settings));
+      }
 
       final currentUserPrefs = await _userDataRepository.getUserPreferences();
       final updatedUserPrefs = currentUserPrefs.copyWith(
         maxConcurrentDownloads: event.maxConcurrentDownloads,
         imageQuality: event.imageQuality,
-        customStorageRoot: event.customStorageRoot,
+        // Persisted mirror uses '' for "no custom root" (UserPreferences
+        // default); a bare null event field means unchanged, hence the
+        // clear flag must be translated explicitly.
+        customStorageRoot: event.clearCustomStorageRoot
+            ? ''
+            : event.customStorageRoot,
         autoRetry: event.autoRetry,
         retryAttempts: event.retryAttempts,
         retryDelaySeconds: event.retryDelay?.inSeconds,
@@ -297,7 +333,7 @@ extension _DownloadStorageHandlers on DownloadBloc {
             'Failed to update download settings: ${e.toString()}',
           ),
           errorType: _determineErrorType(e),
-          previousState: currentState,
+          previousState: currentState is DownloadLoaded ? currentState : null,
           stackTrace: stackTrace,
         ),
       );

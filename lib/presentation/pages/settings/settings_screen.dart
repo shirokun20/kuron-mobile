@@ -145,10 +145,31 @@ class _SettingsScreenState extends State<SettingsScreen>
         // setting never rebuilds unrelated sections.
         child: BlocBuilder<SettingsCubit, SettingsState>(
           buildWhen: (previous, current) =>
-              previous.runtimeType != current.runtimeType,
+              previous.runtimeType != current.runtimeType ||
+              (previous is SettingsLoaded &&
+                  current is SettingsLoaded &&
+                  previous.transientError != current.transientError),
           builder: (context, state) {
             if (state is SettingsLoaded) {
-              return _buildSettingsContent(context, theme, l10n);
+              final content = _buildSettingsContent(context, theme, l10n);
+              final error = state.transientError;
+              if (error == null) return content;
+              // Recoverable field-level failure: keep the full Settings
+              // body usable and surface the error above it instead of
+              // replacing everything with text.
+              return Column(
+                children: [
+                  MaterialBanner(
+                    leading: Icon(
+                      Icons.error_outline,
+                      color: theme.colorScheme.error,
+                    ),
+                    content: Text(error),
+                    actions: const [SizedBox.shrink()],
+                  ),
+                  Expanded(child: content),
+                ],
+              );
             } else if (state is SettingsError) {
               return Center(child: Text(state.getUserFriendlyMessage(l10n)));
             } else {

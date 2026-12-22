@@ -20,11 +20,18 @@ class SettingsLoaded extends SettingsState {
     required this.lastUpdated,
     this.isUpdatingDisguiseMode = false,
     this.networkSettings,
+    this.transientError,
   });
 
   final UserPreferences preferences;
   final DateTime lastUpdated;
   final bool isUpdatingDisguiseMode;
+
+  /// Recoverable failure of the last mutation (e.g. a rejected save).
+  /// Carried on the loaded state so the Settings body stays usable and
+  /// only the failed field surfaces an error; cleared by the next
+  /// successful mutation (copyWith default).
+  final String? transientError;
 
   /// App [NetworkSettings] (Iwara BYO relay toggle/template). Null when the
   /// repository is unavailable — the relay section then stays hidden.
@@ -37,6 +44,7 @@ class SettingsLoaded extends SettingsState {
   List<Object?> get props => [
     preferences,
     isUpdatingDisguiseMode,
+    transientError,
     networkSettings?.iwaraProxyEnabled,
     networkSettings?.iwaraProxyUrlTemplate,
   ];
@@ -47,6 +55,7 @@ class SettingsLoaded extends SettingsState {
     DateTime? lastUpdated,
     bool? isUpdatingDisguiseMode,
     NetworkSettings? networkSettings,
+    String? transientError,
   }) {
     return SettingsLoaded(
       preferences: preferences ?? this.preferences,
@@ -54,6 +63,9 @@ class SettingsLoaded extends SettingsState {
       isUpdatingDisguiseMode:
           isUpdatingDisguiseMode ?? this.isUpdatingDisguiseMode,
       networkSettings: networkSettings ?? this.networkSettings,
+      // Deliberately NOT `?? this.transientError`: omitting the argument
+      // clears the error, so any successful mutation resets it.
+      transientError: transientError,
     );
   }
 

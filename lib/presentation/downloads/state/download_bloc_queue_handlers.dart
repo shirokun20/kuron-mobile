@@ -98,7 +98,7 @@ extension DownloadQueueHandlers on DownloadBloc {
       );
       _logger.d('📁 DOWNLOAD_BLOC: customRoot value: $customRoot');
 
-      _settings = DownloadSettings(
+      final loadedSettings = DownloadSettings(
         maxConcurrentDownloads: userPrefs.maxConcurrentDownloads != 3
             ? userPrefs.maxConcurrentDownloads
             : remoteMaxConcurrent,
@@ -112,6 +112,57 @@ extension DownloadQueueHandlers on DownloadBloc {
         customStorageRoot: customRoot,
         pauseOnOnlineReaderOnly: userPrefs.pauseOnOnlineReaderOnly,
       );
+      // Merge whenever live fields were recorded — NOT gated on a
+      // version delta: an update that landed (and suspended on its
+      // persistence) BEFORE init started already bumped the version, so
+      // a version comparison would miss it and overwrite live values
+      // with this stale snapshot.
+      if (_liveSettingsFields.isEmpty) {
+        _settings = loadedSettings;
+      } else {
+        // Merge field-by-field so neither the touched live values nor
+        // unrelated persisted settings are discarded.
+        final live = _settings;
+        _settings = loadedSettings.copyWith(
+          maxConcurrentDownloads:
+              _liveSettingsFields.contains('maxConcurrentDownloads')
+              ? live.maxConcurrentDownloads
+              : null,
+          imageQuality: _liveSettingsFields.contains('imageQuality')
+              ? live.imageQuality
+              : null,
+          autoRetry: _liveSettingsFields.contains('autoRetry')
+              ? live.autoRetry
+              : null,
+          retryAttempts: _liveSettingsFields.contains('retryAttempts')
+              ? live.retryAttempts
+              : null,
+          retryDelay: _liveSettingsFields.contains('retryDelay')
+              ? live.retryDelay
+              : null,
+          timeoutDuration: _liveSettingsFields.contains('timeoutDuration')
+              ? live.timeoutDuration
+              : null,
+          enableNotifications:
+              _liveSettingsFields.contains('enableNotifications')
+              ? live.enableNotifications
+              : null,
+          wifiOnly: _liveSettingsFields.contains('wifiOnly')
+              ? live.wifiOnly
+              : null,
+          customStorageRoot: _liveSettingsFields.contains('customStorageRoot')
+              ? live.customStorageRoot
+              : null,
+          clearCustomStorageRoot:
+              _liveSettingsFields.contains('customStorageRoot') &&
+              live.customStorageRoot == null,
+          pauseOnOnlineReaderOnly:
+              _liveSettingsFields.contains('pauseOnOnlineReaderOnly')
+              ? live.pauseOnOnlineReaderOnly
+              : null,
+        );
+        _liveSettingsFields.clear();
+      }
       _logger.d(
         '📁 DOWNLOAD_BLOC: DownloadSettings created with customStorageRoot: ${_settings.customStorageRoot}',
       );
@@ -734,7 +785,12 @@ extension DownloadQueueHandlers on DownloadBloc {
       );
       _logger.d('📁 DOWNLOAD_BLOC: customRoot value on refresh: $customRoot');
 
-      _settings = _settings.copyWith(customStorageRoot: customRoot);
+      _settings = _settings.copyWith(
+        customStorageRoot: customRoot,
+        // copyWith(customStorageRoot: null) keeps the old root; a reset
+        // must clear it live or the next start uses the stale folder.
+        clearCustomStorageRoot: customRoot == null,
+      );
       _logger.d(
         '📁 DOWNLOAD_BLOC: Updated _settings.customStorageRoot: ${_settings.customStorageRoot}',
       );
@@ -745,6 +801,9 @@ extension DownloadQueueHandlers on DownloadBloc {
         emit(
           currentState.copyWith(
             downloads: downloads,
+            // Publish the refreshed _settings: currentState.settings is
+            // the pre-refresh snapshot holding the stale root.
+            settings: _settings,
             lastUpdated: DateTime.now(),
           ),
         );

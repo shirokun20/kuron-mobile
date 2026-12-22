@@ -72,7 +72,9 @@ class _AiSettingsBody extends StatelessWidget {
                 onTap: () => Navigator.push(
                   context,
                   MaterialPageRoute<void>(
-                    builder: (_) => const ProviderManagerScreen(),
+                    // Share this route's cubit: the new route is not
+                    // under this BlocProvider, so pass it explicitly.
+                    builder: (_) => ProviderManagerScreen(cubit: cubit),
                   ),
                 ),
               ),

@@ -978,7 +978,7 @@ Future<void> _installSourceFromLink(
     builder: (_) => const _SourceLinkInputDialog(),
   );
 
-  if (link == null || link.isEmpty) return;
+  if (link == null || link.isEmpty || !context.mounted) return;
 
   messenger.hideCurrentSnackBar();
   messenger.showSnackBar(
@@ -987,8 +987,6 @@ Future<void> _installSourceFromLink(
       duration: const Duration(seconds: 10),
     ),
   );
-
-  if (!context.mounted) return;
 
   try {
     final installer = _resolveInstaller(context, service);
@@ -1070,6 +1068,7 @@ Future<void> _installSourceFromLink(
       await cubit.loadInstalledMetadata();
     }
 
+    if (!context.mounted) return;
     messenger.hideCurrentSnackBar();
     if (result.isAllSuccess) {
       final message = result.installed.length == 1
@@ -1120,7 +1119,7 @@ Future<void> _installSourceFromZip(
     final bytes = await KuronNative.instance.pickBinaryFile(
       mimeType: 'application/zip',
     );
-    if (bytes == null || bytes.isEmpty) {
+    if (bytes == null || bytes.isEmpty || !context.mounted) {
       return;
     }
 
@@ -1132,12 +1131,11 @@ Future<void> _installSourceFromZip(
       ),
     );
 
-    if (!context.mounted) return;
-
     final installer = _resolveInstaller(context, service);
     final sourceCubit = context.read<SourceCubit>();
     final cubit = _resolveOptionalInstallerCubit(context, installerCubit);
     final plan = await installer.inspectZip(bytes);
+    if (!context.mounted) return;
     List<SourceInstallCandidate> candidates;
 
     if (plan is SourceInstallSelectionPlan) {
@@ -1149,6 +1147,7 @@ Future<void> _installSourceFromZip(
         installerCubit: cubit,
       );
       if (selectedEntries.isEmpty) {
+        if (!context.mounted) return;
         messenger.hideCurrentSnackBar();
         return;
       }
@@ -1160,11 +1159,13 @@ Future<void> _installSourceFromZip(
           (e) => (sourceId: e.id, manifestUrl: plan.manifestUrl),
         ),
       );
+      if (!context.mounted) return;
       if (!conflictOk) {
         messenger.hideCurrentSnackBar();
         return;
       }
       candidates = await installer.resolveSelection(plan, selectedEntries);
+      if (!context.mounted) return;
     } else if (plan is SourceInstallDirectPlan) {
       candidates = plan.candidates;
     } else {
@@ -1197,6 +1198,7 @@ Future<void> _installSourceFromZip(
       // re-rank the installed list): trigger an observable rebuild now
       // instead of waiting for an unrelated state change.
       sourceCubit.refreshSources();
+      if (!context.mounted) return;
       messenger.hideCurrentSnackBar();
       return;
     }
@@ -1212,6 +1214,7 @@ Future<void> _installSourceFromZip(
       await cubit.loadInstalledMetadata();
     }
 
+    if (!context.mounted) return;
     messenger.hideCurrentSnackBar();
     if (result.isAllSuccess) {
       final message = result.installed.length == 1

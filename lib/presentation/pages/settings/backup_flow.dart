@@ -60,8 +60,13 @@ Future<T?> runBackupProgressFlow<T>({
   }) => notif?.localize(key, args: args, fallback: fallback) ?? fallback;
   T? result;
   Object? failure;
-  var finished = false;
-  BuildContext? dialogContext;
+  // Checked inside the dialog builder: a task that settled before the
+  // builder first ran must pop/skip its dialog immediately.
+  var taskSettled = false;
+  // Set in finally BEFORE dispose (and before any showDialog throw can
+  // propagate): progress callbacks from a still-running task must never
+  // write into the disposed notifier.
+  var notifierDisposed = false;
 
   unawaited(
     notif?.showTaskProgress(
@@ -77,17 +82,27 @@ Future<T?> runBackupProgressFlow<T>({
     ),
   );
 
+  Route<dynamic>? dialogRoute;
+  NavigatorState? dialogNavigator;
+
   void closeProgressDialog() {
-    final ctx = dialogContext;
-    if (ctx == null) return;
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (ctx.mounted) Navigator.of(ctx, rootNavigator: true).pop();
-    });
+    final route = dialogRoute;
+    final navigator = dialogNavigator;
+    if (route == null || navigator == null) return;
+    // Remove THIS dialog's route wherever it sits: pop it when current,
+    // removeRoute when another modal covers it — never strand the
+    // non-dismissable dialog, never pop the covering route instead.
+    if (!route.isActive) return;
+    if (route.isCurrent) {
+      navigator.pop();
+    } else {
+      navigator.removeRoute(route);
+    }
   }
 
   void settle(T? value, Object? error) {
-    if (finished) return;
-    finished = true;
+    if (taskSettled) return;
+    taskSettled = true;
     result = value;
     failure = error;
     if (error == null) {
@@ -124,8 +139,13 @@ Future<T?> runBackupProgressFlow<T>({
     closeProgressDialog();
   }
 
-  unawaited(
-    run((cat, done, total) {
+  // Task-owned: the progress notifier lives until [run] settles, even if
+  // its dialog route is gone first — the callback may still emit.
+  // Future.sync funnels a synchronous throw from [run] into the same
+  // onError/settle path instead of bypassing disposal and route removal.
+  final runFuture = Future<T>.sync(
+    () => run((cat, done, total) {
+      if (taskSettled || notifierDisposed) return;
       progress.value = (cat, done, total);
       final label = labels[cat] ?? cat;
       final pct = total > 0 ? ((done / total) * 100).round().clamp(0, 100) : 0;
@@ -147,34 +167,48 @@ Future<T?> runBackupProgressFlow<T>({
           indeterminate: total == 0,
         ),
       );
-    }).then((v) => settle(v, null), onError: (Object e) => settle(null, e)),
-  );
+    }),
+  ).then((v) => settle(v, null), onError: (Object e) => settle(null, e));
 
-  await showDialog<void>(
-    context: context,
-    barrierDismissible: false,
-    builder: (ctx) {
-      dialogContext = ctx;
-      if (finished) closeProgressDialog();
-      return ValueListenableBuilder<(String, int, int)>(
-        valueListenable: progress,
-        builder: (_, p, _) => AlertDialog(
-          title: Text(title),
-          content: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              LinearProgressIndicator(
-                value: p.$3 == 0 ? null : (p.$2 / p.$3).clamp(0.0, 1.0),
-              ),
-              const SizedBox(height: 12),
-              Text('${labels[p.$1] ?? p.$1}: ${p.$2}/${p.$3}'),
-            ],
+  // Route creation itself lives inside the try: if showDialog throws
+  // synchronously (dead context), the finally still disposes.
+  Future<void>? dialogFuture;
+  try {
+    dialogFuture = showDialog<void>(
+      context: context,
+      barrierDismissible: false,
+      builder: (ctx) {
+        dialogRoute = ModalRoute.of(ctx);
+        dialogNavigator = Navigator.of(ctx, rootNavigator: true);
+        if (taskSettled) closeProgressDialog();
+        return ValueListenableBuilder<(String, int, int)>(
+          valueListenable: progress,
+          builder: (_, p, _) => AlertDialog(
+            title: Text(title),
+            content: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                LinearProgressIndicator(
+                  value: p.$3 == 0 ? null : (p.$2 / p.$3).clamp(0.0, 1.0),
+                ),
+                const SizedBox(height: 12),
+                Text('${labels[p.$1] ?? p.$1}: ${p.$2}/${p.$3}'),
+              ],
+            ),
           ),
-        ),
-      );
-    },
-  );
-  progress.dispose();
+        );
+      },
+    );
+    // Dispose strictly after BOTH task settlement and dialog close, and
+    // always attempt route removal in finally: a synchronous throw, an
+    // error path, or an early dismissal must never bypass either.
+    await dialogFuture;
+    await runFuture;
+  } finally {
+    notifierDisposed = true;
+    closeProgressDialog();
+    progress.dispose();
+  }
   if (!context.mounted) return null;
   final error = failure;
   if (error != null) {

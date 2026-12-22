@@ -44,6 +44,16 @@ class _GatedPreferencesService extends PreferencesService {
   }
 }
 
+/// PreferencesService whose scoped clear always fails.
+class _ThrowingClearService extends PreferencesService {
+  // ignore: use_super_parameters -- super positional is the private `_prefs`.
+  _ThrowingClearService(SharedPreferences prefs, {Logger? logger})
+    : super(prefs, logger: logger);
+
+  @override
+  Future<void> clear() async => throw StateError('clear failed');
+}
+
 /// PreferencesService whose first [getUserPreferences] captures a snapshot,
 /// then suspends — simulating a slow startup load that returns stale data.
 class _GatedLoadPreferencesService extends PreferencesService {
@@ -83,6 +93,7 @@ class _FakeSettingsRepository implements SettingsRepository {
   );
 
   bool gateNextUpdate = false;
+  bool throwOnUpdate = false;
   final List<Completer<void>> _gates = [];
 
   void releaseGates() {
@@ -97,6 +108,7 @@ class _FakeSettingsRepository implements SettingsRepository {
 
   @override
   Future<void> updateNetworkSettings(NetworkSettings settings) async {
+    if (throwOnUpdate) throw StateError('relay write rejected');
     if (gateNextUpdate) {
       gateNextUpdate = false;
       final gate = Completer<void>();
@@ -229,29 +241,42 @@ void main() {
     expect(emissions, isEmpty, reason: 'nothing may emit after close');
   });
 
-  test('valid mutation recovers cleanly after SettingsError', () async {
-    SharedPreferences.setMockInitialValues({});
-    final prefs = await SharedPreferences.getInstance();
-    final service = _GatedPreferencesService(prefs, logger: quietLogger);
-    final cubit = await freshCubit(service);
-    addTearDown(cubit.close);
+  test(
+    'failed save keeps loaded state with a recoverable field error',
+    () async {
+      SharedPreferences.setMockInitialValues({});
+      final prefs = await SharedPreferences.getInstance();
+      final service = _GatedPreferencesService(prefs, logger: quietLogger);
+      final cubit = await freshCubit(service);
+      addTearDown(cubit.close);
 
-    service.throwNextSave = true;
-    await cubit.updateBlurThumbnails(false);
-    expect(cubit.state, isA<SettingsError>());
+      service.throwNextSave = true;
+      await cubit.updateBlurThumbnails(false);
 
-    // The next valid queued mutation must not be silently skipped: the
-    // cubit recovers from the error state and applies it.
-    await cubit.updateShowTitles(false);
+      // The whole Settings body must not be replaced by a text-only error:
+      // the last good preferences stay loaded and the failure rides along
+      // as a transient, field-level error.
+      final failed = cubit.state;
+      expect(failed, isA<SettingsLoaded>());
+      final failedLoaded = failed as SettingsLoaded;
+      expect(failedLoaded.transientError, isNotNull);
+      expect(failedLoaded.preferences.blurThumbnails, isTrue);
 
-    final recovered = cubit.state;
-    expect(recovered, isA<SettingsLoaded>());
-    expect((recovered as SettingsLoaded).preferences.showTitles, isFalse);
-    expect(recovered.preferences.blurThumbnails, isTrue);
+      // The next valid queued mutation must not be silently skipped: it
+      // applies onto the preserved loaded state and clears the error.
+      await cubit.updateShowTitles(false);
 
-    final persisted = await service.getUserPreferences();
-    expect(persisted.showTitles, isFalse);
-  });
+      final recovered = cubit.state;
+      expect(recovered, isA<SettingsLoaded>());
+      final recoveredLoaded = recovered as SettingsLoaded;
+      expect(recoveredLoaded.preferences.showTitles, isFalse);
+      expect(recoveredLoaded.preferences.blurThumbnails, isTrue);
+      expect(recoveredLoaded.transientError, isNull);
+
+      final persisted = await service.getUserPreferences();
+      expect(persisted.showTitles, isFalse);
+    },
+  );
 
   test('reload waits for the in-flight mutation queue', () async {
     SharedPreferences.setMockInitialValues({});
@@ -308,6 +333,62 @@ void main() {
     service.releaseGates();
     await Future.wait([pendingBlur, pendingImport]);
     expect(importCompleted, isTrue);
+  });
+
+  test('resetToDefaults also clears relay preferences', () async {
+    SharedPreferences.setMockInitialValues({});
+    final prefs = await SharedPreferences.getInstance();
+    final service = _GatedPreferencesService(prefs, logger: quietLogger);
+    final repository = _FakeSettingsRepository()
+      ..stored = const NetworkSettings(
+        connectionTimeout: 45,
+        readTimeout: 30,
+        maxRetries: 3,
+        useProxy: false,
+        iwaraProxyEnabled: true,
+        iwaraProxyUrlTemplate: 'https://relay.example/view?url={url}',
+      );
+    final cubit = await freshCubit(service, repository: repository);
+    addTearDown(cubit.close);
+
+    expect(await cubit.resetToDefaults(), isTrue);
+
+    expect(repository.stored.iwaraProxyEnabled, isFalse);
+    expect(repository.stored.iwaraProxyUrlTemplate, isNull);
+    // Unrelated network fields survive the relay reset.
+    expect(repository.stored.connectionTimeout, 45);
+
+    final loaded = cubit.state as SettingsLoaded;
+    expect(loaded.networkSettings?.iwaraProxyEnabled, isFalse);
+    expect(loaded.networkSettings?.iwaraProxyUrlTemplate, isNull);
+  });
+
+  test(
+    'resetToDefaults returns false when the relay write is rejected',
+    () async {
+      SharedPreferences.setMockInitialValues({});
+      final prefs = await SharedPreferences.getInstance();
+      final service = _GatedPreferencesService(prefs, logger: quietLogger);
+      final repository = _FakeSettingsRepository()..throwOnUpdate = true;
+      final cubit = await freshCubit(service, repository: repository);
+      addTearDown(cubit.close);
+
+      // The relay write is part of the reset: its rejection must fail the
+      // whole reset instead of silently reporting success.
+      expect(await cubit.resetToDefaults(), isFalse);
+    },
+  );
+
+  test('resetToDefaults returns false when the reset fails', () async {
+    SharedPreferences.setMockInitialValues({});
+    final prefs = await SharedPreferences.getInstance();
+    final service = _ThrowingClearService(prefs, logger: quietLogger);
+    final cubit = await freshCubit(service);
+    addTearDown(cubit.close);
+
+    // Callers must gate DownloadBloc-defaults dispatch on this bool:
+    // a caught failure must report false, never "success".
+    expect(await cubit.resetToDefaults(), isFalse);
   });
 
   test('delayed startup snapshot never overwrites a queued reload', () async {

@@ -126,7 +126,7 @@ class DownloadBloc extends Bloc<DownloadEvent, DownloadBlocState> {
   final RemoteConfigService _remoteConfigService;
   final AppLocalizations? _appLocalizations;
   final DownloadManager
-      _downloadManager; // Use instance variable instead of singleton directly
+  _downloadManager; // Use instance variable instead of singleton directly
   final ContentSourceRegistry? _contentSourceRegistry;
   final NativePdfReaderService? _nativePdfReaderService;
 
@@ -171,6 +171,11 @@ class DownloadBloc extends Bloc<DownloadEvent, DownloadBlocState> {
   }
 
   DownloadSettings _settings = DownloadSettings.defaultSettings();
+
+  /// Fields a live settings update touched since init started; init
+  /// merges these over its persisted snapshot instead of discarding
+  /// either side.
+  final Set<String> _liveSettingsFields = {};
   final Map<String, DownloadTask> _activeTasks = {};
   // Reader-driven auto-pause (1.1/1.3): contents the bloc itself paused on
   // reader entry. User-paused contents are never added here and never resumed.

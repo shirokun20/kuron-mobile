@@ -1,5 +1,6 @@
 import 'dart:convert';
 import 'dart:io';
+
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:logger/logger.dart';
@@ -21,8 +22,8 @@ class SettingsRepositoryImpl implements SettingsRepository {
     required this.databaseHelper,
     FlutterSecureStorage? secureStorage,
     Logger? logger,
-  })  : _secureStorage = secureStorage ?? const FlutterSecureStorage(),
-        _logger = logger ?? Logger();
+  }) : _secureStorage = secureStorage ?? const FlutterSecureStorage(),
+       _logger = logger ?? Logger();
 
   final SharedPreferences sharedPreferences;
   final NativeBackupService nativeBackupService;
@@ -80,8 +81,11 @@ class SettingsRepositoryImpl implements SettingsRepository {
       await updateUserPreferences(defaultPreferences);
       return defaultPreferences;
     } catch (e, stackTrace) {
-      _logger.e('Failed to get user preferences',
-          error: e, stackTrace: stackTrace);
+      _logger.e(
+        'Failed to get user preferences',
+        error: e,
+        stackTrace: stackTrace,
+      );
       return const UserPreferences();
     }
   }
@@ -96,8 +100,11 @@ class SettingsRepositoryImpl implements SettingsRepository {
 
       _logger.d('User preferences updated successfully');
     } catch (e, stackTrace) {
-      _logger.e('Failed to update user preferences',
-          error: e, stackTrace: stackTrace);
+      _logger.e(
+        'Failed to update user preferences',
+        error: e,
+        stackTrace: stackTrace,
+      );
       rethrow;
     }
   }
@@ -113,8 +120,11 @@ class SettingsRepositoryImpl implements SettingsRepository {
       _logger.d('Preferences reset to defaults');
       return defaultPreferences;
     } catch (e, stackTrace) {
-      _logger.e('Failed to reset preferences',
-          error: e, stackTrace: stackTrace);
+      _logger.e(
+        'Failed to reset preferences',
+        error: e,
+        stackTrace: stackTrace,
+      );
       rethrow;
     }
   }
@@ -128,8 +138,11 @@ class SettingsRepositoryImpl implements SettingsRepository {
       }
       return defaultValue;
     } catch (e, stackTrace) {
-      _logger.e('Failed to get preference: $key',
-          error: e, stackTrace: stackTrace);
+      _logger.e(
+        'Failed to get preference: $key',
+        error: e,
+        stackTrace: stackTrace,
+      );
       return defaultValue;
     }
   }
@@ -154,8 +167,11 @@ class SettingsRepositoryImpl implements SettingsRepository {
 
       _logger.d('Set preference: $key = $value');
     } catch (e, stackTrace) {
-      _logger.e('Failed to set preference: $key',
-          error: e, stackTrace: stackTrace);
+      _logger.e(
+        'Failed to set preference: $key',
+        error: e,
+        stackTrace: stackTrace,
+      );
       rethrow;
     }
   }
@@ -166,8 +182,11 @@ class SettingsRepositoryImpl implements SettingsRepository {
       await sharedPreferences.remove(key);
       _logger.d('Removed preference: $key');
     } catch (e, stackTrace) {
-      _logger.e('Failed to remove preference: $key',
-          error: e, stackTrace: stackTrace);
+      _logger.e(
+        'Failed to remove preference: $key',
+        error: e,
+        stackTrace: stackTrace,
+      );
       rethrow;
     }
   }
@@ -177,8 +196,11 @@ class SettingsRepositoryImpl implements SettingsRepository {
     try {
       return sharedPreferences.containsKey(key);
     } catch (e, stackTrace) {
-      _logger.e('Failed to check preference: $key',
-          error: e, stackTrace: stackTrace);
+      _logger.e(
+        'Failed to check preference: $key',
+        error: e,
+        stackTrace: stackTrace,
+      );
       return false;
     }
   }
@@ -213,8 +235,11 @@ class SettingsRepositoryImpl implements SettingsRepository {
       await updateThemeSettings(defaultSettings);
       return defaultSettings;
     } catch (e, stackTrace) {
-      _logger.e('Failed to get theme settings',
-          error: e, stackTrace: stackTrace);
+      _logger.e(
+        'Failed to get theme settings',
+        error: e,
+        stackTrace: stackTrace,
+      );
       return const ThemeSettings(
         currentTheme: 'system',
         useSystemTheme: true,
@@ -240,8 +265,11 @@ class SettingsRepositoryImpl implements SettingsRepository {
       await sharedPreferences.setString(_themeSettingsKey, jsonEncode(json));
       _logger.d('Theme settings updated');
     } catch (e, stackTrace) {
-      _logger.e('Failed to update theme settings',
-          error: e, stackTrace: stackTrace);
+      _logger.e(
+        'Failed to update theme settings',
+        error: e,
+        stackTrace: stackTrace,
+      );
       rethrow;
     }
   }
@@ -289,8 +317,11 @@ class SettingsRepositoryImpl implements SettingsRepository {
         ),
       ];
     } catch (e, stackTrace) {
-      _logger.e('Failed to get available themes',
-          error: e, stackTrace: stackTrace);
+      _logger.e(
+        'Failed to get available themes',
+        error: e,
+        stackTrace: stackTrace,
+      );
       return [];
     }
   }
@@ -304,15 +335,17 @@ class SettingsRepositoryImpl implements SettingsRepository {
       customThemes.add(theme);
 
       final json = customThemes
-          .map((t) => {
-                'id': t.id,
-                'name': t.name,
-                'primaryColor': t.primaryColor,
-                'secondaryColor': t.secondaryColor,
-                'backgroundColor': t.backgroundColor,
-                'surfaceColor': t.surfaceColor,
-                'createdAt': t.createdAt.toIso8601String(),
-              })
+          .map(
+            (t) => {
+              'id': t.id,
+              'name': t.name,
+              'primaryColor': t.primaryColor,
+              'secondaryColor': t.secondaryColor,
+              'backgroundColor': t.backgroundColor,
+              'surfaceColor': t.surfaceColor,
+              'createdAt': t.createdAt.toIso8601String(),
+            },
+          )
           .toList();
 
       await sharedPreferences.setString(_customThemesKey, jsonEncode(json));
@@ -320,8 +353,11 @@ class SettingsRepositoryImpl implements SettingsRepository {
       _logger.d('Custom theme created');
       return theme;
     } catch (e, stackTrace) {
-      _logger.e('Failed to create custom theme',
-          error: e, stackTrace: stackTrace);
+      _logger.e(
+        'Failed to create custom theme',
+        error: e,
+        stackTrace: stackTrace,
+      );
       rethrow;
     }
   }
@@ -335,23 +371,28 @@ class SettingsRepositoryImpl implements SettingsRepository {
       customThemes.removeWhere((theme) => theme.id == themeId);
 
       final json = customThemes
-          .map((t) => {
-                'id': t.id,
-                'name': t.name,
-                'primaryColor': t.primaryColor,
-                'secondaryColor': t.secondaryColor,
-                'backgroundColor': t.backgroundColor,
-                'surfaceColor': t.surfaceColor,
-                'createdAt': t.createdAt.toIso8601String(),
-              })
+          .map(
+            (t) => {
+              'id': t.id,
+              'name': t.name,
+              'primaryColor': t.primaryColor,
+              'secondaryColor': t.secondaryColor,
+              'backgroundColor': t.backgroundColor,
+              'surfaceColor': t.surfaceColor,
+              'createdAt': t.createdAt.toIso8601String(),
+            },
+          )
           .toList();
 
       await sharedPreferences.setString(_customThemesKey, jsonEncode(json));
 
       _logger.d('Custom theme deleted');
     } catch (e, stackTrace) {
-      _logger.e('Failed to delete custom theme',
-          error: e, stackTrace: stackTrace);
+      _logger.e(
+        'Failed to delete custom theme',
+        error: e,
+        stackTrace: stackTrace,
+      );
       rethrow;
     }
   }
@@ -363,21 +404,26 @@ class SettingsRepositoryImpl implements SettingsRepository {
       if (jsonString != null) {
         final json = jsonDecode(jsonString) as List;
         return json
-            .map((item) => CustomTheme(
-                  id: item['id'],
-                  name: item['name'],
-                  primaryColor: item['primaryColor'],
-                  secondaryColor: item['secondaryColor'],
-                  backgroundColor: item['backgroundColor'],
-                  surfaceColor: item['surfaceColor'],
-                  createdAt: DateTime.parse(item['createdAt']),
-                ))
+            .map(
+              (item) => CustomTheme(
+                id: item['id'],
+                name: item['name'],
+                primaryColor: item['primaryColor'],
+                secondaryColor: item['secondaryColor'],
+                backgroundColor: item['backgroundColor'],
+                surfaceColor: item['surfaceColor'],
+                createdAt: DateTime.parse(item['createdAt']),
+              ),
+            )
             .toList();
       }
       return [];
     } catch (e, stackTrace) {
-      _logger.e('Failed to get custom themes',
-          error: e, stackTrace: stackTrace);
+      _logger.e(
+        'Failed to get custom themes',
+        error: e,
+        stackTrace: stackTrace,
+      );
       return [];
     }
   }
@@ -426,19 +472,18 @@ class SettingsRepositoryImpl implements SettingsRepository {
         keepScreenOn: false,
         showSystemUI: true,
         useVolumeKeys: false,
-        tapZones: TapZones(
-          leftZone: true,
-          rightZone: true,
-          centerZone: true,
-        ),
+        tapZones: TapZones(leftZone: true, rightZone: true, centerZone: true),
         preloadPages: 3,
       );
 
       await updateReaderSettingsEntity(defaultSettings);
       return defaultSettings;
     } catch (e, stackTrace) {
-      _logger.e('Failed to get reader settings',
-          error: e, stackTrace: stackTrace);
+      _logger.e(
+        'Failed to get reader settings',
+        error: e,
+        stackTrace: stackTrace,
+      );
       return const ReaderSettingsEntity(
         readingDirection: ReadingDirection.leftToRight,
         pageTransition: PageTransition.slide,
@@ -446,11 +491,7 @@ class SettingsRepositoryImpl implements SettingsRepository {
         keepScreenOn: false,
         showSystemUI: true,
         useVolumeKeys: false,
-        tapZones: TapZones(
-          leftZone: true,
-          rightZone: true,
-          centerZone: true,
-        ),
+        tapZones: TapZones(leftZone: true, rightZone: true, centerZone: true),
         preloadPages: 3,
       );
     }
@@ -478,11 +519,16 @@ class SettingsRepositoryImpl implements SettingsRepository {
       };
 
       await sharedPreferences.setString(
-          _readerSettingsEntityKey, jsonEncode(json));
+        _readerSettingsEntityKey,
+        jsonEncode(json),
+      );
       _logger.d('Reader settings updated');
     } catch (e, stackTrace) {
-      _logger.e('Failed to update reader settings',
-          error: e, stackTrace: stackTrace);
+      _logger.e(
+        'Failed to update reader settings',
+        error: e,
+        stackTrace: stackTrace,
+      );
       rethrow;
     }
   }
@@ -525,8 +571,11 @@ class SettingsRepositoryImpl implements SettingsRepository {
       await updateDownloadSettings(defaultSettings);
       return defaultSettings;
     } catch (e, stackTrace) {
-      _logger.e('Failed to get download settings',
-          error: e, stackTrace: stackTrace);
+      _logger.e(
+        'Failed to get download settings',
+        error: e,
+        stackTrace: stackTrace,
+      );
       return const DownloadSettings(
         maxConcurrentDownloads: 3,
         autoRetryFailed: true,
@@ -555,8 +604,11 @@ class SettingsRepositoryImpl implements SettingsRepository {
       await sharedPreferences.setString(_downloadSettingsKey, jsonEncode(json));
       _logger.d('Download settings updated');
     } catch (e, stackTrace) {
-      _logger.e('Failed to update download settings',
-          error: e, stackTrace: stackTrace);
+      _logger.e(
+        'Failed to update download settings',
+        error: e,
+        stackTrace: stackTrace,
+      );
       rethrow;
     }
   }
@@ -592,8 +644,11 @@ class SettingsRepositoryImpl implements SettingsRepository {
       await updatePrivacySettings(defaultSettings);
       return defaultSettings;
     } catch (e, stackTrace) {
-      _logger.e('Failed to get privacy settings',
-          error: e, stackTrace: stackTrace);
+      _logger.e(
+        'Failed to get privacy settings',
+        error: e,
+        stackTrace: stackTrace,
+      );
       return const PrivacySettings(
         hideFromRecents: false,
         requireAuthentication: false,
@@ -620,8 +675,11 @@ class SettingsRepositoryImpl implements SettingsRepository {
       await sharedPreferences.setString(_privacySettingsKey, jsonEncode(json));
       _logger.d('Privacy settings updated');
     } catch (e, stackTrace) {
-      _logger.e('Failed to update privacy settings',
-          error: e, stackTrace: stackTrace);
+      _logger.e(
+        'Failed to update privacy settings',
+        error: e,
+        stackTrace: stackTrace,
+      );
       rethrow;
     }
   }
@@ -656,8 +714,11 @@ class SettingsRepositoryImpl implements SettingsRepository {
       await updateContentFilterSettings(defaultSettings);
       return defaultSettings;
     } catch (e, stackTrace) {
-      _logger.e('Failed to get content filter settings',
-          error: e, stackTrace: stackTrace);
+      _logger.e(
+        'Failed to get content filter settings',
+        error: e,
+        stackTrace: stackTrace,
+      );
       return const ContentFilterSettings(
         showNsfwContent: true,
         blacklistedTags: [],
@@ -669,7 +730,8 @@ class SettingsRepositoryImpl implements SettingsRepository {
 
   @override
   Future<void> updateContentFilterSettings(
-      ContentFilterSettings settings) async {
+    ContentFilterSettings settings,
+  ) async {
     try {
       _logger.d('Updating content filter settings');
 
@@ -682,11 +744,16 @@ class SettingsRepositoryImpl implements SettingsRepository {
       };
 
       await sharedPreferences.setString(
-          _contentFilterSettingsKey, jsonEncode(json));
+        _contentFilterSettingsKey,
+        jsonEncode(json),
+      );
       _logger.d('Content filter settings updated');
     } catch (e, stackTrace) {
-      _logger.e('Failed to update content filter settings',
-          error: e, stackTrace: stackTrace);
+      _logger.e(
+        'Failed to update content filter settings',
+        error: e,
+        stackTrace: stackTrace,
+      );
       rethrow;
     }
   }
@@ -723,8 +790,11 @@ class SettingsRepositoryImpl implements SettingsRepository {
       await updateNetworkSettings(defaultSettings);
       return defaultSettings;
     } catch (e, stackTrace) {
-      _logger.e('Failed to get network settings',
-          error: e, stackTrace: stackTrace);
+      _logger.e(
+        'Failed to get network settings',
+        error: e,
+        stackTrace: stackTrace,
+      );
       return const NetworkSettings(
         connectionTimeout: 30,
         readTimeout: 30,
@@ -749,11 +819,23 @@ class SettingsRepositoryImpl implements SettingsRepository {
         'iwaraProxyUrlTemplate': settings.iwaraProxyUrlTemplate,
       };
 
-      await sharedPreferences.setString(_networkSettingsKey, jsonEncode(json));
+      final written = await sharedPreferences.setString(
+        _networkSettingsKey,
+        jsonEncode(json),
+      );
+      if (!written) {
+        // SharedPreferences reports write rejection as `false`, not by
+        // throwing: surface it so Reset All can never report success
+        // for a relay write that did not land.
+        throw StateError('Failed to persist network settings');
+      }
       _logger.d('Network settings updated');
     } catch (e, stackTrace) {
-      _logger.e('Failed to update network settings',
-          error: e, stackTrace: stackTrace);
+      _logger.e(
+        'Failed to update network settings',
+        error: e,
+        stackTrace: stackTrace,
+      );
       rethrow;
     }
   }
@@ -768,8 +850,11 @@ class SettingsRepositoryImpl implements SettingsRepository {
         responseTime: 50,
       );
     } catch (e, stackTrace) {
-      _logger.e('Failed to test network connection',
-          error: e, stackTrace: stackTrace);
+      _logger.e(
+        'Failed to test network connection',
+        error: e,
+        stackTrace: stackTrace,
+      );
       return NetworkStatus(
         isConnected: false,
         connectionType: 'None',
@@ -784,8 +869,9 @@ class SettingsRepositoryImpl implements SettingsRepository {
     try {
       _logger.d('Getting proxy settings');
 
-      String? securePassword =
-          await _secureStorage.read(key: _proxyPasswordKey);
+      String? securePassword = await _secureStorage.read(
+        key: _proxyPasswordKey,
+      );
 
       final jsonString = sharedPreferences.getString(_proxySettingsKey);
       if (jsonString != null) {
@@ -798,12 +884,16 @@ class SettingsRepositoryImpl implements SettingsRepository {
               legacyPassword.isNotEmpty &&
               securePassword == null) {
             await _secureStorage.write(
-                key: _proxyPasswordKey, value: legacyPassword);
+              key: _proxyPasswordKey,
+              value: legacyPassword,
+            );
             securePassword = legacyPassword;
           }
           json.remove('password');
           await sharedPreferences.setString(
-              _proxySettingsKey, jsonEncode(json));
+            _proxySettingsKey,
+            jsonEncode(json),
+          );
         }
 
         return ProxySettings(
@@ -819,21 +909,20 @@ class SettingsRepositoryImpl implements SettingsRepository {
       // Return default proxy settings. NOTE: persist prefs JSON only — never
       // touch secure storage here, or a surviving keychain password (prefs
       // lost, e.g. reinstall) would be silently destroyed on first read.
-      const defaultSettings = ProxySettings(
-        enabled: false,
-        type: 'HTTP',
-      );
+      const defaultSettings = ProxySettings(enabled: false, type: 'HTTP');
 
-      await sharedPreferences.setString(_proxySettingsKey,
-          jsonEncode({'enabled': false, 'type': 'HTTP'}));
+      await sharedPreferences.setString(
+        _proxySettingsKey,
+        jsonEncode({'enabled': false, 'type': 'HTTP'}),
+      );
       return defaultSettings;
     } catch (e, stackTrace) {
-      _logger.e('Failed to get proxy settings',
-          error: e, stackTrace: stackTrace);
-      return const ProxySettings(
-        enabled: false,
-        type: 'HTTP',
+      _logger.e(
+        'Failed to get proxy settings',
+        error: e,
+        stackTrace: stackTrace,
       );
+      return const ProxySettings(enabled: false, type: 'HTTP');
     }
   }
 
@@ -844,7 +933,9 @@ class SettingsRepositoryImpl implements SettingsRepository {
 
       if (settings.password != null && settings.password!.isNotEmpty) {
         await _secureStorage.write(
-            key: _proxyPasswordKey, value: settings.password!);
+          key: _proxyPasswordKey,
+          value: settings.password!,
+        );
       } else {
         await _secureStorage.delete(key: _proxyPasswordKey);
       }
@@ -860,8 +951,11 @@ class SettingsRepositoryImpl implements SettingsRepository {
       await sharedPreferences.setString(_proxySettingsKey, jsonEncode(json));
       _logger.d('Proxy settings updated');
     } catch (e, stackTrace) {
-      _logger.e('Failed to update proxy settings',
-          error: e, stackTrace: stackTrace);
+      _logger.e(
+        'Failed to update proxy settings',
+        error: e,
+        stackTrace: stackTrace,
+      );
       rethrow;
     }
   }
@@ -900,8 +994,11 @@ class SettingsRepositoryImpl implements SettingsRepository {
       await updateBackupSettings(defaultSettings);
       return defaultSettings;
     } catch (e, stackTrace) {
-      _logger.e('Failed to get backup settings',
-          error: e, stackTrace: stackTrace);
+      _logger.e(
+        'Failed to get backup settings',
+        error: e,
+        stackTrace: stackTrace,
+      );
       return const BackupSettings(
         autoBackup: false,
         backupFrequency: BackupFrequency.weekly,
@@ -928,8 +1025,11 @@ class SettingsRepositoryImpl implements SettingsRepository {
       await sharedPreferences.setString(_backupSettingsKey, jsonEncode(json));
       _logger.d('Backup settings updated');
     } catch (e, stackTrace) {
-      _logger.e('Failed to update backup settings',
-          error: e, stackTrace: stackTrace);
+      _logger.e(
+        'Failed to update backup settings',
+        error: e,
+        stackTrace: stackTrace,
+      );
       rethrow;
     }
   }
@@ -940,8 +1040,11 @@ class SettingsRepositoryImpl implements SettingsRepository {
       // This would typically read from a backup history file or database
       return [];
     } catch (e, stackTrace) {
-      _logger.e('Failed to get backup history',
-          error: e, stackTrace: stackTrace);
+      _logger.e(
+        'Failed to get backup history',
+        error: e,
+        stackTrace: stackTrace,
+      );
       return [];
     }
   }
@@ -971,15 +1074,15 @@ class SettingsRepositoryImpl implements SettingsRepository {
       final xFile = XFile(zipPath);
       // Use shareXFiles to let user save/share the backup file
       await SharePlus.instance.share(
-          ShareParams(files: [xFile], text: 'Kuron Backup ${DateTime.now()}'));
+        ShareParams(files: [xFile], text: 'Kuron Backup ${DateTime.now()}'),
+      );
 
       final size = await File(zipPath).length();
 
       return BackupResult(
         success: true,
         backupId: path.basename(zipPath),
-        size:
-            size, // You might want to convert to appropriate unit or keep as bytes
+        size: size, // You might want to convert to appropriate unit or keep as bytes
       );
     } catch (e, stackTrace) {
       _logger.e('Failed to create backup', error: e, stackTrace: stackTrace);
@@ -1007,7 +1110,10 @@ class SettingsRepositoryImpl implements SettingsRepository {
       if (contentUri == null) {
         _logger.i('Restore cancelled by user');
         return const RestoreResult(
-            success: false, restoredItems: 0, error: 'Cancelled');
+          success: false,
+          restoredItems: 0,
+          error: 'Cancelled',
+        );
       }
 
       // 2. Extract Data
@@ -1041,8 +1147,11 @@ class SettingsRepositoryImpl implements SettingsRepository {
         restoredItems: 1, // Represents "1 backup restored"
       );
     } catch (e, stackTrace) {
-      _logger.e('Failed to restore from backup',
-          error: e, stackTrace: stackTrace);
+      _logger.e(
+        'Failed to restore from backup',
+        error: e,
+        stackTrace: stackTrace,
+      );
       return RestoreResult(
         success: false,
         restoredItems: 0,
@@ -1087,8 +1196,11 @@ class SettingsRepositoryImpl implements SettingsRepository {
       await updateAdvancedSettings(defaultSettings);
       return defaultSettings;
     } catch (e, stackTrace) {
-      _logger.e('Failed to get advanced settings',
-          error: e, stackTrace: stackTrace);
+      _logger.e(
+        'Failed to get advanced settings',
+        error: e,
+        stackTrace: stackTrace,
+      );
       return const AdvancedSettings(
         enableLogging: true,
         logLevel: LogLevel.info,
@@ -1117,8 +1229,11 @@ class SettingsRepositoryImpl implements SettingsRepository {
       await sharedPreferences.setString(_advancedSettingsKey, jsonEncode(json));
       _logger.d('Advanced settings updated');
     } catch (e, stackTrace) {
-      _logger.e('Failed to update advanced settings',
-          error: e, stackTrace: stackTrace);
+      _logger.e(
+        'Failed to update advanced settings',
+        error: e,
+        stackTrace: stackTrace,
+      );
       rethrow;
     }
   }
@@ -1150,8 +1265,11 @@ class SettingsRepositoryImpl implements SettingsRepository {
       await updateDebugSettings(defaultSettings);
       return defaultSettings;
     } catch (e, stackTrace) {
-      _logger.e('Failed to get debug settings',
-          error: e, stackTrace: stackTrace);
+      _logger.e(
+        'Failed to get debug settings',
+        error: e,
+        stackTrace: stackTrace,
+      );
       return const DebugSettings(
         showDebugInfo: false,
         enableTestMode: false,
@@ -1176,8 +1294,11 @@ class SettingsRepositoryImpl implements SettingsRepository {
       await sharedPreferences.setString(_debugSettingsKey, jsonEncode(json));
       _logger.d('Debug settings updated');
     } catch (e, stackTrace) {
-      _logger.e('Failed to update debug settings',
-          error: e, stackTrace: stackTrace);
+      _logger.e(
+        'Failed to update debug settings',
+        error: e,
+        stackTrace: stackTrace,
+      );
       rethrow;
     }
   }
@@ -1190,7 +1311,8 @@ class SettingsRepositoryImpl implements SettingsRepository {
   }) async {
     try {
       _logger.i(
-          'Clearing app data (keepSettings: $keepSettings, keepFavorites: $keepFavorites, keepHistory: $keepHistory)');
+        'Clearing app data (keepSettings: $keepSettings, keepFavorites: $keepFavorites, keepHistory: $keepHistory)',
+      );
 
       int clearedItems = 0;
 
@@ -1237,24 +1359,32 @@ class SettingsRepositoryImpl implements SettingsRepository {
 
       // Export all settings
       data['userPreferences'] = (await getUserPreferences()).toJson();
-      data['themeSettings'] =
-          jsonDecode(sharedPreferences.getString(_themeSettingsKey) ?? '{}');
+      data['themeSettings'] = jsonDecode(
+        sharedPreferences.getString(_themeSettingsKey) ?? '{}',
+      );
       data['ReaderSettingsEntity'] = jsonDecode(
-          sharedPreferences.getString(_readerSettingsEntityKey) ?? '{}');
-      data['downloadSettings'] =
-          jsonDecode(sharedPreferences.getString(_downloadSettingsKey) ?? '{}');
-      data['privacySettings'] =
-          jsonDecode(sharedPreferences.getString(_privacySettingsKey) ?? '{}');
-      data['networkSettings'] =
-          jsonDecode(sharedPreferences.getString(_networkSettingsKey) ?? '{}');
-      data['backupSettings'] =
-          jsonDecode(sharedPreferences.getString(_backupSettingsKey) ?? '{}');
-      data['advancedSettings'] =
-          jsonDecode(sharedPreferences.getString(_advancedSettingsKey) ?? '{}');
+        sharedPreferences.getString(_readerSettingsEntityKey) ?? '{}',
+      );
+      data['downloadSettings'] = jsonDecode(
+        sharedPreferences.getString(_downloadSettingsKey) ?? '{}',
+      );
+      data['privacySettings'] = jsonDecode(
+        sharedPreferences.getString(_privacySettingsKey) ?? '{}',
+      );
+      data['networkSettings'] = jsonDecode(
+        sharedPreferences.getString(_networkSettingsKey) ?? '{}',
+      );
+      data['backupSettings'] = jsonDecode(
+        sharedPreferences.getString(_backupSettingsKey) ?? '{}',
+      );
+      data['advancedSettings'] = jsonDecode(
+        sharedPreferences.getString(_advancedSettingsKey) ?? '{}',
+      );
 
       if (includeCustomThemes) {
-        data['customThemes'] =
-            jsonDecode(sharedPreferences.getString(_customThemesKey) ?? '[]');
+        data['customThemes'] = jsonDecode(
+          sharedPreferences.getString(_customThemesKey) ?? '[]',
+        );
       }
 
       data['exportedAt'] = DateTime.now().toIso8601String();
@@ -1323,8 +1453,9 @@ class SettingsRepositoryImpl implements SettingsRepository {
   @override
   Future<Map<String, String>> exportSettingsKeys() async {
     final out = <String, String>{};
-    out[_userPreferencesKey] =
-        jsonEncode((await getUserPreferences()).toJson());
+    out[_userPreferencesKey] = jsonEncode(
+      (await getUserPreferences()).toJson(),
+    );
     for (final key in _rawSettingsKeys) {
       final value = sharedPreferences.getString(key);
       if (value != null) out[key] = value;
@@ -1367,8 +1498,11 @@ class SettingsRepositoryImpl implements SettingsRepository {
         needsMigration: false,
       );
     } catch (e, stackTrace) {
-      _logger.e('Failed to get migration status',
-          error: e, stackTrace: stackTrace);
+      _logger.e(
+        'Failed to get migration status',
+        error: e,
+        stackTrace: stackTrace,
+      );
       return const MigrationStatus(
         currentVersion: '1.0',
         targetVersion: '1.0',
@@ -1386,10 +1520,7 @@ class SettingsRepositoryImpl implements SettingsRepository {
       _logger.i('Migrating settings from $fromVersion to $toVersion');
 
       // This would perform actual migration logic
-      return const MigrationResult(
-        success: true,
-        migratedSettings: 0,
-      );
+      return const MigrationResult(success: true, migratedSettings: 0);
     } catch (e, stackTrace) {
       _logger.e('Failed to migrate settings', error: e, stackTrace: stackTrace);
       return MigrationResult(
