@@ -762,6 +762,7 @@ void main() {
               allowedHosts,
               extraAdHosts,
               enforceAllowedHosts,
+              sniffQueryStrip,
             }) async {
               sniffedUrl = url;
               sniffedHeaders = headers;
@@ -803,6 +804,7 @@ void main() {
               allowedHosts,
               extraAdHosts,
               enforceAllowedHosts,
+              sniffQueryStrip,
             }) async {
               sniffed = true;
               return [
@@ -838,6 +840,7 @@ void main() {
               allowedHosts,
               extraAdHosts,
               enforceAllowedHosts,
+              sniffQueryStrip,
             }) async {
               throw StateError('webview gone');
             },
@@ -868,6 +871,7 @@ void main() {
               allowedHosts,
               extraAdHosts,
               enforceAllowedHosts,
+              sniffQueryStrip,
             }) async {
               sniffed = true;
               return [

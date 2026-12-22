@@ -411,6 +411,36 @@ class KuronNativePlugin :
         internal fun ensureLiveExecutor(current: ExecutorService): ExecutorService =
             if (current.isShutdown) Executors.newFixedThreadPool(4) else current
 
+        /**
+         * Safe sniff-query-strip rule arg: expects a Map with String
+         * `urlContains`/`param` and a List-of-String `stripValues`.
+         * Any malformation (absent, wrong types, blank fields, empty
+         * strip list) degrades to null (hook disabled), never a crash.
+         */
+        internal fun safeSniffQueryStripArg(
+            call: MethodCall,
+            name: String,
+        ): SniffQueryStripRule? {
+            val raw = runCatching { call.argument<Any?>(name) }.getOrNull()
+            if (raw !is Map<*, *>) return null
+            val byKey = LinkedHashMap<String, Any?>()
+            for ((k, v) in raw) {
+                if (k is String) byKey[k] = v
+            }
+            val urlContains = (byKey["urlContains"] as? String)
+                ?.trim().orEmpty()
+            val param = (byKey["param"] as? String)?.trim().orEmpty()
+            val stripValues = (byKey["stripValues"] as? List<*>)
+                ?.filterIsInstance<String>()
+                ?.map { it.trim() }
+                ?.filter { it.isNotEmpty() }
+                .orEmpty()
+            if (urlContains.isEmpty() || param.isEmpty() || stripValues.isEmpty()) {
+                return null
+            }
+            return SniffQueryStripRule(urlContains, param, stripValues)
+        }
+
         /** Safe String→String map arg; non-String keys/values dropped. */
         internal fun safeStringMapArg(call: MethodCall, name: String): Map<String, String> {
             val raw = runCatching { call.argument<Any?>(name) }.getOrNull()
@@ -981,6 +1011,7 @@ class KuronNativePlugin :
                     val allowedHosts = safeStringListArg(call, "allowedHosts")
                     val extraAdHosts = safeStringListArg(call, "extraAdHosts")
                     val enforceAllowedHosts = safeStringListArg(call, "enforceAllowedHosts")
+                    val sniffQueryStrip = safeSniffQueryStripArg(call, "sniffQueryStrip")
                     val profile = call.argument<String>("profile")
                     val requestId = call.argument<String>("requestId")
                     val handler = proxyWebViewHandler
@@ -994,6 +1025,7 @@ class KuronNativePlugin :
                         allowedHosts = allowedHosts,
                         extraAdHosts = extraAdHosts,
                         enforceAllowedHosts = enforceAllowedHosts,
+                        sniffQueryStrip = sniffQueryStrip,
                         profile = profile,
                         requestId = requestId,
                     ) { streams ->

@@ -116,6 +116,7 @@ void main() {
                   allowedHosts,
                   extraAdHosts,
                   enforceAllowedHosts,
+                  sniffQueryStrip,
                 }) async {
                   sniffed = true;
                   return [
@@ -219,6 +220,7 @@ void main() {
                     allowedHosts,
                     extraAdHosts,
                     enforceAllowedHosts,
+                    sniffQueryStrip,
                   }) async {
                     sniffed = true;
                     return [
@@ -322,6 +324,7 @@ void main() {
               allowedHosts,
               extraAdHosts,
               enforceAllowedHosts,
+              sniffQueryStrip,
             }) async {
               sniffed = true;
               return [
@@ -469,6 +472,7 @@ void main() {
                 allowedHosts,
                 extraAdHosts,
                 enforceAllowedHosts,
+                sniffQueryStrip,
               }) async {
                 sniffed = true;
                 return [
@@ -524,6 +528,7 @@ void main() {
               allowedHosts,
               extraAdHosts,
               enforceAllowedHosts,
+              sniffQueryStrip,
             }) async {
               sniffed = true;
               return const [];
@@ -561,6 +566,7 @@ void main() {
           allowedHosts,
           extraAdHosts,
           enforceAllowedHosts,
+          sniffQueryStrip,
         }) async => const [],
       ).fetchChapterImages('', ngefilmConfig(includeUnresolved: true));
 
@@ -602,6 +608,7 @@ void main() {
             allowedHosts,
             extraAdHosts,
             enforceAllowedHosts,
+            sniffQueryStrip,
           }) async => const [],
         ).fetchChapterImages('', ngefilmConfig(includeUnresolved: true));
 
@@ -644,6 +651,7 @@ void main() {
               allowedHosts,
               extraAdHosts,
               enforceAllowedHosts,
+              sniffQueryStrip,
             }) async => const [],
           ).fetchChapterImages(
             '',
@@ -685,6 +693,7 @@ void main() {
                   allowedHosts,
                   extraAdHosts,
                   enforceAllowedHosts,
+                  sniffQueryStrip,
                 }) async {
                   sniffedUrls.add(url);
                   if (url == 'https://unknownhost.example/e/1') {
@@ -748,6 +757,7 @@ void main() {
               allowedHosts,
               extraAdHosts,
               enforceAllowedHosts,
+              sniffQueryStrip,
             }) async => const [],
           ).fetchChapterImages(
             '',
@@ -791,6 +801,7 @@ void main() {
           allowedHosts,
           extraAdHosts,
           enforceAllowedHosts,
+          sniffQueryStrip,
         }) async => const [],
       ).fetchChapterImages('', ngefilmConfig(includeUnresolved: false));
 
@@ -824,6 +835,7 @@ void main() {
             allowedHosts,
             extraAdHosts,
             enforceAllowedHosts,
+            sniffQueryStrip,
           }) async => const [],
         ).fetchChapterImages(
           '',

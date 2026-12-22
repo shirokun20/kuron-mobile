@@ -18,10 +18,29 @@ import android.webkit.WebViewClient
 import android.widget.FrameLayout
 import io.flutter.plugin.common.MethodCall
 import io.flutter.plugin.common.MethodChannel.Result
+import okhttp3.OkHttpClient
+import okhttp3.Request
 import java.io.ByteArrayInputStream
+import java.io.ByteArrayOutputStream
+import java.net.URI
+import java.net.URLDecoder
 import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicLong
+
+/**
+ * Generic, config-driven sniff-time query rewrite rule (zero source-ID
+ * hardcoding): while sniffing, a GET whose raw URL contains [urlContains]
+ * has the comma-separated values in [stripValues] removed from query param
+ * [param] and is re-fetched natively, so the page player receives the
+ * stripped response (e.g. an HLS master without an unsupported codec).
+ */
+data class SniffQueryStripRule(
+    val urlContains: String,
+    val param: String,
+    val stripValues: List<String>,
+)
 
 /**
  * Per-request headless WebView for the WebView proxy engine.
@@ -55,6 +74,19 @@ class ProxyWebViewHandler(
     /// as cancelled (detach + stopLoading + destroy) without posting a
     /// result; entries are removed on every settlement path.
     private val activeCancellations = ConcurrentHashMap<String, () -> Unit>()
+
+    // Dedicated client for sniff query-strip refetches: short bounded
+    // timeouts and redirects OFF (any 3xx degrades to the original request
+    // via the null fallback in shouldInterceptRequest, never off-host).
+    private val sniffStripClient: OkHttpClient by lazy {
+        OkHttpClient.Builder()
+            .connectTimeout(10, TimeUnit.SECONDS)
+            .readTimeout(10, TimeUnit.SECONDS)
+            .callTimeout(10, TimeUnit.SECONDS)
+            .followRedirects(false)
+            .followSslRedirects(false)
+            .build()
+    }
 
     /// Cancels the in-flight request registered under [bridgeName].
     /// Returns true when an active WebView was torn down.
@@ -504,6 +536,9 @@ class ProxyWebViewHandler(
         // separate from [allowedHosts] (which Dart augments with page/embed
         // hosts for the main-frame gate): empty = permissive collection.
         enforceAllowedHosts: List<String> = emptyList(),
+        // Generic query-strip rewrite for sniffed page requests; null =
+        // disabled (prior sniff behavior). See [SniffQueryStripRule].
+        sniffQueryStrip: SniffQueryStripRule? = null,
         profile: String? = null,
         requestId: String? = null,
         onResult: (List<Map<String, Any?>>) -> Unit,
@@ -597,6 +632,7 @@ class ProxyWebViewHandler(
             val settled: () -> Boolean = { session.isSettled }
 
             fun settle(streams: List<Map<String, Any?>>) {
+                android.util.Log.d(TAG, "sniff settle streams=${streams.size}")
                 runOnMain { session.settle(streams) }
             }
 
@@ -696,6 +732,12 @@ class ProxyWebViewHandler(
                 override fun onPageFinished(view: WebView?, finishedUrl: String?) {
                     super.onPageFinished(view, finishedUrl)
                     if (settled() || view == null) return
+                    android.util.Log.d(
+                        TAG,
+                        "sniff onPageFinished host=${
+                            runCatching { URI(finishedUrl.orEmpty()).host }.getOrNull()
+                        }",
+                    )
                     runCatching { view.evaluateJavascript(SNIFF_MUTE_JS, null) }
                     val triggerJs = """
                         (function() {
@@ -872,6 +914,31 @@ class ProxyWebViewHandler(
                     if (AdBlocker.isStreamAd(reqUrl, allowedSet, extraAdSet)) {
                         return AdBlocker.createEmptyResponse()
                     }
+                    // Generic query-strip rewrite: refetch the stripped
+                    // URL natively and serve its body so the player never
+                    // sees the unstripped response. Any failure returns
+                    // null below (original WebView request proceeds).
+                    // The rewritten URL itself never re-intercepts: the
+                    // stripped values are absent, so the rewrite is null.
+                    val stripRule = sniffQueryStrip
+                    if (!settled() && stripRule != null &&
+                        request.method.equals("GET", ignoreCase = true)
+                    ) {
+                        val rewritten = rewriteSniffQueryStripUrl(reqUrl, stripRule)
+                        if (rewritten != null) {
+                            val host = runCatching { URI(rewritten).host }.getOrNull()
+                            val refetched = fetchSniffQueryStripRewritten(
+                                rewritten,
+                                request.requestHeaders,
+                            )
+                            android.util.Log.d(
+                                TAG,
+                                "sniffQueryStrip ${if (refetched != null) "rewrite" else "fallback"} " +
+                                    "host=$host param=${stripRule.param}",
+                            )
+                            if (refetched != null) return refetched
+                        }
+                    }
                     if (!settled() && isSubtitleCandidate(reqUrl) &&
                         isCollectedMediaAllowed(reqUrl, collectionGateSet)
                     ) {
@@ -921,6 +988,12 @@ class ProxyWebViewHandler(
                         }
 
                         if (isNew) {
+                            android.util.Log.d(
+                                TAG,
+                                "sniff collected ext=$ext host=${
+                                    runCatching { URI(reqUrl).host }.getOrNull()
+                                }",
+                            )
                             main.post {
                                 if (settled()) return@post
                                 if (ext == "m3u8" || ext == "mpd") {
@@ -945,6 +1018,72 @@ class ProxyWebViewHandler(
             } else {
                 webView.loadUrl(url, headers)
             }
+        }
+    }
+
+    /**
+     * Re-fetches [rewrittenUrl] for a sniff query-strip intercept and
+     * wraps the body as a [WebResourceResponse]. Forwards the original
+     * request headers plus the WebView cookie for the rewritten URL.
+     * Returns null on ANY failure (exception, non-2xx incl. redirects
+     * since redirects are disabled, or body over the cap) — the caller
+     * then falls back to the original WebView request. Runs on the
+     * WebViewClient background thread; the response is always closed.
+     */
+    private fun fetchSniffQueryStripRewritten(
+        rewrittenUrl: String,
+        reqHeaders: Map<String, String>?,
+    ): WebResourceResponse? {
+        val skipped = setOf("host", "content-length", "accept-encoding")
+        val builder = Request.Builder().url(rewrittenUrl)
+        var hasCookie = false
+        reqHeaders?.forEach { (name, value) ->
+            val lower = name.lowercase()
+            if (lower in skipped) return@forEach
+            if (lower == "cookie") hasCookie = true
+            builder.header(name, value)
+        }
+        if (!hasCookie) {
+            runCatching { CookieManager.getInstance().getCookie(rewrittenUrl) }
+                .getOrNull()
+                ?.takeIf { it.isNotBlank() }
+                ?.let { builder.header("Cookie", it) }
+        }
+        val response = try {
+            sniffStripClient.newCall(builder.build()).execute()
+        } catch (_: Exception) {
+            return null
+        }
+        response.use { resp ->
+            if (resp.code !in 200..299) return null
+            val body = resp.body ?: return null
+            if (body.contentLength() > SNIFF_QUERY_STRIP_MAX_BYTES) return null
+            val bytes = try {
+                val out = ByteArrayOutputStream()
+                body.byteStream().use { input ->
+                    val buf = ByteArray(8192)
+                    var total = 0
+                    while (true) {
+                        val read = input.read(buf)
+                        if (read < 0) break
+                        total += read
+                        if (total > SNIFF_QUERY_STRIP_MAX_BYTES) return null
+                        out.write(buf, 0, read)
+                    }
+                }
+                out.toByteArray()
+            } catch (_: Exception) {
+                return null
+            }
+            val contentType = resp.header("Content-Type").orEmpty()
+            val mime = contentType.substringBefore(';').trim()
+                .ifEmpty { "application/octet-stream" }
+            val charset = contentType.substringAfter("charset=", "")
+                .trim().trim('"').ifEmpty { "utf-8" }
+            val reason = resp.message
+                .filter { it.code in 32..126 }.trim().ifEmpty { "OK" }
+            return WebResourceResponse(mime, charset, ByteArrayInputStream(bytes))
+                .apply { setStatusCodeAndReasonPhrase(resp.code, reason) }
         }
     }
 
@@ -995,6 +1134,82 @@ class ProxyWebViewHandler(
         private const val M3U8_SETTLE_DELAY_MS = 2500L
         private const val MEDIA_SETTLE_DELAY_MS = 1500L
         private const val TRIGGER_INTERVAL_MS = 1200L
+        // Sniff query-strip refetch body cap (xhr JSON / manifests are small).
+        internal const val SNIFF_QUERY_STRIP_MAX_BYTES = 2 * 1024 * 1024
+
+        /**
+         * Pure URL rewrite for [SniffQueryStripRule]: when [rawUrl] is a
+         * valid http(s) URL containing `rule.urlContains` and query param
+         * `rule.param` holds at least one comma-separated value matching
+         * `rule.stripValues` (trimmed, case-insensitive), returns the URL
+         * with those values removed (param dropped when it empties),
+         * preserving every other param, its raw encoding, and order by
+         * splicing the raw query string. Null when unchanged, malformed,
+         * non-http(s), hostless, or the rule is incomplete.
+         */
+        internal fun rewriteSniffQueryStripUrl(
+            rawUrl: String,
+            rule: SniffQueryStripRule,
+        ): String? {
+            if (rawUrl.isBlank() || rule.urlContains.isBlank() ||
+                rule.param.isBlank()
+            ) {
+                return null
+            }
+            val stripSet = rule.stripValues
+                .map { it.trim().lowercase() }
+                .filter { it.isNotEmpty() }
+                .toSet()
+            if (stripSet.isEmpty() || !rawUrl.contains(rule.urlContains)) return null
+            val uri = try {
+                URI(rawUrl)
+            } catch (_: Exception) {
+                return null
+            }
+            val scheme = uri.scheme?.lowercase()
+            if (scheme != "http" && scheme != "https") return null
+            if (uri.host.isNullOrEmpty()) return null
+            val rawQuery = uri.rawQuery ?: return null
+
+            fun decode(raw: String): String =
+                runCatching { URLDecoder.decode(raw, "UTF-8") }.getOrDefault(raw)
+
+            var changed = false
+            val keptPairs = ArrayList<String>()
+            for (pair in rawQuery.split('&')) {
+                if (pair.isEmpty()) continue
+                val eq = pair.indexOf('=')
+                val rawName = if (eq >= 0) pair.substring(0, eq) else pair
+                if (decode(rawName) != rule.param) {
+                    keptPairs.add(pair)
+                    continue
+                }
+                val rawValue = if (eq >= 0) pair.substring(eq + 1) else ""
+                val tokens = decode(rawValue).split(',')
+                    .map { it.trim() }
+                    .filter { it.isNotEmpty() }
+                val kept = tokens.filter { it.lowercase() !in stripSet }
+                if (kept.size == tokens.size) {
+                    keptPairs.add(pair)
+                    continue
+                }
+                changed = true
+                if (kept.isNotEmpty()) {
+                    keptPairs.add("$rawName=${kept.joinToString(",")}")
+                }
+            }
+            if (!changed) return null
+            val newQuery = keptPairs.joinToString("&")
+            val qStart = rawUrl.indexOf('?')
+            if (qStart < 0) return null
+            val fragStart = rawUrl.indexOf('#', qStart)
+            val suffix = if (fragStart >= 0) rawUrl.substring(fragStart) else ""
+            return if (newQuery.isEmpty()) {
+                rawUrl.substring(0, qStart) + suffix
+            } else {
+                rawUrl.substring(0, qStart + 1) + newQuery + suffix
+            }
+        }
         // Optional "/" before the query: tokenized links look like
         // `.../4294.mp4/?v-acctoken=...` and must still sniff as media.
         internal val STREAM_URL_REGEX = Regex("""\.(m3u8|mpd|mp4|webm)/?(?:\?|$)""", RegexOption.IGNORE_CASE)

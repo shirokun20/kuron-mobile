@@ -2327,6 +2327,30 @@ extension _GenericScraperReader on GenericScraperAdapter {
       }
     }
 
+    // Generic config-driven sniff query-strip rule (see
+    // SniffQueryStripRule): malformed/absent config degrades to null
+    // (hook disabled), mirroring the host-list parsing above.
+    Map<String, dynamic>? sniffQueryStrip;
+    final stripRaw = videoConfig['sniffQueryStrip'];
+    if (stripRaw is Map) {
+      final urlContains = stripRaw['urlContains']?.toString().trim() ?? '';
+      final param = stripRaw['param']?.toString().trim() ?? '';
+      final stripValues = <String>[
+        if (stripRaw['stripValues'] is List)
+          for (final v in stripRaw['stripValues'] as List)
+            if (v.toString().trim().isNotEmpty) v.toString().trim(),
+      ];
+      if (urlContains.isNotEmpty &&
+          param.isNotEmpty &&
+          stripValues.isNotEmpty) {
+        sniffQueryStrip = {
+          'urlContains': urlContains,
+          'param': param,
+          'stripValues': stripValues,
+        };
+      }
+    }
+
     final timeoutRaw = videoConfig['sniffTimeoutMs'];
     final timeoutMs = timeoutRaw is int
         ? timeoutRaw
@@ -2340,6 +2364,7 @@ extension _GenericScraperReader on GenericScraperAdapter {
         allowedHosts: allowedHosts,
         extraAdHosts: extraAdHosts.isEmpty ? null : extraAdHosts,
         enforceAllowedHosts: configuredHosts.isEmpty ? null : configuredHosts,
+        sniffQueryStrip: sniffQueryStrip,
       );
       _throwIfCancelled(cancelToken, pageUrl);
       // Defense in depth (native gate is primary): never collect sniffed

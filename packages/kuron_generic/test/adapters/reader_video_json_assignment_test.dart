@@ -86,6 +86,7 @@ void main() {
               allowedHosts,
               extraAdHosts,
               enforceAllowedHosts,
+              sniffQueryStrip,
             }) async {
               sniffCalls++;
               return [];
@@ -188,6 +189,7 @@ void main() {
               allowedHosts,
               extraAdHosts,
               enforceAllowedHosts,
+              sniffQueryStrip,
             }) async {
               sniffCalls++;
               return [];
@@ -215,6 +217,7 @@ void main() {
             allowedHosts,
             extraAdHosts,
             enforceAllowedHosts,
+            sniffQueryStrip,
           }) async {
             sniffedUrl = url;
             return [];

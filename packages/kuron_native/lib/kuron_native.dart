@@ -528,6 +528,7 @@ class KuronNative {
     List<String> allowedHosts = const [],
     List<String> extraAdHosts = const [],
     List<String> enforceAllowedHosts = const [],
+    Map<String, dynamic>? sniffQueryStrip,
     String? profile,
     String? requestId,
   }) {
@@ -538,6 +539,7 @@ class KuronNative {
       allowedHosts: allowedHosts,
       extraAdHosts: extraAdHosts,
       enforceAllowedHosts: enforceAllowedHosts,
+      sniffQueryStrip: sniffQueryStrip,
       profile: profile,
       requestId: requestId,
     );

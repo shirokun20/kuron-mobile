@@ -828,6 +828,7 @@ class MethodChannelKuronNative extends KuronNativePlatform {
     List<String> allowedHosts = const [],
     List<String> extraAdHosts = const [],
     List<String> enforceAllowedHosts = const [],
+    Map<String, dynamic>? sniffQueryStrip,
     String? profile,
     String? requestId,
   }) async {
@@ -841,6 +842,7 @@ class MethodChannelKuronNative extends KuronNativePlatform {
         if (extraAdHosts.isNotEmpty) 'extraAdHosts': extraAdHosts,
         if (enforceAllowedHosts.isNotEmpty)
           'enforceAllowedHosts': enforceAllowedHosts,
+        'sniffQueryStrip': ?sniffQueryStrip,
         'profile': ?profile,
         'requestId': ?requestId,
       },
