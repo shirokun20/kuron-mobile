@@ -5,6 +5,7 @@ import 'package:kuron_core/kuron_core.dart';
 import 'package:kuron_native/kuron_native.dart';
 import 'package:logger/logger.dart';
 
+import '../webview_session/webview_theme_colors.dart';
 import 'turnstile_clearance.dart';
 
 // Production [ClearanceDriver]: solves challenges through the native
@@ -136,6 +137,8 @@ class NativeClearanceDriver implements ClearanceDriver {
     final config = TurnstileClearanceConfig.forDomainUrl(domainUrl);
     final fallbackResult = await KuronNative.instance.showLoginWebView(
       url: domainUrl,
+      backgroundColor: WebViewThemeColors.background,
+      textColor: WebViewThemeColors.text,
       userAgent: config != null ? null : _clearanceUserAgent(),
       pageFinishedScript:
           config?.widgetScript() ?? "window.localStorage.getItem('clearance')",

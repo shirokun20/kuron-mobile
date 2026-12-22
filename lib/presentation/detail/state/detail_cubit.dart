@@ -16,6 +16,7 @@ import '../../../domain/usecases/favorites/favorites_usecases.dart';
 import '../../../domain/usecases/history/watch_progress_usecases.dart';
 import '../../../domain/repositories/repositories.dart';
 import '../../../core/models/image_metadata.dart';
+import '../../../core/utils/native_theme_helper.dart';
 import '../../../core/utils/offline_content_manager.dart';
 import '../../../core/services/image_metadata_service.dart';
 import '../../../core/services/hls_download_service.dart';
@@ -65,6 +66,8 @@ Future<Map<String, dynamic>?> _openVisibleReader({
   List<String>? hideSelectors,
 }) => KuronNative.instance.showLoginWebView(
   url: url,
+  backgroundColor: NativeThemeHelper.backgroundColorHex,
+  textColor: NativeThemeHelper.textColorHex,
   readerSession: readerSession,
   contentHideSelectors: (hideSelectors == null || hideSelectors.isEmpty)
       ? null

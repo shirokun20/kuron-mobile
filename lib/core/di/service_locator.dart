@@ -43,6 +43,7 @@ import 'package:nhasixapp/core/network/kuron_user_agent.dart';
 
 // Core Utils
 import 'package:nhasixapp/core/utils/tag_data_manager.dart';
+import 'package:nhasixapp/core/utils/native_theme_helper.dart';
 import 'package:nhasixapp/core/utils/offline_content_manager.dart';
 import 'package:nhasixapp/core/config/remote_config_service.dart';
 import 'package:nhasixapp/core/config/source_video_profile_resolver.dart';
@@ -189,6 +190,12 @@ final getIt = GetIt.instance;
 
 // Initialize all dependencies
 Future<void> setupLocator() async {
+  // Item 208 — kuron_special cannot read the app ThemeCubit (package
+  // boundary), so hand it live theme-color providers once at startup.
+  // Plain function pointers: no BuildContext, no listener retention.
+  WebViewThemeColors.backgroundProvider = () =>
+      NativeThemeHelper.backgroundColorHex;
+  WebViewThemeColors.textProvider = () => NativeThemeHelper.textColorHex;
   await _setupExternalDependencies();
   _setupCore();
   _setupServices();

@@ -220,11 +220,15 @@ class KuronNative {
     required String url,
     String? userAgent,
     String? title,
+    String? backgroundColor,
+    String? textColor,
   }) {
     return KuronNativePlatform.instance.openInteractiveWebView(
       url: url,
       userAgent: userAgent,
       title: title,
+      backgroundColor: backgroundColor,
+      textColor: textColor,
     );
   }
 

@@ -26,6 +26,7 @@ import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.Executors
+import androidx.browser.customtabs.CustomTabColorSchemeParams
 import androidx.browser.customtabs.CustomTabsIntent
 import io.flutter.embedding.engine.plugins.FlutterPlugin
 import io.flutter.plugin.common.MethodCall
@@ -2352,9 +2353,21 @@ class KuronNativePlugin :
             }
 
             val builder = CustomTabsIntent.Builder()
-            
-            // Optional: Customize colors (get from args if needed later)
-            // builder.setToolbarColor(...) 
+
+            // Item 208 (Option A) — theme the Custom Tab toolbar with the
+            // caller-supplied background when provided (already in the
+            // project via androidx.browser 1.8.0; no new dependency).
+            val backgroundColor = call.argument<String>("backgroundColor")
+            val parsedToolbarColor = backgroundColor?.let { raw ->
+                runCatching { android.graphics.Color.parseColor(raw) }.getOrNull()
+            }
+            if (parsedToolbarColor != null) {
+                builder.setDefaultColorSchemeParams(
+                    CustomTabColorSchemeParams.Builder()
+                        .setToolbarColor(parsedToolbarColor)
+                        .build(),
+                )
+            }
 
             val customTabsIntent = builder.build()
             // Ensure flag is set when launching from non-Activity context
@@ -2405,18 +2418,40 @@ class KuronNativePlugin :
                 }
             }
             try {
+                // Item 208 (Option A) — optional caller theme colors: pick
+                // the light Material dialog theme for a light background
+                // instead of always using the dark theme. Absent/invalid
+                // colors keep the previous dark-theme behavior.
+                fun parseHexColor(raw: String?): Int? = raw?.let {
+                    runCatching { android.graphics.Color.parseColor(it) }.getOrNull()
+                }
+                val bgColor = parseHexColor(call.argument<String>("backgroundColor"))
+                val txtColor = parseHexColor(call.argument<String>("textColor"))
+                val bgIsLight = bgColor?.let { color ->
+                    (0.299 * android.graphics.Color.red(color) +
+                        0.587 * android.graphics.Color.green(color) +
+                        0.114 * android.graphics.Color.blue(color)) / 255 > 0.5
+                } ?: false
                 val dialog = android.app.Dialog(
                     hostActivity,
-                    android.R.style.Theme_Material_NoActionBar,
+                    if (bgIsLight) {
+                        android.R.style.Theme_Material_Light_NoActionBar
+                    } else {
+                        android.R.style.Theme_Material_NoActionBar
+                    },
                 )
-                val root = LinearLayout(hostActivity).apply {
+                // Codex fix — build dialog children with the dialog's themed
+                // context (Material light/dark per above), not the host
+                // activity context, so widget defaults match the dialog theme.
+                val dialogContext = dialog.context
+                val root = LinearLayout(dialogContext).apply {
                     orientation = LinearLayout.VERTICAL
                     layoutParams = ViewGroup.LayoutParams(
                         ViewGroup.LayoutParams.MATCH_PARENT,
                         ViewGroup.LayoutParams.MATCH_PARENT,
                     )
                 }
-                val bar = LinearLayout(hostActivity).apply {
+                val bar = LinearLayout(dialogContext).apply {
                     orientation = LinearLayout.HORIZONTAL
                     val pad = (16 * hostActivity.resources.displayMetrics.density).toInt()
                     setPadding(pad, pad, pad, pad)
@@ -2425,22 +2460,25 @@ class KuronNativePlugin :
                         LinearLayout.LayoutParams.WRAP_CONTENT,
                     )
                 }
-                val titleView = TextView(hostActivity).apply {
+                if (bgColor != null) root.setBackgroundColor(bgColor)
+                val titleView = TextView(dialogContext).apply {
                     text = title
                     textSize = 18f
+                    if (txtColor != null) setTextColor(txtColor)
                     layoutParams = LinearLayout.LayoutParams(
                         0,
                         LinearLayout.LayoutParams.WRAP_CONTENT,
                         1f,
                     )
                 }
-                val doneButton = Button(hostActivity).apply {
+                val doneButton = Button(dialogContext).apply {
                     text = "Done"
                     setOnClickListener { dialog.dismiss() }
                 }
                 bar.addView(titleView)
                 bar.addView(doneButton)
-                val webView = WebView(hostActivity)
+                val webView = WebView(dialogContext)
+                if (bgColor != null) webView.setBackgroundColor(bgColor)
                 with(webView.settings) {
                     javaScriptEnabled = true
                     domStorageEnabled = true

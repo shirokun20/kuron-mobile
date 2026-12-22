@@ -412,7 +412,9 @@ class WebViewActivity : AppCompatActivity() {
                 // Adjust status bar text color based on luminance
                 val luminance = (0.299 * android.graphics.Color.red(parsedBgColor) + 0.587 * android.graphics.Color.green(parsedBgColor) + 0.114 * android.graphics.Color.blue(parsedBgColor)) / 255
                 val isLight = luminance > 0.5
-                WindowCompat.getInsetsController(window, window.decorView).isAppearanceLightStatusBars = isLight
+                val insetsController = WindowCompat.getInsetsController(window, window.decorView)
+                insetsController.isAppearanceLightStatusBars = isLight
+                insetsController.isAppearanceLightNavigationBars = isLight
             } catch (e: Exception) {
                 // Ignore parsing errors, keep default theme
             }

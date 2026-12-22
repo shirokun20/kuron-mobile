@@ -49,6 +49,8 @@ class MockKuronNativePlatform extends KuronNativePlatform {
     required String url,
     String? userAgent,
     String? title,
+    String? backgroundColor,
+    String? textColor,
   }) async => true;
 
   @override

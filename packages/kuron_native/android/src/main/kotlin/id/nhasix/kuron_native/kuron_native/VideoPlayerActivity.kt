@@ -5,6 +5,10 @@ import android.app.Dialog
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
+import android.text.SpannableString
+import android.text.Spanned
+import android.text.style.ForegroundColorSpan
+import android.view.ContextThemeWrapper
 import android.content.Intent
 import android.content.pm.ActivityInfo
 import android.content.res.Configuration
@@ -291,6 +295,107 @@ class VideoPlayerActivity : AppCompatActivity() {
         ): Boolean = !toolbarVisible && hasSelectable && controllerVisible
 
         /**
+         * Item 208 (Option A) — spinner tint over the always-black video
+         * canvas. A near-black primary (the `note` theme uses `#000000`)
+         * would vanish against [android.graphics.Color.BLACK], so fall back
+         * to white; any chromatic/light primary keeps its brand color.
+         */
+        internal fun spinnerTintOverBlack(primary: Int): Int {
+            // Bit extraction (not Color.red/green/blue) keeps this pure for
+            // JVM unit tests, where android.graphics.Color is stubbed.
+            val brightest = maxOf(
+                (primary shr 16) and 0xFF,
+                (primary shr 8) and 0xFF,
+                primary and 0xFF,
+            )
+            return if (brightest < 48) android.graphics.Color.WHITE else primary
+        }
+
+        /**
+         * Item 208 (Option A) — header-over-video colors are the theme
+         * surface/onSurface pair in EVERY theme (no inverse flip). Pure so
+         * light/note/dark decisions are unit-testable.
+         */
+        internal fun headerColors(surface: Int, onSurface: Int): Pair<Int, Int> =
+            surface to onSurface
+
+        /**
+         * Item 208 (Codex fix) — system-bar icon appearance decision.
+         * Status icons are dark only when chrome is visible over a light
+         * surface. Navigation icons must match the actual background behind
+         * the nav bar: in this activity that is always the black root
+         * (the player surface is padded above the bottom inset), so
+         * [navBarBackgroundLight] is false at the call site and nav icons
+         * stay light-on-dark. Pure for unit tests.
+         */
+        internal fun systemBarIconAppearance(
+            chromeVisible: Boolean,
+            surfaceLight: Boolean,
+            navBarBackgroundLight: Boolean,
+        ): Pair<Boolean, Boolean> =
+            (chromeVisible && surfaceLight) to navBarBackgroundLight
+
+        /** WCAG relative luminance of an opaque ARGB color (pure). */
+        internal fun relativeLuminance(color: Int): Double {
+            fun linear(channel: Int): Double {
+                val c = channel / 255.0
+                return if (c <= 0.03928) c / 12.92 else Math.pow((c + 0.055) / 1.055, 2.4)
+            }
+            return 0.2126 * linear((color shr 16) and 0xFF) +
+                0.7152 * linear((color shr 8) and 0xFF) +
+                0.0722 * linear(color and 0xFF)
+        }
+
+        /** WCAG contrast ratio (1.0..21.0) between two opaque colors. */
+        internal fun contrastRatio(a: Int, b: Int): Double {
+            val la = relativeLuminance(a)
+            val lb = relativeLuminance(b)
+            val lighter = maxOf(la, lb)
+            val darker = minOf(la, lb)
+            return (lighter + 0.05) / (darker + 0.05)
+        }
+
+        /** [color] at [alpha] composited over pure black (scrim bottom). */
+        internal fun blendOverBlack(color: Int, alpha: Int): Int {
+            val a = alpha.coerceIn(0, 255)
+            fun channel(shift: Int): Int = (((color shr shift) and 0xFF) * a) / 255
+            return (0xFF shl 24) or (channel(16) shl 16) or (channel(8) shl 8) or channel(0)
+        }
+
+        /**
+         * Alpha of the TOP stop of the light bottom scrim — the stop that
+         * sits behind `exo_progress` (the seekbar lives at the top of the
+         * bottom bar, not at its opaque bottom). Contrast for the seekbar
+         * must be sampled here, worst-case against black video behind it.
+         */
+        internal const val SEEKER_SCRIM_ALPHA = 215
+
+        /**
+         * Item 208 (Codex fix) — seekbar played/scrubber color. Dark themes
+         * keep [primary] untouched over Media3's own dim. On the light
+         * theme scrim, keep [primary] only when its contrast against the
+         * surface blended at [SEEKER_SCRIM_ALPHA] over black is reliable
+         * (>= 3.0, non-text indicator); otherwise fall back to [onSurface],
+         * then black/white by scrim lightness. Pure for unit tests.
+         */
+        internal fun seekbarPlayedColor(
+            primary: Int,
+            surface: Int,
+            onSurface: Int,
+            lightScrim: Boolean,
+        ): Int {
+            if (!lightScrim) return primary
+            val scrimBottom = blendOverBlack(surface, SEEKER_SCRIM_ALPHA)
+            if (contrastRatio(primary, scrimBottom) >= 3.0) return primary
+            if (contrastRatio(onSurface, scrimBottom) >= 3.0) return onSurface
+            return if (relativeLuminance(scrimBottom) > 0.35) {
+                android.graphics.Color.BLACK
+            } else {
+                android.graphics.Color.WHITE
+            }
+        }
+
+        /**
          * Native Media3 chrome is driven by the PlayerView controller so one
          * tap toggles the app header and the player controls together in
          * portrait, landscape and fullscreen. WebView mode (including its
@@ -562,13 +667,40 @@ class VideoPlayerActivity : AppCompatActivity() {
         return luminance > 128
     }
 
-    // Header-over-video pair: on a light surface theme the inverse pair keeps
-    // the scrim dark with light text; on dark themes surface/onSurface apply.
-    private fun headerBaseColor(): Int =
-        if (isLightColor(tc("surface"))) tc("inverseSurface") else tc("surface")
+    // Item 208 (Option A — True Light Chrome): header uses the active theme
+    // surface/onSurface directly in every theme. Light themes render a true
+    // light scrim with dark text; dark themes stay dark unchanged. The video
+    // canvas/letterbox stays Color.BLACK regardless.
+    private fun headerBaseColor(): Int = headerColors(tc("surface"), tc("onSurface")).first
 
-    private fun headerTextColor(): Int =
-        if (isLightColor(tc("surface"))) tc("onInverseSurface") else tc("onSurface")
+    private fun headerTextColor(): Int = headerColors(tc("surface"), tc("onSurface")).second
+
+    /** True when the active theme surface is light (light chrome variant). */
+    private fun isLightSurfaceTheme(): Boolean = isLightColor(tc("surface"))
+
+    /**
+     * System-bar icon appearance follows the chrome: dark icons on a light
+     * surface while the header is visible; light icons (false) over the
+     * black video canvas when the chrome is hidden/fullscreen.
+     */
+    private fun updateSystemBarAppearance(chromeVisible: Boolean) {
+        val controller = WindowCompat.getInsetsController(window, window.decorView)
+        // Status: dark icons only over the visible light header. Navigation:
+        // the nav bar sits over the pure-black root (the inset listener pads
+        // the player surface ABOVE the bottom inset; the light bottom scrim
+        // never fills the nav-bar inset), so nav icons stay light-on-dark
+        // (false) in every theme and chrome state.
+        val (statusLight, navLight) = systemBarIconAppearance(
+            chromeVisible = chromeVisible,
+            surfaceLight = isLightSurfaceTheme(),
+            navBarBackgroundLight = false,
+        )
+        controller.isAppearanceLightStatusBars = statusLight
+        controller.isAppearanceLightNavigationBars = navLight
+    }
+
+    /** Spinner tint legible over the black canvas (see companion). */
+    private fun spinnerTint(): Int = spinnerTintOverBlack(tc("primary"))
 
     /** Merge launch-intent theme extras over the current dark-warm defaults. */
     private fun decodeThemeColors() {
@@ -741,7 +873,7 @@ class VideoPlayerActivity : AppCompatActivity() {
         val spinner = android.widget.ProgressBar(this).apply {
             layoutParams = FrameLayout.LayoutParams(size, size, Gravity.CENTER)
             isIndeterminate = true
-            indeterminateTintList = ColorStateList.valueOf(tc("primary"))
+            indeterminateTintList = ColorStateList.valueOf(spinnerTint())
             visibility = View.GONE
         }
         root.addView(spinner)
@@ -959,7 +1091,16 @@ class VideoPlayerActivity : AppCompatActivity() {
             WindowInsetsCompat.CONSUMED
         }
 
-        toolbar = Toolbar(this).apply {
+        // Item 208 (Codex fix) — in Light theme, construct the Toolbar with
+        // a light overlay context so AppCompat binds action-menu text
+        // ("Sources"/"Quality") with the light appearance on first draw.
+        // Runtime tinting alone raced that binding and left labels pale.
+        val toolbarContext = if (isLightSurfaceTheme()) {
+            ContextThemeWrapper(this, R.style.ThemeOverlay_KuronVideoPlayer_ToolbarLight)
+        } else {
+            this
+        }
+        toolbar = Toolbar(toolbarContext).apply {
             // Item 208 — multi-stop theme scrim: header base at full strength
             // up top, fading through the theme scrim into transparent. The
             // toolbar's bottom breathing padding (inset listener) gives the
@@ -970,11 +1111,15 @@ class VideoPlayerActivity : AppCompatActivity() {
                 intArrayOf(
                     withAlpha(headerBase, 235),
                     withAlpha(headerBase, 165),
-                    withAlpha(tc("scrim"), 80),
+                    withAlpha(headerBase, 80),
                     Color.TRANSPARENT,
                 ),
             )
-            popupTheme = R.style.Theme_KuronVideoPlayer_Popup
+            popupTheme = if (isLightSurfaceTheme()) {
+                R.style.Theme_KuronVideoPlayer_PopupLight
+            } else {
+                R.style.Theme_KuronVideoPlayer_Popup
+            }
             setTitleTextColor(headerTextColor())
             setTitleTextAppearance(context, R.style.TextAppearance_KuronVideoPlayer_Title)
             title = intent.getStringExtra(EXTRA_TITLE).orEmpty()
@@ -987,6 +1132,7 @@ class VideoPlayerActivity : AppCompatActivity() {
             ),
         )
         setContentView(root)
+        updateSystemBarAppearance(chromeVisible = true)
         setSupportActionBar(toolbar)
         supportActionBar?.setDisplayHomeAsUpEnabled(true)
         // Header icon tint so nav/overflow stay legible over the scrim.
@@ -1526,6 +1672,7 @@ class VideoPlayerActivity : AppCompatActivity() {
         }
         val spinner = webProgressBar ?: android.widget.ProgressBar(this).apply {
             isIndeterminate = true
+            indeterminateTintList = ColorStateList.valueOf(spinnerTint())
             layoutParams = FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.WRAP_CONTENT,
                 ViewGroup.LayoutParams.WRAP_CONTENT,
@@ -1753,9 +1900,82 @@ class VideoPlayerActivity : AppCompatActivity() {
      * Media3's dark bottom scrim in every theme.
      */
     private fun applyControllerTheme(pv: PlayerView) {
+        // Item 208 (Codex fix) — only Light theme replaces Media3's own
+        // backdrop: the full-screen exo_controls_background dim
+        // (@color/exo_black_opacity_60) is cleared and exo_bottom_bar gets
+        // the theme-surface gradient (strong at the bar, fading upward), so
+        // dark onSurface icons/time labels sit over a bright scrim instead
+        // of the black dim. Dark themes keep Media3 treatment untouched.
+        val lightScrim = isLightSurfaceTheme()
+        if (lightScrim) {
+            val surface = tc("surface")
+            pv.findViewById<View>(androidx.media3.ui.R.id.exo_controls_background)
+                ?.background = null
+            // Crisp 3-stop backdrop (250 -> 240 -> 215) behind the whole
+            // bottom bar AND the progress area at its top: exo_progress
+            // sits at the transparent end of a fading gradient, where a
+            // dark seekbar could vanish on dark footage. Same gradient
+            // instance shape per view (top stop = SEEKER_SCRIM_ALPHA).
+            fun bottomScrim(): GradientDrawable = GradientDrawable(
+                GradientDrawable.Orientation.BOTTOM_TOP,
+                intArrayOf(
+                    withAlpha(surface, 250),
+                    withAlpha(surface, 240),
+                    withAlpha(surface, SEEKER_SCRIM_ALPHA),
+                ),
+            )
+            pv.findViewById<View>(androidx.media3.ui.R.id.exo_bottom_bar)?.background =
+                bottomScrim()
+            pv.findViewById<View>(androidx.media3.ui.R.id.exo_progress_placeholder)
+                ?.background = bottomScrim()
+            pv.findViewById<View>(androidx.media3.ui.R.id.exo_progress)?.background =
+                bottomScrim()
+            // Center transport glyphs float on raw video once the dim is
+            // cleared: give each a circular surface pill (~225 alpha) so
+            // dark onSurface glyphs stay legible on black AND white frames
+            // without dimming the whole frame.
+            val centerIds = intArrayOf(
+                androidx.media3.ui.R.id.exo_prev,
+                androidx.media3.ui.R.id.exo_rew_with_amount,
+                androidx.media3.ui.R.id.exo_play_pause,
+                androidx.media3.ui.R.id.exo_ffwd_with_amount,
+                androidx.media3.ui.R.id.exo_next,
+            )
+            for (id in centerIds) {
+                pv.findViewById<View>(id)?.background = GradientDrawable().apply {
+                    shape = GradientDrawable.OVAL
+                    setColor(withAlpha(surface, 225))
+                }
+            }
+            // Rew/ffwd are Buttons (amount text + glyph), not ImageViews:
+            // tint text and compound glyph to match the other center icons.
+            for (id in intArrayOf(
+                androidx.media3.ui.R.id.exo_rew_with_amount,
+                androidx.media3.ui.R.id.exo_ffwd_with_amount,
+            )) {
+                (pv.findViewById<View>(id) as? TextView)?.apply {
+                    setTextColor(headerTextColor())
+                    // Media3 1.5.1 draws rew/ffwd glyphs as android:foreground,
+                    // NOT compound drawables: tint the foreground (and any
+                    // compound glyph) so arrows match the amount text.
+                    foreground?.mutate()?.setTint(headerTextColor())
+                    for (drawable in compoundDrawables) {
+                        drawable?.mutate()?.setTint(headerTextColor())
+                    }
+                }
+            }
+        }
+        // Seekbar: dark themes keep primary over Media3 dim; light scrim
+        // keeps primary only with reliable contrast (see companion).
+        val playedColor = seekbarPlayedColor(
+            primary = tc("primary"),
+            surface = tc("surface"),
+            onSurface = tc("onSurface"),
+            lightScrim = lightScrim,
+        )
         (pv.findViewById<View>(androidx.media3.ui.R.id.exo_progress) as? DefaultTimeBar)?.apply {
-            setPlayedColor(tc("primary"))
-            setScrubberColor(tc("primary"))
+            setPlayedColor(playedColor)
+            setScrubberColor(playedColor)
             setUnplayedColor(withAlpha(headerTextColor(), 70))
             setBufferedColor(withAlpha(headerTextColor(), 120))
         }
@@ -1790,12 +2010,24 @@ class VideoPlayerActivity : AppCompatActivity() {
                 or View.SYSTEM_UI_FLAG_FULLSCREEN
                 or View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY
         )
+        // Codex fix — appearance helper runs AFTER the legacy flag write:
+        // systemUiVisibility assignment zeroes LIGHT_STATUS_BAR, and on
+        // API < 30 WindowCompat toggles that same flag, so calling last
+        // is what preserves it.
+        updateSystemBarAppearance(chromeVisible = false)
     }
 
     /** Visible chrome: system bars are back; insets re-pad the toolbar. */
     private fun applyVisibleChrome() {
         @Suppress("DEPRECATION")
         window.decorView.systemUiVisibility = View.SYSTEM_UI_FLAG_VISIBLE
+        // Codex fix — helper AFTER the legacy write above (which zeroes
+        // SYSTEM_UI_FLAG_LIGHT_STATUS_BAR). On API < 30 WindowCompat sets
+        // that flag itself; ordering last keeps dark status icons intact
+        // in Light Theme on both API paths.
+        updateSystemBarAppearance(
+            chromeVisible = ::toolbar.isInitialized && toolbar.visibility == View.VISIBLE,
+        )
     }
 
     /** Cancel any in-flight header animation and restore resting alpha/translation. */
@@ -1833,6 +2065,9 @@ class VideoPlayerActivity : AppCompatActivity() {
      */
     private fun setToolbarVisible(visible: Boolean, animate: Boolean) {
         if (!::toolbar.isInitialized) return
+        // System-bar icons track chrome visibility even on the
+        // duplicate-state early returns below (light theme only).
+        updateSystemBarAppearance(chromeVisible = visible)
         if (!animate) {
             cancelToolbarAnimation()
             toolbar.visibility = if (visible) View.VISIBLE else View.GONE
@@ -2401,7 +2636,45 @@ class VideoPlayerActivity : AppCompatActivity() {
         return true
     }
 
+    /**
+     * Recolor toolbar action-button text ("Sources"/"Quality") with the
+     * header text color. The XML action-menu appearance is hardcoded
+     * warm-dark; runtime tint keeps it legible on a light scrim. Bounded
+     * to the toolbar subtree, runs on the UI thread before menu show.
+     */
+    private fun tintActionMenuText(view: View) {
+        if (view is android.widget.TextView) {
+            view.setTextColor(headerTextColor())
+        }
+        if (view is ViewGroup) {
+            for (i in 0 until view.childCount) {
+                tintActionMenuText(view.getChildAt(i))
+            }
+        }
+    }
+
     override fun onPrepareOptionsMenu(menu: Menu): Boolean {
+        // Codex fix — tint AFTER AppCompat binds action items (post to the
+        // next frame), and color the item titles via spans so the color
+        // survives menu recreation/invalidation. First draw is already
+        // correct via the light Toolbar overlay context in Light theme.
+        if (::toolbar.isInitialized) {
+            toolbar.post { tintActionMenuText(toolbar) }
+        }
+        val accent = headerTextColor()
+        for (itemId in intArrayOf(MENU_SOURCES, MENU_QUALITY)) {
+            val item = menu.findItem(itemId) ?: continue
+            val raw = item.title?.toString().orEmpty()
+            if (raw.isEmpty()) continue
+            item.title = SpannableString(raw).apply {
+                setSpan(
+                    ForegroundColorSpan(accent),
+                    0,
+                    raw.length,
+                    Spanned.SPAN_EXCLUSIVE_EXCLUSIVE,
+                )
+            }
+        }
         updateQualityLevels()
         menu.findItem(MENU_QUALITY)?.isVisible =
             VideoQualitySelector.hasMultipleHeights(qualityLevels) ||

@@ -49,12 +49,18 @@ class MockKuronNativePlatform extends KuronNativePlatform {
     required String url,
     String? userAgent,
     String? title,
+    String? backgroundColor,
+    String? textColor,
   }) {
     lastInteractiveUrl = url;
+    lastInteractiveBackgroundColor = backgroundColor;
+    lastInteractiveTextColor = textColor;
     return Future.value(true);
   }
 
   String? lastInteractiveUrl;
+  String? lastInteractiveBackgroundColor;
+  String? lastInteractiveTextColor;
 
   @override
   Future<String?> getPlatformVersion() => Future.value('42');
@@ -504,11 +510,17 @@ void main() {
         url: 'https://comix.to/@waf/challenge',
         userAgent: 'comix-proxy-ua',
         title: 'Verify',
+        backgroundColor: '#FFF5EDE4',
+        textColor: '#FF2E2722',
       );
       expect(calledMethod, 'openInteractiveWebView');
       expect(calledArgs?['url'], 'https://comix.to/@waf/challenge');
       expect(calledArgs?['userAgent'], 'comix-proxy-ua');
       expect(calledArgs?['title'], 'Verify');
+      // Item 208 Codex fix: theme colors must actually reach the channel
+      // (native picks its light dialog theme from backgroundColor).
+      expect(calledArgs?['backgroundColor'], '#FFF5EDE4');
+      expect(calledArgs?['textColor'], '#FF2E2722');
       expect(dismissed, isTrue);
     } finally {
       TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
@@ -523,12 +535,16 @@ void main() {
       KuronNativePlatform.instance = fakePlatform;
       final dismissed = await KuronNative().openInteractiveWebView(
         url: 'https://comix.to/@waf/challenge',
+        backgroundColor: '#FFF5F5F5',
+        textColor: '#FF000000',
       );
       expect(dismissed, isTrue);
       expect(
         fakePlatform.lastInteractiveUrl,
         'https://comix.to/@waf/challenge',
       );
+      expect(fakePlatform.lastInteractiveBackgroundColor, '#FFF5F5F5');
+      expect(fakePlatform.lastInteractiveTextColor, '#FF000000');
     },
   );
 }

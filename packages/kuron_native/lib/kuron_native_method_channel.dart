@@ -373,10 +373,18 @@ class MethodChannelKuronNative extends KuronNativePlatform {
     required String url,
     String? userAgent,
     String? title,
+    String? backgroundColor,
+    String? textColor,
   }) async {
     final result = await methodChannel.invokeMethod<bool>(
       'openInteractiveWebView',
-      {'url': url, 'userAgent': userAgent, 'title': title},
+      {
+        'url': url,
+        'userAgent': userAgent,
+        'title': title,
+        'backgroundColor': backgroundColor,
+        'textColor': textColor,
+      },
     );
     return result ?? false;
   }

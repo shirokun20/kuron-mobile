@@ -1,4 +1,5 @@
 export 'src/webview_session/webview_session_adapter.dart';
+export 'src/webview_session/webview_theme_colors.dart';
 export 'src/crotpedia/crotpedia_source_factory.dart';
 export 'src/storage/flutter_secure_value_store.dart';
 export 'src/storage/preferences_value_store.dart';

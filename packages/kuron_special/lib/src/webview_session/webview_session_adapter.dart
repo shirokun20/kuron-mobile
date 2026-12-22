@@ -13,6 +13,8 @@ import 'package:kuron_core/kuron_core.dart';
 import 'package:kuron_generic/kuron_generic.dart';
 import 'package:kuron_native/kuron_native.dart';
 
+import 'webview_theme_colors.dart';
+
 /// F1 guard (mirrors `WebViewActivity.isTrustedSessionUrl`): a WebView result
 /// URL is trusted only when it is http(s) and shares the session target's
 /// registrable domain. Subdomains (Cloudflare challenge pages) stay allowed;
@@ -585,6 +587,8 @@ class WebViewSessionAdapter {
       final launchUrl = bypassLaunchUrlFor(targetUrl);
       final result = await _native.showLoginWebView(
         url: launchUrl,
+        backgroundColor: WebViewThemeColors.background,
+        textColor: WebViewThemeColors.text,
         successUrlFilters: [],
         initialCookie: null,
         userAgent: null,
@@ -766,6 +770,8 @@ class WebViewSessionAdapter {
     final bypassOptions = _bypassOptionsBuilder(url, _config);
     final result = await _native.showLoginWebView(
       url: url,
+      backgroundColor: WebViewThemeColors.background,
+      textColor: WebViewThemeColors.text,
       successUrlFilters: const [],
       initialCookie: getCachedCookieHeaderForUrl(url),
       userAgent: null,

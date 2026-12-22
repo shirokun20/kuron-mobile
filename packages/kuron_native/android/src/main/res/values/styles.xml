@@ -40,10 +40,40 @@
         <item name="android:popupBackground">@drawable/video_player_popup_bg</item>
     </style>
 
+    <!-- Item 208 (Option A) — light overflow popup for light themes: light
+         surface background + dark text, selected at runtime when the active
+         theme surface is light. -->
+    <style name="Theme.KuronVideoPlayer.PopupLight" parent="ThemeOverlay.AppCompat.Light">
+        <item name="android:textColor">#2E2722</item>
+        <item name="android:colorBackground">#FCF7F0</item>
+        <item name="android:colorAccent">#C76A62</item>
+        <item name="colorAccent">#C76A62</item>
+        <item name="android:popupMenuStyle">@style/Widget.KuronVideoPlayer.PopupMenuLight</item>
+        <item name="popupMenuStyle">@style/Widget.KuronVideoPlayer.PopupMenuLight</item>
+    </style>
+
+    <style name="Widget.KuronVideoPlayer.PopupMenuLight" parent="Widget.AppCompat.PopupMenu">
+        <item name="android:popupBackground">@drawable/video_player_popup_bg_light</item>
+    </style>
+
     <!-- Title-case action buttons (SHOW_AS_ACTION_IF_ROOM) + warm-dark text. -->
     <style name="TextAppearance.KuronVideoPlayer.ActionMenu" parent="TextAppearance.AppCompat.Widget.ActionBar.Menu">
         <item name="android:textAllCaps">false</item>
         <item name="android:textColor">#D4CCC4</item>
+    </style>
+
+    <!-- Item 208 (Codex fix) — light action-menu text appearance, applied at
+         Toolbar construction via a themed context overlay so AppCompat binds
+         "Sources"/"Quality" with the correct color on first draw (runtime
+         tinting alone raced the binding). Dark-on-light matches the light
+         themes' onSurface family (#2E2722 light / #000000 note). -->
+    <style name="TextAppearance.KuronVideoPlayer.ActionMenuLight" parent="TextAppearance.AppCompat.Widget.ActionBar.Menu">
+        <item name="android:textAllCaps">false</item>
+        <item name="android:textColor">#2E2722</item>
+    </style>
+
+    <style name="ThemeOverlay.KuronVideoPlayer.ToolbarLight" parent="ThemeOverlay.AppCompat.Light">
+        <item name="actionMenuTextAppearance">@style/TextAppearance.KuronVideoPlayer.ActionMenuLight</item>
     </style>
 
     <!-- Header title: slightly refined size, warm-dark text (DESIGN.md). -->

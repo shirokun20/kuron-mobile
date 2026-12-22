@@ -24,6 +24,7 @@ import 'package:nhasixapp/presentation/downloads/state/download_bloc.dart';
 import 'package:nhasixapp/core/services/video_download_coordinator.dart';
 import 'package:nhasixapp/core/utils/app_state_manager.dart';
 import 'package:nhasixapp/core/utils/content_id_display.dart';
+import 'package:nhasixapp/core/utils/native_theme_helper.dart';
 import 'package:nhasixapp/presentation/cubits/source/source_cubit.dart';
 import 'package:nhasixapp/core/utils/tag_color_palette.dart';
 import 'package:nhasixapp/core/services/tag_blacklist_service.dart';
@@ -1906,6 +1907,8 @@ class _DetailScreenState extends State<DetailScreen> {
                         url: challengeUrl,
                         userAgent: detailState.chaptersChallengeUserAgent,
                         title: l10n.verifyAction,
+                        backgroundColor: NativeThemeHelper.backgroundColorHex,
+                        textColor: NativeThemeHelper.textColorHex,
                       );
                       if (!mounted) return;
                       unawaited(_detailCubit.retryChapters());

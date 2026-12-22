@@ -175,6 +175,8 @@ abstract class KuronNativePlatform extends PlatformInterface {
     required String url,
     String? userAgent,
     String? title,
+    String? backgroundColor,
+    String? textColor,
   }) {
     throw UnimplementedError(
       'openInteractiveWebView() has not been implemented.',

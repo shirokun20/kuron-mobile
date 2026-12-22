@@ -187,6 +187,12 @@ class _KuronDownloadCardState extends State<KuronDownloadCard> {
   }
 }
 
+/// Item 208 — current theme colors as `#AARRGGBB` hex for native WebView
+/// chrome. Derived from the widget's own [context] (host app theme); no
+/// app-layer import needed in this package.
+String _themeColorHex(Color color) =>
+    '#${color.toARGB32().toRadixString(16).padLeft(8, '0').toUpperCase()}';
+
 // Button to open secure WebViews.
 class KuronWebButton extends StatelessWidget {
   final String url;
@@ -207,8 +213,11 @@ class KuronWebButton extends StatelessWidget {
       onTap: () {
         // Use showLoginWebView for the AdBlock capability if needed,
         // or standard custom tabs if AdBlock not crucial (current impl uses showLogin for advanced features)
+        final scheme = Theme.of(context).colorScheme;
         KuronNative.instance.showLoginWebView(
           url: url,
+          backgroundColor: _themeColorHex(scheme.surface),
+          textColor: _themeColorHex(scheme.onSurface),
           enableAdBlock: enableAdBlock,
         );
       },
@@ -249,8 +258,11 @@ class KuronSSOButton extends StatelessWidget {
     return _KuronGlassContainer(
       color: Colors.orange,
       onTap: () async {
+        final scheme = Theme.of(context).colorScheme;
         final result = await KuronNative.instance.showLoginWebView(
           url: loginUrl,
+          backgroundColor: _themeColorHex(scheme.surface),
+          textColor: _themeColorHex(scheme.onSurface),
           ssoRedirectUrl: redirectUrl,
           // Extract token from cookies or just return success
         );
