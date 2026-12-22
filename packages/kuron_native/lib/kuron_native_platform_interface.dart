@@ -201,6 +201,7 @@ abstract class KuronNativePlatform extends PlatformInterface {
     List<String> webAllowedHosts = const [],
     String? sourceId,
     String? orientationMode,
+    Map<String, int>? themeColors,
   }) {
     throw UnimplementedError('openVideoPlayer() has not been implemented.');
   }
@@ -221,6 +222,7 @@ abstract class KuronNativePlatform extends PlatformInterface {
     List<String> webAllowedHosts = const [],
     String? sourceId,
     String? orientationMode,
+    Map<String, int>? themeColors,
   }) {
     throw UnimplementedError('openVideoPlaylist() has not been implemented.');
   }
@@ -244,6 +246,7 @@ abstract class KuronNativePlatform extends PlatformInterface {
     List<String> webAllowedHosts = const [],
     String? sourceId,
     String? orientationMode,
+    Map<String, int>? themeColors,
   }) {
     throw UnimplementedError(
       'openTrackedVideoPlaylist() has not been implemented.',

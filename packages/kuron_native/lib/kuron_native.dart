@@ -245,6 +245,7 @@ class KuronNative {
     List<String> webAllowedHosts = const [],
     String? sourceId,
     String? orientationMode,
+    Map<String, int>? themeColors,
   }) {
     return KuronNativePlatform.instance.openVideoPlayer(
       url: url,
@@ -259,6 +260,7 @@ class KuronNative {
       webAllowedHosts: webAllowedHosts,
       sourceId: sourceId,
       orientationMode: orientationMode,
+      themeColors: themeColors,
     );
   }
 
@@ -282,6 +284,9 @@ class KuronNative {
     // Video orientation: `auto` (system auto-rotate), `portrait`,
     // `landscape`. Null = native default (`auto`).
     String? orientationMode,
+    // Active app theme colors (opaque ARGB ints) for native chrome.
+    // Null = native dark-warm defaults.
+    Map<String, int>? themeColors,
   }) {
     return KuronNativePlatform.instance.openVideoPlaylist(
       sources: sources,
@@ -297,6 +302,7 @@ class KuronNative {
       webAllowedHosts: webAllowedHosts,
       sourceId: sourceId,
       orientationMode: orientationMode,
+      themeColors: themeColors,
     );
   }
 
@@ -319,6 +325,7 @@ class KuronNative {
     List<String> webAllowedHosts = const [],
     String? sourceId,
     String? orientationMode,
+    Map<String, int>? themeColors,
   }) {
     return KuronNativePlatform.instance.openTrackedVideoPlaylist(
       sessionId: sessionId,
@@ -336,6 +343,7 @@ class KuronNative {
       webAllowedHosts: webAllowedHosts,
       sourceId: sourceId,
       orientationMode: orientationMode,
+      themeColors: themeColors,
     );
   }
 

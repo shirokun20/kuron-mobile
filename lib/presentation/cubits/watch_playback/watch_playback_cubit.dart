@@ -12,6 +12,7 @@ import '../../../domain/entities/watch_progress.dart';
 import '../../../domain/repositories/settings_repository.dart';
 import '../../../domain/repositories/user_data_repository.dart';
 import '../../../domain/repositories/video_playback_repository.dart';
+import '../../../core/utils/native_theme_helper.dart';
 import '../../../domain/usecases/content/get_chapter_images_usecase.dart';
 import '../base/base_cubit.dart';
 import 'watch_playback_state.dart';
@@ -134,6 +135,8 @@ class WatchPlaybackCubit extends BaseCubit<WatchPlaybackState> {
     String? coverUrl,
     int selectedIndex = 0,
     bool startOver = false,
+    // Active theme colors for native chrome; null reads the active theme.
+    Map<String, int>? themeColors,
   }) async {
     if (_activeSession != null || state.isLoading || state.isPlaying) {
       return;
@@ -225,12 +228,15 @@ class WatchPlaybackCubit extends BaseCubit<WatchPlaybackState> {
       final webPlayer = _sourceVideoProfileResolver?.webPlayerConfigFor(sourceId);
 
       final orientationMode = await _activeOrientationMode();
+      final effectiveThemeColors =
+          themeColors ?? NativeThemeHelper.videoPlayerThemeColors;
       final terminal = await _videoPlaybackRepository.openTrackedPlaylist(
         VideoPlaybackLaunchRequest(
           sessionId: sessionId,
           sourceId: sourceId,
           iwaraRelayTemplate: relayTemplate,
           orientationMode: orientationMode,
+          themeColors: effectiveThemeColors,
           sources: [for (final s in sources) s.toMap()],
           initialPositionMs: initialPositionMs,
           selectedSourceId: selected?.id,

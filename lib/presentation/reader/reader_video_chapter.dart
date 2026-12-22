@@ -15,6 +15,7 @@ import '../../core/constants/text_style_const.dart';
 import '../../core/services/hls_download_service.dart';
 import '../../core/services/video_download_coordinator.dart';
 import '../../core/services/notification_service.dart';
+import '../../core/utils/native_theme_helper.dart';
 import '../../core/utils/snackbar_utils.dart';
 import '../../domain/services/hls_master_playlist_parser.dart';
 import 'hls_video_save.dart';
@@ -149,6 +150,7 @@ Future<void> openChapterPlaylist(
   try {
     await KuronNative.instance.openVideoPlaylist(
       sources: [for (final s in effectiveSources) s.toMap()],
+      themeColors: NativeThemeHelper.videoPlayerThemeColors,
       orientationMode: orientationMode ?? videoOrientationModeOf(context),
       selectedSourceId: selected?.id,
       fallbackPageUrl: fallbackPageUrl,
@@ -194,6 +196,7 @@ Future<void> openChapterStream(
     await KuronNative.instance.openVideoPlayer(
       url: url,
       referer: referer,
+      themeColors: NativeThemeHelper.videoPlayerThemeColors,
       orientationMode: orientationMode ?? videoOrientationModeOf(context),
       title: title,
       // A browser cannot send Referer either, so offering the action for a

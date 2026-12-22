@@ -34,6 +34,7 @@ class VideoPlaybackLaunchRequest {
     this.sourceId,
     this.iwaraRelayTemplate,
     this.orientationMode,
+    this.themeColors,
   });
 
   final String sessionId;
@@ -62,6 +63,10 @@ class VideoPlaybackLaunchRequest {
   /// Video orientation: `auto` (system auto-rotate), `portrait`,
   /// `landscape`. Null = native default (`auto`).
   final String? orientationMode;
+
+  /// Active app theme colors (opaque ARGB ints) for native player chrome.
+  /// Null = native dark-warm defaults.
+  final Map<String, int>? themeColors;
 }
 
 /// Abstraction over native/external video playback and progress telemetry.

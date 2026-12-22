@@ -40,6 +40,7 @@ class _FakeKuronPlatform extends KuronNativePlatform {
     List<String> webAllowedHosts = const [],
     String? sourceId,
     String? orientationMode,
+    Map<String, int>? themeColors,
   }) async {
     tracked.add(_CapturedLaunch(
         sources: sources, sourceId: sourceId, orientationMode: orientationMode));

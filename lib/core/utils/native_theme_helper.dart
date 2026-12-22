@@ -50,6 +50,38 @@ class NativeThemeHelper {
     }
   }
 
+  /// Active theme colors for the native video player chrome, as opaque
+  /// ARGB ints. Null when the theme cubit is unavailable (tests, early
+  /// startup) — native then keeps its dark-warm defaults.
+  static Map<String, int>? get videoPlayerThemeColors {
+    try {
+      return extractVideoPlayerThemeColors(
+        getIt<ThemeCubit>().state.themeData.colorScheme,
+      );
+    } catch (_) {
+      return null;
+    }
+  }
+
+  /// Extracts the player-chrome color roles from [scheme] (alpha forced
+  /// opaque; the native side derives gradient alphas itself).
+  static Map<String, int> extractVideoPlayerThemeColors(ColorScheme scheme) {
+    int opaque(Color color) => (color.toARGB32() & 0x00FFFFFF) | 0xFF000000;
+    return {
+      'primary': opaque(scheme.primary),
+      'onPrimary': opaque(scheme.onPrimary),
+      'surface': opaque(scheme.surface),
+      'onSurface': opaque(scheme.onSurface),
+      'onSurfaceVariant': opaque(scheme.onSurfaceVariant),
+      'primaryContainer': opaque(scheme.primaryContainer),
+      'surfaceContainerHighest': opaque(scheme.surfaceContainerHighest),
+      'outline': opaque(scheme.outline),
+      'scrim': opaque(scheme.scrim),
+      'inverseSurface': opaque(scheme.inverseSurface),
+      'onInverseSurface': opaque(scheme.onInverseSurface),
+    };
+  }
+
   static String _colorToHex(Color color) {
     // toARGB32() returns AARRGGBB
     return '#${color.toARGB32().toRadixString(16).padLeft(8, '0').toUpperCase()}';

@@ -27,6 +27,7 @@ class _FakeKuronNative extends KuronNative {
     List<String> webAllowedHosts = const [],
     String? sourceId,
     String? orientationMode,
+    Map<String, int>? themeColors,
   }) async {
     capturedOrientationMode = orientationMode;
   }

@@ -10,6 +10,7 @@ import '../../domain/entities/download_status.dart';
 import '../../domain/entities/user_preferences.dart';
 import '../../domain/repositories/user_data_repository.dart';
 import '../di/service_locator.dart';
+import '../utils/native_theme_helper.dart';
 import '../utils/storage_settings.dart';
 import 'notification_service.dart';
 import 'preferences_service.dart';
@@ -816,12 +817,15 @@ Future<bool> openLocalVideoUri(
   String? title,
   KuronNative? native,
   String? orientationMode,
+  // Active theme colors for native chrome; null reads the active theme.
+  Map<String, int>? themeColors,
 }) async {
   if (!await localVideoUriExists(uri)) return false;
   final cleanTitle = (title != null && title.trim().isNotEmpty)
       ? title.trim()
       : 'Video';
   await (native ?? KuronNative.instance).openVideoPlaylist(
+    themeColors: themeColors ?? NativeThemeHelper.videoPlayerThemeColors,
     orientationMode: orientationMode,
     sources: [
       {

@@ -24,6 +24,8 @@ import android.view.View
 import android.view.ViewGroup
 import android.view.ViewPropertyAnimator
 import android.view.Window
+import androidx.interpolator.view.animation.FastOutSlowInInterpolator
+import androidx.interpolator.view.animation.LinearOutSlowInInterpolator
 import android.view.WindowManager
 import android.webkit.CookieManager
 import android.webkit.JavascriptInterface
@@ -32,7 +34,9 @@ import android.webkit.WebResourceRequest
 import android.webkit.WebResourceResponse
 import android.webkit.WebView
 import android.webkit.WebViewClient
+import android.content.res.ColorStateList
 import android.widget.FrameLayout
+import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
@@ -59,6 +63,7 @@ import androidx.media3.datasource.okhttp.OkHttpDataSource
 import androidx.media3.exoplayer.DefaultLoadControl
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
+import androidx.media3.ui.DefaultTimeBar
 import androidx.media3.ui.PlayerView
 import id.nhasix.kuron_native.kuron_native.download.RangeChunkedDataSource
 import id.nhasix.kuron_native.kuron_native.download.RangeChunkedDataSourceFactory
@@ -90,6 +95,20 @@ class VideoPlayerActivity : AppCompatActivity() {
         const val EXTRA_EXTRA_AD_HOSTS = "extra_extra_ad_hosts"
         const val EXTRA_WEB_ALLOWED_HOSTS = "extra_web_allowed_hosts"
         const val EXTRA_ORIENTATION_MODE = "extra_orientation_mode"
+
+        // Item 208 — active Dart theme colors (opaque ARGB ints), written by
+        // KuronNativePlugin.applyThemeExtras. Absent = dark-warm defaults.
+        const val EXTRA_THEME_PRIMARY = "extra_theme_primary"
+        const val EXTRA_THEME_ON_PRIMARY = "extra_theme_onPrimary"
+        const val EXTRA_THEME_SURFACE = "extra_theme_surface"
+        const val EXTRA_THEME_ON_SURFACE = "extra_theme_onSurface"
+        const val EXTRA_THEME_ON_SURFACE_VARIANT = "extra_theme_onSurfaceVariant"
+        const val EXTRA_THEME_PRIMARY_CONTAINER = "extra_theme_primaryContainer"
+        const val EXTRA_THEME_SURFACE_CONTAINER_HIGHEST = "extra_theme_surfaceContainerHighest"
+        const val EXTRA_THEME_OUTLINE = "extra_theme_outline"
+        const val EXTRA_THEME_SCRIM = "extra_theme_scrim"
+        const val EXTRA_THEME_INVERSE_SURFACE = "extra_theme_inverseSurface"
+        const val EXTRA_THEME_ON_INVERSE_SURFACE = "extra_theme_onInverseSurface"
 
         /** Follow system auto-rotate. Never uses the raw sensor. */
         const val ORIENTATION_MODE_AUTO = "auto"
@@ -525,6 +544,71 @@ class VideoPlayerActivity : AppCompatActivity() {
 
     private val barPadding = intArrayOf(0, 0, 0, 0)
 
+    // Item 208 — decoded theme colors (defaults merged in decodeThemeColors).
+    private var playerTheme: Map<String, Int> = emptyMap()
+
+    // Extra fade room below the toolbar title row (gradient breathing room).
+    private var toolbarBottomPaddingPx = 0
+
+    private fun tc(key: String): Int = playerTheme.getValue(key)
+
+    private fun withAlpha(color: Int, alpha: Int): Int =
+        Color.argb(alpha, Color.red(color), Color.green(color), Color.blue(color))
+
+    private fun isLightColor(color: Int): Boolean {
+        val luminance = 0.2126 * Color.red(color) +
+            0.7152 * Color.green(color) +
+            0.0722 * Color.blue(color)
+        return luminance > 128
+    }
+
+    // Header-over-video pair: on a light surface theme the inverse pair keeps
+    // the scrim dark with light text; on dark themes surface/onSurface apply.
+    private fun headerBaseColor(): Int =
+        if (isLightColor(tc("surface"))) tc("inverseSurface") else tc("surface")
+
+    private fun headerTextColor(): Int =
+        if (isLightColor(tc("surface"))) tc("onInverseSurface") else tc("onSurface")
+
+    /** Merge launch-intent theme extras over the current dark-warm defaults. */
+    private fun decodeThemeColors() {
+        val defaults = mapOf(
+            "primary" to Color.parseColor("#F1958E"),
+            "onPrimary" to Color.WHITE,
+            "surface" to Color.parseColor("#221E1C"),
+            "onSurface" to Color.parseColor("#D4CCC4"),
+            "onSurfaceVariant" to Color.parseColor("#9E948C"),
+            "primaryContainer" to Color.parseColor("#4A2A28"),
+            "surfaceContainerHighest" to Color.parseColor("#2A2522"),
+            "outline" to Color.parseColor("#4A3D36"),
+            "scrim" to Color.BLACK,
+            "inverseSurface" to Color.parseColor("#EFE6DC"),
+            "onInverseSurface" to Color.parseColor("#1A1A1F"),
+        )
+        val extras = mapOf(
+            "primary" to EXTRA_THEME_PRIMARY,
+            "onPrimary" to EXTRA_THEME_ON_PRIMARY,
+            "surface" to EXTRA_THEME_SURFACE,
+            "onSurface" to EXTRA_THEME_ON_SURFACE,
+            "onSurfaceVariant" to EXTRA_THEME_ON_SURFACE_VARIANT,
+            "primaryContainer" to EXTRA_THEME_PRIMARY_CONTAINER,
+            "surfaceContainerHighest" to EXTRA_THEME_SURFACE_CONTAINER_HIGHEST,
+            "outline" to EXTRA_THEME_OUTLINE,
+            "scrim" to EXTRA_THEME_SCRIM,
+            "inverseSurface" to EXTRA_THEME_INVERSE_SURFACE,
+            "onInverseSurface" to EXTRA_THEME_ON_INVERSE_SURFACE,
+        )
+        playerTheme = defaults + extras.mapNotNull { (key, extra) ->
+            if (intent.hasExtra(extra)) {
+                // Force opaque: gradient alphas are derived natively.
+                key to ((intent.getIntExtra(extra, 0) and 0x00FFFFFF) or 0xFF000000.toInt())
+            } else {
+                null
+            }
+        }
+        toolbarBottomPaddingPx = (20 * resources.displayMetrics.density).toInt()
+    }
+
     private val toolbarHandler = Handler(Looper.getMainLooper())
     // Header fade/slide animator (native controller path only). Held so a
     // new transition or teardown can cancel it instead of letting a stale
@@ -587,11 +671,14 @@ class VideoPlayerActivity : AppCompatActivity() {
         val chip = TextView(this).apply {
             text = intent.getStringExtra(EXTRA_SOURCES_LABEL) ?: "Sources"
             visibility = View.GONE
-            setTextColor(Color.WHITE)
+            setTextColor(tc("onSurface"))
             background = GradientDrawable().apply {
-                setColor(Color.argb(195, 24, 24, 32))
+                setColor(withAlpha(tc("surface"), 195))
                 cornerRadius = 20f * resources.displayMetrics.density
-                setStroke((1 * resources.displayMetrics.density).toInt(), Color.argb(90, 255, 255, 255))
+                setStroke(
+                    (1 * resources.displayMetrics.density).toInt(),
+                    withAlpha(tc("onSurface"), 90),
+                )
             }
             val hPad = (14 * resources.displayMetrics.density).toInt()
             val vPad = (7 * resources.displayMetrics.density).toInt()
@@ -604,7 +691,7 @@ class VideoPlayerActivity : AppCompatActivity() {
             ViewGroup.LayoutParams.WRAP_CONTENT,
             Gravity.TOP or Gravity.END,
         ).apply {
-            topMargin = (72 * resources.displayMetrics.density).toInt()
+            topMargin = (72 * resources.displayMetrics.density).toInt() + barPadding[1]
             marginEnd = (14 * resources.displayMetrics.density).toInt()
         }
         root.addView(chip, lp)
@@ -654,6 +741,7 @@ class VideoPlayerActivity : AppCompatActivity() {
         val spinner = android.widget.ProgressBar(this).apply {
             layoutParams = FrameLayout.LayoutParams(size, size, Gravity.CENTER)
             isIndeterminate = true
+            indeterminateTintList = ColorStateList.valueOf(tc("primary"))
             visibility = View.GONE
         }
         root.addView(spinner)
@@ -803,6 +891,7 @@ class VideoPlayerActivity : AppCompatActivity() {
         super.onCreate(savedInstanceState)
         WindowCompat.setDecorFitsSystemWindows(window, false)
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        decodeThemeColors()
         applyOrientationPreference()
 
         val session = VideoPlaylistSessionStore.get(sessionToken)
@@ -843,31 +932,50 @@ class VideoPlayerActivity : AppCompatActivity() {
             setBackgroundColor(Color.BLACK)
         }
         ViewCompat.setOnApplyWindowInsetsListener(root) { view, insets ->
-            val bars = insets.getInsets(WindowInsetsCompat.Type.systemBars())
+            val bars = insets.getInsets(
+                WindowInsetsCompat.Type.systemBars() or
+                    WindowInsetsCompat.Type.displayCutout(),
+            )
             barPadding[0] = bars.left
             barPadding[1] = bars.top
             barPadding[2] = bars.right
             barPadding[3] = bars.bottom
-            if (!isNativeFullscreen && customView == null) {
-                view.setPadding(bars.left, bars.top, bars.right, bars.bottom)
+            // Item 208 — insets pad the toolbar (top) and the player surfaces
+            // (bottom), never the root: the video stays full-bleed so toggling
+            // controls cannot re-letterbox it. Skipped during WebView
+            // custom-view fullscreen, which owns the whole window.
+            if (customView == null) {
+                if (::toolbar.isInitialized) {
+                    toolbar.setPadding(
+                        bars.left,
+                        bars.top,
+                        bars.right,
+                        toolbarBottomPaddingPx,
+                    )
+                }
+                playerView?.setPadding(0, 0, 0, bars.bottom)
+                webView?.setPadding(0, 0, 0, bars.bottom)
             }
             WindowInsetsCompat.CONSUMED
         }
 
         toolbar = Toolbar(this).apply {
-            // Item 151 — warm-dark vertical scrim (DESIGN.md tokens) instead
-            // of the flat template bar: #E61C1816 top -> #991C1816 mid ->
-            // transparent bottom.
+            // Item 208 — multi-stop theme scrim: header base at full strength
+            // up top, fading through the theme scrim into transparent. The
+            // toolbar's bottom breathing padding (inset listener) gives the
+            // fade room below the title row instead of a hard edge.
+            val headerBase = headerBaseColor()
             background = GradientDrawable(
                 GradientDrawable.Orientation.TOP_BOTTOM,
                 intArrayOf(
-                    Color.parseColor("#E61C1816"),
-                    Color.parseColor("#991C1816"),
+                    withAlpha(headerBase, 235),
+                    withAlpha(headerBase, 165),
+                    withAlpha(tc("scrim"), 80),
                     Color.TRANSPARENT,
                 ),
             )
             popupTheme = R.style.Theme_KuronVideoPlayer_Popup
-            setTitleTextColor(Color.parseColor("#D4CCC4"))
+            setTitleTextColor(headerTextColor())
             setTitleTextAppearance(context, R.style.TextAppearance_KuronVideoPlayer_Title)
             title = intent.getStringExtra(EXTRA_TITLE).orEmpty()
         }
@@ -881,13 +989,13 @@ class VideoPlayerActivity : AppCompatActivity() {
         setContentView(root)
         setSupportActionBar(toolbar)
         supportActionBar?.setDisplayHomeAsUpEnabled(true)
-        // Warm-dark icon tint so nav/overflow never render black-on-dark.
+        // Header icon tint so nav/overflow stay legible over the scrim.
         toolbar.navigationIcon?.setColorFilter(
-            Color.parseColor("#D4CCC4"),
+            headerTextColor(),
             PorterDuff.Mode.SRC_IN,
         )
         toolbar.overflowIcon?.setColorFilter(
-            Color.parseColor("#D4CCC4"),
+            headerTextColor(),
             PorterDuff.Mode.SRC_IN,
         )
 
@@ -1141,6 +1249,8 @@ class VideoPlayerActivity : AppCompatActivity() {
                 }
             )
         }
+        applyControllerTheme(pv)
+        pv.setPadding(0, 0, 0, barPadding[3])
         // Keep PlayerView underneath toolbar.
         root.addView(pv, 0)
         ensureBufferingSpinner()
@@ -1389,6 +1499,7 @@ class VideoPlayerActivity : AppCompatActivity() {
             }
         }.also {
             root.addView(it, 0)
+            it.setPadding(0, 0, 0, barPadding[3])
             webView = it
         }
         wv.visibility = View.VISIBLE
@@ -1536,7 +1647,6 @@ class VideoPlayerActivity : AppCompatActivity() {
                 customViewCallback = callback
                 wv.visibility = View.GONE
                 setToolbarVisible(visible = false, animate = false)
-                root.setPadding(0, 0, 0, 0)
                 applyOrientationPreference()
                 if (view != null) {
                     root.addView(
@@ -1570,7 +1680,6 @@ class VideoPlayerActivity : AppCompatActivity() {
                 cancelWebToolbarAutoHide()
                 cancelPendingSourceScans()
                 revealWebToolbar()
-                root.setPadding(barPadding[0], barPadding[1], barPadding[2], barPadding[3])
                 wv.visibility = View.VISIBLE
                 applyOrientationPreference()
             }
@@ -1638,9 +1747,40 @@ class VideoPlayerActivity : AppCompatActivity() {
         )
     }
 
+    /**
+     * Tint Media3's default controller (Item 208): played/scrubber in the
+     * theme primary; buttons/text in the header text color, legible over
+     * Media3's dark bottom scrim in every theme.
+     */
+    private fun applyControllerTheme(pv: PlayerView) {
+        (pv.findViewById<View>(androidx.media3.ui.R.id.exo_progress) as? DefaultTimeBar)?.apply {
+            setPlayedColor(tc("primary"))
+            setScrubberColor(tc("primary"))
+            setUnplayedColor(withAlpha(headerTextColor(), 70))
+            setBufferedColor(withAlpha(headerTextColor(), 120))
+        }
+        val buttonIds = listOf(
+            androidx.media3.ui.R.id.exo_play_pause,
+            androidx.media3.ui.R.id.exo_prev,
+            androidx.media3.ui.R.id.exo_next,
+            androidx.media3.ui.R.id.exo_fullscreen,
+            androidx.media3.ui.R.id.exo_settings,
+            androidx.media3.ui.R.id.exo_subtitle,
+        )
+        for (id in buttonIds) {
+            (pv.findViewById<View>(id) as? ImageView)?.setColorFilter(headerTextColor())
+        }
+        val textIds = listOf(
+            androidx.media3.ui.R.id.exo_position,
+            androidx.media3.ui.R.id.exo_duration,
+        )
+        for (id in textIds) {
+            (pv.findViewById<View>(id) as? TextView)?.setTextColor(headerTextColor())
+        }
+    }
+
     /** Immersive chrome: no system bars, video content runs edge-to-edge. */
     private fun applyImmersiveChrome() {
-        root.setPadding(0, 0, 0, 0)
         @Suppress("DEPRECATION")
         window.decorView.systemUiVisibility = (
             View.SYSTEM_UI_FLAG_LAYOUT_STABLE
@@ -1652,9 +1792,8 @@ class VideoPlayerActivity : AppCompatActivity() {
         )
     }
 
-    /** Visible chrome: status bar is back and the header sits below it. */
+    /** Visible chrome: system bars are back; insets re-pad the toolbar. */
     private fun applyVisibleChrome() {
-        root.setPadding(barPadding[0], barPadding[1], barPadding[2], barPadding[3])
         @Suppress("DEPRECATION")
         window.decorView.systemUiVisibility = View.SYSTEM_UI_FLAG_VISIBLE
     }
@@ -1727,6 +1866,10 @@ class VideoPlayerActivity : AppCompatActivity() {
         val animator = toolbar.animate()
             .alpha(if (visible) 1f else 0f)
             .translationY(if (visible) 0f else -slidePx)
+            .setInterpolator(
+                if (visible) LinearOutSlowInInterpolator()
+                else FastOutSlowInInterpolator(),
+            )
             .setDuration(TOOLBAR_ANIMATION_MS)
             .withEndAction {
                 if (generation == toolbarAnimationGeneration) {
@@ -1752,15 +1895,13 @@ class VideoPlayerActivity : AppCompatActivity() {
         nativeControllerVisible = controllerVisible
         // Animated like Media3's bottom bar (250 ms alpha + slide); the
         // instant VISIBLE/GONE here was the pop out of sync with it.
+        // Item 208 — overlay only: no root padding or system-bar change on
+        // toggle, so the full-bleed surface never re-letterboxes. System
+        // bars are owned by fullscreen/orientation transitions instead;
+        // in landscape they stay hidden and the header overlays the video.
         setToolbarVisible(visible = controllerVisible, animate = true)
         if (controllerVisible) {
             toolbar.bringToFront()
-            applyVisibleChrome()
-        } else if (
-            isNativeFullscreen ||
-            resources.configuration.orientation == Configuration.ORIENTATION_LANDSCAPE
-        ) {
-            applyImmersiveChrome()
         }
         updateSourcesChipVisibility()
     }
@@ -2069,7 +2210,7 @@ class VideoPlayerActivity : AppCompatActivity() {
             val padBot = (18 * d).toInt()
             setPadding(padH, padTop, padH, padBot)
             background = GradientDrawable().apply {
-                setColor(Color.parseColor("#1C1816"))
+                setColor(tc("surface"))
                 val r = 20f * d
                 cornerRadii = floatArrayOf(r, r, r, r, 0f, 0f, 0f, 0f)
             }
@@ -2082,14 +2223,14 @@ class VideoPlayerActivity : AppCompatActivity() {
         }
         val titleView = TextView(this).apply {
             text = title
-            setTextColor(Color.parseColor("#D4CCC4"))
+            setTextColor(tc("onSurface"))
             textSize = 16f
             setTypeface(typeface, android.graphics.Typeface.BOLD)
             layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
         }
         val closeBtn = TextView(this).apply {
             text = "✕"
-            setTextColor(Color.parseColor("#8A7F78"))
+            setTextColor(tc("onSurfaceVariant"))
             textSize = 16f
             setPadding((10 * d).toInt(), (4 * d).toInt(), (6 * d).toInt(), (4 * d).toInt())
             setOnClickListener { dialog.dismiss() }
@@ -2117,14 +2258,14 @@ class VideoPlayerActivity : AppCompatActivity() {
                 }
                 background = GradientDrawable().apply {
                     setColor(
-                        if (selected) Color.parseColor("#2A2522")
-                        else Color.parseColor("#221E1C"),
+                        if (selected) tc("surfaceContainerHighest")
+                        else tc("surface"),
                     )
                     cornerRadius = 12f * d
                     if (selected) {
-                        setStroke((1.5f * d).toInt(), Color.parseColor("#F1958E"))
+                        setStroke((1.5f * d).toInt(), tc("primary"))
                     } else {
-                        setStroke((1 * d).toInt(), Color.parseColor("#4A3D36"))
+                        setStroke((1 * d).toInt(), tc("outline"))
                     }
                 }
                 setOnClickListener {
@@ -2134,7 +2275,7 @@ class VideoPlayerActivity : AppCompatActivity() {
             }
             val labelView = TextView(this).apply {
                 text = label
-                setTextColor(if (selected) Color.parseColor("#F1958E") else Color.parseColor("#D4CCC4"))
+                setTextColor(if (selected) tc("primary") else tc("onSurface"))
                 textSize = 14f
                 layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
             }
@@ -2142,7 +2283,7 @@ class VideoPlayerActivity : AppCompatActivity() {
             if (selected) {
                 val check = TextView(this).apply {
                     text = "✓"
-                    setTextColor(Color.parseColor("#F1958E"))
+                    setTextColor(tc("primary"))
                     textSize = 15f
                     setTypeface(typeface, android.graphics.Typeface.BOLD)
                 }

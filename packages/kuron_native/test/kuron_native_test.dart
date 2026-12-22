@@ -151,6 +151,7 @@ class MockKuronNativePlatform extends KuronNativePlatform {
     List<String> webAllowedHosts = const [],
     String? sourceId,
     String? orientationMode,
+    Map<String, int>? themeColors,
   }) async {
     return;
   }
@@ -170,6 +171,7 @@ class MockKuronNativePlatform extends KuronNativePlatform {
     List<String> webAllowedHosts = const [],
     String? sourceId,
     String? orientationMode,
+    Map<String, int>? themeColors,
   }) async {
     return;
   }
@@ -191,6 +193,7 @@ class MockKuronNativePlatform extends KuronNativePlatform {
     List<String> webAllowedHosts = const [],
     String? sourceId,
     String? orientationMode,
+    Map<String, int>? themeColors,
   }) async => null;
 
   @override

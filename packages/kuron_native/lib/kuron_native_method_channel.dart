@@ -395,6 +395,7 @@ class MethodChannelKuronNative extends KuronNativePlatform {
     List<String> webAllowedHosts = const [],
     String? sourceId,
     String? orientationMode,
+    Map<String, int>? themeColors,
   }) async {
     final strip = webSourceStripSelector?.trim();
     final orientation = orientationMode?.trim().toLowerCase();
@@ -413,6 +414,8 @@ class MethodChannelKuronNative extends KuronNativePlatform {
       if (sourceId != null && sourceId.trim().isNotEmpty) 'sourceId': sourceId,
       if (orientation != null && orientation.isNotEmpty)
         'orientationMode': orientation,
+      if (themeColors != null && themeColors.isNotEmpty)
+        'themeColors': themeColors,
     });
   }
 
@@ -431,6 +434,7 @@ class MethodChannelKuronNative extends KuronNativePlatform {
     List<String> webAllowedHosts = const [],
     String? sourceId,
     String? orientationMode,
+    Map<String, int>? themeColors,
   }) async {
     final strip = webSourceStripSelector?.trim();
     final orientation = orientationMode?.trim().toLowerCase();
@@ -450,6 +454,8 @@ class MethodChannelKuronNative extends KuronNativePlatform {
       if (sourceId != null && sourceId.trim().isNotEmpty) 'sourceId': sourceId,
       if (orientation != null && orientation.isNotEmpty)
         'orientationMode': orientation,
+      if (themeColors != null && themeColors.isNotEmpty)
+        'themeColors': themeColors,
     });
   }
 
@@ -470,6 +476,7 @@ class MethodChannelKuronNative extends KuronNativePlatform {
     List<String> webAllowedHosts = const [],
     String? sourceId,
     String? orientationMode,
+    Map<String, int>? themeColors,
   }) async {
     final strip = webSourceStripSelector?.trim();
     final orientation = orientationMode?.trim().toLowerCase();
@@ -494,6 +501,8 @@ class MethodChannelKuronNative extends KuronNativePlatform {
           'sourceId': sourceId,
         if (orientation != null && orientation.isNotEmpty)
           'orientationMode': orientation,
+        if (themeColors != null && themeColors.isNotEmpty)
+          'themeColors': themeColors,
       },
     );
     return result;

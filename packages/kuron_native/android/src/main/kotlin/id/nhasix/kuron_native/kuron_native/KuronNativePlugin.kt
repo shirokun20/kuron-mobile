@@ -2562,6 +2562,7 @@ class KuronNativePlugin :
                     )
                 }
                 applyWebPlayerExtras(call, this)
+                applyThemeExtras(call, this)
                 addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)
             }
             context.startActivity(playerIntent)
@@ -2614,6 +2615,7 @@ class KuronNativePlugin :
                     putExtra(VideoPlayerActivity.EXTRA_COPY_LINK_LABEL, it)
                 }
                 applyWebPlayerExtras(call, this)
+                applyThemeExtras(call, this)
                 addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)
             }
             context.startActivity(playerIntent)
@@ -2686,6 +2688,7 @@ class KuronNativePlugin :
                     putExtra(VideoPlayerActivity.EXTRA_COPY_LINK_LABEL, it)
                 }
                 applyWebPlayerExtras(call, this)
+                applyThemeExtras(call, this)
             }
 
             pendingVideoResult = result
@@ -2700,6 +2703,29 @@ class KuronNativePlugin :
             }
         } catch (e: Exception) {
             result.error("VIDEO_PLAYER_ERROR", e.message, null)
+        }
+    }
+
+    // Item 208 — active Dart theme colors (opaque ARGB ints) for the native
+    // video player chrome. Absent keys keep the activity's dark defaults.
+    private fun applyThemeExtras(call: MethodCall, intent: android.content.Intent) {
+        val colors = call.argument<Map<*, *>>("themeColors") ?: return
+        val keys = listOf(
+            "primary",
+            "onPrimary",
+            "surface",
+            "onSurface",
+            "onSurfaceVariant",
+            "primaryContainer",
+            "surfaceContainerHighest",
+            "outline",
+            "scrim",
+            "inverseSurface",
+            "onInverseSurface",
+        )
+        for (key in keys) {
+            val value = (colors[key] as? Number)?.toInt() ?: continue
+            intent.putExtra("extra_theme_$key", value)
         }
     }
 
