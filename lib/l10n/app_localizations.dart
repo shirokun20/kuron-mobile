@@ -11886,6 +11886,168 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Source is not accessible'**
   String get directorySourceNotAccessible;
+
+  /// No description provided for @dohTestTitle.
+  ///
+  /// In en, this message translates to:
+  /// **'DoH Test'**
+  String get dohTestTitle;
+
+  /// No description provided for @dohTestSubtitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Test DNS-over-HTTPS resolver and responses'**
+  String get dohTestSubtitle;
+
+  /// No description provided for @errorLogFailedToggle.
+  ///
+  /// In en, this message translates to:
+  /// **'Failed to change logging status: {error}'**
+  String errorLogFailedToggle(String error);
+
+  /// No description provided for @errorLogFailedDelete.
+  ///
+  /// In en, this message translates to:
+  /// **'Failed to delete entry: {error}'**
+  String errorLogFailedDelete(String error);
+
+  /// No description provided for @errorLogFailedClear.
+  ///
+  /// In en, this message translates to:
+  /// **'Failed to clear logs: {error}'**
+  String errorLogFailedClear(String error);
+
+  /// No description provided for @errorLogFailedExport.
+  ///
+  /// In en, this message translates to:
+  /// **'Failed to export logs: {error}'**
+  String errorLogFailedExport(String error);
+
+  /// No description provided for @errorLogEmptyLog.
+  ///
+  /// In en, this message translates to:
+  /// **'(Log empty)'**
+  String get errorLogEmptyLog;
+
+  /// No description provided for @errorLogTitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Response Error Log'**
+  String get errorLogTitle;
+
+  /// No description provided for @errorLogExportTooltip.
+  ///
+  /// In en, this message translates to:
+  /// **'Export Text'**
+  String get errorLogExportTooltip;
+
+  /// No description provided for @errorLogRecordTitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Record Response Errors'**
+  String get errorLogRecordTitle;
+
+  /// No description provided for @errorLogRecordDescription.
+  ///
+  /// In en, this message translates to:
+  /// **'Only records real errors (HTTP 5xx, timeout, exception). Default off (zero write).'**
+  String get errorLogRecordDescription;
+
+  /// No description provided for @errorLogLoadFailed.
+  ///
+  /// In en, this message translates to:
+  /// **'Failed to load error log'**
+  String get errorLogLoadFailed;
+
+  /// No description provided for @errorLogEmpty.
+  ///
+  /// In en, this message translates to:
+  /// **'No error records'**
+  String get errorLogEmpty;
+
+  /// No description provided for @errorLogEmptyActive.
+  ///
+  /// In en, this message translates to:
+  /// **'Logging is on. No response errors recorded yet.'**
+  String get errorLogEmptyActive;
+
+  /// No description provided for @errorLogEmptyInactive.
+  ///
+  /// In en, this message translates to:
+  /// **'Logging is off. Enable the toggle above to record errors.'**
+  String get errorLogEmptyInactive;
+
+  /// No description provided for @errorLogDeleteEntry.
+  ///
+  /// In en, this message translates to:
+  /// **'Delete Entry'**
+  String get errorLogDeleteEntry;
+
+  /// No description provided for @anomalyFailedDelete.
+  ///
+  /// In en, this message translates to:
+  /// **'Failed to delete: {error}'**
+  String anomalyFailedDelete(String error);
+
+  /// No description provided for @anomalyTitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Source Anomalies'**
+  String get anomalyTitle;
+
+  /// No description provided for @anomalyLoadFailed.
+  ///
+  /// In en, this message translates to:
+  /// **'Failed to load anomalies'**
+  String get anomalyLoadFailed;
+
+  /// No description provided for @anomalyEmptyTitle.
+  ///
+  /// In en, this message translates to:
+  /// **'No source anomalies'**
+  String get anomalyEmptyTitle;
+
+  /// No description provided for @anomalyEmptyMessage.
+  ///
+  /// In en, this message translates to:
+  /// **'All extension configs are running normally with no detected failures.'**
+  String get anomalyEmptyMessage;
+
+  /// No description provided for @anomalyEligible.
+  ///
+  /// In en, this message translates to:
+  /// **'Eligible'**
+  String get anomalyEligible;
+
+  /// No description provided for @anomalyPending.
+  ///
+  /// In en, this message translates to:
+  /// **'Pending (1×)'**
+  String get anomalyPending;
+
+  /// No description provided for @anomalyDeleteTooltip.
+  ///
+  /// In en, this message translates to:
+  /// **'Delete Record'**
+  String get anomalyDeleteTooltip;
+
+  /// No description provided for @anomalyLastSeen.
+  ///
+  /// In en, this message translates to:
+  /// **'Last: {time}'**
+  String anomalyLastSeen(String time);
+
+  /// No description provided for @reportSuggestedSuffix.
+  ///
+  /// In en, this message translates to:
+  /// **'(recommended)'**
+  String get reportSuggestedSuffix;
+
+  /// No description provided for @sourcesReachableCount.
+  ///
+  /// In en, this message translates to:
+  /// **'{reachable}/{total} sources reachable'**
+  String sourcesReachableCount(int reachable, int total);
 }
 
 class _AppLocalizationsDelegate

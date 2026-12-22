@@ -243,7 +243,10 @@ Widget _buildInstalledSliverList(
                       children: [
                         Expanded(
                           child: Text(
-                            '$reachableCount/${ranked.length} sources reachable',
+                            l10n.sourcesReachableCount(
+                              reachableCount,
+                              ranked.length,
+                            ),
                             style: TextStyleConst.bodySmall.copyWith(
                               color: reachableCount == ranked.length
                                   ? theme.colorScheme.primary
@@ -254,7 +257,7 @@ Widget _buildInstalledSliverList(
                         TextButton.icon(
                           onPressed: runHealthCheck,
                           icon: const Icon(Icons.refresh, size: 18),
-                          label: const Text('Check All'),
+                          label: Text(l10n.checkAll),
                           style: TextButton.styleFrom(
                             foregroundColor: theme.colorScheme.primary,
                             padding: const EdgeInsets.symmetric(

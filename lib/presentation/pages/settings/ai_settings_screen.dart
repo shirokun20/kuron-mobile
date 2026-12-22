@@ -28,7 +28,9 @@ class AiSettingsScreen extends StatelessWidget {
         localizations: AppLocalizations.of(context),
       ),
       child: Scaffold(
-        appBar: AppBar(title: const Text('AI Translation')),
+        appBar: AppBar(
+          title: Text(AppLocalizations.of(context)!.aiTranslation),
+        ),
         body: const _AiSettingsBody(),
       ),
     );
@@ -216,25 +218,26 @@ class _AiSettingsBody extends StatelessWidget {
   ) {
     showDialog<void>(
       context: context,
-      builder: (dialogContext) => AlertDialog(
-        title: const Text('Mode Kasar (18+)'),
-        content: const Text(
-          'Mode Kasar menggunakan kata-kata keras. Lanjutkan?',
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(dialogContext),
-            child: const Text('Cancel'),
-          ),
-          TextButton(
-            onPressed: () {
-              Navigator.pop(dialogContext);
-              cubit.setTranslationStyle(style);
-            },
-            child: const Text('Enable'),
-          ),
-        ],
-      ),
+      builder: (dialogContext) {
+        final l10n = AppLocalizations.of(dialogContext)!;
+        return AlertDialog(
+          title: Text(l10n.aiModeKasarTitle),
+          content: Text(l10n.aiModeKasarConfirm),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(dialogContext),
+              child: Text(l10n.cancel),
+            ),
+            TextButton(
+              onPressed: () {
+                Navigator.pop(dialogContext);
+                cubit.setTranslationStyle(style);
+              },
+              child: Text(l10n.aiEnable),
+            ),
+          ],
+        );
+      },
     );
   }
 }

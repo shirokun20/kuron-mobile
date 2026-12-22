@@ -3,6 +3,7 @@ import 'package:package_info_plus/package_info_plus.dart';
 import 'package:url_launcher/url_launcher.dart';
 
 import 'package:nhasixapp/core/services/report/report_builder.dart';
+import 'package:nhasixapp/l10n/app_localizations.dart';
 
 import 'anomaly_store_contract.dart' as anomaly;
 import 'error_log_contract.dart' as elog;
@@ -116,7 +117,9 @@ Future<String?> _pickRepo(BuildContext context, String suggested) {
         children: [
           ListTile(
             leading: const Icon(Icons.star_outline),
-            title: Text('$suggested (disarankan)'),
+            title: Text(
+              '$suggested ${AppLocalizations.of(ctx)!.reportSuggestedSuffix}',
+            ),
             onTap: () => Navigator.pop(ctx, suggested),
           ),
           ListTile(

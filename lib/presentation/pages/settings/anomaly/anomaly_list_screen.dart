@@ -1,5 +1,6 @@
 import 'package:material_ui/material_ui.dart';
 import 'package:nhasixapp/l10n/app_localizations.dart';
+import 'package:nhasixapp/core/constants/colors_const.dart' show AppColors;
 import 'package:nhasixapp/core/constants/design_tokens.dart';
 import 'package:nhasixapp/core/constants/text_style_const.dart';
 
@@ -54,25 +55,25 @@ class _AnomalyListScreenState extends State<AnomalyListScreen> {
   }
 
   Future<void> _deleteRecord(AnomalyRecord record) async {
-    final loc = AppLocalizations.of(context);
+    final loc = AppLocalizations.of(context)!;
     final confirmed = await showDialog<bool>(
       context: context,
       builder: (ctx) => AlertDialog(
-        title: Text(loc?.anomalyDeleteTitle ?? 'Hapus Anomali'),
+        title: Text(loc.anomalyDeleteTitle),
         content: Text(
-          '${loc?.delete ?? 'Hapus'} "${record.sourceId} - ${record.feature}"?',
+          '${loc.delete} "${record.sourceId} - ${record.feature}"?',
         ),
         actions: [
           TextButton(
             onPressed: () => Navigator.pop(ctx, false),
-            child: Text(loc?.cancel ?? 'Batal'),
+            child: Text(loc.cancel),
           ),
           FilledButton(
             onPressed: () => Navigator.pop(ctx, true),
             style: FilledButton.styleFrom(
               backgroundColor: Theme.of(ctx).colorScheme.error,
             ),
-            child: Text(loc?.delete ?? 'Hapus'),
+            child: Text(loc.delete),
           ),
         ],
       ),
@@ -84,8 +85,13 @@ class _AnomalyListScreenState extends State<AnomalyListScreen> {
         await _loadRecords();
       } catch (e) {
         if (mounted) {
-          ScaffoldMessenger.of(context)
-              .showSnackBar(SnackBar(content: Text('Gagal menghapus: $e')));
+          ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(
+              content: Text(
+                AppLocalizations.of(context)!.anomalyFailedDelete('$e'),
+              ),
+            ),
+          );
         }
       }
     }
@@ -99,7 +105,7 @@ class _AnomalyListScreenState extends State<AnomalyListScreen> {
     return Scaffold(
       appBar: AppBar(
         title: Text(
-          'Anomali Source',
+          AppLocalizations.of(context)!.anomalyTitle,
           style: TextStyleConst.titleLarge.copyWith(
             color: colorScheme.onSurface,
           ),
@@ -110,7 +116,7 @@ class _AnomalyListScreenState extends State<AnomalyListScreen> {
         actions: [
           IconButton(
             icon: const Icon(Icons.refresh),
-            tooltip: 'Segarkan',
+            tooltip: AppLocalizations.of(context)!.refresh,
             onPressed: _isLoading ? null : _loadRecords,
           ),
         ],
@@ -138,7 +144,7 @@ class _AnomalyListScreenState extends State<AnomalyListScreen> {
               ),
               const SizedBox(height: 16),
               Text(
-                'Gagal memuat anomali',
+                AppLocalizations.of(context)!.anomalyLoadFailed,
                 style: TextStyleConst.titleMedium.copyWith(
                   fontWeight: FontWeight.bold,
                 ),
@@ -148,7 +154,7 @@ class _AnomalyListScreenState extends State<AnomalyListScreen> {
               const SizedBox(height: 16),
               FilledButton(
                 onPressed: _loadRecords,
-                child: const Text('Coba Lagi'),
+                child: Text(AppLocalizations.of(context)!.tryAgain),
               ),
             ],
           ),
@@ -170,7 +176,7 @@ class _AnomalyListScreenState extends State<AnomalyListScreen> {
               ),
               const SizedBox(height: 16),
               Text(
-                'Tidak ada anomali source',
+                AppLocalizations.of(context)!.anomalyEmptyTitle,
                 style: TextStyleConst.titleMedium.copyWith(
                   fontWeight: FontWeight.bold,
                   color: theme.colorScheme.onSurface,
@@ -178,7 +184,7 @@ class _AnomalyListScreenState extends State<AnomalyListScreen> {
               ),
               const SizedBox(height: 8),
               Text(
-                'Semua config ekstensi berjalan normal tanpa kegagalan terdeteksi.',
+                AppLocalizations.of(context)!.anomalyEmptyMessage,
                 textAlign: TextAlign.center,
                 style: TextStyleConst.bodySmall.copyWith(
                   color: theme.colorScheme.onSurfaceVariant,
@@ -265,16 +271,21 @@ class _AnomalyListScreenState extends State<AnomalyListScreen> {
                       vertical: 2,
                     ),
                     decoration: BoxDecoration(
-                      color: (isEligible ? Colors.green : Colors.orange)
-                          .withValues(alpha: 0.15),
+                      color:
+                          (isEligible ? AppColors.success : AppColors.warning)
+                              .withValues(alpha: 0.15),
                       borderRadius: BorderRadius.circular(
                         DesignTokens.radiusSm,
                       ),
                     ),
                     child: Text(
-                      isEligible ? 'Eligible' : 'Pending (1×)',
+                      isEligible
+                          ? AppLocalizations.of(context)!.anomalyEligible
+                          : AppLocalizations.of(context)!.anomalyPending,
                       style: TextStyleConst.caption.copyWith(
-                        color: isEligible ? Colors.green : Colors.orange,
+                        color: isEligible
+                            ? AppColors.success
+                            : AppColors.warning,
                         fontWeight: FontWeight.bold,
                         fontSize: 10,
                       ),
@@ -295,7 +306,7 @@ class _AnomalyListScreenState extends State<AnomalyListScreen> {
                       size: 20,
                       color: colorScheme.error,
                     ),
-                    tooltip: 'Hapus Record',
+                    tooltip: AppLocalizations.of(context)!.anomalyDeleteTooltip,
                     visualDensity: VisualDensity.compact,
                     onPressed: () => _deleteRecord(record),
                   ),
@@ -319,7 +330,9 @@ class _AnomalyListScreenState extends State<AnomalyListScreen> {
                   ),
                   const SizedBox(width: 4),
                   Text(
-                    'Terakhir: ${record.lastSeen.toLocal().toString().split('.').first}',
+                    AppLocalizations.of(context)!.anomalyLastSeen(
+                      record.lastSeen.toLocal().toString().split('.').first,
+                    ),
                     style: TextStyleConst.caption.copyWith(
                       color: colorScheme.onSurfaceVariant,
                     ),

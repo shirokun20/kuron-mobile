@@ -6992,4 +6992,103 @@ class AppLocalizationsId extends AppLocalizations {
 
   @override
   String get directorySourceNotAccessible => 'Sumber tidak dapat diakses';
+
+  @override
+  String get dohTestTitle => 'Tes DoH';
+
+  @override
+  String get dohTestSubtitle => 'Uji resolver dan respons DNS-over-HTTPS';
+
+  @override
+  String errorLogFailedToggle(String error) {
+    return 'Gagal mengubah status logging: $error';
+  }
+
+  @override
+  String errorLogFailedDelete(String error) {
+    return 'Gagal menghapus entri: $error';
+  }
+
+  @override
+  String errorLogFailedClear(String error) {
+    return 'Gagal membersihkan log: $error';
+  }
+
+  @override
+  String errorLogFailedExport(String error) {
+    return 'Gagal export log: $error';
+  }
+
+  @override
+  String get errorLogEmptyLog => '(Log kosong)';
+
+  @override
+  String get errorLogTitle => 'Log Error Respons';
+
+  @override
+  String get errorLogExportTooltip => 'Export Teks';
+
+  @override
+  String get errorLogRecordTitle => 'Rekam Error Respons';
+
+  @override
+  String get errorLogRecordDescription =>
+      'Hanya merekam real error (HTTP 5xx, timeout, exception). Default off (zero write).';
+
+  @override
+  String get errorLogLoadFailed => 'Gagal memuat log error';
+
+  @override
+  String get errorLogEmpty => 'Tidak ada catatan error';
+
+  @override
+  String get errorLogEmptyActive =>
+      'Log aktif. Belum ada error respons yang tercatat.';
+
+  @override
+  String get errorLogEmptyInactive =>
+      'Logging nonaktif. Aktifkan toggle di atas bila ingin merekam error.';
+
+  @override
+  String get errorLogDeleteEntry => 'Hapus Entri';
+
+  @override
+  String anomalyFailedDelete(String error) {
+    return 'Gagal menghapus: $error';
+  }
+
+  @override
+  String get anomalyTitle => 'Anomali Source';
+
+  @override
+  String get anomalyLoadFailed => 'Gagal memuat anomali';
+
+  @override
+  String get anomalyEmptyTitle => 'Tidak ada anomali source';
+
+  @override
+  String get anomalyEmptyMessage =>
+      'Semua config ekstensi berjalan normal tanpa kegagalan terdeteksi.';
+
+  @override
+  String get anomalyEligible => 'Eligible';
+
+  @override
+  String get anomalyPending => 'Pending (1×)';
+
+  @override
+  String get anomalyDeleteTooltip => 'Hapus Record';
+
+  @override
+  String anomalyLastSeen(String time) {
+    return 'Terakhir: $time';
+  }
+
+  @override
+  String get reportSuggestedSuffix => '(disarankan)';
+
+  @override
+  String sourcesReachableCount(int reachable, int total) {
+    return '$reachable/$total source dapat dijangkau';
+  }
 }

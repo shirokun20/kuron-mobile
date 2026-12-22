@@ -2,6 +2,16 @@ import 'package:material_ui/material_ui.dart';
 import 'package:kuron_native/kuron_native.dart';
 import 'package:nhasixapp/core/constants/design_tokens.dart';
 
+/// Centralized DoH probe endpoints/UA (debug page only).
+abstract final class DohProbeConstants {
+  static const String nhentaiRandomUrl =
+      'https://nhentai.net/api/v2/galleries/random';
+  static const String nhentaiThumbUrl =
+      'https://t.nhentai.net/galleries/123456/thumb.jpg';
+  static const String probeUserAgent =
+      'AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36';
+}
+
 class DohTestPage extends StatefulWidget {
   const DohTestPage({super.key});
 
@@ -48,11 +58,9 @@ class _DohTestPageState extends State<DohTestPage> {
 
       // Test API endpoint
       final response = await KuronNative.instance.makeHttpRequest(
-        url: 'https://nhentai.net/api/v2/galleries/random',
+        url: DohProbeConstants.nhentaiRandomUrl,
         method: 'GET',
-        headers: {
-          'User-Agent': 'AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36',
-        },
+        headers: {'User-Agent': DohProbeConstants.probeUserAgent},
       );
 
       if (!_isActive(generation)) return;
@@ -83,10 +91,8 @@ class _DohTestPageState extends State<DohTestPage> {
 
       // Download thumbnail
       final bytes = await KuronNative.instance.downloadBinary(
-        url: 'https://t.nhentai.net/galleries/123456/thumb.jpg',
-        headers: {
-          'User-Agent': 'AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36',
-        },
+        url: DohProbeConstants.nhentaiThumbUrl,
+        headers: {'User-Agent': DohProbeConstants.probeUserAgent},
       );
 
       if (!_isActive(generation)) return;

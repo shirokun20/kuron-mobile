@@ -6963,4 +6963,103 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get directorySourceNotAccessible => 'Source is not accessible';
+
+  @override
+  String get dohTestTitle => 'DoH Test';
+
+  @override
+  String get dohTestSubtitle => 'Test DNS-over-HTTPS resolver and responses';
+
+  @override
+  String errorLogFailedToggle(String error) {
+    return 'Failed to change logging status: $error';
+  }
+
+  @override
+  String errorLogFailedDelete(String error) {
+    return 'Failed to delete entry: $error';
+  }
+
+  @override
+  String errorLogFailedClear(String error) {
+    return 'Failed to clear logs: $error';
+  }
+
+  @override
+  String errorLogFailedExport(String error) {
+    return 'Failed to export logs: $error';
+  }
+
+  @override
+  String get errorLogEmptyLog => '(Log empty)';
+
+  @override
+  String get errorLogTitle => 'Response Error Log';
+
+  @override
+  String get errorLogExportTooltip => 'Export Text';
+
+  @override
+  String get errorLogRecordTitle => 'Record Response Errors';
+
+  @override
+  String get errorLogRecordDescription =>
+      'Only records real errors (HTTP 5xx, timeout, exception). Default off (zero write).';
+
+  @override
+  String get errorLogLoadFailed => 'Failed to load error log';
+
+  @override
+  String get errorLogEmpty => 'No error records';
+
+  @override
+  String get errorLogEmptyActive =>
+      'Logging is on. No response errors recorded yet.';
+
+  @override
+  String get errorLogEmptyInactive =>
+      'Logging is off. Enable the toggle above to record errors.';
+
+  @override
+  String get errorLogDeleteEntry => 'Delete Entry';
+
+  @override
+  String anomalyFailedDelete(String error) {
+    return 'Failed to delete: $error';
+  }
+
+  @override
+  String get anomalyTitle => 'Source Anomalies';
+
+  @override
+  String get anomalyLoadFailed => 'Failed to load anomalies';
+
+  @override
+  String get anomalyEmptyTitle => 'No source anomalies';
+
+  @override
+  String get anomalyEmptyMessage =>
+      'All extension configs are running normally with no detected failures.';
+
+  @override
+  String get anomalyEligible => 'Eligible';
+
+  @override
+  String get anomalyPending => 'Pending (1×)';
+
+  @override
+  String get anomalyDeleteTooltip => 'Delete Record';
+
+  @override
+  String anomalyLastSeen(String time) {
+    return 'Last: $time';
+  }
+
+  @override
+  String get reportSuggestedSuffix => '(recommended)';
+
+  @override
+  String sourcesReachableCount(int reachable, int total) {
+    return '$reachable/$total sources reachable';
+  }
 }

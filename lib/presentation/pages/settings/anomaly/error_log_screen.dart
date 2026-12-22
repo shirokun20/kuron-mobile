@@ -73,7 +73,11 @@ class _ErrorLogScreenState extends State<ErrorLogScreen> {
     } catch (e) {
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text('Gagal mengubah status logging: $e')),
+          SnackBar(
+            content: Text(
+              AppLocalizations.of(context)!.errorLogFailedToggle('$e'),
+            ),
+          ),
         );
       }
     }
@@ -85,33 +89,35 @@ class _ErrorLogScreenState extends State<ErrorLogScreen> {
       await _loadData();
     } catch (e) {
       if (mounted) {
-        ScaffoldMessenger.of(context)
-            .showSnackBar(SnackBar(content: Text('Gagal menghapus entri: $e')));
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(
+              AppLocalizations.of(context)!.errorLogFailedDelete('$e'),
+            ),
+          ),
+        );
       }
     }
   }
 
   Future<void> _clearAll() async {
-    final loc = AppLocalizations.of(context);
+    final loc = AppLocalizations.of(context)!;
     final confirmed = await showDialog<bool>(
       context: context,
       builder: (ctx) => AlertDialog(
-        title: Text(loc?.errorLogClearAllTitle ?? 'Hapus Semua Log Error'),
-        content: Text(
-          loc?.errorLogClearAllConfirm ??
-              'Apakah Anda yakin ingin menghapus seluruh log error respons?',
-        ),
+        title: Text(loc.errorLogClearAllTitle),
+        content: Text(loc.errorLogClearAllConfirm),
         actions: [
           TextButton(
             onPressed: () => Navigator.pop(ctx, false),
-            child: Text(loc?.cancel ?? 'Batal'),
+            child: Text(loc.cancel),
           ),
           FilledButton(
             onPressed: () => Navigator.pop(ctx, true),
             style: FilledButton.styleFrom(
               backgroundColor: Theme.of(ctx).colorScheme.error,
             ),
-            child: Text(loc?.errorLogClearAllButton ?? 'Hapus Semua'),
+            child: Text(loc.errorLogClearAllButton),
           ),
         ],
       ),
@@ -123,9 +129,13 @@ class _ErrorLogScreenState extends State<ErrorLogScreen> {
         await _loadData();
       } catch (e) {
         if (mounted) {
-          ScaffoldMessenger.of(
-            context,
-          ).showSnackBar(SnackBar(content: Text('Gagal membersihkan log: $e')));
+          ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(
+              content: Text(
+                AppLocalizations.of(context)!.errorLogFailedClear('$e'),
+              ),
+            ),
+          );
         }
       }
     }
@@ -141,21 +151,21 @@ class _ErrorLogScreenState extends State<ErrorLogScreen> {
         return;
       }
 
-      final loc = AppLocalizations.of(context);
+      final loc = AppLocalizations.of(context)!;
       await showDialog<void>(
         context: context,
         builder: (ctx) => AlertDialog(
-          title: Text(loc?.errorLogExportTitle ?? 'Export Log Error'),
+          title: Text(loc.errorLogExportTitle),
           content: SingleChildScrollView(
             child: SelectableText(
-              text.isEmpty ? '(Log kosong)' : text,
+              text.isEmpty ? loc.errorLogEmptyLog : text,
               style: const TextStyle(fontFamily: 'monospace', fontSize: 12),
             ),
           ),
           actions: [
             TextButton(
               onPressed: () => Navigator.pop(ctx),
-              child: Text(loc?.close ?? 'Tutup'),
+              child: Text(loc.close),
             ),
             FilledButton.icon(
               onPressed: text.isEmpty
@@ -164,24 +174,24 @@ class _ErrorLogScreenState extends State<ErrorLogScreen> {
                       Clipboard.setData(ClipboardData(text: text));
                       Navigator.pop(ctx);
                       ScaffoldMessenger.of(context).showSnackBar(
-                        SnackBar(
-                          content: Text(
-                            loc?.errorLogCopied ??
-                                'Log berhasil disalin ke clipboard',
-                          ),
-                        ),
+                        SnackBar(content: Text(loc.errorLogCopied)),
                       );
                     },
               icon: const Icon(Icons.copy),
-              label: Text(loc?.copy ?? 'Salin'),
+              label: Text(loc.copy),
             ),
           ],
         ),
       );
     } catch (e) {
       if (mounted) {
-        ScaffoldMessenger.of(context)
-            .showSnackBar(SnackBar(content: Text('Gagal export log: $e')));
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(
+              AppLocalizations.of(context)!.errorLogFailedExport('$e'),
+            ),
+          ),
+        );
       }
     }
   }
@@ -194,7 +204,7 @@ class _ErrorLogScreenState extends State<ErrorLogScreen> {
     return Scaffold(
       appBar: AppBar(
         title: Text(
-          'Log Error Respons',
+          AppLocalizations.of(context)!.errorLogTitle,
           style: TextStyleConst.titleLarge.copyWith(
             color: colorScheme.onSurface,
           ),
@@ -205,12 +215,12 @@ class _ErrorLogScreenState extends State<ErrorLogScreen> {
         actions: [
           IconButton(
             icon: const Icon(Icons.file_upload_outlined),
-            tooltip: 'Export Teks',
+            tooltip: AppLocalizations.of(context)!.errorLogExportTooltip,
             onPressed: _exportLogs,
           ),
           IconButton(
             icon: Icon(Icons.delete_sweep_outlined, color: colorScheme.error),
-            tooltip: 'Hapus Semua',
+            tooltip: AppLocalizations.of(context)!.errorLogClearAllButton,
             onPressed: _entries.isEmpty ? null : _clearAll,
           ),
         ],
@@ -232,14 +242,14 @@ class _ErrorLogScreenState extends State<ErrorLogScreen> {
                   vertical: 4,
                 ),
                 title: Text(
-                  'Rekam Error Respons',
+                  AppLocalizations.of(context)!.errorLogRecordTitle,
                   style: TextStyleConst.bodyLarge.copyWith(
                     fontWeight: FontWeight.w600,
                     color: colorScheme.onSurface,
                   ),
                 ),
                 subtitle: Text(
-                  'Hanya merekam real error (HTTP 5xx, timeout, exception). Default off (zero write).',
+                  AppLocalizations.of(context)!.errorLogRecordDescription,
                   style: TextStyleConst.bodySmall.copyWith(
                     color: colorScheme.onSurfaceVariant,
                   ),
@@ -276,7 +286,7 @@ class _ErrorLogScreenState extends State<ErrorLogScreen> {
               ),
               const SizedBox(height: 16),
               Text(
-                'Gagal memuat log error',
+                AppLocalizations.of(context)!.errorLogLoadFailed,
                 style: TextStyleConst.titleMedium.copyWith(
                   fontWeight: FontWeight.bold,
                 ),
@@ -286,7 +296,7 @@ class _ErrorLogScreenState extends State<ErrorLogScreen> {
               const SizedBox(height: 16),
               FilledButton(
                 onPressed: _loadData,
-                child: const Text('Coba Lagi'),
+                child: Text(AppLocalizations.of(context)!.tryAgain),
               ),
             ],
           ),
@@ -308,7 +318,7 @@ class _ErrorLogScreenState extends State<ErrorLogScreen> {
               ),
               const SizedBox(height: 16),
               Text(
-                'Tidak ada catatan error',
+                AppLocalizations.of(context)!.errorLogEmpty,
                 style: TextStyleConst.titleMedium.copyWith(
                   fontWeight: FontWeight.bold,
                   color: theme.colorScheme.onSurface,
@@ -317,8 +327,8 @@ class _ErrorLogScreenState extends State<ErrorLogScreen> {
               const SizedBox(height: 8),
               Text(
                 _loggingEnabled
-                    ? 'Log aktif. Belum ada error respons yang tercatat.'
-                    : 'Logging nonaktif. Aktifkan toggle di atas bila ingin merekam error.',
+                    ? AppLocalizations.of(context)!.errorLogEmptyActive
+                    : AppLocalizations.of(context)!.errorLogEmptyInactive,
                 textAlign: TextAlign.center,
                 style: TextStyleConst.bodySmall.copyWith(
                   color: theme.colorScheme.onSurfaceVariant,
@@ -408,7 +418,7 @@ class _ErrorLogScreenState extends State<ErrorLogScreen> {
                     size: 20,
                     color: colorScheme.error,
                   ),
-                  tooltip: 'Hapus Entri',
+                  tooltip: AppLocalizations.of(context)!.errorLogDeleteEntry,
                   visualDensity: VisualDensity.compact,
                   onPressed: () => _deleteEntry(entry.id),
                 ),
@@ -453,21 +463,14 @@ class _ErrorLogScreenState extends State<ErrorLogScreen> {
                     if (widget.onReport != null) {
                       widget.onReport!(context, entry);
                     } else {
-                      final loc = AppLocalizations.of(context);
+                      final loc = AppLocalizations.of(context)!;
                       ScaffoldMessenger.of(context).showSnackBar(
-                        SnackBar(
-                          content: Text(
-                            loc?.openingGitHubReport ??
-                                'Membuka laporan GitHub...',
-                          ),
-                        ),
+                        SnackBar(content: Text(loc.openingGitHubReport)),
                       );
                     }
                   },
                   icon: const Icon(Icons.send, size: 14),
-                  label: Text(
-                    AppLocalizations.of(context)?.reportToGitHub ?? 'Lapor',
-                  ),
+                  label: Text(AppLocalizations.of(context)!.reportToGitHub),
                   style: OutlinedButton.styleFrom(
                     visualDensity: VisualDensity.compact,
                     padding: const EdgeInsets.symmetric(

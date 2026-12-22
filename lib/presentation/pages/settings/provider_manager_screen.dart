@@ -1,6 +1,7 @@
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:nhasixapp/core/di/service_locator.dart';
+import 'package:nhasixapp/core/constants/colors_const.dart' show AppColors;
 import 'package:nhasixapp/domain/entities/ai_translation.dart';
 import 'package:nhasixapp/l10n/app_localizations.dart';
 import 'package:nhasixapp/presentation/cubits/ai_settings/ai_settings_cubit.dart';
@@ -266,6 +267,7 @@ class _ProviderFormSheetState extends State<_ProviderFormSheet> {
 
   Widget _buildModelField(BuildContext context) {
     final l10n = AppLocalizations.of(context)!;
+    final theme = Theme.of(context);
     if (_type == AiProviderType.custom) {
       return TextField(
         controller: _modelController,
@@ -344,7 +346,7 @@ class _ProviderFormSheetState extends State<_ProviderFormSheet> {
               padding: const EdgeInsets.only(top: 4),
               child: Text(
                 l10n.aiEnterApiKeyFirst,
-                style: const TextStyle(fontSize: 11, color: Colors.orange),
+                style: const TextStyle(fontSize: 11, color: AppColors.warning),
               ),
             ),
           Align(
@@ -449,7 +451,9 @@ class _ProviderFormSheetState extends State<_ProviderFormSheet> {
                           Icon(
                             m.isVision! ? Icons.visibility : Icons.text_fields,
                             size: 14,
-                            color: m.isVision! ? Colors.green : Colors.grey,
+                            color: m.isVision!
+                                ? AppColors.success
+                                : theme.colorScheme.onSurfaceVariant,
                           ),
                         ],
                       ],
@@ -480,7 +484,7 @@ class _ProviderFormSheetState extends State<_ProviderFormSheet> {
             padding: const EdgeInsets.only(top: 4),
             child: Text(
               l10n.aiStaleModel(widget.provider!.model),
-              style: TextStyle(color: Colors.orange.shade700, fontSize: 11),
+              style: const TextStyle(color: AppColors.warning, fontSize: 11),
             ),
           ),
       ],
@@ -569,8 +573,10 @@ class _ProviderFormSheetState extends State<_ProviderFormSheet> {
                                       : Icons.text_fields,
                                   size: 16,
                                   color: m.isVision!
-                                      ? Colors.green
-                                      : Colors.grey,
+                                      ? AppColors.success
+                                      : Theme.of(ctx)
+                                            .colorScheme
+                                            .onSurfaceVariant,
                                 ),
                           onTap: () {
                             setState(() {
@@ -739,7 +745,7 @@ class _ProviderFormSheetState extends State<_ProviderFormSheet> {
                 _testResult == null ? l10n.aiValidKey : '✗ $_testResult',
                 style: TextStyle(
                   color: _testResult == null
-                      ? Colors.green
+                      ? AppColors.success
                       : theme.colorScheme.error,
                 ),
               ),

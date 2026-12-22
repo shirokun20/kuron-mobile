@@ -1,6 +1,7 @@
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:mocktail/mocktail.dart';
+import 'package:nhasixapp/l10n/app_localizations.dart';
 import 'package:nhasixapp/presentation/pages/settings/anomaly/anomaly_detail_screen.dart';
 import 'package:nhasixapp/presentation/pages/settings/anomaly/anomaly_list_screen.dart';
 import 'package:nhasixapp/presentation/pages/settings/anomaly/anomaly_store_contract.dart';
@@ -45,11 +46,15 @@ void main() {
       when(() => store.records()).thenAnswer((_) async => <AnomalyRecord>[]);
 
       await tester.pumpWidget(
-        MaterialApp(home: AnomalyListScreen(store: store)),
+        MaterialApp(
+          localizationsDelegates: AppLocalizations.localizationsDelegates,
+          supportedLocales: AppLocalizations.supportedLocales,
+          home: AnomalyListScreen(store: store),
+        ),
       );
       await tester.pumpAndSettle();
 
-      expect(find.text('Tidak ada anomali source'), findsOneWidget);
+      expect(find.text('No source anomalies'), findsOneWidget);
     });
 
     testWidgets('shows list of records with count, status, and metadata', (
@@ -59,7 +64,11 @@ void main() {
           .thenAnswer((_) async => [testRecordIneligible, testRecordEligible]);
 
       await tester.pumpWidget(
-        MaterialApp(home: AnomalyListScreen(store: store)),
+        MaterialApp(
+          localizationsDelegates: AppLocalizations.localizationsDelegates,
+          supportedLocales: AppLocalizations.supportedLocales,
+          home: AnomalyListScreen(store: store),
+        ),
       );
       await tester.pumpAndSettle();
 
@@ -80,7 +89,11 @@ void main() {
       when(() => store.deleteRecord('fp_123')).thenAnswer((_) async {});
 
       await tester.pumpWidget(
-        MaterialApp(home: AnomalyListScreen(store: store)),
+        MaterialApp(
+          localizationsDelegates: AppLocalizations.localizationsDelegates,
+          supportedLocales: AppLocalizations.supportedLocales,
+          home: AnomalyListScreen(store: store),
+        ),
       );
       await tester.pumpAndSettle();
 
@@ -89,17 +102,17 @@ void main() {
       await tester.pumpAndSettle();
 
       // Verify dialog is shown
-      expect(find.text('Hapus Anomali'), findsOneWidget);
+      expect(find.text('Delete Anomaly Record'), findsOneWidget);
 
       // When confirmed, next load returns empty list
       when(() => store.records()).thenAnswer((_) async => <AnomalyRecord>[]);
 
       // Confirm delete
-      await tester.tap(find.widgetWithText(FilledButton, 'Hapus'));
+      await tester.tap(find.widgetWithText(FilledButton, 'Delete'));
       await tester.pumpAndSettle();
 
       verify(() => store.deleteRecord('fp_123')).called(1);
-      expect(find.text('Tidak ada anomali source'), findsOneWidget);
+      expect(find.text('No source anomalies'), findsOneWidget);
     });
   });
 

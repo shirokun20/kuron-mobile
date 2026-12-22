@@ -88,6 +88,14 @@ Widget buildSettingsDropdownTile<T>({
   required ThemeData theme,
   bool enabled = true,
 }) {
+  // Validate legacy persisted values: a stored value absent from
+  // [items] would assert in DropdownButton. Fall back to the first
+  // item instead of crashing the settings screen.
+  final effectiveValue = items.isEmpty
+      ? value
+      : (items.any((item) => item.value == value)
+            ? value
+            : (items.first.value ?? value));
   return ListTile(
     contentPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 4),
     title: Text(
@@ -113,7 +121,7 @@ Widget buildSettingsDropdownTile<T>({
         ),
       ),
       child: DropdownButton<T>(
-        value: value,
+        value: effectiveValue,
         underline: const SizedBox(),
         icon: Icon(
           Icons.arrow_drop_down,
@@ -321,9 +329,9 @@ Widget buildHealthDot(
   Color color;
   switch (health) {
     case SourceHealthStatus.reachable:
-      color = const Color(0xFF4CAF50); // green
+      color = AppColors.success;
     case SourceHealthStatus.unreachable:
-      color = const Color(0xFFF44336); // red
+      color = theme.colorScheme.error;
     case SourceHealthStatus.unknown:
       color = theme.colorScheme.onSurfaceVariant.withValues(alpha: 0.38);
   }

@@ -2,6 +2,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:mocktail/mocktail.dart';
 import 'package:nhasixapp/presentation/pages/settings/anomaly/error_log_contract.dart';
+import 'package:nhasixapp/l10n/app_localizations.dart';
 import 'package:nhasixapp/presentation/pages/settings/anomaly/error_log_screen.dart';
 
 class _MockErrorLog extends Mock implements ErrorLogContract {}
@@ -39,6 +40,8 @@ void main() {
     Future<void> Function(String)? textExporter,
   }) {
     return MaterialApp(
+      localizationsDelegates: AppLocalizations.localizationsDelegates,
+      supportedLocales: AppLocalizations.supportedLocales,
       home: ErrorLogScreen(
         store: store,
         onReport: onReport,
@@ -58,7 +61,7 @@ void main() {
     await tester.pumpWidget(buildTestWidget());
     await tester.pumpAndSettle();
 
-    expect(find.text('Rekam Error Respons'), findsOneWidget);
+    expect(find.text('Record Response Errors'), findsOneWidget);
     final switchFinder = find.byType(Switch);
     expect(switchFinder, findsOneWidget);
     final switchWidget = tester.widget<Switch>(switchFinder);
@@ -103,7 +106,7 @@ void main() {
     await tester.pumpWidget(buildTestWidget());
     await tester.pumpAndSettle();
 
-    expect(find.text('Tidak ada catatan error'), findsOneWidget);
+    expect(find.text('No error records'), findsOneWidget);
   });
 
   testWidgets('deletes an entry when delete icon is tapped', (tester) async {
@@ -135,10 +138,10 @@ void main() {
     await tester.tap(find.byIcon(Icons.delete_sweep_outlined));
     await tester.pumpAndSettle();
 
-    expect(find.text('Hapus Semua Log Error'), findsOneWidget);
+    expect(find.text('Clear All Error Logs'), findsOneWidget);
 
     // Confirm
-    await tester.tap(find.widgetWithText(FilledButton, 'Hapus Semua'));
+    await tester.tap(find.widgetWithText(FilledButton, 'Clear All'));
     await tester.pumpAndSettle();
 
     verify(() => store.clearAll()).called(1);
@@ -185,7 +188,7 @@ void main() {
     );
     await tester.pumpAndSettle();
 
-    await tester.tap(find.widgetWithText(OutlinedButton, 'Lapor'));
+    await tester.tap(find.widgetWithText(OutlinedButton, 'Report to GitHub'));
     await tester.pumpAndSettle();
 
     expect(reported?.id, 1);

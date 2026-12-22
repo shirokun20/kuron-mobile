@@ -8,6 +8,17 @@ import 'package:nhasixapp/presentation/widgets/kuron_slider_fling.dart';
 
 import 'settings_theme_widgets.dart';
 
+/// Centralized download slider ranges (single source of truth instead
+/// of per-call-site literals).
+abstract final class DownloadSliderRanges {
+  static const double concurrentMin = 1;
+  static const double concurrentMax = 10;
+  static const double retryAttemptsMin = 1;
+  static const double retryAttemptsMax = 10;
+  static const double timeoutMinutesMin = 1;
+  static const double timeoutMinutesMax = 30;
+}
+
 /// Slider with smooth local preview: [onChanged] ticks only update the
 /// in-widget preview value, and persistence is committed once via
 /// [onCommit] on drag end — never a full-settings write per tick.
@@ -181,9 +192,12 @@ Widget buildDownloadSection(
               const SizedBox(height: DesignTokens.spaceSm),
               DownloadSettingsSlider(
                 value: settings.maxConcurrentDownloads.toDouble(),
-                min: 1,
-                max: 10,
-                divisions: 9,
+                min: DownloadSliderRanges.concurrentMin,
+                max: DownloadSliderRanges.concurrentMax,
+                divisions:
+                    (DownloadSliderRanges.concurrentMax -
+                            DownloadSliderRanges.concurrentMin)
+                        .toInt(),
                 labelBuilder: (preview) => '${preview.round()}',
                 onCommit: (value) {
                   context.read<DownloadBloc>().add(
@@ -272,9 +286,12 @@ Widget buildDownloadSection(
             ),
             subtitle: DownloadSettingsSlider(
               value: settings.retryAttempts.toDouble(),
-              min: 1,
-              max: 10,
-              divisions: 9,
+              min: DownloadSliderRanges.retryAttemptsMin,
+              max: DownloadSliderRanges.retryAttemptsMax,
+              divisions:
+                  (DownloadSliderRanges.retryAttemptsMax -
+                          DownloadSliderRanges.retryAttemptsMin)
+                      .toInt(),
               labelBuilder: (preview) => '${preview.round()}',
               onCommit: (value) {
                 context.read<DownloadBloc>().add(
@@ -325,9 +342,12 @@ Widget buildDownloadSection(
               ),
               DownloadSettingsSlider(
                 value: settings.timeoutDuration.inMinutes.toDouble(),
-                min: 1,
-                max: 30,
-                divisions: 29,
+                min: DownloadSliderRanges.timeoutMinutesMin,
+                max: DownloadSliderRanges.timeoutMinutesMax,
+                divisions:
+                    (DownloadSliderRanges.timeoutMinutesMax -
+                            DownloadSliderRanges.timeoutMinutesMin)
+                        .toInt(),
                 labelBuilder: (preview) =>
                     AppLocalizations.of(context)!
                         .timeoutMinutes(preview.round()),

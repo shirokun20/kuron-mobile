@@ -6767,4 +6767,99 @@ class AppLocalizationsZh extends AppLocalizations {
 
   @override
   String get directorySourceNotAccessible => '来源不可访问';
+
+  @override
+  String get dohTestTitle => 'DoH 测试';
+
+  @override
+  String get dohTestSubtitle => '测试 DNS-over-HTTPS 解析器与响应';
+
+  @override
+  String errorLogFailedToggle(String error) {
+    return '更改日志状态失败：$error';
+  }
+
+  @override
+  String errorLogFailedDelete(String error) {
+    return '删除条目失败：$error';
+  }
+
+  @override
+  String errorLogFailedClear(String error) {
+    return '清除日志失败：$error';
+  }
+
+  @override
+  String errorLogFailedExport(String error) {
+    return '导出日志失败：$error';
+  }
+
+  @override
+  String get errorLogEmptyLog => '(日志为空)';
+
+  @override
+  String get errorLogTitle => '响应错误日志';
+
+  @override
+  String get errorLogExportTooltip => '导出文本';
+
+  @override
+  String get errorLogRecordTitle => '记录响应错误';
+
+  @override
+  String get errorLogRecordDescription => '仅记录真实错误（HTTP 5xx、超时、异常）。默认关闭（零写入）。';
+
+  @override
+  String get errorLogLoadFailed => '加载错误日志失败';
+
+  @override
+  String get errorLogEmpty => '暂无错误记录';
+
+  @override
+  String get errorLogEmptyActive => '日志已开启。尚未记录响应错误。';
+
+  @override
+  String get errorLogEmptyInactive => '日志未开启。启用上方开关即可记录错误。';
+
+  @override
+  String get errorLogDeleteEntry => '删除条目';
+
+  @override
+  String anomalyFailedDelete(String error) {
+    return '删除失败：$error';
+  }
+
+  @override
+  String get anomalyTitle => '源异常';
+
+  @override
+  String get anomalyLoadFailed => '加载异常失败';
+
+  @override
+  String get anomalyEmptyTitle => '暂无源异常';
+
+  @override
+  String get anomalyEmptyMessage => '所有扩展配置运行正常，未检测到失败。';
+
+  @override
+  String get anomalyEligible => '符合条件';
+
+  @override
+  String get anomalyPending => '待处理 (1×)';
+
+  @override
+  String get anomalyDeleteTooltip => '删除记录';
+
+  @override
+  String anomalyLastSeen(String time) {
+    return '最后：$time';
+  }
+
+  @override
+  String get reportSuggestedSuffix => '(推荐)';
+
+  @override
+  String sourcesReachableCount(int reachable, int total) {
+    return '$reachable/$total 个源可访问';
+  }
 }
