@@ -352,6 +352,18 @@ class WebViewSessionAdapter {
               isCloudflareChallenge(response.data as String));
     }
 
+    // 2xx challenge interstitials: a cold cookie jar can draw HTTP 200
+    // PoW HTML (Anubis on koakuma.moe `/g/{id}`, Cloudflare
+    // "Just a moment..."), not 403 — without this, callers parse the
+    // wall as an empty page (detail page silently shows 0 tags).
+    // Strong whole-page markers only: weak indicators that legit pages
+    // embed (`challenges.cloudflare.com` Turnstile iframe, `Ray ID:`)
+    // must not force a WebView round-trip on a parseable 200.
+    if (statusCode >= 200 && statusCode < 300) {
+      final data = response.data;
+      return data is String && _isInterstitialChallenge(data);
+    }
+
     if (statusCode < 300 || statusCode >= 400) {
       return false;
     }
@@ -365,6 +377,26 @@ class WebViewSessionAdapter {
     return server.contains('sucuri') ||
         server.contains('cloudproxy') ||
         (response.headers.value('x-sucuri-id')?.isNotEmpty ?? false);
+  }
+
+  /// Whole-page challenge interstitials served with HTTP 200 (see
+  /// [shouldTriggerBypass]). Deliberately narrower than
+  /// [isCloudflareChallenge], which also matches embeddable indicators.
+  static bool _isInterstitialChallenge(String html) {
+    // Bound the scan: interstitial markers live in the document head,
+    // and huge 2xx bodies must never be fully lowercased.
+    final bounded = html.length > 65536 ? html.substring(0, 65536) : html;
+    final lower = bounded.toLowerCase();
+    return const [
+      'techaro.lol-anubis',
+      'making sure you are not a bot',
+      "making sure you're not a bot",
+      '<title>just a moment...</title>',
+      '<title>attention required! | cloudflare</title>',
+      '<div id="cf-please-wait">',
+      'cf-challenge-form',
+      '__cf_chl_',
+    ].any(lower.contains);
   }
 
   // Execute a GET request, automatically handling Cloudflare bypass if encountered.

@@ -288,5 +288,52 @@ void main() {
       expect(rows[1]['name'], 'Romance');
       expect(rows[1]['slug'], 'romance');
     });
+
+    test('groupSelector types tags from the preceding dt label', () {
+      // Koakuma `/g/{id}` shape: `<dl><dt>` namespace + `<dd><ul><li><a>`
+      // with single-segment `/tags/<slug>` hrefs — URL-segment derivation
+      // would type every row "tags"; the dt label must win.
+      const html = '''
+<html><body>
+<dl>
+  <dt>language</dt>
+  <dd><ul class="flex flex-wrap gap-1">
+    <li class="max-w-full"><a href="/tags/english">english</a></li>
+    <li class="max-w-full"><a href="/tags/japanese">japanese</a></li>
+  </ul></dd>
+  <dt>artist</dt>
+  <dd><ul class="flex flex-wrap gap-1">
+    <li class="max-w-full"><a href="/tags/sasamori-tomoe">sasamori tomoe</a></li>
+  </ul></dd>
+  <dt>female</dt>
+  <dd><ul class="flex flex-wrap gap-1">
+    <li class="max-w-full"><a href="/tags/big-breasts">big breasts</a></li>
+  </ul></dd>
+  <dt>uploader</dt>
+  <dd><ul class="flex flex-wrap gap-1">
+    <li class="max-w-full"><a href="/tags/someuser">someuser</a></li>
+  </ul></dd>
+</dl>
+</body></html>
+''';
+      final result = _extract(html, {
+        'tags': {
+          'selector': 'dl a[href^="/tags/"]',
+          'multi': true,
+          'extractTagObjects': true,
+          'groupSelector': 'dt',
+        },
+      });
+      final rows = _tagObjectsOf(result);
+      expect(rows.map((r) => '${r['type']}:${r['name']}').toList(), [
+        'language:english',
+        'language:japanese',
+        'artist:sasamori tomoe',
+        'female:big breasts',
+        'uploader:someuser',
+      ]);
+      expect(rows[2]['slug'], 'sasamori-tomoe');
+      expect(rows[2]['url'], '/tags/sasamori-tomoe');
+    });
   });
 }

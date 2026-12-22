@@ -510,14 +510,65 @@ Map<String, dynamic> extractDocumentFields(
           }
         }
 
-        // Type precedence: explicit tagType > tagTypeMap > tagTypeRegex >
-        // legacy segment normalization > raw URL segment > 'tag'.
+        // `groupSelector` (e.g. "dt" for `<dl><dt>artist</dt><dd><ul><li><a>`):
+        // the tag type is the text of the nearest preceding sibling
+        // matching the selector, walking up from the matched element.
+        // `tagTypeMap` may remap the label; the label is otherwise kept
+        // verbatim (lowercased) so namespaces the URL never encodes
+        // (single-segment `/tags/<slug>` hrefs) still type correctly.
+        String? groupLabel;
+        final groupSelector = defMap['groupSelector']?.toString().trim();
+        if (groupSelector != null && groupSelector.isNotEmpty) {
+          // `package:html` Element has no `matches()`: a bare tag name
+          // compares against `localName`; anything richer is resolved
+          // via querySelectorAll on the ancestor's parent scope.
+          final bareTag = RegExp(r'^[a-zA-Z][\w-]*$').hasMatch(groupSelector)
+              ? groupSelector.toLowerCase()
+              : null;
+          dom.Element? cursor = el;
+          while (cursor != null && groupLabel == null) {
+            final prev = cursor.previousElementSibling;
+            if (prev != null) {
+              final scope = cursor.parent;
+              bool? isMatch;
+              if (bareTag != null) {
+                isMatch = prev.localName == bareTag;
+              } else if (scope is dom.Element) {
+                try {
+                  isMatch = scope
+                      .querySelectorAll(groupSelector)
+                      .contains(prev);
+                } catch (_) {
+                  // Invalid CSS selector in config: no match, never crash
+                  // detail parsing.
+                  isMatch = null;
+                }
+              }
+              if (isMatch == true) {
+                final text = prev.text
+                    .replaceAll(RegExp(r'\s+'), ' ')
+                    .trim()
+                    .toLowerCase();
+                if (text.isNotEmpty) groupLabel = text;
+              }
+            }
+            cursor = cursor.parent;
+          }
+        }
+
+        // Type precedence: explicit tagType > groupSelector label >
+        // tagTypeMap > tagTypeRegex > legacy segment normalization >
+        // raw URL segment > 'tag'.
         String type = 'tag';
         final explicitType = defMap['tagType']?.toString().trim();
         final typeMap = defMap['tagTypeMap'];
         final typeRegex = defMap['tagTypeRegex']?.toString();
         if (explicitType != null && explicitType.isNotEmpty) {
           type = explicitType;
+        } else if (groupLabel != null) {
+          type = (typeMap is Map && typeMap[groupLabel] != null)
+              ? typeMap[groupLabel].toString()
+              : groupLabel;
         } else if (typeMap is Map && typeMap[segmentType] != null) {
           type = typeMap[segmentType].toString();
         } else if (typeRegex != null && typeRegex.isNotEmpty) {

@@ -205,6 +205,51 @@ void main() {
     });
   });
 
+  group('shouldTriggerBypass 200 interstitial', () {
+    final adapter = _adapter();
+
+    // Cold cookie jar on koakuma.moe HTML `/g/{id}`: Anubis PoW wall is
+    // served HTTP 200, not 403 — detail parse must not silently eat it.
+    test('200 Anubis PoW HTML triggers', () {
+      const anubis =
+          '<html><head><title>Making sure you\'re not a bot!</title>'
+          '<script src="https://techaro.lol-anubis-cookie-verification-'
+          'v1.28.2/main.mjs"></script></head><body>Calculating...</body>'
+          '</html>';
+      expect(adapter.shouldTriggerBypass(_response(200, anubis)), isTrue);
+    });
+
+    test('200 Cloudflare interstitial title triggers', () {
+      expect(
+        adapter.shouldTriggerBypass(
+          _response(200, '<html><title>Just a moment...</title></html>'),
+        ),
+        isTrue,
+      );
+    });
+
+    test('200 normal page and embeddable Turnstile iframe do not trigger', () {
+      expect(
+        adapter.shouldTriggerBypass(
+          _response(200, '<html><title>Gallery</title></html>'),
+        ),
+        isFalse,
+      );
+      // Weak indicator: legit pages embed Turnstile widgets; a 200 page
+      // carrying only this must stay parseable without a WebView trip.
+      expect(
+        adapter.shouldTriggerBypass(
+          _response(
+            200,
+            '<iframe src="https://challenges.cloudflare.com/cdn-cgi/'
+            'challenge-platform/h/b/turnstile"></iframe>',
+          ),
+        ),
+        isFalse,
+      );
+    });
+  });
+
   group('bypassLaunchUrlFor', () {
     final adapter = _adapter();
 
