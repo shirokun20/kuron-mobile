@@ -3,7 +3,7 @@ import 'dart:io';
 
 import 'package:nhasixapp/core/services/source_installer_service.dart';
 import 'package:material_ui/material_ui.dart';
-import 'package:flutter/foundation.dart' show kDebugMode;
+import 'package:flutter/foundation.dart' show ValueNotifier, kDebugMode;
 import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:kuron_native/kuron_native.dart';
 import 'package:logger/logger.dart';
@@ -14,6 +14,8 @@ import 'package:nhasixapp/core/routing/app_router.dart';
 import 'package:nhasixapp/l10n/app_localizations.dart';
 import 'package:nhasixapp/core/di/service_locator.dart';
 import 'package:nhasixapp/core/network/source_health_monitor.dart';
+
+import 'package:kuron_core/kuron_core.dart' show ContentSource;
 
 import '../../../domain/entities/user_preferences.dart';
 import '../../../core/utils/source_language_utils.dart';
@@ -56,7 +58,11 @@ class SettingsScreen extends StatefulWidget {
 class _SettingsScreenState extends State<SettingsScreen>
     with WidgetsBindingObserver {
   late final TagBlacklistService _tagBlacklistService;
-  Map<String, dynamic>? _deviceDnsState;
+  // Scoped to the DNS card only: diagnostics refreshes must not setState
+  // (and rebuild) the whole Settings screen.
+  final ValueNotifier<Map<String, dynamic>?> _deviceDnsState = ValueNotifier(
+    null,
+  );
 
   void _ensureDownloadBlocInitialized() {
     final downloadBloc = context.read<DownloadBloc>();
@@ -88,9 +94,7 @@ class _SettingsScreenState extends State<SettingsScreen>
     try {
       final deviceState = await KuronNative.instance.getPrivateDnsDiagnostics();
       if (mounted) {
-        setState(() {
-          _deviceDnsState = deviceState;
-        });
+        _deviceDnsState.value = deviceState;
       }
     } catch (e) {
       getIt<Logger>().w('DNS diagnostics failed', error: e);
@@ -106,6 +110,7 @@ class _SettingsScreenState extends State<SettingsScreen>
 
   @override
   void dispose() {
+    _deviceDnsState.dispose();
     WidgetsBinding.instance.removeObserver(this);
     super.dispose();
   }
@@ -135,15 +140,15 @@ class _SettingsScreenState extends State<SettingsScreen>
             ],
           ),
         ),
+        // Gate on state type only: once loaded, each section subscribes to
+        // its own preference slice via BlocSelector below, so toggling one
+        // setting never rebuilds unrelated sections.
         child: BlocBuilder<SettingsCubit, SettingsState>(
+          buildWhen: (previous, current) =>
+              previous.runtimeType != current.runtimeType,
           builder: (context, state) {
             if (state is SettingsLoaded) {
-              return _buildSettingsContent(
-                context,
-                state.preferences,
-                theme,
-                l10n,
-              );
+              return _buildSettingsContent(context, theme, l10n);
             } else if (state is SettingsError) {
               return Center(child: Text(state.getUserFriendlyMessage(l10n)));
             } else {
@@ -157,7 +162,6 @@ class _SettingsScreenState extends State<SettingsScreen>
 
   Widget _buildSettingsContent(
     BuildContext context,
-    UserPreferences prefs,
     ThemeData theme,
     AppLocalizations l10n,
   ) {
@@ -172,83 +176,118 @@ class _SettingsScreenState extends State<SettingsScreen>
           // Display Settings Card
           buildSettingsSectionHeader(Icons.palette_outlined, 'DISPLAY', theme),
           SizedBox(height: DesignTokens.spaceMd),
-          buildSettingsCard([
-            buildSettingsDropdownTile(
-              context: context,
-              title: l10n.theme,
-              subtitle: l10n.themeDescription,
-              value: prefs.theme,
-              items: ThemeOption.all
-                  .map(
-                    (t) => DropdownMenuItem(
-                      value: t,
-                      child: Text(ThemeOption.getDisplayName(t)),
-                    ),
-                  )
-                  .toList(),
-              onChanged: (v) => context.read<SettingsCubit>().updateTheme(v!),
-              theme: theme,
-            ),
-            buildSettingsDivider(theme),
-            buildSettingsDropdownTile(
-              context: context,
-              title: l10n.appLanguage,
-              subtitle: l10n.selectLanguageDescription,
-              value: prefs.defaultLanguage,
-              items: [
-                DropdownMenuItem(value: 'english', child: Text(l10n.english)),
-                DropdownMenuItem(
-                  value: 'indonesian',
-                  child: Text(l10n.indonesian),
+          BlocSelector<
+            SettingsCubit,
+            SettingsState,
+            (String, String, String, String, bool)
+          >(
+            selector: (state) {
+              if (state is! SettingsLoaded) {
+                return ('dark', 'english', 'high', 'quiet', true);
+              }
+              final p = state.preferences;
+              return (
+                p.theme,
+                p.defaultLanguage,
+                p.imageQuality,
+                p.kuronFxMode,
+                p.blurThumbnails,
+              );
+            },
+            builder: (context, slice) {
+              final (
+                themeValue,
+                languageValue,
+                qualityValue,
+                fxModeValue,
+                blurValue,
+              ) = slice;
+              return buildSettingsCard([
+                buildSettingsDropdownTile(
+                  context: context,
+                  title: l10n.theme,
+                  subtitle: l10n.themeDescription,
+                  value: themeValue,
+                  items: ThemeOption.all
+                      .map(
+                        (t) => DropdownMenuItem(
+                          value: t,
+                          child: Text(ThemeOption.getDisplayName(t)),
+                        ),
+                      )
+                      .toList(),
+                  onChanged: (v) =>
+                      context.read<SettingsCubit>().updateTheme(v!),
+                  theme: theme,
                 ),
-                DropdownMenuItem(value: 'chinese', child: Text(l10n.chinese)),
-              ],
-              onChanged: (v) =>
-                  context.read<SettingsCubit>().updateDefaultLanguage(v!),
-              theme: theme,
-            ),
-            buildSettingsDivider(theme),
-            buildSettingsDropdownTile(
-              context: context,
-              title: l10n.imageQuality,
-              subtitle: l10n.imageQualityDescription,
-              value: prefs.imageQuality,
-              items: ImageQuality.all
-                  .map(
-                    (q) => DropdownMenuItem(
-                      value: q,
-                      child: Text(ImageQuality.getDisplayName(q)),
+                buildSettingsDivider(theme),
+                buildSettingsDropdownTile(
+                  context: context,
+                  title: l10n.appLanguage,
+                  subtitle: l10n.selectLanguageDescription,
+                  value: languageValue,
+                  items: [
+                    DropdownMenuItem(
+                      value: 'english',
+                      child: Text(l10n.english),
                     ),
-                  )
-                  .toList(),
-              onChanged: (v) =>
-                  context.read<SettingsCubit>().updateImageQuality(v!),
-              theme: theme,
-            ),
-            buildSettingsDivider(theme),
-            buildSettingsSwitchTile(
-              title: l10n.kuronFxMode,
-              subtitle: l10n.kuronFxModeDescription,
-              value: prefs.kuronFxMode != KuronFxMode.quiet.storageValue,
-              onChanged: (enabled) {
-                context.read<SettingsCubit>().updateKuronFxMode(
-                  enabled
-                      ? KuronFxMode.satire.storageValue
-                      : KuronFxMode.quiet.storageValue,
-                );
-              },
-              theme: theme,
-            ),
-            buildSettingsDivider(theme),
-            buildSettingsSwitchTile(
-              title: l10n.blurThumbnails,
-              subtitle: l10n.blurThumbnailsDescription,
-              value: prefs.blurThumbnails,
-              onChanged: (v) =>
-                  context.read<SettingsCubit>().updateBlurThumbnails(v),
-              theme: theme,
-            ),
-          ], theme),
+                    DropdownMenuItem(
+                      value: 'indonesian',
+                      child: Text(l10n.indonesian),
+                    ),
+                    DropdownMenuItem(
+                      value: 'chinese',
+                      child: Text(l10n.chinese),
+                    ),
+                  ],
+                  onChanged: (v) =>
+                      context.read<SettingsCubit>().updateDefaultLanguage(v!),
+                  theme: theme,
+                ),
+                buildSettingsDivider(theme),
+                buildSettingsDropdownTile(
+                  context: context,
+                  title: l10n.imageQuality,
+                  subtitle: l10n.imageQualityDescription,
+                  value: qualityValue,
+                  items: ImageQuality.all
+                      .map(
+                        (q) => DropdownMenuItem(
+                          value: q,
+                          child: Text(ImageQuality.getDisplayName(q)),
+                        ),
+                      )
+                      .toList(),
+                  onChanged: (v) =>
+                      context.read<SettingsCubit>().updateImageQuality(v!),
+                  theme: theme,
+                ),
+                buildSettingsDivider(theme),
+                buildSettingsSwitchTile(
+                  title: l10n.kuronFxMode,
+                  subtitle: l10n.kuronFxModeDescription,
+                  value: fxModeValue != KuronFxMode.quiet.storageValue,
+                  onChanged: (enabled) {
+                    context.read<SettingsCubit>().updateKuronFxMode(
+                      enabled
+                          ? KuronFxMode.satire.storageValue
+                          : KuronFxMode.quiet.storageValue,
+                    );
+                  },
+                  theme: theme,
+                ),
+                buildSettingsDivider(theme),
+                buildSettingsSwitchTile(
+                  title: l10n.blurThumbnails,
+                  subtitle: l10n.blurThumbnailsDescription,
+                  value: blurValue,
+                  onChanged: (v) =>
+                      context.read<SettingsCubit>().updateBlurThumbnails(v),
+                  theme: theme,
+                ),
+              ], theme);
+            },
+          ),
 
           SizedBox(height: DesignTokens.spaceXl),
 
@@ -264,11 +303,21 @@ class _SettingsScreenState extends State<SettingsScreen>
             theme,
           ),
           SizedBox(height: DesignTokens.spaceMd),
-          buildTagBlacklistSection(
-            context,
-            prefs,
-            theme,
-            tagBlacklistService: _tagBlacklistService,
+          BlocSelector<SettingsCubit, SettingsState, List<String>>(
+            selector: (state) => state is SettingsLoaded
+                ? state.preferences.blacklistedTags
+                : const <String>[],
+            builder: (context, tags) {
+              final base =
+                  (context.read<SettingsCubit>().state as SettingsLoaded)
+                      .preferences;
+              return buildTagBlacklistSection(
+                context,
+                base.copyWith(blacklistedTags: tags),
+                theme,
+                tagBlacklistService: _tagBlacklistService,
+              );
+            },
           ),
 
           SizedBox(height: DesignTokens.spaceXl),
@@ -282,12 +331,7 @@ class _SettingsScreenState extends State<SettingsScreen>
             theme,
           ),
           SizedBox(height: DesignTokens.spaceMd),
-          buildStorageSection(
-            context,
-            theme,
-            l10n,
-            onRefresh: () => setState(() {}),
-          ),
+          const SettingsStorageSection(),
 
           SizedBox(height: DesignTokens.spaceXl),
 
@@ -325,89 +369,116 @@ class _SettingsScreenState extends State<SettingsScreen>
             theme,
           ),
           SizedBox(height: DesignTokens.spaceMd),
-          buildSettingsCard([
-            buildSettingsSwitchTile(
-              title: l10n.autoCleanupHistory,
-              subtitle: l10n.automaticallyCleanOldReadingHistory,
-              value: prefs.autoCleanupHistory,
-              onChanged: (v) =>
-                  context.read<SettingsCubit>().updateAutoCleanupHistory(v),
-              theme: theme,
-            ),
-            if (prefs.autoCleanupHistory) ...[
-              buildSettingsDivider(theme),
-              buildSettingsDropdownTile(
-                context: context,
-                title: l10n.cleanupInterval,
-                subtitle: l10n.howOftenToCleanupHistory,
-                value: prefs.historyCleanupIntervalHours,
-                items: [6, 12, 24, 48, 168].map((h) {
-                  final String label = h < 24
-                      ? '${h}h'
-                      : h == 24
-                      ? l10n.oneDay
-                      : h == 48
-                      ? l10n.twoDays
-                      : l10n.oneWeek;
-                  return DropdownMenuItem(value: h, child: Text(label));
-                }).toList(),
-                onChanged: (v) => context
-                    .read<SettingsCubit>()
-                    .updateHistoryCleanupInterval(v!),
-                theme: theme,
-              ),
-              buildSettingsDivider(theme),
-              buildSettingsDropdownTile(
-                context: context,
-                title: l10n.maxHistoryDays,
-                subtitle: l10n.maximumDaysToKeepHistory,
-                value: prefs.maxHistoryDays,
-                items: [0, 7, 14, 30, 60, 90]
-                    .map(
-                      (d) => DropdownMenuItem(
-                        value: d,
-                        child: Text(
-                          d == 0 ? l10n.unlimited : l10n.daysValue(d),
-                        ),
-                      ),
-                    )
-                    .toList(),
-                onChanged: (v) =>
-                    context.read<SettingsCubit>().updateMaxHistoryDays(v!),
-                theme: theme,
-              ),
-              buildSettingsDivider(theme),
-              buildSettingsSwitchTile(
-                title: l10n.cleanupOnInactivity,
-                subtitle: l10n.cleanHistoryWhenAppUnused,
-                value: prefs.cleanupOnInactivity,
-                onChanged: (v) =>
-                    context.read<SettingsCubit>().updateCleanupOnInactivity(v),
-                theme: theme,
-              ),
-              if (prefs.cleanupOnInactivity) ...[
-                buildSettingsDivider(theme),
-                buildSettingsDropdownTile(
-                  context: context,
-                  title: l10n.inactivityThreshold,
-                  subtitle: l10n.daysOfInactivityBeforeCleanup,
-                  value: prefs.inactivityCleanupDays,
-                  items: [3, 5, 7, 14, 30]
-                      .map(
-                        (d) => DropdownMenuItem(
-                          value: d,
-                          child: Text(l10n.daysValue(d)),
-                        ),
-                      )
-                      .toList(),
-                  onChanged: (v) => context
-                      .read<SettingsCubit>()
-                      .updateInactivityCleanupDays(v!),
+          BlocSelector<
+            SettingsCubit,
+            SettingsState,
+            (bool, int, int, bool, int)
+          >(
+            selector: (state) {
+              if (state is! SettingsLoaded) return (false, 24, 30, true, 7);
+              final p = state.preferences;
+              return (
+                p.autoCleanupHistory,
+                p.historyCleanupIntervalHours,
+                p.maxHistoryDays,
+                p.cleanupOnInactivity,
+                p.inactivityCleanupDays,
+              );
+            },
+            builder: (context, slice) {
+              final (
+                autoCleanup,
+                cleanupInterval,
+                maxHistoryDays,
+                cleanupOnInactivity,
+                inactivityDays,
+              ) = slice;
+              return buildSettingsCard([
+                buildSettingsSwitchTile(
+                  title: l10n.autoCleanupHistory,
+                  subtitle: l10n.automaticallyCleanOldReadingHistory,
+                  value: autoCleanup,
+                  onChanged: (v) =>
+                      context.read<SettingsCubit>().updateAutoCleanupHistory(v),
                   theme: theme,
                 ),
-              ],
-            ],
-          ], theme),
+                if (autoCleanup) ...[
+                  buildSettingsDivider(theme),
+                  buildSettingsDropdownTile(
+                    context: context,
+                    title: l10n.cleanupInterval,
+                    subtitle: l10n.howOftenToCleanupHistory,
+                    value: cleanupInterval,
+                    items: [6, 12, 24, 48, 168].map((h) {
+                      final String label = h < 24
+                          ? '${h}h'
+                          : h == 24
+                          ? l10n.oneDay
+                          : h == 48
+                          ? l10n.twoDays
+                          : l10n.oneWeek;
+                      return DropdownMenuItem(value: h, child: Text(label));
+                    }).toList(),
+                    onChanged: (v) => context
+                        .read<SettingsCubit>()
+                        .updateHistoryCleanupInterval(v!),
+                    theme: theme,
+                  ),
+                  buildSettingsDivider(theme),
+                  buildSettingsDropdownTile(
+                    context: context,
+                    title: l10n.maxHistoryDays,
+                    subtitle: l10n.maximumDaysToKeepHistory,
+                    value: maxHistoryDays,
+                    items: [0, 7, 14, 30, 60, 90]
+                        .map(
+                          (d) => DropdownMenuItem(
+                            value: d,
+                            child: Text(
+                              d == 0 ? l10n.unlimited : l10n.daysValue(d),
+                            ),
+                          ),
+                        )
+                        .toList(),
+                    onChanged: (v) =>
+                        context.read<SettingsCubit>().updateMaxHistoryDays(v!),
+                    theme: theme,
+                  ),
+                  buildSettingsDivider(theme),
+                  buildSettingsSwitchTile(
+                    title: l10n.cleanupOnInactivity,
+                    subtitle: l10n.cleanHistoryWhenAppUnused,
+                    value: cleanupOnInactivity,
+                    onChanged: (v) => context
+                        .read<SettingsCubit>()
+                        .updateCleanupOnInactivity(v),
+                    theme: theme,
+                  ),
+                  if (cleanupOnInactivity) ...[
+                    buildSettingsDivider(theme),
+                    buildSettingsDropdownTile(
+                      context: context,
+                      title: l10n.inactivityThreshold,
+                      subtitle: l10n.daysOfInactivityBeforeCleanup,
+                      value: inactivityDays,
+                      items: [3, 5, 7, 14, 30]
+                          .map(
+                            (d) => DropdownMenuItem(
+                              value: d,
+                              child: Text(l10n.daysValue(d)),
+                            ),
+                          )
+                          .toList(),
+                      onChanged: (v) => context
+                          .read<SettingsCubit>()
+                          .updateInactivityCleanupDays(v!),
+                      theme: theme,
+                    ),
+                  ],
+                ],
+              ], theme);
+            },
+          ),
 
           SizedBox(height: DesignTokens.spaceXl),
 
@@ -423,18 +494,28 @@ class _SettingsScreenState extends State<SettingsScreen>
             theme,
           ),
           SizedBox(height: DesignTokens.spaceMd),
-          buildSettingsCard([buildDisguiseModeTile(prefs, theme, l10n)], theme),
+          BlocSelector<SettingsCubit, SettingsState, (String, bool)>(
+            selector: (state) => state is SettingsLoaded
+                ? (state.preferences.disguiseMode, state.isUpdatingDisguiseMode)
+                : ('default', false),
+            builder: (context, slice) => buildSettingsCard([
+              buildDisguiseModeTile(slice.$1, theme, l10n),
+            ], theme),
+          ),
 
           SizedBox(height: DesignTokens.spaceXl),
 
           // DNS Status Section
           buildSettingsSectionHeader(Icons.dns_outlined, 'DNS', theme),
           SizedBox(height: DesignTokens.spaceMd),
-          buildDnsStatusCard(
-            context,
-            theme,
-            l10n,
-            deviceDnsState: _deviceDnsState,
+          ValueListenableBuilder<Map<String, dynamic>?>(
+            valueListenable: _deviceDnsState,
+            builder: (context, deviceDnsState, _) => buildDnsStatusCard(
+              context,
+              theme,
+              l10n,
+              deviceDnsState: deviceDnsState,
+            ),
           ),
 
           SizedBox(height: DesignTokens.spaceXl),

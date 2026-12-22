@@ -8,6 +8,86 @@ import 'package:nhasixapp/presentation/widgets/kuron_slider_fling.dart';
 
 import 'settings_theme_widgets.dart';
 
+/// Slider with smooth local preview: [onChanged] ticks only update the
+/// in-widget preview value, and persistence is committed once via
+/// [onCommit] on drag end — never a full-settings write per tick.
+class DownloadSettingsSlider extends StatefulWidget {
+  const DownloadSettingsSlider({
+    super.key,
+    required this.value,
+    required this.min,
+    required this.max,
+    this.divisions,
+    required this.labelBuilder,
+    required this.onCommit,
+  });
+
+  final double value;
+  final double min;
+  final double max;
+  final int? divisions;
+  final String Function(double preview) labelBuilder;
+  final ValueChanged<double> onCommit;
+
+  @override
+  State<DownloadSettingsSlider> createState() => _DownloadSettingsSliderState();
+}
+
+class _DownloadSettingsSliderState extends State<DownloadSettingsSlider> {
+  late double _preview = widget.value;
+  bool _dragging = false;
+
+  /// External [DownloadSettingsSlider.value] captured when the current
+  /// drag started. If it changes mid-drag (reset/reload), the external
+  /// value wins and the stale drag preview is discarded on drag end.
+  double? _externalAtDragStart;
+
+  @override
+  void didUpdateWidget(covariant DownloadSettingsSlider oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (!_dragging && widget.value != oldWidget.value) {
+      _preview = widget.value;
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final preview = _preview.clamp(widget.min, widget.max);
+    return Slider(
+      value: preview,
+      min: widget.min,
+      max: widget.max,
+      divisions: widget.divisions,
+      label: widget.labelBuilder(preview),
+      onChanged: (value) {
+        setState(() {
+          if (!_dragging) {
+            _dragging = true;
+            _externalAtDragStart = widget.value;
+          }
+          _preview = value;
+        });
+      },
+      onChangeEnd: (value) {
+        final externalChanged =
+            _externalAtDragStart != null &&
+            widget.value != _externalAtDragStart;
+        _dragging = false;
+        _externalAtDragStart = null;
+        if (externalChanged) {
+          // Reset/reload landed mid-drag: snap to the external value
+          // instead of committing the stale preview over it.
+          setState(() {
+            _preview = widget.value;
+          });
+          return;
+        }
+        widget.onCommit(value);
+      },
+    ).withKuronSliderFx();
+  }
+}
+
 Widget buildDownloadSection(
   BuildContext context,
   ThemeData theme,
@@ -99,28 +179,20 @@ Widget buildDownloadSection(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
               const SizedBox(height: DesignTokens.spaceSm),
-              Slider(
+              DownloadSettingsSlider(
                 value: settings.maxConcurrentDownloads.toDouble(),
                 min: 1,
                 max: 10,
                 divisions: 9,
-                label: '${settings.maxConcurrentDownloads}',
-                onChanged: (value) {
+                labelBuilder: (preview) => '${preview.round()}',
+                onCommit: (value) {
                   context.read<DownloadBloc>().add(
                     DownloadSettingsUpdateEvent(
                       maxConcurrentDownloads: value.toInt(),
-                      imageQuality: settings.imageQuality,
-                      autoRetry: settings.autoRetry,
-                      retryAttempts: settings.retryAttempts,
-                      retryDelay: settings.retryDelay,
-                      timeoutDuration: settings.timeoutDuration,
-                      enableNotifications: settings.enableNotifications,
-                      wifiOnly: settings.wifiOnly,
-                      customStorageRoot: settings.customStorageRoot,
                     ),
                   );
                 },
-              ).withKuronSliderFx(),
+              ),
               Text(
                 l10n.concurrentDownloadsWarning,
                 style: TextStyleConst.bodySmall.copyWith(
@@ -163,17 +235,7 @@ Widget buildDownloadSection(
             onChanged: (value) {
               if (value != null) {
                 context.read<DownloadBloc>().add(
-                  DownloadSettingsUpdateEvent(
-                    maxConcurrentDownloads: settings.maxConcurrentDownloads,
-                    imageQuality: value,
-                    autoRetry: settings.autoRetry,
-                    retryAttempts: settings.retryAttempts,
-                    retryDelay: settings.retryDelay,
-                    timeoutDuration: settings.timeoutDuration,
-                    enableNotifications: settings.enableNotifications,
-                    wifiOnly: settings.wifiOnly,
-                    customStorageRoot: settings.customStorageRoot,
-                  ),
+                  DownloadSettingsUpdateEvent(imageQuality: value),
                 );
               }
             },
@@ -188,17 +250,7 @@ Widget buildDownloadSection(
           value: settings.autoRetry,
           onChanged: (value) {
             context.read<DownloadBloc>().add(
-              DownloadSettingsUpdateEvent(
-                maxConcurrentDownloads: settings.maxConcurrentDownloads,
-                imageQuality: settings.imageQuality,
-                autoRetry: value,
-                retryAttempts: settings.retryAttempts,
-                retryDelay: settings.retryDelay,
-                timeoutDuration: settings.timeoutDuration,
-                enableNotifications: settings.enableNotifications,
-                wifiOnly: settings.wifiOnly,
-                customStorageRoot: settings.customStorageRoot,
-              ),
+              DownloadSettingsUpdateEvent(autoRetry: value),
             );
           },
           theme: theme,
@@ -218,28 +270,18 @@ Widget buildDownloadSection(
                 color: theme.colorScheme.onSurface,
               ),
             ),
-            subtitle: Slider(
+            subtitle: DownloadSettingsSlider(
               value: settings.retryAttempts.toDouble(),
               min: 1,
               max: 10,
               divisions: 9,
-              label: '${settings.retryAttempts}',
-              onChanged: (value) {
+              labelBuilder: (preview) => '${preview.round()}',
+              onCommit: (value) {
                 context.read<DownloadBloc>().add(
-                  DownloadSettingsUpdateEvent(
-                    maxConcurrentDownloads: settings.maxConcurrentDownloads,
-                    imageQuality: settings.imageQuality,
-                    autoRetry: settings.autoRetry,
-                    retryAttempts: value.toInt(),
-                    retryDelay: settings.retryDelay,
-                    timeoutDuration: settings.timeoutDuration,
-                    enableNotifications: settings.enableNotifications,
-                    wifiOnly: settings.wifiOnly,
-                    customStorageRoot: settings.customStorageRoot,
-                  ),
+                  DownloadSettingsUpdateEvent(retryAttempts: value.toInt()),
                 );
               },
-            ).withKuronSliderFx(),
+            ),
           ),
         ],
         buildSettingsDivider(theme),
@@ -251,17 +293,7 @@ Widget buildDownloadSection(
           value: settings.wifiOnly,
           onChanged: (value) {
             context.read<DownloadBloc>().add(
-              DownloadSettingsUpdateEvent(
-                maxConcurrentDownloads: settings.maxConcurrentDownloads,
-                imageQuality: settings.imageQuality,
-                autoRetry: settings.autoRetry,
-                retryAttempts: settings.retryAttempts,
-                retryDelay: settings.retryDelay,
-                timeoutDuration: settings.timeoutDuration,
-                enableNotifications: settings.enableNotifications,
-                wifiOnly: value,
-                customStorageRoot: settings.customStorageRoot,
-              ),
+              DownloadSettingsUpdateEvent(wifiOnly: value),
             );
           },
           theme: theme,
@@ -291,29 +323,22 @@ Widget buildDownloadSection(
                   color: theme.colorScheme.primary,
                 ),
               ),
-              Slider(
+              DownloadSettingsSlider(
                 value: settings.timeoutDuration.inMinutes.toDouble(),
                 min: 1,
                 max: 30,
                 divisions: 29,
-                label: AppLocalizations.of(context)!
-                    .timeoutMinutes(settings.timeoutDuration.inMinutes),
-                onChanged: (value) {
+                labelBuilder: (preview) =>
+                    AppLocalizations.of(context)!
+                        .timeoutMinutes(preview.round()),
+                onCommit: (value) {
                   context.read<DownloadBloc>().add(
                     DownloadSettingsUpdateEvent(
-                      maxConcurrentDownloads: settings.maxConcurrentDownloads,
-                      imageQuality: settings.imageQuality,
-                      autoRetry: settings.autoRetry,
-                      retryAttempts: settings.retryAttempts,
-                      retryDelay: settings.retryDelay,
                       timeoutDuration: Duration(minutes: value.toInt()),
-                      enableNotifications: settings.enableNotifications,
-                      wifiOnly: settings.wifiOnly,
-                      customStorageRoot: settings.customStorageRoot,
                     ),
                   );
                 },
-              ).withKuronSliderFx(),
+              ),
             ],
           ),
         ),
@@ -326,17 +351,7 @@ Widget buildDownloadSection(
           value: settings.enableNotifications,
           onChanged: (value) {
             context.read<DownloadBloc>().add(
-              DownloadSettingsUpdateEvent(
-                maxConcurrentDownloads: settings.maxConcurrentDownloads,
-                imageQuality: settings.imageQuality,
-                autoRetry: settings.autoRetry,
-                retryAttempts: settings.retryAttempts,
-                retryDelay: settings.retryDelay,
-                timeoutDuration: settings.timeoutDuration,
-                enableNotifications: value,
-                wifiOnly: settings.wifiOnly,
-                customStorageRoot: settings.customStorageRoot,
-              ),
+              DownloadSettingsUpdateEvent(enableNotifications: value),
             );
           },
           theme: theme,

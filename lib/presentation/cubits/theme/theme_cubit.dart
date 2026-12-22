@@ -30,6 +30,11 @@ class ThemeCubit extends BaseCubit<ThemeState> {
   final SettingsCubit _settingsCubit;
   late final StreamSubscription _settingsSubscription;
 
+  /// Last theme actually emitted. Settings emits on every preference
+  /// change, but only a real theme-string change may produce a new
+  /// ThemeState (and rebuild MaterialApp at the root).
+  String? _lastEmittedTheme;
+
   // Update theme when settings change
   void _onSettingsChanged(SettingsState settingsState) {
     _updateThemeFromSettings(settingsState);
@@ -37,8 +42,13 @@ class ThemeCubit extends BaseCubit<ThemeState> {
 
   // Update theme data based on settings
   void _updateThemeFromSettings(SettingsState settingsState) {
+    if (isClosed) return;
     if (settingsState is SettingsLoaded) {
       final preferences = settingsState.preferences;
+      // Non-theme settings changes (blur, FX, retries, ...) arrive here
+      // too: skip the emit entirely when the theme did not change.
+      if (_lastEmittedTheme == preferences.theme) return;
+      _lastEmittedTheme = preferences.theme;
       final themeData = _createThemeData(preferences.theme);
 
       emit(

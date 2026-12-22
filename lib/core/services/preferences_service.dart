@@ -8,7 +8,7 @@ import '../../domain/entities/user_preferences.dart';
 // Service for handling app preferences using SharedPreferences
 class PreferencesService {
   PreferencesService(this._prefs, {Logger? logger})
-      : _logger = logger ?? Logger();
+    : _logger = logger ?? Logger();
 
   final SharedPreferences _prefs;
   final Logger _logger;
@@ -29,6 +29,7 @@ class PreferencesService {
   static const String _keyShowNsfwContent = 'show_nsfw_content';
   static const String _keyImageQuality = 'image_quality';
   static const String _keyBlurThumbnails = 'blur_thumbnails';
+  static const String _keyShowTitles = 'show_titles';
   static const String _keyBlacklistedTags = 'blacklistedTags';
   static const String _keyBlacklistedTagMetadata = 'blacklistedTagMetadata';
   static const String _keyKuronFxMode = 'kuron_fx_mode';
@@ -47,11 +48,13 @@ class PreferencesService {
     final blurValue = _prefs.getBool(_keyBlurThumbnails) ?? true;
     final storedFxMode = _prefs.getString(_keyKuronFxMode);
     _logger.d(
-        'PREFS_READ: blur=$blurValue (raw=${_prefs.getBool(_keyBlurThumbnails)}, key=$_keyBlurThumbnails)');
+      'PREFS_READ: blur=$blurValue (raw=${_prefs.getBool(_keyBlurThumbnails)}, key=$_keyBlurThumbnails)',
+    );
     return UserPreferences(
       theme: _prefs.getString(_keyTheme) ?? 'dark',
       defaultLanguage: _prefs.getString(_keyDefaultLanguage) ?? 'english',
       showNsfwContent: _prefs.getBool(_keyShowNsfwContent) ?? true,
+      showTitles: _prefs.getBool(_keyShowTitles) ?? true,
       imageQuality: _prefs.getString(_keyImageQuality) ?? 'high',
       blurThumbnails: blurValue,
       blacklistedTags: _readStringCollection(_keyBlacklistedTags),
@@ -80,17 +83,20 @@ class PreferencesService {
   Future<void> saveUserPreferences(UserPreferences preferences) async {
     try {
       _logger.d(
-          'PREFS_SAVE: blur=${preferences.blurThumbnails}, tags=${preferences.blacklistedTags.length}');
+        'PREFS_SAVE: blur=${preferences.blurThumbnails}, tags=${preferences.blacklistedTags.length}',
+      );
       final futures = <Future<bool>>[
         _prefs.setString(_keyTheme, preferences.theme),
         _prefs.setString(_keyDefaultLanguage, preferences.defaultLanguage),
         _prefs.setBool(_keyShowNsfwContent, preferences.showNsfwContent),
+        _prefs.setBool(_keyShowTitles, preferences.showTitles),
         _prefs.setString(_keyImageQuality, preferences.imageQuality),
-        _prefs
-            .setBool(_keyBlurThumbnails, preferences.blurThumbnails)
-            .then((result) {
+        _prefs.setBool(_keyBlurThumbnails, preferences.blurThumbnails).then((
+          result,
+        ) {
           _logger.d(
-              '🔍 PREFS_BLUR_WRITE: key=$_keyBlurThumbnails, value=${preferences.blurThumbnails}, result=$result');
+            '🔍 PREFS_BLUR_WRITE: key=$_keyBlurThumbnails, value=${preferences.blurThumbnails}, result=$result',
+          );
           return result;
         }),
         if (preferences.blacklistedTags.isEmpty)
@@ -115,21 +121,31 @@ class PreferencesService {
 
         // History cleanup settings
         _prefs.setBool(_keyAutoCleanupHistory, preferences.autoCleanupHistory),
-        _prefs.setInt(_keyHistoryCleanupInterval,
-            preferences.historyCleanupIntervalHours),
+        _prefs.setInt(
+          _keyHistoryCleanupInterval,
+          preferences.historyCleanupIntervalHours,
+        ),
         _prefs.setInt(_keyMaxHistoryDays, preferences.maxHistoryDays),
         _prefs.setBool(
-            _keyCleanupOnInactivity, preferences.cleanupOnInactivity),
+          _keyCleanupOnInactivity,
+          preferences.cleanupOnInactivity,
+        ),
         _prefs.setInt(
-            _keyInactivityCleanupDays, preferences.inactivityCleanupDays),
+          _keyInactivityCleanupDays,
+          preferences.inactivityCleanupDays,
+        ),
 
         // Timestamps
         if (preferences.lastHistoryCleanup != null)
-          _prefs.setString(_keyLastHistoryCleanup,
-              preferences.lastHistoryCleanup!.toIso8601String()),
+          _prefs.setString(
+            _keyLastHistoryCleanup,
+            preferences.lastHistoryCleanup!.toIso8601String(),
+          ),
         if (preferences.lastAppAccess != null)
           _prefs.setString(
-              _keyLastAppAccess, preferences.lastAppAccess!.toIso8601String()),
+            _keyLastAppAccess,
+            preferences.lastAppAccess!.toIso8601String(),
+          ),
       ];
 
       await Future.wait(futures);
@@ -190,8 +206,8 @@ class PreferencesService {
   DateTime? get lastAppAccess => _getDateTime(_keyLastAppAccess);
   String get kuronFxMode =>
       _kuronFxModes.contains(_prefs.getString(_keyKuronFxMode))
-          ? _prefs.getString(_keyKuronFxMode)!
-          : 'quiet';
+      ? _prefs.getString(_keyKuronFxMode)!
+      : 'quiet';
 
   // Individual setters
   Future<void> setKuronFxMode(String value) =>
@@ -230,12 +246,14 @@ class PreferencesService {
       final stringList = _prefs.getStringList(key);
       if (stringList != null && stringList.isNotEmpty) {
         _logger.d(
-            '📋 READ_COLLECTION: $key loaded as StringList (${stringList.length} items)');
+          '📋 READ_COLLECTION: $key loaded as StringList (${stringList.length} items)',
+        );
         return stringList;
       }
     } catch (e) {
       _logger.w(
-          '📋 READ_COLLECTION: $key is not a StringList, trying JSON parse: $e');
+        '📋 READ_COLLECTION: $key is not a StringList, trying JSON parse: $e',
+      );
     }
 
     final rawString = _prefs.getString(key);
@@ -252,7 +270,8 @@ class PreferencesService {
             .where((entry) => entry.isNotEmpty)
             .toList(growable: false);
         _logger.d(
-            '📋 READ_COLLECTION: $key parsed from JSON (${result.length} items)');
+          '📋 READ_COLLECTION: $key parsed from JSON (${result.length} items)',
+        );
         return result;
       }
     } catch (e) {

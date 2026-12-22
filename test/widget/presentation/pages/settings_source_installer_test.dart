@@ -129,6 +129,42 @@ void main() {
           },
         );
       }
+      if (url == 'https://cdn.example.com/preview-manifest.json') {
+        return ResponseBody.fromString(
+          jsonEncode({
+            'schemaVersion': 2,
+            'lastUpdated': '2026-12-15T00:00:00Z',
+            'manifestUrl': 'https://cdn.example.com/preview-manifest.json',
+            'rawBaseUrl': 'https://cdn.example.com/raw',
+            'installableSources': [
+              {
+                'id': 'komikcast',
+                'version': '1.0.0',
+                'url': 'preview/komikcast-config.json',
+                'meta': {
+                  'displayName': 'komikcast',
+                  'contentMode': 'read',
+                  'exposure': 'sfw',
+                  'languages': ['id'],
+                },
+              },
+            ],
+          }),
+          200,
+          headers: {
+            Headers.contentTypeHeader: ['application/json'],
+          },
+        );
+      }
+      if (url.contains('/preview/komikcast-config.json')) {
+        return ResponseBody.fromString(
+          configJson('komikcast', '1.0.0'),
+          200,
+          headers: {
+            Headers.contentTypeHeader: ['application/json'],
+          },
+        );
+      }
       final match = RegExp(r'/([a-z0-9_.-]+)-config\.json$').firstMatch(url);
       if (match != null) {
         final id = match.group(1)!;
@@ -635,6 +671,235 @@ void main() {
 
       await tester.tap(find.text('Cancel'));
       await tester.pumpAndSettle();
+    },
+  );
+
+  testWidgets(
+    'installed rows re-rank after an update completes outside the cubit',
+    (tester) async {
+      tester.view.physicalSize = const Size(1080, 1920);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+
+      await tester.pumpWidget(
+        wrap(
+          SourceManagerScreen(
+            healthMonitor: healthMonitor,
+            installerService: installerService,
+            installerCubit: installerCubit,
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.text('Check Updates'));
+      await tester.runAsync(
+        () => Future<void>.delayed(const Duration(milliseconds: 50)),
+      );
+      await tester.pumpAndSettle();
+      expect(find.text('Update (1.0.0 → 1.2.0)'), findsOneWidget);
+      expect(find.text('Update (1.0.0 → 1.5.0)'), findsOneWidget);
+
+      // Install the newer komikcast directly through the service (no
+      // cubit update flow), then refresh cubit metadata. The ranked
+      // order must drop komikcast below the still-updatable anichin.
+      await tester.runAsync(
+        () => installerService.installCandidates([
+          SourceInstallCandidate(
+            sourceId: 'komikcast',
+            version: '1.2.0',
+            displayName: 'Komikcast',
+            description: null,
+            rawJson: configJson('komikcast', '1.2.0'),
+            isVerified: true,
+            manifestUrl: 'https://cdn.example.com/manifest.json',
+          ),
+        ], sourceLabel: 'test'),
+      );
+      await tester.runAsync(() => installerCubit.loadInstalledMetadata());
+      await tester.pumpAndSettle();
+
+      // Display names mirror the source ids in this harness.
+      final anichinDy = tester.getTopLeft(find.text('anichin')).dy;
+      final komikcastDy = tester.getTopLeft(find.text('komikcast')).dy;
+      expect(
+        anichinDy,
+        lessThan(komikcastDy),
+        reason: 'anichin (update available) must rank above komikcast',
+      );
+    },
+  );
+
+  testWidgets('installed rows beyond the viewport are built lazily', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(480, 800);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+
+    await tester.runAsync(
+      () => installerService.installCandidates([
+        for (var i = 0; i < 28; i++)
+          SourceInstallCandidate(
+            sourceId: 'bulk$i',
+            version: '1.0.0',
+            displayName: 'bulk$i',
+            description: null,
+            rawJson: configJson('bulk$i', '1.0.0'),
+            isVerified: true,
+            manifestUrl: 'https://cdn.example.com/manifest.json',
+          ),
+      ], sourceLabel: 'test'),
+    );
+    sourceCubit.refreshSources();
+
+    await tester.pumpWidget(
+      wrap(
+        SourceManagerScreen(
+          healthMonitor: healthMonitor,
+          installerService: installerService,
+          installerCubit: installerCubit,
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    expect(
+      find.text('bulk27'),
+      findsNothing,
+      reason: 'off-screen rows must not be built eagerly',
+    );
+
+    await tester.dragUntilVisible(
+      find.text('bulk27'),
+      find.byType(CustomScrollView),
+      const Offset(0, -200),
+    );
+    await tester.pumpAndSettle();
+
+    expect(find.text('bulk27'), findsOneWidget);
+  });
+
+  testWidgets(
+    'candidate version change from a preview re-ranks installed rows',
+    (tester) async {
+      tester.view.physicalSize = const Size(1080, 1920);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+
+      await tester.pumpWidget(
+        wrap(
+          SourceManagerScreen(
+            healthMonitor: healthMonitor,
+            installerService: installerService,
+            installerCubit: installerCubit,
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.text('Check Updates'));
+      await tester.runAsync(
+        () => Future<void>.delayed(const Duration(milliseconds: 50)),
+      );
+      await tester.pumpAndSettle();
+      expect(find.text('Update (1.0.0 → 1.2.0)'), findsOneWidget);
+      expect(find.text('Update (1.0.0 → 1.5.0)'), findsOneWidget);
+
+      // Display names mirror the source ids in this harness. Both rows
+      // are update-available, so insertion order wins: komikcast first.
+      expect(
+        tester.getTopLeft(find.text('komikcast')).dy,
+        lessThan(tester.getTopLeft(find.text('anichin')).dy),
+      );
+
+      // A cancelled preview records komikcast's candidate as the already
+      // installed version, without touching sources/updates/revision.
+      installerService.rememberCandidateVersions([
+        (id: 'komikcast', version: '1.0.0'),
+      ]);
+
+      // Health re-check forces a rebuild with otherwise-identical keys.
+      await tester.tap(find.text('Check All'));
+      await tester.pumpAndSettle();
+
+      expect(
+        tester.getTopLeft(find.text('anichin')).dy,
+        lessThan(tester.getTopLeft(find.text('komikcast')).dy),
+        reason: 'candidate change must invalidate the ranking memo',
+      );
+    },
+  );
+
+  testWidgets(
+    'cancelling a direct preview re-ranks installed rows immediately',
+    (tester) async {
+      tester.view.physicalSize = const Size(1080, 1920);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+
+      await tester.pumpWidget(
+        wrap(
+          SourceManagerScreen(
+            healthMonitor: healthMonitor,
+            installerService: installerService,
+            installerCubit: installerCubit,
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.text('Check Updates'));
+      await tester.runAsync(
+        () => Future<void>.delayed(const Duration(milliseconds: 50)),
+      );
+      await tester.pumpAndSettle();
+      expect(find.text('Update (1.0.0 → 1.2.0)'), findsOneWidget);
+      expect(find.text('Update (1.0.0 → 1.5.0)'), findsOneWidget);
+      expect(
+        tester.getTopLeft(find.text('komikcast')).dy,
+        lessThan(tester.getTopLeft(find.text('anichin')).dy),
+      );
+
+      // Actual cancel path: Add via Link -> preview manifest ->
+      // origin-conflict Overwrite -> preview dialog -> Cancel. The
+      // preview records komikcast candidate 1.0.0 (== installed), so
+      // cancelling must still re-rank anichin first with NO health
+      // refresh in between.
+      await tester.tap(find.text('Add via Link'));
+      await tester.pumpAndSettle();
+      await tester.enterText(
+        find.byType(TextField).last,
+        'https://cdn.example.com/preview-manifest.json',
+      );
+      await tester.tap(find.text('Install'));
+      await tester.runAsync(
+        () => Future<void>.delayed(const Duration(milliseconds: 50)),
+      );
+      await tester.pumpAndSettle();
+
+      // The preview manifest differs from the installed origin, so an
+      // overwrite confirmation appears before the preview dialog.
+      if (find.text('Overwrite').evaluate().isNotEmpty) {
+        await tester.tap(find.text('Overwrite'));
+        await tester.pumpAndSettle();
+      }
+      expect(find.text('Install Source Preview'), findsOneWidget);
+
+      // Cancel the actual preview dialog (records candidate 1.0.0,
+      // then aborts) — no health refresh anywhere in this test.
+      await tester.tap(find.text('Cancel'));
+      await tester.pumpAndSettle();
+
+      expect(
+        tester.getTopLeft(find.text('anichin')).dy,
+        lessThan(tester.getTopLeft(find.text('komikcast')).dy),
+        reason: 'cancelled preview must re-rank immediately',
+      );
     },
   );
 }

@@ -40,6 +40,25 @@ import 'package:kuron_native/kuron_native.dart';
 // NotificationAppLaunchDetails before runApp().
 String? _pendingNotifPayload;
 
+/// Maps the persisted settings language to a [Locale]. Top-level so the
+/// root `BlocSelector` in [KuronApp] can select on locale identity alone:
+/// non-locale setting changes (blur, FX, retries, ...) must not rebuild
+/// `MaterialApp.router`.
+Locale localeForSettingsState(SettingsState settingsState) {
+  if (settingsState is SettingsLoaded) {
+    switch (settingsState.preferences.defaultLanguage) {
+      case 'indonesian':
+        return const Locale('id');
+      case 'chinese':
+        return const Locale('zh');
+      case 'english':
+      default:
+        return const Locale('en');
+    }
+  }
+  return const Locale('en'); // Default to English
+}
+
 void main() async {
   WidgetsFlutterBinding.ensureInitialized();
   // Fase 0 JNIgen runtime smoke (opt-in, default off — zero cost otherwise).
@@ -294,109 +313,93 @@ class MyApp extends StatelessWidget {
       child: MultiBlocProvider(
         providers: MultiBlocProviderConfig.data,
         child: LifecycleWatcher(
-          child: BlocBuilder<ThemeCubit, ThemeState>(
-            builder: (context, themeState) {
-              return BlocBuilder<SettingsCubit, SettingsState>(
-                builder: (context, settingsState) {
-                  // Get locale from settings
-                  final locale = _getLocaleFromSettings(settingsState);
-
-                  Logger().i(
-                    '🎨 MaterialApp rebuilt with theme: ${themeState.currentTheme}, mode: ${themeState.themeMode}, brightness: ${themeState.themeData.brightness}',
-                  );
-                  Logger().i(
-                    '🌐 MaterialApp rebuilt with locale: ${locale.languageCode}',
-                  );
-
-                  return MaterialApp.router(
-                    title: 'Kuron',
-                    debugShowCheckedModeBanner: false,
-                    routerConfig: AppRouter.router,
-                    theme: themeState.themeData,
-                    themeMode: themeState.themeMode,
-                    locale: locale,
-                    localizationsDelegates: [
-                      ...AppLocalizations.localizationsDelegates,
-                      ...GlobalMaterialLocalizations.delegates,
-                    ],
-                    supportedLocales: AppLocalizations.supportedLocales,
-                    builder: (context, child) {
-                      // Show platform warning for non-Android platforms
-                      if (kIsWeb ||
-                          (!kIsWeb &&
-                              !Platform.isAndroid &&
-                              !Platform.isMacOS)) {
-                        WidgetsBinding.instance.addPostFrameCallback((_) {
-                          PlatformNotSupportedDialog.show(context);
-                        });
-                      }
-                      final child_ = KuronFxHost(
-                        child: Stack(
-                          children: [
-                            AppPrivacyOverlayGate(
-                              // Global app lock: protects every routed screen,
-                              // including deep links and notification routes.
-                              child: AppLockGate(
-                                child: child ?? const SizedBox.shrink(),
-                              ),
+          child:
+              BlocSelector<
+                ThemeCubit,
+                ThemeState,
+                (ThemeData, ThemeMode, String)
+              >(
+                selector: (state) =>
+                    (state.themeData, state.themeMode, state.currentTheme),
+                builder: (context, themeSlice) {
+                  // Select only the locale: any other Settings change must not
+                  // recreate MaterialApp.router (or log) at the app root.
+                  return BlocSelector<SettingsCubit, SettingsState, Locale>(
+                    selector: localeForSettingsState,
+                    builder: (context, locale) {
+                      return MaterialApp.router(
+                        title: 'Kuron',
+                        debugShowCheckedModeBanner: false,
+                        routerConfig: AppRouter.router,
+                        theme: themeSlice.$1,
+                        themeMode: themeSlice.$2,
+                        locale: locale,
+                        localizationsDelegates: [
+                          ...AppLocalizations.localizationsDelegates,
+                          ...GlobalMaterialLocalizations.delegates,
+                        ],
+                        supportedLocales: AppLocalizations.supportedLocales,
+                        builder: (context, child) {
+                          // Show platform warning for non-Android platforms
+                          if (kIsWeb ||
+                              (!kIsWeb &&
+                                  !Platform.isAndroid &&
+                                  !Platform.isMacOS)) {
+                            WidgetsBinding.instance.addPostFrameCallback((_) {
+                              PlatformNotSupportedDialog.show(context);
+                            });
+                          }
+                          final child_ = KuronFxHost(
+                            child: Stack(
+                              children: [
+                                AppPrivacyOverlayGate(
+                                  // Global app lock: protects every routed screen,
+                                  // including deep links and notification routes.
+                                  child: AppLockGate(
+                                    child: child ?? const SizedBox.shrink(),
+                                  ),
+                                ),
+                                _LaunchPayloadNavigator(payload: launchPayload),
+                              ],
                             ),
-                            _LaunchPayloadNavigator(payload: launchPayload),
-                          ],
-                        ),
-                      );
-                      if (themeState.currentTheme != 'note' &&
-                          themeState.currentTheme != 'note_dark') {
-                        return child_;
-                      }
-                      return ColorFiltered(
-                        colorFilter: const ColorFilter.matrix(<double>[
-                          0.299,
-                          0.587,
-                          0.114,
-                          0,
-                          0,
-                          0.299,
-                          0.587,
-                          0.114,
-                          0,
-                          0,
-                          0.299,
-                          0.587,
-                          0.114,
-                          0,
-                          0,
-                          0,
-                          0,
-                          0,
-                          1,
-                          0,
-                        ]),
-                        child: child_,
+                          );
+                          if (themeSlice.$3 != 'note' &&
+                              themeSlice.$3 != 'note_dark') {
+                            return child_;
+                          }
+                          return ColorFiltered(
+                            colorFilter: const ColorFilter.matrix(<double>[
+                              0.299,
+                              0.587,
+                              0.114,
+                              0,
+                              0,
+                              0.299,
+                              0.587,
+                              0.114,
+                              0,
+                              0,
+                              0.299,
+                              0.587,
+                              0.114,
+                              0,
+                              0,
+                              0,
+                              0,
+                              0,
+                              1,
+                              0,
+                            ]),
+                            child: child_,
+                          );
+                        },
                       );
                     },
                   );
                 },
-              );
-            },
-          ),
+              ),
         ),
       ),
     );
-  }
-
-  // Convert settings language to Locale
-  Locale _getLocaleFromSettings(SettingsState settingsState) {
-    if (settingsState is SettingsLoaded) {
-      switch (settingsState.preferences.defaultLanguage) {
-        case 'indonesian':
-          return const Locale('id');
-        case 'chinese':
-          return const Locale('zh');
-        case 'english':
-        default:
-          return const Locale('en');
-      }
-    }
-    return const Locale('en'); // Default to English
   }
 }

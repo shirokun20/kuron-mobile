@@ -26,6 +26,9 @@ class _SourceManagerScreenState extends State<SourceManagerScreen>
   StreamSubscription<Map<String, SourceHealthStatus>>? _healthSub;
   final TextEditingController _searchController = TextEditingController();
   String _searchQuery = '';
+  // Survives rebuilds: filtered/sorted installed rows are recomputed only
+  // when sources, updates, or the query actually change.
+  final _InstalledRowsMemo _rowsMemo = _InstalledRowsMemo();
 
   @override
   void initState() {
@@ -93,27 +96,17 @@ class _SourceManagerScreenState extends State<SourceManagerScreen>
             ),
             SliverPadding(
               padding: const EdgeInsets.all(20),
-              sliver: SliverList(
-                delegate: SliverChildListDelegate([
-                  _buildSourceInstallCard(
-                    theme,
-                    l10n,
-                    context,
-                    service: widget.installerService,
-                    installerCubit: widget.installerCubit,
-                  ),
-                  const SizedBox(height: DesignTokens.spaceMd),
-                  _buildInstalledSourcesList(
-                    theme,
-                    l10n,
-                    context,
-                    _sourceHealthStatuses,
-                    _runHealthCheck,
-                    _searchQuery,
-                    service: widget.installerService,
-                    installerCubit: widget.installerCubit,
-                  ),
-                ]),
+              sliver: _buildInstalledSliverList(
+                theme,
+                l10n,
+                context,
+                _sourceHealthStatuses,
+                _runHealthCheck,
+                _searchQuery,
+                service: widget.installerService,
+                installerCubit: widget.installerCubit,
+                rowsMemo: _rowsMemo,
+                screenContext: context,
               ),
             ),
           ],

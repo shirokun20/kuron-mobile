@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:go_router/go_router.dart';
@@ -9,8 +11,8 @@ import 'package:nhasixapp/core/constants/text_style_const.dart';
 import 'package:nhasixapp/l10n/app_localizations.dart';
 import 'package:nhasixapp/core/network/source_health_monitor.dart';
 import 'package:nhasixapp/core/utils/storage_settings.dart';
-import 'package:nhasixapp/domain/entities/user_preferences.dart';
 import 'package:nhasixapp/presentation/cubits/settings/settings_cubit.dart';
+import 'package:nhasixapp/presentation/downloads/state/download_bloc.dart';
 import 'package:nhasixapp/presentation/widgets/kuron_fx.dart';
 
 // ======================================================================
@@ -337,7 +339,7 @@ Widget buildHealthDot(
 // ======================================================================
 
 Widget buildDisguiseModeTile(
-  UserPreferences prefs,
+  String disguiseMode,
   ThemeData theme,
   AppLocalizations l10n,
 ) {
@@ -369,7 +371,7 @@ Widget buildDisguiseModeTile(
             ),
           ),
           child: DropdownButton<String>(
-            value: prefs.disguiseMode,
+            value: disguiseMode,
             underline: const SizedBox(),
             icon: isLoading
                 ? SizedBox(
@@ -516,125 +518,232 @@ Widget buildDnsStatusCard(
   ], theme);
 }
 
-Widget buildStorageSection(
-  BuildContext context,
-  ThemeData theme,
-  AppLocalizations l10n, {
-  required VoidCallback onRefresh,
-}) {
-  return FutureBuilder<String?>(
-    future: StorageSettings.getCustomRootPath(),
-    builder: (context, snapshot) {
-      final customPath = snapshot.data;
-      final hasCustomPath = customPath != null && customPath.isNotEmpty;
+/// Download-directory card. The custom-root [Future] is created once in
+/// state (not per build) and refreshed locally after picker/reset, so
+/// neither rebuilds nor directory changes touch the whole Settings screen.
+class SettingsStorageSection extends StatefulWidget {
+  const SettingsStorageSection({super.key});
 
-      return buildSettingsCard([
+  @override
+  State<SettingsStorageSection> createState() => _SettingsStorageSectionState();
+}
+
+class _SettingsStorageSectionState extends State<SettingsStorageSection> {
+  /// Path currently shown. Tracked so Settings emissions (incl. Reset
+  /// All, which resets prefs but not this card) can invalidate a stale
+  /// displayed path.
+  String? _customPath;
+
+  StreamSubscription<SettingsState>? _settingsSub;
+  StreamSubscription<DownloadBlocState>? _downloadSub;
+  String? _lastSettingsRoot;
+  String? _lastDownloadRoot;
+
+  T? _tryRead<T>() {
+    try {
+      return context.read<T>();
+    } catch (_) {
+      return null;
+    }
+  }
+
+  void _onStorageInvalidated() {
+    if (mounted) _refresh();
+  }
+
+  void _invalidateAndRefresh() {
+    // External writers may have changed/cleared the persisted key;
+    // StorageSettings memory-caches it, so drop that cache first. The
+    // invalidation tick listener above performs the actual refresh.
+    StorageSettings.invalidateCustomRootCache();
+  }
+
+  @override
+  void initState() {
+    super.initState();
+    _loadPath();
+    StorageSettings.customRootInvalidationTick.addListener(
+      _onStorageInvalidated,
+    );
+    final settingsCubit = _tryRead<SettingsCubit>();
+    if (settingsCubit != null) {
+      final initial = settingsCubit.state;
+      if (initial is SettingsLoaded) {
+        _lastSettingsRoot = initial.preferences.customStorageRoot;
+      }
+      _settingsSub = settingsCubit.stream.listen((state) {
+        if (state is! SettingsLoaded) return;
+        final root = state.preferences.customStorageRoot;
+        final shownStale =
+            _customPath != null && _customPath!.isNotEmpty && root.isEmpty;
+        if (root != _lastSettingsRoot || shownStale) {
+          _lastSettingsRoot = root;
+          _invalidateAndRefresh();
+        }
+      });
+    }
+    final downloadBloc = _tryRead<DownloadBloc>();
+    if (downloadBloc != null) {
+      final initial = downloadBloc.state;
+      if (initial is DownloadLoaded) {
+        _lastDownloadRoot = initial.settings.customStorageRoot;
+      }
+      _downloadSub = downloadBloc.stream.listen((state) {
+        if (state is! DownloadLoaded) return;
+        final root = state.settings.customStorageRoot;
+        if (root != _lastDownloadRoot) {
+          _lastDownloadRoot = root;
+          _invalidateAndRefresh();
+        }
+      });
+    }
+  }
+
+  @override
+  void dispose() {
+    StorageSettings.customRootInvalidationTick.removeListener(
+      _onStorageInvalidated,
+    );
+    _settingsSub?.cancel();
+    _downloadSub?.cancel();
+    super.dispose();
+  }
+
+  Future<void> _loadPath() async {
+    String? path;
+    try {
+      path = await StorageSettings.getCustomRootPath();
+    } catch (_) {
+      path = null;
+    }
+    if (!mounted) return;
+    setState(() {
+      _customPath = path;
+    });
+  }
+
+  void _refresh() {
+    _loadPath();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final l10n = AppLocalizations.of(context)!;
+    return _buildSection(context, theme, l10n);
+  }
+
+  Widget _buildSection(
+    BuildContext context,
+    ThemeData theme,
+    AppLocalizations l10n,
+  ) {
+    final customPath = _customPath;
+    final hasCustomPath = customPath != null && customPath.isNotEmpty;
+
+    return buildSettingsCard([
+      ListTile(
+        contentPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 4),
+        leading: Icon(Icons.folder_open, color: theme.colorScheme.primary),
+        title: Text(
+          l10n.downloadDirectory,
+          style: TextStyleConst.bodyLarge.copyWith(
+            fontWeight: FontWeight.w600,
+            color: theme.colorScheme.onSurface,
+          ),
+        ),
+        subtitle: Text(
+          hasCustomPath ? customPath : l10n.defaultStorage,
+          style: TextStyleConst.bodySmall.copyWith(
+            color: theme.colorScheme.onSurfaceVariant,
+          ),
+          maxLines: 2,
+          overflow: TextOverflow.ellipsis,
+        ),
+        trailing: IconButton(
+          icon: Icon(Icons.edit_outlined, color: theme.colorScheme.primary),
+          tooltip: l10n.changeDirectory,
+          onPressed: () async {
+            final newPath = await StorageSettings.pickAndSaveCustomRoot(
+              context,
+            );
+            if (newPath != null && context.mounted) {
+              ScaffoldMessenger.of(context).showSnackBar(
+                SnackBar(
+                  content: Text(l10n.downloadDirectoryUpdated),
+                  backgroundColor: AppColors.success,
+                ),
+              );
+              _refresh(); // Refresh only this section
+            }
+          },
+        ),
+      ),
+      if (hasCustomPath) ...[
+        buildSettingsDivider(theme),
         ListTile(
           contentPadding: const EdgeInsets.symmetric(
             horizontal: 16,
             vertical: 4,
           ),
-          leading: Icon(Icons.folder_open, color: theme.colorScheme.primary),
+          leading: Icon(Icons.refresh, color: theme.colorScheme.error),
           title: Text(
-            l10n.downloadDirectory,
+            l10n.resetToDefault,
             style: TextStyleConst.bodyLarge.copyWith(
               fontWeight: FontWeight.w600,
-              color: theme.colorScheme.onSurface,
+              color: theme.colorScheme.error,
             ),
           ),
           subtitle: Text(
-            hasCustomPath ? customPath : l10n.defaultStorage,
+            l10n.useDefaultInternalStorage,
             style: TextStyleConst.bodySmall.copyWith(
               color: theme.colorScheme.onSurfaceVariant,
             ),
-            maxLines: 2,
-            overflow: TextOverflow.ellipsis,
           ),
-          trailing: IconButton(
-            icon: Icon(Icons.edit_outlined, color: theme.colorScheme.primary),
-            tooltip: l10n.changeDirectory,
-            onPressed: () async {
-              final newPath = await StorageSettings.pickAndSaveCustomRoot(
-                context,
-              );
-              if (newPath != null && context.mounted) {
-                ScaffoldMessenger.of(context).showSnackBar(
-                  SnackBar(
-                    content: Text(l10n.downloadDirectoryUpdated),
-                    backgroundColor: AppColors.success,
-                  ),
-                );
-                onRefresh(); // Refresh UI
-              }
-            },
-          ),
-        ),
-        if (hasCustomPath) ...[
-          buildSettingsDivider(theme),
-          ListTile(
-            contentPadding: const EdgeInsets.symmetric(
-              horizontal: 16,
-              vertical: 4,
-            ),
-            leading: Icon(Icons.refresh, color: theme.colorScheme.error),
-            title: Text(
-              l10n.resetToDefault,
-              style: TextStyleConst.bodyLarge.copyWith(
-                fontWeight: FontWeight.w600,
-                color: theme.colorScheme.error,
-              ),
-            ),
-            subtitle: Text(
-              l10n.useDefaultInternalStorage,
-              style: TextStyleConst.bodySmall.copyWith(
-                color: theme.colorScheme.onSurfaceVariant,
-              ),
-            ),
-            onTap: () async {
-              final confirmed = await showDialog<bool>(
-                context: context,
-                builder: (ctx) => AlertDialog(
-                  backgroundColor: theme.colorScheme.surface,
-                  title: Text(
-                    l10n.resetToDefault,
-                    style: TextStyle(color: theme.colorScheme.onSurface),
-                  ),
-                  content: Text(
-                    l10n.confirmResetStorageDirectory,
-                    style: TextStyle(color: theme.colorScheme.onSurface),
-                  ),
-                  actions: [
-                    TextButton(
-                      onPressed: () => Navigator.of(ctx).pop(false),
-                      child: Text(l10n.cancel),
-                    ),
-                    FilledButton(
-                      style: FilledButton.styleFrom(
-                        backgroundColor: theme.colorScheme.error,
-                        foregroundColor: theme.colorScheme.onError,
-                      ),
-                      onPressed: () => Navigator.of(ctx).pop(true),
-                      child: Text(l10n.reset),
-                    ),
-                  ],
+          onTap: () async {
+            final confirmed = await showDialog<bool>(
+              context: context,
+              builder: (ctx) => AlertDialog(
+                backgroundColor: theme.colorScheme.surface,
+                title: Text(
+                  l10n.resetToDefault,
+                  style: TextStyle(color: theme.colorScheme.onSurface),
                 ),
-              );
+                content: Text(
+                  l10n.confirmResetStorageDirectory,
+                  style: TextStyle(color: theme.colorScheme.onSurface),
+                ),
+                actions: [
+                  TextButton(
+                    onPressed: () => Navigator.of(ctx).pop(false),
+                    child: Text(l10n.cancel),
+                  ),
+                  FilledButton(
+                    style: FilledButton.styleFrom(
+                      backgroundColor: theme.colorScheme.error,
+                      foregroundColor: theme.colorScheme.onError,
+                    ),
+                    onPressed: () => Navigator.of(ctx).pop(true),
+                    child: Text(l10n.reset),
+                  ),
+                ],
+              ),
+            );
 
-              if (confirmed == true) {
-                await StorageSettings.clearCustomRoot();
-                if (context.mounted) {
-                  ScaffoldMessenger.of(context).showSnackBar(
-                    SnackBar(content: Text(l10n.downloadDirectoryReset)),
-                  );
-                  onRefresh(); // Refresh UI
-                }
+            if (confirmed == true) {
+              await StorageSettings.clearCustomRoot();
+              if (context.mounted) {
+                ScaffoldMessenger.of(context).showSnackBar(
+                  SnackBar(content: Text(l10n.downloadDirectoryReset)),
+                );
+                _refresh(); // Refresh only this section
               }
-            },
-          ),
-        ],
-      ], theme);
-    },
-  );
+            }
+          },
+        ),
+      ],
+    ], theme);
+  }
 }
 
 Widget buildResetButton(

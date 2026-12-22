@@ -507,19 +507,33 @@ class SourceInstallerService {
   // Powers the Update badge/sort in the installed list. In-memory only by design.
   final Map<String, String> _lastSeenCandidateVersions = <String, String>{};
 
+  int _candidateVersionRevision = 0;
+
+  /// Monotonic counter bumped whenever remembered candidate versions
+  /// change (including cancelled previews). Ranking memos key on this so
+  /// candidate-only changes always trigger a re-rank.
+  int get candidateVersionRevision => _candidateVersionRevision;
+
   void rememberCandidateVersions(
     Iterable<({String id, String version})> items,
   ) {
+    var changed = false;
     for (final item in items) {
       final v = item.version.trim();
       if (v.isNotEmpty && v.toLowerCase() != 'unknown') {
-        _lastSeenCandidateVersions[item.id] = v;
+        if (_lastSeenCandidateVersions[item.id] != v) {
+          _lastSeenCandidateVersions[item.id] = v;
+          changed = true;
+        }
       }
     }
+    if (changed) _candidateVersionRevision++;
   }
 
   void forgetCandidateVersion(String sourceId) {
-    _lastSeenCandidateVersions.remove(sourceId);
+    if (_lastSeenCandidateVersions.remove(sourceId) != null) {
+      _candidateVersionRevision++;
+    }
   }
 
   String? getCandidateVersion(String sourceId) =>

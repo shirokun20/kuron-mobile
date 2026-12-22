@@ -97,6 +97,7 @@ class StorageSettings {
         );
       }
       _cachedCustomRoot = null;
+      _notifyCustomRootChanged();
       return null;
     }
 
@@ -115,6 +116,7 @@ class StorageSettings {
     // Cache in memory for faster subsequent access
     _cachedCustomRoot = resolvedPath;
     _isLoaded = true;
+    _notifyCustomRootChanged();
     LocalImagePreloader.invalidateDirectoryCache();
 
     return resolvedPath;
@@ -146,14 +148,38 @@ class StorageSettings {
     await prefs.remove(_prefKey);
     _cachedCustomRoot = null;
     _isLoaded = true;
+    _notifyCustomRootChanged();
     LocalImagePreloader.invalidateDirectoryCache();
+  }
+
+  /// Bumped on every [invalidateCustomRootCache]. Widgets displaying the
+  /// custom root listen to this so external resets/clears refresh them
+  /// even when no state-stream event fires (e.g. an equal-state emit
+  /// deduped by Bloc after Reset All).
+  static final ValueNotifier<int> customRootInvalidationTick =
+      ValueNotifier<int>(0);
+
+  /// Drops the memory cache so the next [getCustomRootPath] re-reads
+  /// SharedPreferences. Required after external writes/clears (e.g.
+  /// Settings reset wipes the persisted key): otherwise stale paths
+  /// would keep being displayed and used.
+  static void invalidateCustomRootCache() {
+    _cachedCustomRoot = null;
+    _isLoaded = false;
+    _notifyCustomRootChanged();
+  }
+
+  /// Notifies listeners that the effective custom root just changed
+  /// (set, cleared, or cache-invalidated), so mounted cards refresh
+  /// immediately instead of waiting for an unrelated rebuild.
+  static void _notifyCustomRootChanged() {
+    customRootInvalidationTick.value++;
   }
 
   /// Resets the memory cache for testing or runtime reloads.
   @visibleForTesting
   static void resetCacheForTesting() {
-    _cachedCustomRoot = null;
-    _isLoaded = false;
+    invalidateCustomRootCache();
   }
 
   /// Sets the custom root in memory directly for testing.
@@ -161,6 +187,7 @@ class StorageSettings {
   static void setCustomRootForTesting(String? path) {
     _cachedCustomRoot = path;
     _isLoaded = true;
+    _notifyCustomRootChanged();
     LocalImagePreloader.invalidateDirectoryCache();
   }
 

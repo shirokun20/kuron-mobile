@@ -30,10 +30,12 @@ class SettingsLoaded extends SettingsState {
   /// repository is unavailable — the relay section then stays hidden.
   final NetworkSettings? networkSettings;
 
+  // `lastUpdated` is deliberately excluded: it changes on every emit, so
+  // including it would make timestamp-only emissions unequal and rebuild
+  // every listener even when no visible preference changed.
   @override
   List<Object?> get props => [
     preferences,
-    lastUpdated,
     isUpdatingDisguiseMode,
     networkSettings?.iwaraProxyEnabled,
     networkSettings?.iwaraProxyUrlTemplate,

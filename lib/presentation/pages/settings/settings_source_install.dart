@@ -115,7 +115,24 @@ Widget _buildSourceInstallCard(
   );
 }
 
-Widget _buildInstalledSourcesList(
+/// Memoized filter/sort result for the installed-sources rows. Keyed by
+/// identity of the source list + updates map + installed-versions map,
+/// the source refresh revision, the last update-check time, and the
+/// search query, so health-status ticks and unrelated rebuilds reuse the
+/// ranked rows while any ranking-relevant change (new source list,
+/// finished update, fresh candidate versions) recomputes them.
+class _InstalledRowsMemo {
+  Object? sourcesKey;
+  Object? updatesKey;
+  Object? installedVersionsKey;
+  int? refreshRevisionKey;
+  int? candidateRevisionKey;
+  DateTime? lastCheckedKey;
+  String? query;
+  List<({ContentSource source, SourceVersionStatus status})>? ranked;
+}
+
+Widget _buildInstalledSliverList(
   ThemeData theme,
   AppLocalizations l10n,
   BuildContext context,
@@ -124,102 +141,120 @@ Widget _buildInstalledSourcesList(
   String searchQuery, {
   SourceInstallerService? service,
   SourceInstallerCubit? installerCubit,
+  required _InstalledRowsMemo rowsMemo,
+  // Stable screen-level context (the manager State's element). Virtualized
+  // row contexts are disposed when rows scroll off-screen, so async
+  // flows launched from rows must never capture them for post-await work
+  // (dialogs are fine at tap time; refresh/messenger must use this).
+  required BuildContext screenContext,
 }) {
   final installer = _resolveInstaller(context, service);
   final cubit = _resolveOptionalInstallerCubit(context, installerCubit);
 
   Widget buildWithInstallerState(SourceInstallerState installerState) {
     return BlocBuilder<SourceCubit, SourceState>(
+      buildWhen: (previous, current) =>
+          !identical(previous.availableSources, current.availableSources) ||
+          previous.activeSource?.id != current.activeSource?.id ||
+          previous.refreshRevision != current.refreshRevision,
       builder: (context, srcState) {
-        final filteredSources = srcState.availableSources
-            .where((s) {
-              if (searchQuery.isEmpty) return true;
-              final q = searchQuery.toLowerCase();
-              return s.displayName.toLowerCase().contains(q) ||
-                  s.id.toLowerCase().contains(q);
-            })
-            .toList(growable: false);
-        final reachableCount = filteredSources
-            .where((s) => healthStatuses[s.id] == SourceHealthStatus.reachable)
+        List<({ContentSource source, SourceVersionStatus status})>
+        rankedRows() {
+          if (identical(rowsMemo.sourcesKey, srcState.availableSources) &&
+              identical(rowsMemo.updatesKey, installerState.availableUpdates) &&
+              identical(
+                rowsMemo.installedVersionsKey,
+                installerState.installedVersions,
+              ) &&
+              rowsMemo.refreshRevisionKey == srcState.refreshRevision &&
+              rowsMemo.candidateRevisionKey ==
+                  installer.candidateVersionRevision &&
+              rowsMemo.lastCheckedKey == installerState.lastCheckedAt &&
+              rowsMemo.query == searchQuery &&
+              rowsMemo.ranked != null) {
+            return rowsMemo.ranked!;
+          }
+          final filteredSources = srcState.availableSources
+              .where((s) {
+                if (searchQuery.isEmpty) return true;
+                final q = searchQuery.toLowerCase();
+                return s.displayName.toLowerCase().contains(q) ||
+                    s.id.toLowerCase().contains(q);
+              })
+              .toList(growable: false);
+          final ranked = installer.sortSourcesUpdateFirst(
+            filteredSources,
+            (source) => source.id,
+          );
+          rowsMemo
+            ..sourcesKey = srcState.availableSources
+            ..updatesKey = installerState.availableUpdates
+            ..installedVersionsKey = installerState.installedVersions
+            ..refreshRevisionKey = srcState.refreshRevision
+            ..candidateRevisionKey = installer.candidateVersionRevision
+            ..lastCheckedKey = installerState.lastCheckedAt
+            ..query = searchQuery
+            ..ranked = ranked;
+          return ranked;
+        }
+
+        final ranked = rankedRows();
+        final reachableCount = ranked
+            .where(
+              (r) =>
+                  healthStatuses[r.source.id] == SourceHealthStatus.reachable,
+            )
             .length;
         final compatibleUpdates = installerState.compatibleUpdates;
 
-        return buildSettingsCard([
-          ListTile(
-            contentPadding: const EdgeInsets.symmetric(
-              horizontal: DesignTokens.spaceLg,
-              vertical: DesignTokens.spaceXs,
-            ),
-            title: Text(
-              l10n.sourceSelectorSelectSource,
-              style: TextStyleConst.bodyLarge.copyWith(
-                fontWeight: FontWeight.w600,
-                color: theme.colorScheme.onSurface,
+        Widget buildHeaderCard() {
+          return buildSettingsCard([
+            ListTile(
+              contentPadding: const EdgeInsets.symmetric(
+                horizontal: DesignTokens.spaceLg,
+                vertical: DesignTokens.spaceXs,
+              ),
+              title: Text(
+                l10n.sourceSelectorSelectSource,
+                style: TextStyleConst.bodyLarge.copyWith(
+                  fontWeight: FontWeight.w600,
+                  color: theme.colorScheme.onSurface,
+                ),
+              ),
+              subtitle: Text(
+                l10n.nSourcesInstalled(srcState.availableSources.length),
+                style: TextStyleConst.bodySmall.copyWith(
+                  color: theme.colorScheme.onSurfaceVariant,
+                ),
               ),
             ),
-            subtitle: Text(
-              l10n.nSourcesInstalled(srcState.availableSources.length),
-              style: TextStyleConst.bodySmall.copyWith(
-                color: theme.colorScheme.onSurfaceVariant,
-              ),
-            ),
-          ),
-          if (filteredSources.isNotEmpty)
-            Padding(
-              padding: const EdgeInsets.fromLTRB(
-                DesignTokens.spaceLg,
-                0,
-                DesignTokens.spaceLg,
-                DesignTokens.spaceSm,
-              ),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: [
-                  Row(
-                    children: [
-                      Expanded(
-                        child: Text(
-                          '$reachableCount/${filteredSources.length} sources reachable',
-                          style: TextStyleConst.bodySmall.copyWith(
-                            color: reachableCount == filteredSources.length
-                                ? theme.colorScheme.primary
-                                : theme.colorScheme.error,
+            if (ranked.isNotEmpty)
+              Padding(
+                padding: const EdgeInsets.fromLTRB(
+                  DesignTokens.spaceLg,
+                  0,
+                  DesignTokens.spaceLg,
+                  DesignTokens.spaceSm,
+                ),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    Row(
+                      children: [
+                        Expanded(
+                          child: Text(
+                            '$reachableCount/${ranked.length} sources reachable',
+                            style: TextStyleConst.bodySmall.copyWith(
+                              color: reachableCount == ranked.length
+                                  ? theme.colorScheme.primary
+                                  : theme.colorScheme.error,
+                            ),
                           ),
                         ),
-                      ),
-                      TextButton.icon(
-                        onPressed: runHealthCheck,
-                        icon: const Icon(Icons.refresh, size: 18),
-                        label: const Text('Check All'),
-                        style: TextButton.styleFrom(
-                          foregroundColor: theme.colorScheme.primary,
-                          padding: const EdgeInsets.symmetric(
-                            horizontal: DesignTokens.spaceSm,
-                          ),
-                          minimumSize: Size.zero,
-                          tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-                        ),
-                      ),
-                      if (cubit != null) ...[
-                        const SizedBox(width: DesignTokens.spaceXs),
                         TextButton.icon(
-                          onPressed: installerState.isCheckingUpdates
-                              ? null
-                              : () => _handleCheckUpdates(context, cubit),
-                          icon: installerState.isCheckingUpdates
-                              ? const SizedBox(
-                                  width: 14,
-                                  height: 14,
-                                  child: CircularProgressIndicator(
-                                    strokeWidth: 2,
-                                  ),
-                                )
-                              : const Icon(Icons.system_update_alt, size: 18),
-                          label: Text(
-                            installerState.isCheckingUpdates
-                                ? l10n.sourceCheckingUpdates
-                                : l10n.sourceCheckUpdates,
-                          ),
+                          onPressed: runHealthCheck,
+                          icon: const Icon(Icons.refresh, size: 18),
+                          label: const Text('Check All'),
                           style: TextButton.styleFrom(
                             foregroundColor: theme.colorScheme.primary,
                             padding: const EdgeInsets.symmetric(
@@ -229,209 +264,257 @@ Widget _buildInstalledSourcesList(
                             tapTargetSize: MaterialTapTargetSize.shrinkWrap,
                           ),
                         ),
-                      ],
-                    ],
-                  ),
-                  if (cubit != null && compatibleUpdates.length >= 2) ...[
-                    const SizedBox(height: DesignTokens.spaceSm),
-                    _buildUpdateAllBanner(
-                      context: context,
-                      theme: theme,
-                      l10n: l10n,
-                      cubit: cubit,
-                      installer: installer,
-                      updates: compatibleUpdates,
-                      isBusy: installerState.isBatchOperating,
-                    ),
-                  ],
-                ],
-              ),
-            ),
-          if (filteredSources.isEmpty)
-            Padding(
-              padding: const EdgeInsets.fromLTRB(
-                DesignTokens.spaceLg,
-                DesignTokens.spaceXs,
-                DesignTokens.spaceLg,
-                DesignTokens.spaceLg,
-              ),
-              child: Column(
-                children: [
-                  KuroMascot(
-                    mood: searchQuery.isNotEmpty
-                        ? KuroMood.cry
-                        : KuroMood.waiting,
-                    size: 96,
-                  ),
-                  const SizedBox(height: DesignTokens.spaceSm),
-                  Text(
-                    searchQuery.isNotEmpty
-                        ? l10n.sourceSelectorNoResults
-                        : l10n.sourceSelectorNoSourceSelected,
-                    textAlign: TextAlign.center,
-                    style: TextStyleConst.bodySmall.copyWith(
-                      color: theme.colorScheme.onSurfaceVariant,
-                    ),
-                  ),
-                ],
-              ),
-            )
-          else
-            ...installer
-                .sortSourcesUpdateFirst(filteredSources, (source) => source.id)
-                .map((ranked) {
-                  final source = ranked.source;
-                  final isActive = srcState.activeSource?.id == source.id;
-                  final canUninstall = source.id != 'nhentai';
-                  final health =
-                      healthStatuses[source.id] ?? SourceHealthStatus.unknown;
-                  final sourceInfo = installer.resolveDisplayInfo(source.id);
-                  final updateCandidate =
-                      installerState.availableUpdates[source.id];
-                  final installedVersion =
-                      installerState.installedVersions[source.id] ??
-                      sourceInfo.version;
-                  final candidateVersion =
-                      updateCandidate?.entry.version ??
-                      installer.getCandidateVersion(source.id);
-                  final status = candidateVersion == null
-                      ? ranked.status
-                      : resolveSourceVersionStatus(
-                          installedVersion: installedVersion,
-                          candidateVersion: candidateVersion,
-                        );
-                  final hasUpdate =
-                      status == SourceVersionStatus.updateAvailable;
-                  final isCompatible =
-                      updateCandidate?.isCompatible ??
-                      installer.isCompatibleWithApp(
-                        updateCandidate?.entry.minAppVersion,
-                      );
-                  final isItemBusy = installerState.activeItemIds.contains(
-                    source.id,
-                  );
-                  final description = sourceInfo.description;
-                  final subtitle =
-                      (description != null && description.isNotEmpty)
-                      ? '$description\n${sourceInfo.idWithVersion}'
-                      : sourceInfo.idWithVersion;
-                  final category = shelfCategoryFor(
-                    sourceId: source.id,
-                    contentMode: sourceInfo.contentMode,
-                    watchRole: sourceInfo.watchRole,
-                    videoLayout: sourceInfo.videoLayout,
-                    contentType: sourceInfo.contentType,
-                  );
-                  final safety = shelfSafetyFor(
-                    sourceId: source.id,
-                    watchRole: sourceInfo.watchRole,
-                    exposure: sourceInfo.exposure,
-                    videoLayout: sourceInfo.videoLayout,
-                    contentType: sourceInfo.contentType,
-                  );
-
-                  return ListTile(
-                    contentPadding: const EdgeInsets.symmetric(
-                      horizontal: DesignTokens.spaceLg,
-                      vertical: 2,
-                    ),
-                    leading: buildHealthDot(source, health, theme),
-                    title: Text(
-                      source.displayName,
-                      style: TextStyleConst.bodyMedium.copyWith(
-                        fontWeight: FontWeight.w600,
-                        color: theme.colorScheme.onSurface,
-                      ),
-                    ),
-                    subtitle: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        Text(
-                          subtitle,
-                          maxLines: 2,
-                          overflow: TextOverflow.ellipsis,
-                          style: TextStyleConst.bodySmall.copyWith(
-                            color: theme.colorScheme.onSurfaceVariant,
-                          ),
-                        ),
-                        const SizedBox(height: DesignTokens.spaceXs),
-                        _shelfBadgeRow(
-                          context,
-                          category: category,
-                          safety: safety,
-                        ),
-                        if (hasUpdate &&
-                            updateCandidate != null &&
-                            cubit != null)
-                          Padding(
-                            padding: const EdgeInsets.only(
-                              top: DesignTokens.spaceSm,
+                        if (cubit != null) ...[
+                          const SizedBox(width: DesignTokens.spaceXs),
+                          TextButton.icon(
+                            onPressed: installerState.isCheckingUpdates
+                                ? null
+                                : () =>
+                                      _handleCheckUpdates(screenContext, cubit),
+                            icon: installerState.isCheckingUpdates
+                                ? const SizedBox(
+                                    width: 14,
+                                    height: 14,
+                                    child: CircularProgressIndicator(
+                                      strokeWidth: 2,
+                                    ),
+                                  )
+                                : const Icon(Icons.system_update_alt, size: 18),
+                            label: Text(
+                              installerState.isCheckingUpdates
+                                  ? l10n.sourceCheckingUpdates
+                                  : l10n.sourceCheckUpdates,
                             ),
-                            child: _buildInstalledUpdateAction(
-                              context: context,
-                              theme: theme,
-                              l10n: l10n,
-                              cubit: cubit,
-                              installer: installer,
-                              sourceId: source.id,
-                              installedVersion:
-                                  installedVersion ??
-                                  updateCandidate.installedVersion,
-                              candidate: updateCandidate,
-                              isCompatible: isCompatible,
-                              isBusy: isItemBusy,
-                            ),
-                          ),
-                      ],
-                    ),
-                    trailing: Row(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        if (isActive)
-                          Container(
-                            padding: const EdgeInsets.symmetric(
-                              horizontal: DesignTokens.spaceSm,
-                              vertical: DesignTokens.spaceXs,
-                            ),
-                            decoration: BoxDecoration(
-                              color: theme.colorScheme.primary.withValues(
-                                alpha: 0.12,
+                            style: TextButton.styleFrom(
+                              foregroundColor: theme.colorScheme.primary,
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: DesignTokens.spaceSm,
                               ),
-                              borderRadius: BorderRadius.circular(
-                                DesignTokens.radiusMd,
-                              ),
-                            ),
-                            child: Text(
-                              l10n.sourceSelectorActiveSource,
-                              style: TextStyleConst.bodySmall.copyWith(
-                                color: theme.colorScheme.primary,
-                                fontWeight: FontWeight.w700,
-                              ),
-                            ),
-                          ),
-                        if (canUninstall) ...[
-                          if (isActive)
-                            const SizedBox(width: DesignTokens.spaceXs),
-                          IconButton(
-                            tooltip: l10n.uninstallSource,
-                            onPressed: () => _confirmAndUninstallSource(
-                              context,
-                              source.id,
-                              service: installer,
-                              installerCubit: cubit,
-                            ),
-                            icon: Icon(
-                              Icons.delete_outline,
-                              color: theme.colorScheme.error,
+                              minimumSize: Size.zero,
+                              tapTargetSize: MaterialTapTargetSize.shrinkWrap,
                             ),
                           ),
                         ],
                       ],
                     ),
-                  );
-                }),
-        ], theme);
+                    if (cubit != null && compatibleUpdates.length >= 2) ...[
+                      const SizedBox(height: DesignTokens.spaceSm),
+                      _buildUpdateAllBanner(
+                        context: screenContext,
+                        theme: theme,
+                        l10n: l10n,
+                        cubit: cubit,
+                        installer: installer,
+                        updates: compatibleUpdates,
+                        isBusy: installerState.isBatchOperating,
+                      ),
+                    ],
+                  ],
+                ),
+              ),
+            if (ranked.isEmpty)
+              Padding(
+                padding: const EdgeInsets.fromLTRB(
+                  DesignTokens.spaceLg,
+                  DesignTokens.spaceXs,
+                  DesignTokens.spaceLg,
+                  DesignTokens.spaceLg,
+                ),
+                child: Column(
+                  children: [
+                    KuroMascot(
+                      mood: searchQuery.isNotEmpty
+                          ? KuroMood.cry
+                          : KuroMood.waiting,
+                      size: 96,
+                    ),
+                    const SizedBox(height: DesignTokens.spaceSm),
+                    Text(
+                      searchQuery.isNotEmpty
+                          ? l10n.sourceSelectorNoResults
+                          : l10n.sourceSelectorNoSourceSelected,
+                      textAlign: TextAlign.center,
+                      style: TextStyleConst.bodySmall.copyWith(
+                        color: theme.colorScheme.onSurfaceVariant,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+          ], theme);
+        }
+
+        Widget buildSourceRow(int rowIndex) {
+          final rankedRow = ranked[rowIndex];
+          final source = rankedRow.source;
+          final isActive = srcState.activeSource?.id == source.id;
+          final canUninstall = source.id != 'nhentai';
+          final health =
+              healthStatuses[source.id] ?? SourceHealthStatus.unknown;
+          final sourceInfo = installer.resolveDisplayInfo(source.id);
+          final updateCandidate = installerState.availableUpdates[source.id];
+          final installedVersion =
+              installerState.installedVersions[source.id] ?? sourceInfo.version;
+          final candidateVersion =
+              updateCandidate?.entry.version ??
+              installer.getCandidateVersion(source.id);
+          final status = candidateVersion == null
+              ? rankedRow.status
+              : resolveSourceVersionStatus(
+                  installedVersion: installedVersion,
+                  candidateVersion: candidateVersion,
+                );
+          final hasUpdate = status == SourceVersionStatus.updateAvailable;
+          final isCompatible =
+              updateCandidate?.isCompatible ??
+              installer.isCompatibleWithApp(
+                updateCandidate?.entry.minAppVersion,
+              );
+          final isItemBusy = installerState.activeItemIds.contains(source.id);
+          final description = sourceInfo.description;
+          final subtitle = (description != null && description.isNotEmpty)
+              ? '$description\n${sourceInfo.idWithVersion}'
+              : sourceInfo.idWithVersion;
+          final category = shelfCategoryFor(
+            sourceId: source.id,
+            contentMode: sourceInfo.contentMode,
+            watchRole: sourceInfo.watchRole,
+            videoLayout: sourceInfo.videoLayout,
+            contentType: sourceInfo.contentType,
+          );
+          final safety = shelfSafetyFor(
+            sourceId: source.id,
+            watchRole: sourceInfo.watchRole,
+            exposure: sourceInfo.exposure,
+            videoLayout: sourceInfo.videoLayout,
+            contentType: sourceInfo.contentType,
+          );
+
+          return Padding(
+            key: ValueKey('installed-source-${source.id}'),
+            padding: const EdgeInsets.only(bottom: DesignTokens.spaceSm),
+            child: buildSettingsCard([
+              ListTile(
+                contentPadding: const EdgeInsets.symmetric(
+                  horizontal: DesignTokens.spaceLg,
+                  vertical: 2,
+                ),
+                leading: buildHealthDot(source, health, theme),
+                title: Text(
+                  source.displayName,
+                  style: TextStyleConst.bodyMedium.copyWith(
+                    fontWeight: FontWeight.w600,
+                    color: theme.colorScheme.onSurface,
+                  ),
+                ),
+                subtitle: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Text(
+                      subtitle,
+                      maxLines: 2,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyleConst.bodySmall.copyWith(
+                        color: theme.colorScheme.onSurfaceVariant,
+                      ),
+                    ),
+                    const SizedBox(height: DesignTokens.spaceXs),
+                    _shelfBadgeRow(context, category: category, safety: safety),
+                    if (hasUpdate && updateCandidate != null && cubit != null)
+                      Padding(
+                        padding: const EdgeInsets.only(
+                          top: DesignTokens.spaceSm,
+                        ),
+                        child: _buildInstalledUpdateAction(
+                          context: screenContext,
+                          theme: theme,
+                          l10n: l10n,
+                          cubit: cubit,
+                          installer: installer,
+                          sourceId: source.id,
+                          installedVersion:
+                              installedVersion ??
+                              updateCandidate.installedVersion,
+                          candidate: updateCandidate,
+                          isCompatible: isCompatible,
+                          isBusy: isItemBusy,
+                        ),
+                      ),
+                  ],
+                ),
+                trailing: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    if (isActive)
+                      Container(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: DesignTokens.spaceSm,
+                          vertical: DesignTokens.spaceXs,
+                        ),
+                        decoration: BoxDecoration(
+                          color: theme.colorScheme.primary.withValues(
+                            alpha: 0.12,
+                          ),
+                          borderRadius: BorderRadius.circular(
+                            DesignTokens.radiusMd,
+                          ),
+                        ),
+                        child: Text(
+                          l10n.sourceSelectorActiveSource,
+                          style: TextStyleConst.bodySmall.copyWith(
+                            color: theme.colorScheme.primary,
+                            fontWeight: FontWeight.w700,
+                          ),
+                        ),
+                      ),
+                    if (canUninstall) ...[
+                      if (isActive) const SizedBox(width: DesignTokens.spaceXs),
+                      IconButton(
+                        tooltip: l10n.uninstallSource,
+                        onPressed: () => _confirmAndUninstallSource(
+                          screenContext,
+                          source.id,
+                          service: installer,
+                          installerCubit: cubit,
+                        ),
+                        icon: Icon(
+                          Icons.delete_outline,
+                          color: theme.colorScheme.error,
+                        ),
+                      ),
+                    ],
+                  ],
+                ),
+              ),
+            ], theme),
+          );
+        }
+
+        return SliverList.builder(
+          itemCount: ranked.isEmpty ? 2 : ranked.length + 2,
+          itemBuilder: (context, index) {
+            if (index == 0) {
+              return Padding(
+                padding: const EdgeInsets.only(bottom: DesignTokens.spaceMd),
+                child: _buildSourceInstallCard(
+                  theme,
+                  l10n,
+                  screenContext,
+                  service: service,
+                  installerCubit: installerCubit,
+                ),
+              );
+            }
+            if (index == 1) {
+              return Padding(
+                padding: const EdgeInsets.only(bottom: DesignTokens.spaceSm),
+                child: buildHeaderCard(),
+              );
+            }
+            return buildSourceRow(index - 2);
+          },
+        );
       },
     );
   }
@@ -439,6 +522,12 @@ Widget _buildInstalledSourcesList(
   if (cubit != null) {
     return BlocBuilder<SourceInstallerCubit, SourceInstallerState>(
       bloc: cubit,
+      buildWhen: (previous, current) =>
+          !identical(previous.availableUpdates, current.availableUpdates) ||
+          !identical(previous.installedVersions, current.installedVersions) ||
+          !identical(previous.activeItemIds, current.activeItemIds) ||
+          previous.isCheckingUpdates != current.isCheckingUpdates ||
+          previous.isBatchOperating != current.isBatchOperating,
       builder: (context, installerState) =>
           buildWithInstallerState(installerState),
     );
@@ -962,6 +1051,10 @@ Future<void> _installSourceFromLink(
             service: installer,
           );
     if (!shouldInstall) {
+      // The preview already recorded candidate versions (which may
+      // re-rank the installed list): trigger an observable rebuild now
+      // instead of waiting for an unrelated state change.
+      sourceCubit.refreshSources();
       messenger.hideCurrentSnackBar();
       return;
     }
@@ -1100,6 +1193,10 @@ Future<void> _installSourceFromZip(
             service: installer,
           );
     if (!shouldInstall) {
+      // The preview already recorded candidate versions (which may
+      // re-rank the installed list): trigger an observable rebuild now
+      // instead of waiting for an unrelated state change.
+      sourceCubit.refreshSources();
       messenger.hideCurrentSnackBar();
       return;
     }
@@ -1506,6 +1603,28 @@ class _ManifestBrowserSheetContent extends StatelessWidget {
     final cubit = context.read<SourceInstallerCubit>();
 
     return BlocBuilder<SourceInstallerCubit, SourceInstallerState>(
+      // Rebuild only when a field this sheet actually renders changes.
+      // Update-check bookkeeping (checkedManifestCount / lastCheckedAt /
+      // lastUpdateCheckError) must not re-derive filters/languages/sort.
+      buildWhen: (previous, current) =>
+          previous.activePlan != current.activePlan ||
+          !identical(previous.manifestEntries, current.manifestEntries) ||
+          !identical(previous.selectedIds, current.selectedIds) ||
+          previous.searchQuery != current.searchQuery ||
+          previous.sortMode != current.sortMode ||
+          previous.modeFilter != current.modeFilter ||
+          previous.ratingFilter != current.ratingFilter ||
+          previous.languageFilter != current.languageFilter ||
+          previous.updatesOnly != current.updatesOnly ||
+          previous.showNsfwContent != current.showNsfwContent ||
+          !identical(previous.installedVersions, current.installedVersions) ||
+          !identical(previous.entryCompatibility, current.entryCompatibility) ||
+          !identical(previous.activeItemIds, current.activeItemIds) ||
+          !identical(previous.itemErrors, current.itemErrors) ||
+          previous.isBatchOperating != current.isBatchOperating ||
+          previous.isCheckingUpdates != current.isCheckingUpdates ||
+          !identical(previous.availableUpdates, current.availableUpdates) ||
+          !identical(previous.installMetadata, current.installMetadata),
       builder: (ctx, state) {
         final filtered = state.filteredEntries;
         final visibleAllSelected =

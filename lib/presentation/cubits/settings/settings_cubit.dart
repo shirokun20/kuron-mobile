@@ -4,6 +4,7 @@ import '../../../domain/repositories/settings_repository.dart';
 import '../../../core/utils/tag_blacklist_utils.dart';
 import '../../../core/services/preferences_service.dart';
 import '../../../core/services/app_disguise_service.dart';
+import '../../../core/utils/storage_settings.dart';
 import '../../../l10n/app_localizations.dart';
 import '../base/base_cubit.dart';
 
@@ -18,7 +19,10 @@ class SettingsCubit extends BaseCubit<SettingsState> {
     this.localizations,
     this.settingsRepository,
   }) : super(initialState: const SettingsInitial()) {
-    _loadSettings();
+    // Route the initial load through the mutation queue: a reload/reset
+    // issued during startup must serialize behind this load, otherwise
+    // the delayed startup snapshot can overwrite the queued mutation.
+    _enqueueMutation(_loadSettings);
   }
 
   final PreferencesService _preferencesService;
@@ -27,6 +31,47 @@ class SettingsCubit extends BaseCubit<SettingsState> {
   /// App settings repository for [NetworkSettings] (Iwara BYO relay).
   /// Null in tests/legacy call sites — the relay section then stays hidden.
   final SettingsRepository? settingsRepository;
+
+  /// Serializes preference/relay mutations. Without this, two concurrent
+  /// updates each snapshot state, await a save, and the slower emit (or
+  /// save) overwrites the faster one's fields with stale values.
+  Future<void> _mutationQueue = Future<void>.value();
+
+  Future<void> _enqueueMutation(Future<void> Function() action) {
+    final run = _mutationQueue.then((_) => action());
+    // Keep the chain alive after an action fails; the caller still sees
+    // the error via [run].
+    _mutationQueue = run.catchError((_) {});
+    return run;
+  }
+
+  /// Emits unless the cubit is closed. Every post-await emit must go
+  /// through here: emitting after [close] throws a StateError.
+  void _emitGuarded(SettingsState newState) {
+    if (isClosed) return;
+    emit(newState);
+  }
+
+  /// Returns the current loaded state for a queued mutation, recovering
+  /// from [SettingsError] by reloading persisted preferences instead of
+  /// silently dropping the mutation. Null when closed or never loaded.
+  Future<SettingsLoaded?> _ensureLoadedForMutation() async {
+    final current = state;
+    if (current is SettingsLoaded) return current;
+    if (current is SettingsError) {
+      final preferences = await _preferencesService.getUserPreferences();
+      final networkSettings = await _loadNetworkSettings();
+      if (isClosed) return null;
+      final recovered = SettingsLoaded(
+        preferences: preferences,
+        lastUpdated: DateTime.now(),
+        networkSettings: networkSettings,
+      );
+      _emitGuarded(recovered);
+      return isClosed ? null : recovered;
+    }
+    return null;
+  }
 
   /// Normalized active Iwara relay template, or null when the relay is
   /// disabled/unconfigured (callers then stream direct URLs).
@@ -47,28 +92,40 @@ class SettingsCubit extends BaseCubit<SettingsState> {
   /// Persists the Iwara BYO relay toggle/template. No-op when
   /// [settingsRepository] is unavailable.
   Future<void> updateIwaraRelay({bool? enabled, String? template}) async {
-    final repo = settingsRepository;
-    final current = state;
-    if (repo == null || current is! SettingsLoaded) return;
-    final previous =
-        current.networkSettings ??
-        const NetworkSettings(
-          connectionTimeout: 30,
-          readTimeout: 30,
-          maxRetries: 3,
-          useProxy: false,
+    await _enqueueMutation(() async {
+      if (isClosed) return;
+      final repo = settingsRepository;
+      if (repo == null) return;
+      final current = await _ensureLoadedForMutation();
+      if (current == null) return;
+      // Computed from the latest state at execution time (serialized), so
+      // concurrent relay calls merge instead of overwriting each other.
+      final previous =
+          current.networkSettings ??
+          const NetworkSettings(
+            connectionTimeout: 30,
+            readTimeout: 30,
+            maxRetries: 3,
+            useProxy: false,
+          );
+      final next = NetworkSettings(
+        connectionTimeout: previous.connectionTimeout,
+        readTimeout: previous.readTimeout,
+        maxRetries: previous.maxRetries,
+        useProxy: previous.useProxy,
+        userAgent: previous.userAgent,
+        iwaraProxyEnabled: enabled ?? previous.iwaraProxyEnabled,
+        iwaraProxyUrlTemplate: template ?? previous.iwaraProxyUrlTemplate,
+      );
+      await repo.updateNetworkSettings(next);
+      if (isClosed) return;
+      final latest = state;
+      if (latest is SettingsLoaded) {
+        _emitGuarded(
+          latest.copyWith(networkSettings: next, lastUpdated: DateTime.now()),
         );
-    final next = NetworkSettings(
-      connectionTimeout: previous.connectionTimeout,
-      readTimeout: previous.readTimeout,
-      maxRetries: previous.maxRetries,
-      useProxy: previous.useProxy,
-      userAgent: previous.userAgent,
-      iwaraProxyEnabled: enabled ?? previous.iwaraProxyEnabled,
-      iwaraProxyUrlTemplate: template ?? previous.iwaraProxyUrlTemplate,
-    );
-    await repo.updateNetworkSettings(next);
-    emit(current.copyWith(networkSettings: next, lastUpdated: DateTime.now()));
+      }
+    });
   }
 
   Future<NetworkSettings?> _loadNetworkSettings() async {
@@ -111,7 +168,7 @@ class SettingsCubit extends BaseCubit<SettingsState> {
           );
           await _preferencesService.saveUserPreferences(updatedPreferences);
 
-          emit(
+          _emitGuarded(
             SettingsLoaded(
               preferences: updatedPreferences,
               lastUpdated: DateTime.now(),
@@ -119,7 +176,7 @@ class SettingsCubit extends BaseCubit<SettingsState> {
             ),
           );
         } else {
-          emit(
+          _emitGuarded(
             SettingsLoaded(
               preferences: preferences,
               lastUpdated: DateTime.now(),
@@ -129,7 +186,7 @@ class SettingsCubit extends BaseCubit<SettingsState> {
         }
       } catch (e) {
         logWarning('Failed to get current disguise mode from Android: $e');
-        emit(
+        _emitGuarded(
           SettingsLoaded(
             preferences: preferences,
             lastUpdated: DateTime.now(),
@@ -152,7 +209,7 @@ class SettingsCubit extends BaseCubit<SettingsState> {
           blurThumbnails: blurValue,
         );
         logInfo('Fallback preferences loaded: blur=$blurValue');
-        emit(
+        _emitGuarded(
           SettingsLoaded(
             preferences: fallbackPrefs,
             lastUpdated: DateTime.now(),
@@ -161,7 +218,7 @@ class SettingsCubit extends BaseCubit<SettingsState> {
       } catch (_) {
         // If even fallback fails, use full defaults
         logWarning('Graceful fallback failed, using full defaults');
-        emit(
+        _emitGuarded(
           SettingsLoaded(
             preferences: _getDefaultPreferences(),
             lastUpdated: DateTime.now(),
@@ -174,8 +231,13 @@ class SettingsCubit extends BaseCubit<SettingsState> {
   // Force reload settings from SharedPreferences
   // Use this when returning to Settings screen after hot reload or external changes
   Future<void> reloadSettings() async {
-    logInfo('Force reloading settings from SharedPreferences');
-    await _loadSettings();
+    // Serialized with mutations: a reload racing a gated save could
+    // otherwise emit pre-save preferences over the newer mutation.
+    await _enqueueMutation(() async {
+      if (isClosed) return;
+      logInfo('Force reloading settings from SharedPreferences');
+      await _loadSettings();
+    });
   }
 
   // Update theme setting
@@ -356,116 +418,157 @@ class SettingsCubit extends BaseCubit<SettingsState> {
 
   // Update disguise mode setting with loading
   Future<void> updateDisguiseMode(String disguiseMode) async {
-    try {
-      // Emit loading state
-      final currentState = state;
-      if (currentState is SettingsLoaded) {
-        emit(currentState.copyWith(isUpdatingDisguiseMode: true));
+    await _enqueueMutation(() async {
+      if (isClosed) return;
+      try {
+        // Emit loading state (recovering from SettingsError if needed)
+        final currentState = await _ensureLoadedForMutation();
+        if (currentState != null) {
+          _emitGuarded(currentState.copyWith(isUpdatingDisguiseMode: true));
+        }
+
+        // Update preferences directly (without calling _updateSetting to avoid double emit)
+        final currentState2 = state;
+        if (currentState2 is SettingsLoaded) {
+          final updatedPreferences = currentState2.preferences.copyWith(
+            disguiseMode: disguiseMode,
+          );
+          await _preferencesService.saveUserPreferences(updatedPreferences);
+          if (isClosed) return;
+
+          // Emit onto the latest snapshot so concurrent mutations that landed
+          // during the save are not overwritten by the stale pre-await state.
+          final latest = state;
+          if (latest is SettingsLoaded) {
+            _emitGuarded(
+              latest.copyWith(
+                preferences: latest.preferences.copyWith(
+                  disguiseMode: disguiseMode,
+                ),
+                lastUpdated: DateTime.now(),
+                isUpdatingDisguiseMode: true, // Keep loading
+              ),
+            );
+          }
+        }
+
+        // Apply disguise mode to Android
+        await AppDisguiseService.setDisguiseMode(disguiseMode);
+
+        // Small delay for UI feedback
+        await Future.delayed(const Duration(milliseconds: 800));
+      } catch (e) {
+        logWarning('Failed to update disguise mode: $e');
+      } finally {
+        // Clear loading state (_emitGuarded no-ops after close).
+        final currentState = state;
+        if (currentState is SettingsLoaded) {
+          _emitGuarded(currentState.copyWith(isUpdatingDisguiseMode: false));
+        }
       }
-
-      // Update preferences directly (without calling _updateSetting to avoid double emit)
-      final currentState2 = state;
-      if (currentState2 is SettingsLoaded) {
-        final updatedPreferences = currentState2.preferences.copyWith(
-          disguiseMode: disguiseMode,
-        );
-        await _preferencesService.saveUserPreferences(updatedPreferences);
-
-        emit(
-          currentState2.copyWith(
-            preferences: updatedPreferences,
-            lastUpdated: DateTime.now(),
-            isUpdatingDisguiseMode: true, // Keep loading
-          ),
-        );
-      }
-
-      // Apply disguise mode to Android
-      await AppDisguiseService.setDisguiseMode(disguiseMode);
-
-      // Small delay for UI feedback
-      await Future.delayed(const Duration(milliseconds: 800));
-    } catch (e) {
-      logWarning('Failed to update disguise mode: $e');
-    } finally {
-      // Clear loading state
-      final currentState = state;
-      if (currentState is SettingsLoaded) {
-        emit(currentState.copyWith(isUpdatingDisguiseMode: false));
-      }
-    }
+    });
   }
 
   // Generic method to update a setting
   Future<void> _updateSetting(
     UserPreferences Function(UserPreferences) updateFunction,
   ) async {
-    try {
-      final currentState = state;
-      if (currentState is! SettingsLoaded) {
-        logWarning('Cannot update setting: state is not SettingsLoaded');
-        return;
+    await _enqueueMutation(() async {
+      if (isClosed) return;
+      try {
+        // Recover from SettingsError instead of silently dropping this
+        // valid queued mutation.
+        final currentState = await _ensureLoadedForMutation();
+        if (currentState == null) {
+          if (!isClosed) {
+            logWarning('Cannot update setting: settings not loaded');
+          }
+          return;
+        }
+
+        // Update preferences
+        final updatedPreferences = updateFunction(currentState.preferences);
+
+        logInfo(
+          'Before save: blur=${updatedPreferences.blurThumbnails}, tags=${updatedPreferences.blacklistedTags.length}',
+        );
+
+        // Save to SharedPreferences via PreferencesService
+        await _preferencesService.saveUserPreferences(updatedPreferences);
+        if (isClosed) return;
+
+        // Re-apply the update to the LATEST state snapshot. Emitting the
+        // pre-await `currentState` would silently drop any sibling setting
+        // changed while the save was in flight.
+        final latestState = state;
+        if (latestState is SettingsLoaded) {
+          final latestUpdated = updateFunction(latestState.preferences);
+          if (!identical(latestState.preferences, currentState.preferences)) {
+            // A concurrent mutation landed during the save: persist the
+            // merged preferences so disk converges with the emitted state.
+            await _preferencesService.saveUserPreferences(latestUpdated);
+            if (isClosed) return;
+          }
+          _emitGuarded(
+            latestState.copyWith(
+              preferences: latestUpdated,
+              lastUpdated: DateTime.now(),
+            ),
+          );
+          logInfo(
+            'Successfully updated and emitted: blur=${latestUpdated.blurThumbnails}, tags=${latestUpdated.blacklistedTags.length}',
+          );
+        }
+      } catch (e, stackTrace) {
+        logger.e('_updateSetting failed: $e', error: e, stackTrace: stackTrace);
+        handleError(e, stackTrace, 'update setting');
+        if (isClosed) return;
+
+        _emitGuarded(
+          SettingsError(
+            message:
+                localizations?.failedToUpdateSetting(e.toString()) ??
+                'Failed to update setting: ${e.toString()}',
+            errorType: determineErrorType(e),
+          ),
+        );
       }
-
-      // Update preferences
-      final updatedPreferences = updateFunction(currentState.preferences);
-
-      logInfo(
-        'Before save: blur=${updatedPreferences.blurThumbnails}, tags=${updatedPreferences.blacklistedTags.length}',
-      );
-
-      // Save to SharedPreferences via PreferencesService
-      await _preferencesService.saveUserPreferences(updatedPreferences);
-
-      emit(
-        currentState.copyWith(
-          preferences: updatedPreferences,
-          lastUpdated: DateTime.now(),
-        ),
-      );
-
-      logInfo(
-        'Successfully updated and emitted: blur=${updatedPreferences.blurThumbnails}, tags=${updatedPreferences.blacklistedTags.length}',
-      );
-    } catch (e, stackTrace) {
-      logger.e('_updateSetting failed: $e', error: e, stackTrace: stackTrace);
-      handleError(e, stackTrace, 'update setting');
-
-      emit(
-        SettingsError(
-          message:
-              localizations?.failedToUpdateSetting(e.toString()) ??
-              'Failed to update setting: ${e.toString()}',
-          errorType: determineErrorType(e),
-        ),
-      );
-    }
+    });
   }
 
   // Reset all settings to default
   Future<void> resetToDefaults() async {
-    try {
-      logInfo('Resetting all settings to defaults');
+    await _enqueueMutation(() async {
+      if (isClosed) return;
+      try {
+        logInfo('Resetting all settings to defaults');
 
-      // Clear all settings via PreferencesService
-      await _preferencesService.clear();
+        // Clear all settings via PreferencesService
+        await _preferencesService.clear();
+        // The clear wipes the persisted custom-storage key, but
+        // StorageSettings also memory-caches it: drop that cache so no
+        // stale path can be displayed or reused after the reset.
+        StorageSettings.invalidateCustomRootCache();
+        if (isClosed) return;
 
-      // Reload settings (will use defaults)
-      await _loadSettings();
+        // Reload settings (will use defaults)
+        await _loadSettings();
 
-      logInfo('Successfully reset all settings to defaults');
-    } catch (e, stackTrace) {
-      handleError(e, stackTrace, 'reset settings');
+        logInfo('Successfully reset all settings to defaults');
+      } catch (e, stackTrace) {
+        handleError(e, stackTrace, 'reset settings');
+        if (isClosed) return;
 
-      emit(
-        SettingsError(
-          message:
-              localizations?.failedToResetSettings(e.toString()) ??
-              'Failed to reset settings: ${e.toString()}',
-          errorType: determineErrorType(e),
-        ),
-      );
-    }
+        _emitGuarded(
+          SettingsError(
+            message:
+                localizations?.failedToResetSettings(e.toString()) ??
+                'Failed to reset settings: ${e.toString()}',
+            errorType: determineErrorType(e),
+          ),
+        );
+      }
+    });
   }
 
   // Export settings as JSON string
@@ -514,26 +617,31 @@ class SettingsCubit extends BaseCubit<SettingsState> {
 
   // Import settings from JSON string
   Future<void> importSettings(String jsonString) async {
-    try {
-      logInfo('Importing settings');
+    // Serialized with mutations for the same reason as reloadSettings.
+    await _enqueueMutation(() async {
+      if (isClosed) return;
+      try {
+        logInfo('Importing settings');
 
-      // Implement proper JSON parsing when json_annotation is available
-      // For now, just reload current settings
-      await _loadSettings();
+        // Implement proper JSON parsing when json_annotation is available
+        // For now, just reload current settings
+        await _loadSettings();
 
-      logInfo('Successfully imported settings');
-    } catch (e, stackTrace) {
-      handleError(e, stackTrace, 'import settings');
+        logInfo('Successfully imported settings');
+      } catch (e, stackTrace) {
+        handleError(e, stackTrace, 'import settings');
+        if (isClosed) return;
 
-      emit(
-        SettingsError(
-          message:
-              localizations?.failedToImportSettings(e.toString()) ??
-              'Failed to import settings: ${e.toString()}',
-          errorType: determineErrorType(e),
-        ),
-      );
-    }
+        _emitGuarded(
+          SettingsError(
+            message:
+                localizations?.failedToImportSettings(e.toString()) ??
+                'Failed to import settings: ${e.toString()}',
+            errorType: determineErrorType(e),
+          ),
+        );
+      }
+    });
   }
 
   // Get default preferences
