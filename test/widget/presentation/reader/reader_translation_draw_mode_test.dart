@@ -3,6 +3,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:kuron_native/kuron_native.dart' show BubbleBox;
+import 'package:kuron_native/src/jni/kuron_jni_bridge.dart';
 import 'package:logger/logger.dart';
 import 'package:nhasixapp/data/repositories/ai/fallback_image_handler.dart';
 import 'package:nhasixapp/l10n/app_localizations.dart';
@@ -15,6 +16,10 @@ void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
 
   setUp(() {
+    // Host seam: detectBubbles must take the mocked MethodChannel directly.
+    // With JNI on it first awaits an Isolate.run that never completes in
+    // testWidgets' fake-async zone — bare awaits hang to the test timeout.
+    KuronJniBridge.useJni = false;
     TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
         .setMockMethodCallHandler(const MethodChannel('kuron_native'), (
           MethodCall call,
@@ -30,6 +35,7 @@ void main() {
   });
 
   tearDown(() {
+    KuronJniBridge.useJni = true;
     TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
         .setMockMethodCallHandler(const MethodChannel('kuron_native'), null);
   });
@@ -100,10 +106,24 @@ void main() {
       imageWidth: 400,
       imageHeight: 800,
     );
-    await cubit.detectBubblesOnly();
-    expect(cubit.detectedBoxes, isNotEmpty);
-
+    // Start without awaiting (fake-async needs a pump to flush the
+    // channel-backed future), pump the tree, then await completion.
+    final detectFuture = cubit.detectBubblesOnly();
     await pump(tester, cubit);
+    // Bounded wait with a clear failure if the future stalls.
+    var detectDone = false;
+    detectFuture.then((_) => detectDone = true);
+    for (var i = 0; i < 100 && !detectDone; i++) {
+      await tester.pump();
+    }
+    expect(
+      detectDone,
+      isTrue,
+      reason: 'detectBubblesOnly stalled: bounded pump loop exhausted',
+    );
+    await detectFuture;
+    await tester.pump();
+    expect(cubit.detectedBoxes, isNotEmpty);
     expect(cubit.drawMode, isFalse);
     expect(
       find.descendant(
@@ -299,11 +319,24 @@ void main() {
       imageWidth: 400,
       imageHeight: 800,
     );
-    await cubit.detectBubblesOnly();
+    final detectFuture = cubit.detectBubblesOnly();
+    await pump(tester, cubit);
+    var detectDone = false;
+    detectFuture.then((_) => detectDone = true);
+    for (var i = 0; i < 100 && !detectDone; i++) {
+      await tester.pump();
+    }
+    expect(
+      detectDone,
+      isTrue,
+      reason: 'detectBubblesOnly stalled: bounded pump loop exhausted',
+    );
+    await detectFuture;
+    await tester.pump();
     expect(cubit.detectedBoxes, hasLength(2));
 
     cubit.setDrawMode(true);
-    await pump(tester, cubit);
+    await tester.pumpAndSettle();
     // Drag over detected bubble → tap-to-delete (10,10 50x30, scale 1:1).
     await tester.tapAt(const Offset(35, 25));
     await tester.pump();

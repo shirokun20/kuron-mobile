@@ -176,10 +176,22 @@ class DownloadBloc extends Bloc<DownloadEvent, DownloadBlocState> {
   /// merges these over its persisted snapshot instead of discarding
   /// either side.
   final Set<String> _liveSettingsFields = {};
+
+  /// Monotonic counter bumped synchronously on every live settings update.
+  /// Lets in-flight refresh/init snapshots detect that settings changed
+  /// while they were awaiting, so they never replay stale values (e.g. a
+  /// pre-reset storage root) over the update.
+  int _settingsVersion = 0;
   final Map<String, DownloadTask> _activeTasks = {};
   // Reader-driven auto-pause (1.1/1.3): contents the bloc itself paused on
   // reader entry. User-paused contents are never added here and never resumed.
   final Set<String> _readerAutoPaused = {};
+  // Serializes pause/resume handlers and the reader-exit resume decision.
+  // Bloc events are processed concurrently by default; these handlers read
+  // a captured state snapshot, await, then emit from it — concurrent runs
+  // clobber each other's emits and the exit decision can read state before
+  // a pause lands, dropping the resume (download stuck paused).
+  Future<void> _pauseResumeTail = Future<void>.value();
 
   /// Contents auto-paused on the current/last reader session (for tests).
   Set<String> get readerAutoPaused => Set.unmodifiable(_readerAutoPaused);

@@ -5,6 +5,7 @@ extension _DownloadStartHandlers on DownloadBloc {
     DownloadStartEvent event,
     Emitter<DownloadBlocState> emit,
   ) async {
+    final settingsVersionAtStart = _settingsVersion;
     final currentState = state;
     if (currentState is! DownloadLoaded) {
       _logger.w('DownloadBloc: Cannot start download - not in loaded state');
@@ -95,9 +96,14 @@ extension _DownloadStartHandlers on DownloadBloc {
           .map((d) => d.contentId == event.contentId ? updatedDownload : d)
           .toList();
 
+      // Never republish pre-reset settings captured at handler entry: if
+      // settings changed while this handler awaited, emit the live ones.
       emit(
         currentState.copyWith(
           downloads: updatedDownloads,
+          settings: _settingsVersion == settingsVersionAtStart
+              ? currentState.settings
+              : _settings,
           lastUpdated: DateTime.now(),
         ),
       );
@@ -415,9 +421,7 @@ extension _DownloadStartHandlers on DownloadBloc {
           final sampleUrl = content.imageUrls.isNotEmpty
               ? content.imageUrls.first
               : (content.url ?? content.coverUrl);
-          final source = _contentSourceRegistry?.getSource(
-            content.sourceId,
-          );
+          final source = _contentSourceRegistry?.getSource(content.sourceId);
           if (source != null && sampleUrl.isNotEmpty) {
             final sourceHeaders = source.getImageDownloadHeaders(
               imageUrl: sampleUrl,
@@ -557,6 +561,7 @@ extension _DownloadStartHandlers on DownloadBloc {
     StackTrace? stackTrace,
     Emitter<DownloadBlocState> emit,
   ) async {
+    final settingsVersionAtStart = _settingsVersion;
     // Terminal failure: no stale in-flight activity may survive.
     _activeImages.remove(contentId);
     final currentState = state;
@@ -605,6 +610,9 @@ extension _DownloadStartHandlers on DownloadBloc {
         emit(
           currentState.copyWith(
             downloads: updatedDownloads,
+            settings: _settingsVersion == settingsVersionAtStart
+                ? currentState.settings
+                : _settings,
             lastUpdated: DateTime.now(),
           ),
         );
@@ -647,6 +655,9 @@ extension _DownloadStartHandlers on DownloadBloc {
       emit(
         currentState.copyWith(
           downloads: updatedDownloads,
+          settings: _settingsVersion == settingsVersionAtStart
+              ? currentState.settings
+              : _settings,
           lastUpdated: DateTime.now(),
         ),
       );
@@ -668,8 +679,34 @@ extension _DownloadStartHandlers on DownloadBloc {
     DownloadPauseEvent event,
     Emitter<DownloadBlocState> emit,
   ) async {
-    final currentState = state;
-    if (currentState is! DownloadLoaded) return;
+    final updatedDownload = await _runSerialized(
+      () => _onPauseBody(event, emit),
+    );
+    if (updatedDownload == null) return;
+    // Notification awaits stay OUTSIDE the serialized chain: slow platform
+    // notification calls must not block queued pause/resume/exit decisions.
+    final settings = _latestLoadedState()?.settings ?? _settings;
+    if (settings.enableNotifications) {
+      await _notificationService
+          .updateDownloadProgress(
+            contentId: event.contentId,
+            progress: updatedDownload.progressPercentage.round(),
+            title: updatedDownload.title ?? updatedDownload.contentId,
+            isPaused: true,
+          )
+          .catchError((Object e) {
+            _logger.w('DownloadBloc: Failed to update pause notification: $e');
+          });
+    }
+    _updateDownloadGroupNotification();
+  }
+
+  Future<DownloadStatus?> _onPauseBody(
+    DownloadPauseEvent event,
+    Emitter<DownloadBlocState> emit,
+  ) async {
+    final currentState = _latestLoadedState();
+    if (currentState == null) return null;
 
     // Stale auto-pause: entry queued this event, but the user exited before
     // it drained and the exit path already cleared the auto-paused set.
@@ -679,7 +716,7 @@ extension _DownloadStartHandlers on DownloadBloc {
       _logger.i(
         'DownloadBloc: Dropping stale auto-pause for ${event.contentId}',
       );
-      return;
+      return null;
     }
 
     try {
@@ -691,7 +728,7 @@ extension _DownloadStartHandlers on DownloadBloc {
 
       if (download == null || !download.canPause) {
         _logger.w('DownloadBloc: Cannot pause download: ${event.contentId}');
-        return;
+        return null;
       }
 
       final task = _activeTasks[event.contentId];
@@ -706,50 +743,113 @@ extension _DownloadStartHandlers on DownloadBloc {
       // "page N downloading" can never linger past the pause.
       _activeImages.remove(event.contentId);
 
-      final updatedDownload = download.copyWith(
+      // Re-read the target row from the LATEST state AND the authoritative
+      // DB row: concurrent progress must survive, and a committed cancel/
+      // terminal transition in DB must never be overwritten back to
+      // paused by a stale in-memory snapshot.
+      final dbRow = await _dbRowFor(event.contentId);
+      if (isClosed || emit.isDone) return null;
+      final stateRow =
+          _latestLoadedState()?.downloads
+              .where((d) => d.contentId == event.contentId)
+              .firstOrNull ??
+          download;
+      final fresh = dbRow != null ? _fresherRow(stateRow, dbRow) : stateRow;
+      if (_isTerminalDownload(fresh)) {
+        _logger.i(
+          'DownloadBloc: Skipping pause overwrite for terminal ${event.contentId} (${fresh.state})',
+        );
+        return null;
+      }
+
+      final updatedDownload = fresh.copyWith(
         state: DownloadState.paused,
         endTime: DateTime.now(),
       );
 
       await _userDataRepository.saveDownloadStatus(updatedDownload);
+      if (isClosed || emit.isDone) return updatedDownload;
 
-      if (currentState.settings.enableNotifications) {
-        final progressPercentage = updatedDownload.progressPercentage.round();
-        await _notificationService
-            .updateDownloadProgress(
-              contentId: event.contentId,
-              progress: progressPercentage,
-              title: updatedDownload.title ?? updatedDownload.contentId,
-              isPaused: true,
-            )
-            .catchError((e) {
-              _logger.w(
-                'DownloadBloc: Failed to update pause notification: $e',
+      // Emit the paused state from the LATEST bloc state right away instead
+      // of relying only on the async DownloadRefreshEvent reload (storage
+      // settings + DB hops). The reader-exit snapshot check reads bloc
+      // state; refresh-only visibility raced it and dropped resumes. The
+      // emitted row is rebuilt from the emit-time row so concurrent
+      // progress landed during the save await is preserved, and a
+      // terminal row is never overwritten. If that newer progress is not
+      // in the just-saved row, persist the merged row first so DB and
+      // displayed state never diverge.
+      var persistedDownload = updatedDownload;
+      final latestLoaded = _latestLoadedState();
+      if (latestLoaded != null && !emit.isDone) {
+        final emitRow = latestLoaded.downloads
+            .where((d) => d.contentId == event.contentId)
+            .firstOrNull;
+        if (emitRow != null && !_isTerminalDownload(emitRow)) {
+          // Monotonic: only re-persist when emit-time progress is strictly
+          // greater than what was saved; never re-persist lower progress.
+          final merged = _fresherRow(emitRow, updatedDownload);
+          if (merged.downloadedPages > updatedDownload.downloadedPages) {
+            await _userDataRepository.saveDownloadStatus(merged);
+            persistedDownload = merged;
+            if (isClosed || emit.isDone) return persistedDownload;
+          }
+          // Re-read latest state AFTER the correction write so unrelated
+          // concurrent updates landing during that await are not reverted
+          // by emitting a captured snapshot. Revalidate the refreshed
+          // target row: terminal rows are left alone, and newer progress
+          // landed during the correction write is preserved.
+          final emitBase = _latestLoadedState();
+          if (emitBase != null && !emit.isDone) {
+            final refreshedRow = emitBase.downloads
+                .where((d) => d.contentId == event.contentId)
+                .firstOrNull;
+            if (refreshedRow == null || !_isTerminalDownload(refreshedRow)) {
+              final toEmit =
+                  refreshedRow != null &&
+                      refreshedRow.downloadedPages > merged.downloadedPages
+                  ? merged.copyWith(
+                      downloadedPages: refreshedRow.downloadedPages,
+                    )
+                  : merged;
+              emit(
+                emitBase.copyWith(
+                  downloads: emitBase.downloads.map((d) {
+                    return d.contentId == event.contentId ? toEmit : d;
+                  }).toList(),
+                  lastUpdated: DateTime.now(),
+                ),
               );
-            });
+            }
+          }
+        }
       }
-      _updateDownloadGroupNotification();
 
+      if (isClosed || emit.isDone) return persistedDownload;
       add(const DownloadRefreshEvent());
 
       _logger.i('DownloadBloc: Paused download for ${event.contentId}');
+      return persistedDownload;
     } catch (e, stackTrace) {
       _logger.e(
         'DownloadBloc: Error pausing download',
         error: e,
         stackTrace: stackTrace,
       );
-      emit(
-        DownloadError(
-          message: _getLocalizedString(
-            (l10n) => l10n.failedToPauseDownload(e.toString()),
-            'Failed to pause download: ${e.toString()}',
+      if (!emit.isDone) {
+        emit(
+          DownloadError(
+            message: _getLocalizedString(
+              (l10n) => l10n.failedToPauseDownload(e.toString()),
+              'Failed to pause download: ${e.toString()}',
+            ),
+            errorType: _determineErrorType(e),
+            previousState: currentState,
+            stackTrace: stackTrace,
           ),
-          errorType: _determineErrorType(e),
-          previousState: currentState,
-          stackTrace: stackTrace,
-        ),
-      );
+        );
+      }
+      return null;
     }
   }
 
@@ -901,19 +1001,64 @@ extension _DownloadStartHandlers on DownloadBloc {
     DownloadResumeEvent event,
     Emitter<DownloadBlocState> emit,
   ) async {
-    final currentState = state;
-    if (currentState is! DownloadLoaded) return;
+    final updatedDownload = await _runSerialized(
+      () => _onResumeBody(event, emit),
+    );
+    if (updatedDownload == null) return;
+    // Notification awaits stay OUTSIDE the serialized chain (see _onPause).
+    final settings = _latestLoadedState()?.settings ?? _settings;
+    if (settings.enableNotifications) {
+      await _notificationService
+          .updateDownloadProgress(
+            contentId: event.contentId,
+            progress: updatedDownload.progressPercentage.round(),
+            title: updatedDownload.title ?? updatedDownload.contentId,
+            isPaused: false, // Resume means no longer paused
+          )
+          .catchError((Object e) {
+            _logger.w('DownloadBloc: Failed to update resume notification: $e');
+          });
+    }
+    _updateDownloadGroupNotification();
+  }
+
+  Future<DownloadStatus?> _onResumeBody(
+    DownloadResumeEvent event,
+    Emitter<DownloadBlocState> emit,
+  ) async {
+    final currentState = _latestLoadedState();
 
     try {
       _logger.i('DownloadBloc: Resuming download for ${event.contentId}');
 
-      final download = currentState.downloads
+      // Resolve rows reliably even when a concurrent handler flipped the
+      // bloc to DownloadError: latest valid bloc rows first, DB rows when
+      // no valid snapshot exists at all. The DB row (when available) is
+      // authoritative over a stale DownloadError.previousState snapshot —
+      // reader exit already confirmed the pause via DB, so the resumable
+      // decision and progress must come from the freshest of the two.
+      var rows = currentState?.downloads ?? const <DownloadStatus>[];
+      if (currentState == null) {
+        try {
+          rows = await _loadAllDownloadsFromDb();
+        } catch (_) {
+          return null;
+        }
+      }
+      if (isClosed || emit.isDone) return null;
+
+      final stateRow = rows
           .where((d) => d.contentId == event.contentId)
           .firstOrNull;
+      final dbRow = await _dbRowFor(event.contentId);
+      if (isClosed || emit.isDone) return null;
+      final download = stateRow != null && dbRow != null
+          ? _fresherRow(stateRow, dbRow)
+          : (dbRow ?? stateRow);
 
       if (download == null || download.state != DownloadState.paused) {
         _logger.w('DownloadBloc: Cannot resume download: ${event.contentId}');
-        return;
+        return null;
       }
 
       final task = _activeTasks[event.contentId];
@@ -925,75 +1070,128 @@ extension _DownloadStartHandlers on DownloadBloc {
       // skips already-downloaded pages (no duplicate worker, no re-download).
       _downloadManager.resumeDownload(event.contentId);
 
-      final updatedDownload = DownloadStatus(
-        contentId: download.contentId,
+      // Build the resumed row from the FRESHEST available row so concurrent
+      // progress survives; never overwrite a concurrent terminal state.
+      DownloadStatus resumeRowFrom(DownloadStatus r) => DownloadStatus(
+        contentId: r.contentId,
         state: DownloadState.queued,
-        downloadedPages: download.downloadedPages,
-        totalPages: download.totalPages,
+        downloadedPages: r.downloadedPages,
+        totalPages: r.totalPages,
         startTime: DateTime.now(),
         endTime: null, // Clear end time
         error: null,
-        downloadPath: download.downloadPath,
-        fileSize: download.fileSize,
-        speed: download.speed,
-        retryCount: download.retryCount,
-        startPage: download.startPage,
-        endPage: download.endPage,
-        title: download.title,
-        sourceId: download.sourceId,
-        coverUrl: download.coverUrl,
+        downloadPath: r.downloadPath,
+        fileSize: r.fileSize,
+        speed: r.speed,
+        retryCount: r.retryCount,
+        startPage: r.startPage,
+        endPage: r.endPage,
+        title: r.title,
+        sourceId: r.sourceId,
+        coverUrl: r.coverUrl,
       );
+
+      // `download` above is already the freshest state/DB row (no await
+      // since it was resolved, so in-memory state cannot have moved).
+      final fresh = download;
+      if (_isTerminalDownload(fresh)) {
+        _logger.i(
+          'DownloadBloc: Skipping resume overwrite for terminal ${event.contentId} (${fresh.state})',
+        );
+        return null;
+      }
+
+      final updatedDownload = resumeRowFrom(fresh);
 
       await _userDataRepository.saveDownloadStatus(updatedDownload);
+      if (isClosed || emit.isDone) return updatedDownload;
 
-      if (currentState.settings.enableNotifications) {
-        final progressPercentage = updatedDownload.progressPercentage.round();
-        await _notificationService
-            .updateDownloadProgress(
-              contentId: event.contentId,
-              progress: progressPercentage,
-              title: updatedDownload.title ?? updatedDownload.contentId,
-              isPaused: false, // Resume means no longer paused
-            )
-            .catchError((e) {
-              _logger.w(
-                'DownloadBloc: Failed to update resume notification: $e',
-              );
-            });
+      // Emit from the latest state at emit time, rebuilt from the
+      // freshest emit-time row (progress landed during the save await
+      // survives; terminal rows are never overwritten). Persist the
+      // merged row first when it carries progress the save dropped, so
+      // DB and displayed state stay consistent.
+      var persistedDownload = updatedDownload;
+      if (!emit.isDone) {
+        final latestLoaded = _latestLoadedState();
+        if (latestLoaded != null) {
+          final emitRow = latestLoaded.downloads
+              .where((d) => d.contentId == event.contentId)
+              .firstOrNull;
+          if (emitRow != null && !_isTerminalDownload(emitRow)) {
+            final merged = resumeRowFrom(_fresherRow(emitRow, download));
+            // Monotonic: only re-persist strictly greater progress.
+            if (merged.downloadedPages > updatedDownload.downloadedPages) {
+              await _userDataRepository.saveDownloadStatus(merged);
+              persistedDownload = merged;
+              if (isClosed || emit.isDone) return persistedDownload;
+            }
+            // Re-read latest state AFTER the correction write before
+            // emitting, so concurrent updates are not reverted. Revalidate
+            // the refreshed target row: terminal rows are left alone, and
+            // newer progress landed during the correction write is kept.
+            final emitBase = _latestLoadedState();
+            if (emitBase != null && !emit.isDone) {
+              final refreshedRow = emitBase.downloads
+                  .where((d) => d.contentId == event.contentId)
+                  .firstOrNull;
+              if (refreshedRow == null || !_isTerminalDownload(refreshedRow)) {
+                final toEmit =
+                    refreshedRow != null &&
+                        refreshedRow.downloadedPages > merged.downloadedPages
+                    ? merged.copyWith(
+                        downloadedPages: refreshedRow.downloadedPages,
+                      )
+                    : merged;
+                emit(
+                  emitBase.copyWith(
+                    downloads: emitBase.downloads.map((d) {
+                      return d.contentId == event.contentId ? toEmit : d;
+                    }).toList(),
+                    lastUpdated: DateTime.now(),
+                  ),
+                );
+              }
+            }
+          }
+        } else {
+          emit(
+            DownloadLoaded(
+              downloads: rows.map((d) {
+                return d.contentId == event.contentId ? resumeRowFrom(d) : d;
+              }).toList(),
+              settings: _settings,
+              lastUpdated: DateTime.now(),
+            ),
+          );
+        }
       }
-      _updateDownloadGroupNotification();
 
-      final updatedDownloads = currentState.downloads.map((d) {
-        return d.contentId == event.contentId ? updatedDownload : d;
-      }).toList();
-
-      emit(
-        currentState.copyWith(
-          downloads: updatedDownloads,
-          lastUpdated: DateTime.now(),
-        ),
-      );
-
+      if (isClosed) return persistedDownload;
       await _processQueue();
 
       _logger.i('DownloadBloc: Resumed download for ${event.contentId}');
+      return persistedDownload;
     } catch (e, stackTrace) {
       _logger.e(
         'DownloadBloc: Error resuming download',
         error: e,
         stackTrace: stackTrace,
       );
-      emit(
-        DownloadError(
-          message: _getLocalizedString(
-            (l10n) => l10n.failedToResumeDownload(e.toString()),
-            'Failed to resume download: ${e.toString()}',
+      if (!emit.isDone) {
+        emit(
+          DownloadError(
+            message: _getLocalizedString(
+              (l10n) => l10n.failedToResumeDownload(e.toString()),
+              'Failed to resume download: ${e.toString()}',
+            ),
+            errorType: _determineErrorType(e),
+            previousState: currentState,
+            stackTrace: stackTrace,
           ),
-          errorType: _determineErrorType(e),
-          previousState: currentState,
-          stackTrace: stackTrace,
-        ),
-      );
+        );
+      }
+      return null;
     }
   }
 }

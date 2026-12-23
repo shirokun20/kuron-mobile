@@ -243,6 +243,7 @@ extension _DownloadStorageHandlers on DownloadBloc {
     // persistence await — so a cold-init merge that runs while this
     // write is still in flight can never overwrite the live values
     // with its stale persisted snapshot.
+    _settingsVersion++;
     if (event.maxConcurrentDownloads != null) {
       _liveSettingsFields.add('maxConcurrentDownloads');
     }

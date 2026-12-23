@@ -3,6 +3,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:logger/logger.dart';
+import 'package:kuron_native/src/jni/kuron_jni_bridge.dart';
 import 'package:nhasixapp/l10n/app_localizations.dart';
 import 'package:nhasixapp/data/repositories/ai/fallback_image_handler.dart';
 import 'package:nhasixapp/domain/entities/ai_translation.dart';
@@ -16,6 +17,11 @@ void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
 
   setUp(() {
+    // Host seam: skip the JNI Isolate.run attempt (no JVM on host) and go
+    // straight to the mocked MethodChannel. With JNI on, detectBubbles
+    // awaits a real isolate that testWidgets' fake-async zone never
+    // completes without a pump — bare awaits hang until the test timeout.
+    KuronJniBridge.useJni = false;
     // Mock ONNX detection to return 3 bubbles.
     TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
         .setMockMethodCallHandler(const MethodChannel('kuron_native'), (
@@ -33,6 +39,7 @@ void main() {
   });
 
   tearDown(() {
+    KuronJniBridge.useJni = true;
     TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
         .setMockMethodCallHandler(const MethodChannel('kuron_native'), null);
   });
@@ -53,7 +60,10 @@ void main() {
     );
     addTearDown(cubit.close);
 
-    await cubit.translatePage(
+    // Start without awaiting: inside testWidgets the fake-async zone only
+    // flushes microtasks on pump, so a bare await before the first pump
+    // deadlocks. pumpWidget/pump below drive the channel-backed future.
+    final translateFuture = cubit.translatePage(
       imageBytes: Uint8List(0),
       imageWidth: 100,
       imageHeight: 100,
@@ -72,6 +82,20 @@ void main() {
         ),
       ),
     );
+    await tester.pump();
+    // Bounded wait: if the future stalls, fail promptly with a clear
+    // message instead of hanging to the global test timeout.
+    var translateDone = false;
+    translateFuture.then((_) => translateDone = true);
+    for (var i = 0; i < 100 && !translateDone; i++) {
+      await tester.pump();
+    }
+    expect(
+      translateDone,
+      isTrue,
+      reason: 'translatePage stalled: bounded pump loop exhausted',
+    );
+    await translateFuture;
     await tester.pump();
 
     expect(cubit.state, isA<ReaderTranslationTranslated>());
@@ -94,7 +118,8 @@ void main() {
     );
     addTearDown(cubit.close);
 
-    await cubit.translatePage(
+    // Same fake-async rule as above: pump first, then await the future.
+    final translateFuture = cubit.translatePage(
       imageBytes: Uint8List(0),
       imageWidth: 100,
       imageHeight: 100,
@@ -114,6 +139,18 @@ void main() {
         ),
       ),
     );
+    await tester.pump();
+    var translateDone = false;
+    translateFuture.then((_) => translateDone = true);
+    for (var i = 0; i < 100 && !translateDone; i++) {
+      await tester.pump();
+    }
+    expect(
+      translateDone,
+      isTrue,
+      reason: 'translatePage stalled: bounded pump loop exhausted',
+    );
+    await translateFuture;
     await tester.pump();
 
     cubit.showDetecting();

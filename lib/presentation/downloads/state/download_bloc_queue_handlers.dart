@@ -1,6 +1,60 @@
 part of 'download_bloc.dart';
 
 extension DownloadQueueHandlers on DownloadBloc {
+  /// Runs [op] after every previously serialized pause/resume/exit op.
+  /// Errors reach the caller's future; the tail itself never fails, so one
+  /// bad op cannot wedge the chain.
+  Future<T> _runSerialized<T>(Future<T> Function() op) {
+    final result = _pauseResumeTail.then((_) => op());
+    _pauseResumeTail = result.then<void>(
+      (_) {},
+      onError: (Object _, StackTrace _) {},
+    );
+    return result;
+  }
+
+  /// Latest usable [DownloadLoaded] rows/settings right now: the live
+  /// state when loaded, or the snapshot carried by a [DownloadError].
+  /// Lets pause/resume/exit decisions proceed reliably (instead of
+  /// dropping) when a concurrent handler flipped the bloc to error.
+  DownloadLoaded? _latestLoadedState() {
+    final s = state;
+    if (s is DownloadLoaded) return s;
+    if (s is DownloadError) return s.previousState;
+    return null;
+  }
+
+  bool _isTerminalDownload(DownloadStatus d) =>
+      d.state == DownloadState.completed ||
+      d.state == DownloadState.failed ||
+      d.state == DownloadState.cancelled;
+
+  /// Authoritative DB row for [contentId], or null when unavailable
+  /// (repo error / no such row). Committed transitions (cancel/complete)
+  /// land in the DB before any bloc state reflects them, so pause/resume
+  /// decisions must consult it instead of trusting in-memory snapshots.
+  Future<DownloadStatus?> _dbRowFor(String contentId) async {
+    try {
+      return await _userDataRepository.getDownloadStatus(contentId);
+    } catch (_) {
+      return null;
+    }
+  }
+
+  /// Freshest of two rows for the same content ([b] is DB-authoritative):
+  /// a DB-confirmed terminal status always wins over a stale in-memory
+  /// row (even with more pages), and a DB paused status is preserved
+  /// (only progress is merged, keeping max downloadedPages).
+  DownloadStatus _fresherRow(DownloadStatus a, DownloadStatus b) {
+    if (_isTerminalDownload(b)) return b;
+    if (b.state == DownloadState.paused && !_isTerminalDownload(a)) {
+      return a.downloadedPages > b.downloadedPages
+          ? b.copyWith(downloadedPages: a.downloadedPages)
+          : b;
+    }
+    return a.downloadedPages > b.downloadedPages ? a : b;
+  }
+
   void _initReaderActiveListener(
     ValueNotifier<bool>? anyNotifier,
     ValueNotifier<bool>? onlineNotifier,
@@ -36,6 +90,7 @@ extension DownloadQueueHandlers on DownloadBloc {
   /// via [DownloadManager.pauseDownload] (native cancel) and recorded. On
   /// exit, exactly that recorded set is resumed; user-paused stays paused.
   Future<void> handleReaderActiveChanged(bool active) async {
+    if (isClosed) return;
     if (active) {
       final currentState = state;
       if (currentState is! DownloadLoaded) return;
@@ -53,21 +108,38 @@ extension DownloadQueueHandlers on DownloadBloc {
     } else {
       final ids = List<String>.from(_readerAutoPaused);
       _readerAutoPaused.clear();
-      final currentState = state;
-      if (currentState is DownloadLoaded) {
+      // Decide inside the serialized chain: any pause op already in flight
+      // finishes (and emits its paused state) before this read, so an
+      // auto-paused download is never missed by the snapshot check.
+      await _runSerialized(() async {
+        if (isClosed) return;
+        // Rows come from the DB (pause saves land there before any emit):
+        // a concurrent DownloadError state must never drop eligible
+        // resumes. Fall back to the latest valid bloc rows when the DB
+        // read fails.
+        List<DownloadStatus> rows;
+        try {
+          rows = await _loadAllDownloadsFromDb();
+        } catch (_) {
+          rows = _latestLoadedState()?.downloads ?? const [];
+        }
+        if (isClosed) return;
         for (final contentId in ids) {
-          final download = currentState.downloads
+          final download = rows
               .where((d) => d.contentId == contentId)
               .firstOrNull;
           // Only resume what is still paused — user may have cancelled/removed
           // it while the reader was open.
-          if (download != null && download.state == DownloadState.paused) {
+          if (download != null &&
+              download.state == DownloadState.paused &&
+              !isClosed) {
             add(DownloadResumeEvent(contentId));
           }
         }
-      }
-      // Ensure queued downloads start even if _readerAutoPaused was empty.
-      await _processQueue();
+        if (isClosed) return;
+        // Ensure queued downloads start even if _readerAutoPaused was empty.
+        await _processQueue();
+      });
     }
   }
 
@@ -344,6 +416,8 @@ extension DownloadQueueHandlers on DownloadBloc {
 
       final availableSlots = maxConcurrent - activeDownloads.length;
       final toStart = sortedQueue.take(availableSlots).toList();
+
+      if (isClosed) return;
 
       _logger.d(
         'DownloadBloc: Starting ${toStart.length} downloads from queue',
@@ -771,6 +845,7 @@ extension DownloadQueueHandlers on DownloadBloc {
     Emitter<DownloadBlocState> emit,
   ) async {
     final currentState = state;
+    final settingsVersionAtRead = _settingsVersion;
 
     try {
       _logger.d('DownloadBloc: Refreshing download list');
@@ -785,25 +860,39 @@ extension DownloadQueueHandlers on DownloadBloc {
       );
       _logger.d('📁 DOWNLOAD_BLOC: customRoot value on refresh: $customRoot');
 
-      _settings = _settings.copyWith(
-        customStorageRoot: customRoot,
-        // copyWith(customStorageRoot: null) keeps the old root; a reset
-        // must clear it live or the next start uses the stale folder.
-        clearCustomStorageRoot: customRoot == null,
-      );
-      _logger.d(
-        '📁 DOWNLOAD_BLOC: Updated _settings.customStorageRoot: ${_settings.customStorageRoot}',
-      );
-
       final downloads = await _loadAllDownloadsFromDb();
 
-      if (currentState is DownloadLoaded) {
+      // Settings merged from the LATEST published settings, never copied
+      // back wholesale into live _settings (a stale published snapshot
+      // must not clobber live fields). If a live settings update landed
+      // while this handler awaited (version moved), the published
+      // settings already carry it — overlaying the root read above would
+      // replay a pre-update value (e.g. revert a clearCustomStorageRoot
+      // reset), so publish the latest settings verbatim instead.
+      final latestLoaded = _latestLoadedState();
+      final baseSettings = latestLoaded?.settings ?? _settings;
+      final settingsTouched = _settingsVersion != settingsVersionAtRead;
+      final mergedSettings = settingsTouched
+          ? baseSettings
+          : baseSettings.copyWith(
+              customStorageRoot: customRoot,
+              clearCustomStorageRoot: customRoot == null,
+            );
+      if (!settingsTouched) {
+        // Root-only overlay on live _settings; every other live field
+        // (possibly newer than the published snapshot) stays untouched.
+        _settings = _settings.copyWith(
+          customStorageRoot: customRoot,
+          clearCustomStorageRoot: customRoot == null,
+        );
+      }
+
+      final emitBase = latestLoaded ?? currentState;
+      if (emitBase is DownloadLoaded) {
         emit(
-          currentState.copyWith(
+          emitBase.copyWith(
             downloads: downloads,
-            // Publish the refreshed _settings: currentState.settings is
-            // the pre-refresh snapshot holding the stale root.
-            settings: _settings,
+            settings: mergedSettings,
             lastUpdated: DateTime.now(),
           ),
         );
@@ -811,7 +900,7 @@ extension DownloadQueueHandlers on DownloadBloc {
         emit(
           DownloadLoaded(
             downloads: downloads,
-            settings: _settings,
+            settings: mergedSettings,
             lastUpdated: DateTime.now(),
           ),
         );

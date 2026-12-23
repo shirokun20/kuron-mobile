@@ -5,6 +5,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:image/image.dart' as img;
 import 'package:logger/logger.dart';
 import 'package:kuron_native/kuron_native.dart' show BubbleBox;
+import 'package:kuron_native/src/jni/kuron_jni_bridge.dart';
 import 'package:nhasixapp/data/repositories/ai/fallback_image_handler.dart';
 import 'package:nhasixapp/domain/entities/ai_translation.dart';
 import 'package:nhasixapp/domain/entities/reader_settings_entity.dart';
@@ -21,6 +22,10 @@ void main() {
   var detectCalls = 0;
 
   setUp(() {
+    // Host seam: route detectBubbles straight to the mocked MethodChannel.
+    // With JNI on, an Isolate.run attempt (real async IO) precedes the
+    // channel, so a single pumpEventQueue can observe detectCalls == 0.
+    KuronJniBridge.useJni = false;
     detectCalls = 0;
     TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
         .setMockMethodCallHandler(const MethodChannel('kuron_native'), (
@@ -38,6 +43,7 @@ void main() {
   });
 
   tearDown(() {
+    KuronJniBridge.useJni = true;
     TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
         .setMockMethodCallHandler(const MethodChannel('kuron_native'), null);
   });
@@ -1114,8 +1120,16 @@ void main() {
           imageUrlCount: 1,
         );
 
-        // Let translate reach _heavyRunner (mosaic build)
-        await pumpEventQueue();
+        // Let translate reach _heavyRunner (mosaic build). Gated wait on
+        // the actual state instead of one fragile pumpEventQueue round —
+        // the number of async hops before BuildingMosaic is not fixed.
+        for (
+          var i = 0;
+          i < 100 && cubit.state is! ReaderTranslationBuildingMosaic;
+          i++
+        ) {
+          await pumpEventQueue();
+        }
         expect(cubit.state, isA<ReaderTranslationBuildingMosaic>());
 
         // User navigates away / cancels mid-translate
@@ -1159,7 +1173,11 @@ void main() {
         );
 
         final prefetchFuture = cubit.prefetchDetection();
-        await pumpEventQueue();
+        // Gated wait until the prefetch actually reaches the channel;
+        // _enqueueDetect hops through the detect queue + channel delivery.
+        for (var i = 0; i < 100 && detectCalls == 0; i++) {
+          await pumpEventQueue();
+        }
         expect(detectCalls, 1);
 
         final translateFuture = cubit.translatePage(
