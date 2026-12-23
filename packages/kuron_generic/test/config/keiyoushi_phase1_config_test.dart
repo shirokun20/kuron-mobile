@@ -70,12 +70,12 @@ void main() {
 
   group('phase1 structural checks', () {
     test('komikindo home list + inherited search + reader images', () async {
-      // Current published config (config/id/komikindo-config.json, v1.0.6):
+      // Current published config (config/id/komikindo-config.json, v1.0.8):
       // the site moved off the old "Latest Update" bixbox markup to plain
       // .animepost cards, search inherits the home list block, and the
       // reader uses a CSS image selector (no ts_reader payload anymore).
       final Map<String, Object?> config = await loadConfigRemote('komikindo-config.json');
-      expect(config['version'], '1.0.6');
+      expect(config['version'], '1.0.8');
       final Map<String, Object?> scraper =
           (config['scraper'] as Map).cast<String, Object?>();
       final Map<String, Object?> urlPatterns =
@@ -164,10 +164,10 @@ void main() {
     test('hentaienvy reader page url + tags selector', () async {
       final Map<String, Object?> config =
           await loadConfigRemote('hentaienvy-config.json');
-      // Current published config (config/en/hentaienvy-config.json, v1.0.4):
+      // Current published config (config/en/hentaienvy-config.json, v1.0.5):
       // site redesign uses hnv-gallery-* markup with /category/ + /language/
       // taxonomy routes and a.hnv-gallery-tag tag links.
-      expect(config['version'], '1.0.4');
+      expect(config['version'], '1.0.5');
       final Map<String, Object?> scraper =
           (config['scraper'] as Map).cast<String, Object?>();
       final Map<String, Object?> selectors =

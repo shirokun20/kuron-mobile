@@ -1,26 +1,21 @@
-import 'dart:convert';
-import 'dart:io';
-
 import 'package:dio/dio.dart';
 import 'package:kuron_generic/kuron_generic.dart';
 import 'package:logger/logger.dart';
 import 'package:test/test.dart';
 
 void main() {
-  final mangagoConfigFile = File(
-    '/Users/asix/Documents/ektensi/kuron-extensions/config/en/mangago-config.json',
-  );
-
+  // Hermetic inline config mirroring the real mangago webviewDom reader
+  // shape (`chapter: /read-manga/{id}`, reader.mode webviewDom). The old
+  // version read an absolute-path config from the dev machine and fell
+  // back to `chapter: '{baseUrl}{id}'` in CI; GenericUrlBuilder.resolve
+  // never substitutes `{baseUrl}`, so the built URL failed the webviewDom
+  // origin guard and the extractor was never called (visited == 0).
   Map<String, dynamic> loadMangagoConfig() {
-    if (mangagoConfigFile.existsSync()) {
-      return json.decode(mangagoConfigFile.readAsStringSync())
-          as Map<String, dynamic>;
-    }
     return {
       'source': 'mangago',
       'baseUrl': 'https://www.mangago.me',
       'scraper': {
-        'urlPatterns': {'chapter': '{baseUrl}{id}'},
+        'urlPatterns': {'chapter': '/read-manga/{id}'},
         'selectors': {
           'reader': {
             'mode': 'webviewDom',
