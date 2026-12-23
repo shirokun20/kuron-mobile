@@ -4,7 +4,7 @@ import '../../core/constants/text_style_const.dart';
 import '../../l10n/app_localizations.dart';
 import '../../core/constants/design_tokens.dart';
 import '../downloads/state/download_bloc.dart';
-import 'kuron_slider_fling.dart';
+import 'kuron_components.dart';
 
 // Widget for configuring download settings
 class DownloadSettingsWidget extends StatefulWidget {
@@ -322,7 +322,7 @@ class _DownloadSettingsWidgetState extends State<DownloadSettingsWidget> {
             ],
           ),
         ),
-        Switch(
+        KuronSwitch(
           value: _settings.autoRetry,
           activeThumbColor: Theme.of(context).colorScheme.primary,
           onChanged: (value) {
@@ -400,7 +400,7 @@ class _DownloadSettingsWidgetState extends State<DownloadSettingsWidget> {
             ],
           ),
         ),
-        Switch(
+        KuronSwitch(
           value: _settings.wifiOnly,
           activeThumbColor: Theme.of(context).colorScheme.primary,
           onChanged: (value) {
@@ -481,7 +481,7 @@ class _DownloadSettingsWidgetState extends State<DownloadSettingsWidget> {
             ],
           ),
         ),
-        Switch(
+        KuronSwitch(
           value: _settings.enableNotifications,
           activeThumbColor: Theme.of(context).colorScheme.primary,
           onChanged: (value) {

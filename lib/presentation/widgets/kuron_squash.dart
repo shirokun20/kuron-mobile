@@ -1,6 +1,8 @@
 import 'package:flutter/physics.dart';
 import 'package:material_ui/material_ui.dart';
 
+import 'package:nhasixapp/presentation/utils/kuron_motion_policy.dart';
+
 /// Press-feel wrapper: port of the gallery `squashy()`.
 ///
 /// While pressed the child squashes vertically toward [low] (volume is kept
@@ -17,6 +19,7 @@ class KuronSquash extends StatefulWidget {
     this.low = 0.72,
     this.wide = 0.24,
     this.enabled = true,
+    this.isReader = false,
   });
 
   final Widget child;
@@ -28,6 +31,9 @@ class KuronSquash extends StatefulWidget {
   final double wide;
 
   final bool enabled;
+
+  /// Explicit reader hard-off, even outside a `KuronFxScope`.
+  final bool isReader;
 
   @override
   State<KuronSquash> createState() => _KuronSquashState();
@@ -57,7 +63,41 @@ class _KuronSquashState extends State<KuronSquash>
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
-    _animationsEnabled = !MediaQuery.disableAnimationsOf(context);
+    // Full motion gate, not just OS reduced-motion: "Efek Visual" OFF,
+    // Note themes, explicit isReader, and the reader scope all render
+    // the child plain. Subscribe to policy/scope changes even while
+    // isReader is true (effectiveMode would short-circuit before
+    // registering those dependencies), then apply isReader afterwards —
+    // otherwise a later true -> false flip never sees quiet changes.
+    final mode = KuronMotionPolicy.effectiveMode(context);
+    _animationsEnabled = !widget.isReader && mode != KuronFxMode.quiet;
+    if (!_animated) _resetScale();
+  }
+
+  @override
+  void didUpdateWidget(KuronSquash oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.isReader != widget.isReader ||
+        oldWidget.enabled != widget.enabled) {
+      // Explicit flips do not fire didChangeDependencies; recompute the
+      // cached gate (non-subscribing read — the dependency was already
+      // registered in didChangeDependencies) so true -> false restores.
+      _animationsEnabled =
+          KuronMotionPolicy.effectiveMode(
+            context,
+            isReader: widget.isReader,
+            listen: false,
+          ) !=
+          KuronFxMode.quiet;
+    }
+    if (!_animated) _resetScale();
+  }
+
+  /// Snap back to rest so a policy flip mid-press never leaves the child
+  /// visually stuck compressed when animations later re-enable.
+  void _resetScale() {
+    _tiltSign = 0;
+    if (_controller.value != 1.0) _controller.value = 1.0;
   }
 
   @override
@@ -66,7 +106,8 @@ class _KuronSquashState extends State<KuronSquash>
     super.dispose();
   }
 
-  bool get _animated => widget.enabled && _animationsEnabled;
+  bool get _animated =>
+      widget.enabled && !widget.isReader && _animationsEnabled;
 
   void _press(TapDownDetails details) {
     if (!mounted || !_animated) return;

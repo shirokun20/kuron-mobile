@@ -54,9 +54,12 @@ class _EndOfChapterOverlayState extends State<EndOfChapterOverlay> {
           ? null
           : KuronFx.targetRectOf(cardContext);
       if (rect != null) {
-        KuronFx.triggerOn(context, rect: rect, kind: KuronFxKind.rating);
-      } else {
-        KuronFx.trigger(context, kind: KuronFxKind.rating);
+        KuronFx.triggerOn(
+          context,
+          rect: rect,
+          kind: KuronFxKind.rating,
+          isReader: true,
+        );
       }
     });
   }

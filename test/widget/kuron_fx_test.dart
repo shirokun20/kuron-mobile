@@ -22,6 +22,7 @@ void main() {
       overlay: overlay,
       mode: KuronFxMode.satire,
       kind: KuronFxKind.favorite,
+      targetRect: const Rect.fromLTWH(40, 40, 120, 48),
     );
     await tester.pump();
     expect(controller.activeEntryCount, 1);
@@ -33,6 +34,7 @@ void main() {
       overlay: overlay,
       mode: KuronFxMode.satire,
       kind: KuronFxKind.downloadComplete,
+      targetRect: const Rect.fromLTWH(40, 40, 120, 48),
     );
     await tester.pump();
     expect(controller.burstCount, 2);

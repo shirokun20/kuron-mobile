@@ -8,6 +8,8 @@ import 'package:material_ui/material_ui.dart';
 import 'package:nhasixapp/presentation/utils/kuron_motion_policy.dart';
 import 'package:nhasixapp/presentation/widgets/kuron_sfx_words.dart';
 
+export 'package:nhasixapp/presentation/widgets/kuron_fx_scope.dart';
+
 /// The only moments allowed to fire a `kuron_fx` burst.
 ///
 /// Allow-list: the four original beats (`favorite`, `rating`,
@@ -29,6 +31,10 @@ enum KuronFxKind {
   tooltipPop,
   progressComplete,
   checkboxTick,
+
+  /// Mid-progress beat (MANTAP! solid): fired once per load cycle by
+  /// `KuronSakugaProgressBar` when progress enters the 0.3..0.9 band.
+  progressMid,
 }
 
 /// Single shared overlay host for all sakuga bursts.
@@ -110,8 +116,10 @@ class KuronFxController {
     bool dark = false,
     double direction = 1.0,
   }) {
-    if (mode == KuronFxMode.quiet) {
+    if (_disposed) return;
+    if (mode == KuronFxMode.quiet || targetRect == null) {
       // Switching to quiet mid-burst must also tear down an in-flight effect.
+      // A null target skips the burst entirely (never screen center).
       _clear();
       return;
     }
@@ -157,6 +165,7 @@ class KuronFxController {
     );
     _entry = entry;
     overlay.insert(entry);
+    _entryInserted = true;
     _controller.duration = animationDurationFor(kind);
     _controller
       ..reset()
@@ -171,12 +180,27 @@ class KuronFxController {
     }, _clear);
   }
 
+  /// Whether [_entry] was inserted into an overlay. Tracked explicitly
+  /// because `entry.mounted` is still false between insert and first
+  /// build in the same frame — checking it would orphan that entry.
+  bool _entryInserted = false;
+
   void _clear() {
     _ttl?.cancel();
     _ttl = null;
     if (_controller.isAnimating) _controller.stop();
     _controller.reset();
-    _entry?.remove();
+    final entry = _entry;
+    if (entry != null && _entryInserted) {
+      // May already be unmounted during whole-tree teardown; the
+      // insertion flag (not mounted) decides, and remove() is guarded.
+      try {
+        entry.remove();
+      } catch (_) {
+        // Overlay already disposed the entry; nothing left to remove.
+      }
+    }
+    _entryInserted = false;
     _entry = null;
     _targetRect = null;
     _wordSpec = null;
@@ -247,12 +271,25 @@ class KuronFxController {
       life: 0.75,
       accent: true,
     ),
+    // Mid-progress: MANTAP! solid (locked word table, Item #79).
+    KuronFxKind.progressMid => KuronSfxSpec(
+      word: KuronSfxWord.byName('MANTAP!')!,
+      sizeFactor: 1.2,
+      rot: -0.08,
+      life: 0.9,
+    ),
+    // Checkbox tick: BYAR! dotted (locked word table, Item #79).
+    KuronFxKind.checkboxTick => KuronSfxSpec(
+      word: KuronSfxWord.byName('BYAR!')!,
+      sizeFactor: 1.2,
+      rot: -0.1,
+      life: 0.85,
+    ),
     // Wordless beats: motion comes from the control's own layout / painter.
     KuronFxKind.sliderDrag => null,
     KuronFxKind.tabSwitch => null,
     KuronFxKind.toggleOn => null,
     KuronFxKind.toggleOff => null,
-    KuronFxKind.checkboxTick => null,
   };
 
   /// Bakes the kind's word off the frame loop; when the raster lands, the
@@ -271,7 +308,7 @@ class KuronFxController {
     _words
         .bake(word: spec.word.name, style: spec.word.style, palette: palette)
         .then((img) {
-          if (img == null) return;
+          if (img == null || _disposed) return;
           if (token == _burstCount && _entry != null) {
             _wordImage = img;
             _entry?.markNeedsBuild();
@@ -279,7 +316,21 @@ class KuronFxController {
         });
   }
 
+  bool _disposed = false;
+
+  /// Hook fired once from [dispose] before teardown (the toast borrows
+  /// this controller's vsync and must dismiss itself while it is alive).
+  void Function()? onHostDispose;
+
+  /// True after [dispose]: late triggers/bake completions become no-ops.
+  bool get isDisposed => _disposed;
+
   void dispose() {
+    _disposed = true;
+    // Let borrowers (toast) tear down while the vsync provider is alive.
+    final onDispose = onHostDispose;
+    onHostDispose = null;
+    onDispose?.call();
     _clear();
     _words.dispose();
     _controller.dispose();
@@ -290,8 +341,8 @@ class KuronFxController {
 /// expanding from the button perimeter, diagonal slash cuts across it, and
 /// diamond sparkles bursting out of its edges — all sized proportionally to
 /// the button, plus transient manga SFX lettering in Kuron's warm palette.
-/// A null [targetRect] keeps the legacy screen-center fallback (used by tests
-/// and by callers whose render box is unavailable).
+/// A null [targetRect] draws nothing — bursts are always anchored on their
+/// target control, never the screen center.
 class KuronFxOverlayPainter extends CustomPainter {
   const KuronFxOverlayPainter({
     required this.progress,
@@ -311,7 +362,7 @@ class KuronFxOverlayPainter extends CustomPainter {
   final bool monochrome;
   final double dpr;
 
-  /// Button bounding box in overlay coordinates. Null = screen center.
+  /// Button bounding box in overlay coordinates. Null = no burst at all.
   final Rect? targetRect;
 
   /// Baked SFX word (P3): raster produced off the frame loop. Null until
@@ -326,6 +377,46 @@ class KuronFxOverlayPainter extends CustomPainter {
   static const _paper = Color(0xFFEFE6DC);
 
   static const int maxParticles = KuronFxController.maxParticles;
+
+  /// Hard cap on the baked SFX word width, so a wide button/bar can never
+  /// push `JEDER!` (1.75x) off-screen.
+  static const double maxWordWidth = 280;
+
+  /// Safe horizontal margin kept clear on both viewport edges.
+  static const double viewportMargin = 16;
+
+  /// Word display width for a control of [controlW]: `sizeFactor`x,
+  /// clamped so even the spring's peak overshoot frame fits inside
+  /// [viewportWidth] minus margins on both sides.
+  static double wordWidthFor(
+    double controlW,
+    double sizeFactor, {
+    double viewportWidth = double.infinity,
+  }) {
+    final viewportCap = viewportWidth.isFinite
+        ? math.max(
+            0.0,
+            (viewportWidth - viewportMargin * 2) / KuronSfxMotion.peakScale,
+          )
+        : double.infinity;
+    return math.min(maxWordWidth, math.min(controlW * sizeFactor, viewportCap));
+  }
+
+  /// Clamp a word's draw center X so its (already spring-scaled) box
+  /// stays inside `[viewportMargin, viewportWidth - viewportMargin]`.
+  /// When the scaled word is wider than the viewport minus margins,
+  /// fall back to the viewport center.
+  static double clampedWordCenterX(
+    double desiredX,
+    double scaledW,
+    double viewportWidth,
+  ) {
+    final half = scaledW / 2;
+    final lo = half + viewportMargin;
+    final hi = viewportWidth - half - viewportMargin;
+    if (hi < lo) return viewportWidth / 2;
+    return desiredX.clamp(lo, hi).toDouble();
+  }
 
   /// Hoisted: the word paint never changes per frame.
   static final Paint _wordPaint = Paint();
@@ -344,16 +435,13 @@ class KuronFxOverlayPainter extends CustomPainter {
     )).clamp(0.0, 1.15);
     final alpha = (1 - t * t).clamp(0.0, 1.0);
     if (alpha <= 0) return;
-    // Anchor on the triggering button; fall back to the screen center when
-    // no target was captured (tests, missing render box).
-    final Rect? target = targetRect;
-    final Offset center =
-        target?.center ?? Offset(size.width / 2, size.height / 2);
+    // Anchor strictly on the target control; no target = no burst.
+    final target = targetRect;
+    if (target == null) return;
+    final center = target.center;
     // Effect scale follows the button: half the shortest side, clamped so a
     // 48dp icon button bursts ~24dp while a wide download bar stays bounded.
-    final double base = target == null
-        ? 60.0
-        : math.min(96.0, math.max(16.0, target.shortestSide / 2));
+    final double base = math.min(96.0, math.max(16.0, target.shortestSide / 2));
     // Hoisted paints: nothing is allocated inside the loops below.
     final double strokeScale = base / 60;
     final ring = Paint()
@@ -414,14 +502,12 @@ class KuronFxOverlayPainter extends CustomPainter {
       return;
     }
     if (kind == KuronFxKind.checkboxTick) {
+      // Procedural tick first, then fall through so BYAR! actually renders.
       _paintCheckboxTick(canvas, center, base, t, alpha);
-      return;
-    }
-    if (kind == KuronFxKind.sliderDrag) {
+    } else if (kind == KuronFxKind.sliderDrag) {
       _paintSliderDrag(canvas, center, base, t, alpha);
       return;
-    }
-    if (kind == KuronFxKind.sliderFling) {
+    } else if (kind == KuronFxKind.sliderFling) {
       _paintSliderFling(canvas, center, base, t, springValue, alpha);
     } else {
       // 1. Impact ring: thin shockwave expanding from the button perimeter,
@@ -489,12 +575,22 @@ class KuronFxOverlayPainter extends CustomPainter {
           wordScale *= 1 - f * f * f;
         }
         if (wordScale > 0.01) {
-          final controlW = target?.width ?? base * 2;
-          final dstW = controlW * spec.sizeFactor;
+          final dstW = wordWidthFor(
+            target.width,
+            spec.sizeFactor,
+            viewportWidth: size.width,
+          );
           final dstH = dstW * baked.height / baked.width;
+          // Keep the scaled word box fully inside the viewport even for
+          // targets anchored near the left/right screen edge.
+          final wordCenterX = clampedWordCenterX(
+            center.dx + math.sin(age * 31) * KuronSfxMotion.jitter,
+            dstW * wordScale,
+            size.width,
+          );
           canvas.save();
           canvas.translate(
-            center.dx + math.sin(age * 31) * KuronSfxMotion.jitter,
+            wordCenterX,
             center.dy - base * 1.9 + math.cos(age * 27) * KuronSfxMotion.jitter,
           );
           canvas.rotate(spec.rot + math.sin(age * 6) * KuronSfxMotion.roll);
@@ -937,10 +1033,12 @@ class _KuronFxHostState extends State<KuronFxHost>
 
   @override
   void dispose() {
+    // Tear the burst down first (entry/timer/ticker/cache), then detach
+    // the shared static so no trigger can reach a disposed controller.
+    _controller.dispose();
     if (identical(KuronFx._controller, _controller)) {
       KuronFx._controller = null;
     }
-    _controller.dispose();
     super.dispose();
   }
 
@@ -1008,6 +1106,8 @@ abstract final class KuronFx {
     required Rect? targetRect,
     double direction = 1.0,
   }) {
+    // Null anchor first: never touch inherited widgets for a no-op burst.
+    if (targetRect == null) return;
     // Triggered from callbacks: read once, never register a rebuild dependency.
     final mode = KuronMotionPolicy.effectiveMode(
       context,
@@ -1015,8 +1115,15 @@ abstract final class KuronFx {
       listen: false,
     );
     if (mode == KuronFxMode.quiet) return;
+    // Progress beats must never paint over a route the user is not looking
+    // at (e.g. a bar still ticking underneath the reader).
+    if ((kind == KuronFxKind.progressMid ||
+            kind == KuronFxKind.progressComplete) &&
+        !isOnVisibleRoute(context)) {
+      return;
+    }
     final controller = _controller;
-    if (controller == null) return;
+    if (controller == null || controller.isDisposed) return;
     // Always target the root overlay: a trigger fired from a bottom sheet or
     // dialog must render above that route, not into a short-lived nested one.
     final overlay = Overlay.maybeOf(context, rootOverlay: true);
@@ -1027,9 +1134,27 @@ abstract final class KuronFx {
       kind: kind,
       targetRect: targetRect,
       monochrome: KuronMotionPolicy.isNoteTheme(context, listen: false),
-      dark: Theme.of(context).brightness == Brightness.dark,
+      // Non-subscribing read: _fire runs from callbacks/timers.
+      dark:
+          KuronMotionPolicy.themeDataOf(context)?.brightness == Brightness.dark,
       direction: direction,
     );
+  }
+
+  /// Whether [context] sits on the route the user can currently see.
+  /// Non-subscribing ancestor walk (safe from callbacks/post-frame):
+  /// false when any ancestor is an offstage route/box or a disabled
+  /// [TickerMode]. Inactive Navigator routes are offstage, so bars ticking
+  /// under a pushed reader/dialog route report false here.
+  static bool isOnVisibleRoute(BuildContext context) {
+    var visible = true;
+    context.visitAncestorElements((element) {
+      final widget = element.widget;
+      if (widget is Offstage && widget.offstage) visible = false;
+      if (widget is TickerMode && !widget.enabled) visible = false;
+      return visible;
+    });
+    return visible;
   }
 
   /// Thumb-center box for a horizontal [Slider] track, derived from the value
@@ -1057,8 +1182,8 @@ abstract final class KuronFx {
   }
 
   /// Button bounding box of [context] in global (overlay) coordinates.
-  /// Returns null when there is no attached render box — callers then fall
-  /// back to the legacy screen-center burst. Never throws.
+  /// Returns null when there is no attached render box — callers skip the
+  /// burst (never a screen-center fallback). Never throws.
   static Rect? targetRectOf(BuildContext context) {
     try {
       final renderObject = context.findRenderObject();

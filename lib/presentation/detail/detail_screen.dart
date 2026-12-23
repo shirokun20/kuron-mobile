@@ -1662,8 +1662,6 @@ class _DetailScreenState extends State<DetailScreen> {
                 rect: rect,
                 kind: KuronFxKind.rating,
               );
-            } else {
-              KuronFx.trigger(chipContext, kind: KuronFxKind.rating);
             }
           }
           unawaited(_mangaFireCoordinator.onTypeSelected(content, value));

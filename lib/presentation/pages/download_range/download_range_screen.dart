@@ -456,8 +456,6 @@ class _DownloadRangeScreenState extends State<DownloadRangeScreen> {
               rect: rect,
               kind: KuronFxKind.rating,
             );
-          } else {
-            KuronFx.trigger(chipContext, kind: KuronFxKind.rating);
           }
           _applyRange(s, e);
         },

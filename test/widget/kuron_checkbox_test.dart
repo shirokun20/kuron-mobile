@@ -43,8 +43,9 @@ void main() {
     final painter = painterOf(tester);
     expect(painter.kind, KuronFxKind.checkboxTick);
     expect(painter.targetRect, isNotNull);
-    expect(painter.wordSpec, isNull);
-    expect(painter.wordImage, isNull);
+    // Locked word table: checkbox tick carries dotted BYAR! (Item #79).
+    expect(painter.wordSpec?.word.name, 'BYAR!');
+    expect(painter.wordSpec?.word.style.name, 'dotted');
     expect(tester.takeException(), isNull);
 
     await settleAndClose(tester, injected);

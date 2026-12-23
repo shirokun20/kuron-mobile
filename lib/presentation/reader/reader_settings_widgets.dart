@@ -209,6 +209,7 @@ class _ReaderSettingsSheet extends StatelessWidget {
                 switchContext,
                 rect: rect,
                 kind: next ? KuronFxKind.toggleOn : KuronFxKind.toggleOff,
+                isReader: true,
               );
             }
             cubit.toggleKeepScreenOn();
@@ -263,7 +264,7 @@ class _ReaderSettingsSheet extends StatelessWidget {
             activeColor: Theme.of(context).colorScheme.primary,
             onChanged: (v) => cubit.setReaderBrightness(v, persist: false),
             onChangeEnd: (v) => cubit.setReaderBrightness(v),
-          ).withKuronSliderFx(thumbSize: 12),
+          ).withKuronSliderFx(isReader: true, thumbSize: 12),
         ),
       ],
     );

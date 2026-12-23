@@ -28,7 +28,6 @@ import 'package:nhasixapp/core/config/config_models.dart';
 
 import '../cubits/settings/settings_cubit.dart';
 import 'content_group_card_widget.dart';
-import 'kuron_fx.dart';
 import 'error_widget.dart';
 import 'kuro_mascot.dart';
 import 'offline_content_shimmer.dart';
@@ -395,7 +394,7 @@ class _OfflineContentBodyState extends State<OfflineContentBody>
               valueListenable: _searchController,
               builder: (context, value, child) {
                 return Builder(
-                  builder: (fieldContext) => TextField(
+                  builder: (_) => TextField(
                     controller: _searchController,
                     focusNode: _searchFocusNode,
                     style: TextStyleConst.bodyMedium.copyWith(
@@ -446,10 +445,6 @@ class _OfflineContentBodyState extends State<OfflineContentBody>
                       // Reactive UI handled by ValueListenableBuilder
                     },
                     onSubmitted: (query) {
-                      KuronFx.trigger(
-                        fieldContext,
-                        kind: KuronFxKind.sheetConfirm,
-                      );
                       if (query.trim().isNotEmpty) {
                         _offlineSearchCubit.searchOfflineContent(query.trim());
                       } else {

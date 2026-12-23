@@ -4,6 +4,7 @@ import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:nhasixapp/core/constants/colors_const.dart';
 import 'package:nhasixapp/presentation/cubits/settings/settings_cubit.dart';
 import 'package:nhasixapp/presentation/cubits/theme/theme_cubit.dart';
+import 'package:nhasixapp/presentation/widgets/kuron_fx_scope.dart';
 
 /// User-facing intensity of transient Kuron effects.
 ///
@@ -28,8 +29,17 @@ extension KuronFxModeStorage on KuronFxMode {
 abstract final class KuronMotionPolicy {
   /// OS-level reduced motion (`prefers-reduced-motion` / Android animation
   /// scale). Infinite loops must stop when this is true.
-  static bool reducedMotion(BuildContext context) =>
-      MediaQuery.disableAnimationsOf(context);
+  ///
+  /// With [listen] false (imperative callbacks) this is a non-subscribing
+  /// read: it never registers an inherited-widget dependency.
+  static bool reducedMotion(BuildContext context, {bool listen = true}) =>
+      listen
+      ? MediaQuery.disableAnimationsOf(context)
+      : (context
+                .getInheritedWidgetOfExactType<MediaQuery>()
+                ?.data
+                .disableAnimations ??
+            false);
 
   /// Note / Note Dark are strict monochrome disguise themes. Detected from
   /// [ThemeCubit] when present (it is mounted at app root), with a color-based
@@ -43,7 +53,12 @@ abstract final class KuronMotionPolicy {
     } catch (_) {
       // No ThemeCubit in this subtree (e.g. an isolated widget test).
     }
-    final colorScheme = Theme.of(context).colorScheme;
+    // Non-subscribing fallback when listen:false (callback paths must not
+    // register a Theme dependency from outside build): walk ancestors
+    // for the Theme widget itself instead of Theme.of.
+    final colorScheme = listen
+        ? Theme.of(context).colorScheme
+        : themeDataOf(context)?.colorScheme ?? ThemeData().colorScheme;
     // Both note themes use dedicated neutral surfaces no other theme uses.
     if (colorScheme.surface == AppColors.noteSurface) return true;
     return colorScheme.surface == const Color(0xFF111111) &&
@@ -81,11 +96,27 @@ abstract final class KuronMotionPolicy {
     bool listen = true,
   }) {
     if (isReader ||
-        reducedMotion(context) ||
+        KuronFxScope.isReaderOf(context, listen: listen) ||
+        reducedMotion(context, listen: listen) ||
         isNoteTheme(context, listen: listen)) {
       return KuronFxMode.quiet;
     }
     return configuredMode(context, listen: listen);
+  }
+
+  /// Nearest ancestor [Theme] data without registering a dependency
+  /// (safe from imperative callbacks). Null when no Theme is mounted.
+  static ThemeData? themeDataOf(BuildContext context) {
+    ThemeData? data;
+    context.visitAncestorElements((element) {
+      final widget = element.widget;
+      if (widget is Theme) {
+        data = widget.data;
+        return false;
+      }
+      return true;
+    });
+    return data;
   }
 
   /// Whether an ambient infinite animation (mascot idle, thumb shimmer,

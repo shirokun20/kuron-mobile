@@ -1416,179 +1416,183 @@ class _ReaderScreenState extends State<ReaderScreen>
   Widget build(BuildContext context) {
     // _initializeFromRouteExtra now handled once in didChangeDependencies
 
-    return BlocProvider<ReaderCubit>(
-      create: (context) {
-        // 🚀 OPTIMIZATION: Always pass preloaded content (from widget or route extra)
-        final effectivePreloadedContent =
-            _preloadedContent ?? widget.preloadedContent;
-        final effectiveImageMetadata =
-            _preloadedImageMetadata ?? widget.imageMetadata;
-        final effectiveChapterData =
-            _preloadedChapterData ?? widget.chapterData;
-        final effectiveParentContent =
-            _preloadedParentContent ?? widget.parentContent;
-        final effectiveAllChapters =
-            _preloadedAllChapters ?? widget.allChapters;
-        final effectiveCurrentChapter =
-            _preloadedCurrentChapter ?? widget.currentChapter;
-        return _readerCubit..loadContent(
-          widget.contentId,
-          initialPage: widget.initialPage,
-          forceStartFromBeginning: widget.forceStartFromBeginning,
-          preloadedContent: effectivePreloadedContent,
-          imageMetadata: effectiveImageMetadata,
-          chapterData: effectiveChapterData,
-          parentContent: effectiveParentContent,
-          allChapters: effectiveAllChapters,
-          currentChapter: effectiveCurrentChapter,
-        );
-      },
-      child: BlocListener<ReaderCubit, ReaderState>(
-        listenWhen: (previous, current) {
-          final prevContentId = previous.content?.id;
-          final currContentId = current.content?.id;
-          final prevImageCount = previous.content?.imageUrls.length ?? 0;
-          final currImageCount = current.content?.imageUrls.length ?? 0;
-
-          // Ignore timer-only or unrelated state updates.
-          return previous.currentPage != current.currentPage ||
-              previous.readingMode != current.readingMode ||
-              previous.showUI != current.showUI ||
-              previous.isOfflineMode != current.isOfflineMode ||
-              prevContentId != currContentId ||
-              prevImageCount != currImageCount ||
-              (previous.message != current.message &&
-                  current.message == 'webview_dom_user_cancelled');
+    // Reader hard-off gate: every descendant FX consults this scope.
+    return KuronFxScope(
+      isReader: true,
+      child: BlocProvider<ReaderCubit>(
+        create: (context) {
+          // 🚀 OPTIMIZATION: Always pass preloaded content (from widget or route extra)
+          final effectivePreloadedContent =
+              _preloadedContent ?? widget.preloadedContent;
+          final effectiveImageMetadata =
+              _preloadedImageMetadata ?? widget.imageMetadata;
+          final effectiveChapterData =
+              _preloadedChapterData ?? widget.chapterData;
+          final effectiveParentContent =
+              _preloadedParentContent ?? widget.parentContent;
+          final effectiveAllChapters =
+              _preloadedAllChapters ?? widget.allChapters;
+          final effectiveCurrentChapter =
+              _preloadedCurrentChapter ?? widget.currentChapter;
+          return _readerCubit..loadContent(
+            widget.contentId,
+            initialPage: widget.initialPage,
+            forceStartFromBeginning: widget.forceStartFromBeginning,
+            preloadedContent: effectivePreloadedContent,
+            imageMetadata: effectiveImageMetadata,
+            chapterData: effectiveChapterData,
+            parentContent: effectiveParentContent,
+            allChapters: effectiveAllChapters,
+            currentChapter: effectiveCurrentChapter,
+          );
         },
-        listener: (context, state) {
-          if (state.status == ReaderStatus.initial &&
-              state.message == 'webview_dom_user_cancelled') {
-            Navigator.of(context).maybePop();
-            return;
-          }
-          if (state.isOfflineMode != null) {
-            final isOffline =
-                state.isOfflineMode! ||
-                (state.content?.imageUrls.any(
-                      (u) => isLocalReaderImagePath(u),
-                    ) ??
-                    false);
-            final isOnline = !isOffline;
-            if (isOnline != _isReportedOnline) {
-              MemoryBudgetCoordinator().updateReaderOnlineState(
-                isOnline: isOnline,
-                wasOnline: _isReportedOnline,
-              );
-              _isReportedOnline = isOnline;
-            }
-          }
-
-          if (_isContinuousScrollDisabledForCurrentContent() &&
-              state.readingMode == ReadingMode.continuousScroll) {
-            _readerCubit.changeReadingMode(
-              ReadingMode.singlePage,
-              persistPreference: false,
-              resetWebtoonDetection: false,
-            );
-            return;
-          }
-
-          _syncControllersWithState(state);
-
-          _toggleImmersiveMode(!(state.showUI ?? false));
-
-          // Prefetch only for continuous scroll — PageView handles its own
-          // image caching via ExtendedImage's item builder. Manual precache
-          // in non-CS modes competes for IO thread on rapid taps.
-          if (state.readingMode == ReadingMode.continuousScroll &&
-              state.content != null &&
-              state.content!.imageUrls.isNotEmpty) {
-            final currentPage = state.currentPage ?? widget.initialPage;
-            _prefetchImages(
-              currentPage,
-              state.content!.imageUrls,
-              state.imageMetadata,
-              sourceId: state.content?.sourceId,
-              contentId: state.content!.id,
-            );
-          }
-        },
-        child: BlocBuilder<ReaderCubit, ReaderState>(
-          buildWhen: (previous, current) {
+        child: BlocListener<ReaderCubit, ReaderState>(
+          listenWhen: (previous, current) {
             final prevContentId = previous.content?.id;
             final currContentId = current.content?.id;
             final prevImageCount = previous.content?.imageUrls.length ?? 0;
             final currImageCount = current.content?.imageUrls.length ?? 0;
 
-            final onlyCurrentPageChanged =
-                previous.currentPage != current.currentPage &&
-                previous.runtimeType == current.runtimeType &&
-                prevContentId == currContentId &&
-                prevImageCount == currImageCount &&
-                previous.showUI == current.showUI &&
-                previous.readingMode == current.readingMode &&
-                previous.enableZoom == current.enableZoom &&
-                previous.keepScreenOn == current.keepScreenOn &&
-                previous.isOfflineMode == current.isOfflineMode &&
-                previous.readerBrightness == current.readerBrightness;
-
-            final isContinuousMode =
-                current.readingMode == ReadingMode.continuousScroll;
-
-            if (isContinuousMode && onlyCurrentPageChanged) {
-              return false;
-            }
-
-            // Prevent full-screen rebuild every second from readingTimer.
-            return previous.runtimeType != current.runtimeType ||
+            // Ignore timer-only or unrelated state updates.
+            return previous.currentPage != current.currentPage ||
+                previous.readingMode != current.readingMode ||
+                previous.showUI != current.showUI ||
+                previous.isOfflineMode != current.isOfflineMode ||
                 prevContentId != currContentId ||
                 prevImageCount != currImageCount ||
-                previous.content != current.content ||
-                previous.currentPage != current.currentPage ||
-                previous.showUI != current.showUI ||
-                previous.readingMode != current.readingMode ||
-                previous.enableZoom != current.enableZoom ||
-                previous.keepScreenOn != current.keepScreenOn ||
-                previous.isOfflineMode != current.isOfflineMode ||
-                previous.readerBrightness != current.readerBrightness;
+                (previous.message != current.message &&
+                    current.message == 'webview_dom_user_cancelled');
           },
-          builder: (context, state) {
-            // No hint chip: the keyboard-shortcut info lives only in the
-            // reader settings panel (keyboard icon tile).
-            return Scaffold(
-              backgroundColor: Theme.of(context).colorScheme.surface,
-              body: Focus(
-                autofocus: true,
-                onKeyEvent: _handleReaderKey,
-                child: Stack(
-                  children: [
-                    LayoutBuilder(
-                      builder: (context, constraints) {
-                        if (constraints.maxWidth < 50 ||
-                            constraints.maxHeight < 50) {
-                          return const SizedBox.shrink();
-                        }
-                        return _buildBody(state);
-                      },
-                    ),
-                    // Screen dimmer driven by the reader brightness
-                    // preference (1.0 = no dimming). Ignores input so
-                    // gestures reach the pages underneath.
-                    if (state.readerBrightness < 1.0)
-                      Positioned.fill(
-                        child: IgnorePointer(
-                          child: Container(
-                            color: Colors.black.withValues(
-                              alpha: 1.0 - state.readerBrightness,
+          listener: (context, state) {
+            if (state.status == ReaderStatus.initial &&
+                state.message == 'webview_dom_user_cancelled') {
+              Navigator.of(context).maybePop();
+              return;
+            }
+            if (state.isOfflineMode != null) {
+              final isOffline =
+                  state.isOfflineMode! ||
+                  (state.content?.imageUrls.any(
+                        (u) => isLocalReaderImagePath(u),
+                      ) ??
+                      false);
+              final isOnline = !isOffline;
+              if (isOnline != _isReportedOnline) {
+                MemoryBudgetCoordinator().updateReaderOnlineState(
+                  isOnline: isOnline,
+                  wasOnline: _isReportedOnline,
+                );
+                _isReportedOnline = isOnline;
+              }
+            }
+
+            if (_isContinuousScrollDisabledForCurrentContent() &&
+                state.readingMode == ReadingMode.continuousScroll) {
+              _readerCubit.changeReadingMode(
+                ReadingMode.singlePage,
+                persistPreference: false,
+                resetWebtoonDetection: false,
+              );
+              return;
+            }
+
+            _syncControllersWithState(state);
+
+            _toggleImmersiveMode(!(state.showUI ?? false));
+
+            // Prefetch only for continuous scroll — PageView handles its own
+            // image caching via ExtendedImage's item builder. Manual precache
+            // in non-CS modes competes for IO thread on rapid taps.
+            if (state.readingMode == ReadingMode.continuousScroll &&
+                state.content != null &&
+                state.content!.imageUrls.isNotEmpty) {
+              final currentPage = state.currentPage ?? widget.initialPage;
+              _prefetchImages(
+                currentPage,
+                state.content!.imageUrls,
+                state.imageMetadata,
+                sourceId: state.content?.sourceId,
+                contentId: state.content!.id,
+              );
+            }
+          },
+          child: BlocBuilder<ReaderCubit, ReaderState>(
+            buildWhen: (previous, current) {
+              final prevContentId = previous.content?.id;
+              final currContentId = current.content?.id;
+              final prevImageCount = previous.content?.imageUrls.length ?? 0;
+              final currImageCount = current.content?.imageUrls.length ?? 0;
+
+              final onlyCurrentPageChanged =
+                  previous.currentPage != current.currentPage &&
+                  previous.runtimeType == current.runtimeType &&
+                  prevContentId == currContentId &&
+                  prevImageCount == currImageCount &&
+                  previous.showUI == current.showUI &&
+                  previous.readingMode == current.readingMode &&
+                  previous.enableZoom == current.enableZoom &&
+                  previous.keepScreenOn == current.keepScreenOn &&
+                  previous.isOfflineMode == current.isOfflineMode &&
+                  previous.readerBrightness == current.readerBrightness;
+
+              final isContinuousMode =
+                  current.readingMode == ReadingMode.continuousScroll;
+
+              if (isContinuousMode && onlyCurrentPageChanged) {
+                return false;
+              }
+
+              // Prevent full-screen rebuild every second from readingTimer.
+              return previous.runtimeType != current.runtimeType ||
+                  prevContentId != currContentId ||
+                  prevImageCount != currImageCount ||
+                  previous.content != current.content ||
+                  previous.currentPage != current.currentPage ||
+                  previous.showUI != current.showUI ||
+                  previous.readingMode != current.readingMode ||
+                  previous.enableZoom != current.enableZoom ||
+                  previous.keepScreenOn != current.keepScreenOn ||
+                  previous.isOfflineMode != current.isOfflineMode ||
+                  previous.readerBrightness != current.readerBrightness;
+            },
+            builder: (context, state) {
+              // No hint chip: the keyboard-shortcut info lives only in the
+              // reader settings panel (keyboard icon tile).
+              return Scaffold(
+                backgroundColor: Theme.of(context).colorScheme.surface,
+                body: Focus(
+                  autofocus: true,
+                  onKeyEvent: _handleReaderKey,
+                  child: Stack(
+                    children: [
+                      LayoutBuilder(
+                        builder: (context, constraints) {
+                          if (constraints.maxWidth < 50 ||
+                              constraints.maxHeight < 50) {
+                            return const SizedBox.shrink();
+                          }
+                          return _buildBody(state);
+                        },
+                      ),
+                      // Screen dimmer driven by the reader brightness
+                      // preference (1.0 = no dimming). Ignores input so
+                      // gestures reach the pages underneath.
+                      if (state.readerBrightness < 1.0)
+                        Positioned.fill(
+                          child: IgnorePointer(
+                            child: Container(
+                              color: Colors.black.withValues(
+                                alpha: 1.0 - state.readerBrightness,
+                              ),
                             ),
                           ),
                         ),
-                      ),
-                  ],
+                    ],
+                  ),
                 ),
-              ),
-            );
-          },
+              );
+            },
+          ),
         ),
       ),
     );

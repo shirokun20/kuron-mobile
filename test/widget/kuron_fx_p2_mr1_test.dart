@@ -27,8 +27,10 @@ void main() {
         KuronFxKind.progressComplete,
       }),
     );
-    // The four original beats + P2 beats + sliderDrag + checkboxTick.
-    expect(KuronFxKind.values.length, 13);
+    // The four original beats + P2 beats + sliderDrag + checkboxTick +
+    // progressMid (MANTAP! mid-progress, Item #79).
+    expect(KuronFxKind.values.length, 14);
+    expect(KuronFxKind.values, contains(KuronFxKind.progressMid));
   });
 
   testWidgets('triggerOn anchors on the explicit rect and bakes JEDER!', (

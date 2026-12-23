@@ -139,9 +139,11 @@ Future<void> showReaderModelSwitcherSheet(BuildContext context) async {
   for (final p in vision) {
     if (p.isDefault) defaultId = p.id;
   }
-  // Tile contexts keyed by provider id, so the group onChanged can anchor
+  // Tile anchors keyed by provider id, so the group onChanged can anchor
   // the rating burst on the tapped tile without per-tile onChanged.
-  final tileContexts = <String, BuildContext>{};
+  // GlobalKeys (not retained BuildContexts): sheet tiles rebuild/scroll
+  // across the async boundary, and a stale context must never be used.
+  final tileKeys = <String, GlobalKey>{};
   await showModalBottomSheet<void>(
     context: context,
     showDragHandle: true,
@@ -162,7 +164,7 @@ Future<void> showReaderModelSwitcherSheet(BuildContext context) async {
                 groupValue: defaultId,
                 onChanged: (id) async {
                   if (id == null) return;
-                  final tileContext = tileContexts[id];
+                  final tileContext = tileKeys[id]?.currentContext;
                   final rect = tileContext == null
                       ? null
                       : KuronFx.targetRectOf(tileContext);
@@ -171,6 +173,7 @@ Future<void> showReaderModelSwitcherSheet(BuildContext context) async {
                       tileContext,
                       rect: rect,
                       kind: KuronFxKind.rating,
+                      isReader: true,
                     );
                   }
                   final selected = vision.firstWhere((p) => p.id == id);
@@ -194,9 +197,10 @@ Future<void> showReaderModelSwitcherSheet(BuildContext context) async {
                   itemBuilder: (_, i) {
                     final p = vision[i];
                     return Builder(
-                      builder: (tileContext) {
-                        tileContexts[p.id] = tileContext;
+                      builder: (_) {
+                        tileKeys[p.id] ??= GlobalKey();
                         return RadioListTile<String>(
+                          key: tileKeys[p.id],
                           value: p.id,
                           title: Text(p.displayName),
                           subtitle: Text(p.model),

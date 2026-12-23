@@ -167,6 +167,17 @@ abstract final class KuronSfxMotion {
     0,
   );
 
+  /// Peak overshoot of [spring] over its first second (sampled once).
+  /// Callers clamp word widths by this so the peak frame never overflows.
+  static final double peakScale = () {
+    var peak = 0.0;
+    for (var i = 0; i <= 200; i++) {
+      final value = spring.x(i * 0.005);
+      if (value > peak) peak = value;
+    }
+    return peak;
+  }();
+
   /// Jitter amplitude in logical px at 31/27 rad·s⁻¹.
   static const double jitter = 0.8;
 

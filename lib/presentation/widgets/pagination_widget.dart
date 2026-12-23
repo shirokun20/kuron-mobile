@@ -3,8 +3,6 @@ import 'package:flutter/services.dart';
 import 'package:nhasixapp/core/constants/text_style_const.dart';
 import 'package:nhasixapp/l10n/app_localizations.dart';
 
-import 'kuron_fx.dart';
-
 // Advanced pagination widget with page navigation and progress indicator
 class PaginationWidget extends StatefulWidget {
   const PaginationWidget({
@@ -75,7 +73,7 @@ class _PaginationWidgetState extends State<PaginationWidget> {
             ),
             const SizedBox(height: 16),
             Builder(
-              builder: (fieldContext) => TextField(
+              builder: (_) => TextField(
                 controller: _pageController,
                 keyboardType: TextInputType.number,
                 inputFormatters: [
@@ -105,7 +103,6 @@ class _PaginationWidgetState extends State<PaginationWidget> {
                 ),
                 autofocus: true,
                 onSubmitted: (value) {
-                  KuronFx.trigger(fieldContext, kind: KuronFxKind.sheetConfirm);
                   _goToPage();
                   Navigator.of(context).pop();
                 },

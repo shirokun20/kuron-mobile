@@ -189,6 +189,7 @@ void main() {
       overlay: overlay,
       mode: KuronFxMode.standard,
       kind: KuronFxKind.favorite,
+      targetRect: const Rect.fromLTWH(40, 40, 120, 48),
       monochrome: true,
       dark: true,
     );

@@ -71,6 +71,7 @@ class _KuronCheckboxState extends State<KuronCheckbox> {
 
   @override
   Widget build(BuildContext context) => KuronSquash(
+    isReader: widget.isReader,
     child: Checkbox(
       key: _key,
       value: widget.value,

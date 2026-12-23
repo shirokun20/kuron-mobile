@@ -3,7 +3,10 @@ import 'dart:math' as math;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 
+import 'package:nhasixapp/presentation/utils/kuron_motion_policy.dart';
 import 'package:nhasixapp/presentation/widgets/kuron_squash.dart';
+
+import 'kuron_fx_p2_support.dart';
 
 /// Press-feel port of the gallery `squashy()`: squash down while pressed,
 /// overshoot with a tilt on release, then settle — without swallowing the
@@ -19,15 +22,19 @@ void main() {
     return transform.transform.entry(1, 1);
   }
 
+  setUp(setUpFxChannel);
+  tearDown(tearDownFxChannel);
+
   testWidgets('press squashes down, release overshoots then settles', (
     tester,
   ) async {
-    await tester.pumpWidget(
-      const MaterialApp(
-        home: Scaffold(
-          body: Center(
-            child: KuronSquash(child: SizedBox(width: 100, height: 50)),
-          ),
+    // Squash now follows the full motion policy: standard mode animates.
+    final injected = await pumpFxApp(
+      tester,
+      mode: KuronFxMode.standard,
+      home: const Scaffold(
+        body: Center(
+          child: KuronSquash(child: SizedBox(width: 100, height: 50)),
         ),
       ),
     );
@@ -55,20 +62,22 @@ void main() {
     expect(peak, greaterThan(1.01));
     await tester.pumpAndSettle();
     expect(scaleYOf(tester), moreOrLessEquals(1.0, epsilon: 0.001));
+    await settleAndClose(tester, injected);
   });
 
   testWidgets('release without press never leaves the child transformed', (
     tester,
   ) async {
-    await tester.pumpWidget(
-      const MaterialApp(
-        home: Scaffold(
-          body: KuronSquash(child: SizedBox(width: 10, height: 10)),
-        ),
+    final injected = await pumpFxApp(
+      tester,
+      mode: KuronFxMode.standard,
+      home: const Scaffold(
+        body: KuronSquash(child: SizedBox(width: 10, height: 10)),
       ),
     );
     await tester.pumpAndSettle();
     expect(scaleYOf(tester), moreOrLessEquals(1.0, epsilon: 0.001));
+    await settleAndClose(tester, injected);
   });
 
   testWidgets('reduced motion renders the child untouched', (tester) async {

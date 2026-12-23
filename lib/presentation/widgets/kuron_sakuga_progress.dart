@@ -2,7 +2,9 @@ import 'dart:math' as math;
 
 import 'package:material_ui/material_ui.dart';
 
+import 'package:nhasixapp/core/services/memory_budget_coordinator.dart';
 import 'package:nhasixapp/presentation/utils/kuron_motion_policy.dart';
+import 'package:nhasixapp/presentation/widgets/kuron_fx.dart';
 
 /// Sakuga-styled download progress bar inspired by `progress.js`:
 /// eases smoothly toward [progress], renders skewed highlight streaks inside
@@ -47,6 +49,42 @@ class _KuronSakugaProgressBarState extends State<KuronSakugaProgressBar>
   late final AnimationController _boilController;
   late final AnimationController _surgeController;
   late final Animation<double> _surgeAnim;
+  final GlobalKey _barKey = GlobalKey();
+  bool _midFired = false;
+
+  /// Locked MANTAP! band (Item #79): fire once when progress enters it,
+  /// re-arm only when progress drops below it (restart / new cycle).
+  static bool shouldFireMid(double previous, double current) =>
+      previous < 0.3 && current >= 0.3 && current <= 0.9;
+
+  @override
+  void didUpdateWidget(KuronSakugaProgressBar oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    final previous = oldWidget.progress.clamp(0.0, 1.0).toDouble();
+    final current = widget.progress.clamp(0.0, 1.0).toDouble();
+    if (current < 0.3) _midFired = false;
+    if (_midFired || !shouldFireMid(previous, current)) return;
+    _midFired = true;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      // Never emit above a route the user is not looking at: a bar still
+      // ticking under the pushed reader (or any inactive/offstage route,
+      // or a reader session anywhere) stays silent.
+      if (MemoryBudgetCoordinator().isReaderActive ||
+          !KuronFx.isOnVisibleRoute(context)) {
+        return;
+      }
+      final barContext = _barKey.currentContext;
+      final rect = barContext == null ? null : KuronFx.targetRectOf(barContext);
+      if (rect == null) return;
+      KuronFx.triggerOn(
+        context,
+        rect: rect,
+        kind: KuronFxKind.progressMid,
+        isReader: widget.isReader,
+      );
+    });
+  }
 
   @override
   void initState() {
@@ -106,6 +144,7 @@ class _KuronSakugaProgressBarState extends State<KuronSakugaProgressBar>
     final colorScheme = Theme.of(context).colorScheme;
 
     return RepaintBoundary(
+      key: _barKey,
       child: TweenAnimationBuilder<double>(
         tween: Tween<double>(end: target),
         duration: sakugaEnabled

@@ -6,7 +6,6 @@ import 'package:nhasixapp/core/constants/design_tokens.dart';
 import '../../core/constants/text_style_const.dart';
 import '../../l10n/app_localizations.dart';
 import '../../domain/entities/search_filter.dart';
-import 'kuron_fx.dart';
 
 // Advanced search filter widget with expandable sections
 class SearchFilterWidget extends StatefulWidget {
@@ -254,7 +253,7 @@ class _SearchFilterWidgetState extends State<SearchFilterWidget>
         children: [
           Expanded(
             child: Builder(
-              builder: (fieldContext) => TextField(
+              builder: (_) => TextField(
                 controller: _queryController,
                 style: TextStyleConst.bodyLarge,
                 decoration: InputDecoration(
@@ -297,7 +296,6 @@ class _SearchFilterWidgetState extends State<SearchFilterWidget>
                 ),
                 onChanged: (_) => _updateFilter(),
                 onSubmitted: (_) {
-                  KuronFx.trigger(fieldContext, kind: KuronFxKind.sheetConfirm);
                   _updateFilter();
                 },
               ),

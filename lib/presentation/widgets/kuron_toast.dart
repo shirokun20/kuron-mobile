@@ -24,6 +24,9 @@ import 'package:nhasixapp/presentation/widgets/kuron_snack_bar_content.dart';
 abstract final class KuronToast {
   static const Duration totalDuration = Duration(milliseconds: 3700);
   static const double _showSeconds = 0.5;
+
+  /// Landing puffs/shards/ticks stay painted this long after touchdown.
+  static const double _landSeconds = 0.35;
   static const double _hideStart = 3.1;
   static const double _hideSeconds = 0.6;
 
@@ -49,6 +52,10 @@ abstract final class KuronToast {
   );
 
   static bool get isActive => _entry != null;
+
+  /// Explicit insertion tracking: `entry.mounted` is false between
+  /// insert and first build, so it cannot decide removal on its own.
+  static bool _entryInserted = false;
 
   static void show(
     BuildContext context, {
@@ -139,14 +146,20 @@ abstract final class KuronToast {
             final shown = math.min(t, _showSeconds);
             final x = _streak.x(shown);
             final v = _streak.dx(shown).abs();
-            final stretch = 1 + math.min(1.5, v * 0.0017);
+            // Streak stretch settles back to exactly 1.0 shortly after
+            // touchdown: during hold a full-width toast must not smear
+            // past the viewport's right inset.
+            final settleT = ((t - _showSeconds) / 0.25).clamp(0.0, 1.0);
+            final stretch = 1 + math.min(1.5, v * 0.0017) * (1 - settleT);
             final hideT = ((t - _hideStart) / _hideSeconds).clamp(0.0, 1.0);
-            final scale =
-                stretch * _hide.x(hideT * _hideSeconds).clamp(0.0, 1.0);
+            final hideScale = _hide.x(hideT * _hideSeconds).clamp(0.0, 1.0);
 
             return Stack(
+              // Landing particles may sit at the toast container edges;
+              // never clip them to the stack bounds.
+              clipBehavior: Clip.none,
               children: [
-                if (t < _showSeconds)
+                if (t < _showSeconds + _landSeconds)
                   Positioned.fill(
                     child: IgnorePointer(
                       child: CustomPaint(
@@ -159,10 +172,16 @@ abstract final class KuronToast {
                     ),
                   ),
                 Positioned(
-                  left: 16 + x,
+                  // Streak may enter from off-screen left, but the spring
+                  // overshoot must never push the surface past the right
+                  // inset (left + maxWidth <= viewport width - 16).
+                  left: math.min(16 + x, 16.0),
                   bottom: safeBottom + 16,
                   child: Transform.scale(
-                    scale: scale,
+                    // Streak stretch is horizontal-only; uniform scaling
+                    // would balloon the toast up to 2.5x tall mid-flight.
+                    scaleX: stretch * hideScale,
+                    scaleY: hideScale,
                     alignment: Alignment.centerLeft,
                     child: ConstrainedBox(
                       constraints: BoxConstraints(
@@ -202,6 +221,10 @@ abstract final class KuronToast {
 
     _entry = entry;
     overlay.insert(entry);
+    _entryInserted = true;
+    // Borrowed vsync dies with the FX host: dismiss ourselves while the
+    // provider is still alive instead of leaking ticker/timer/entry.
+    KuronFx.activeController?.onHostDispose = dismiss;
     controller.forward(from: 0);
     _timer = Timer(totalDuration, dismiss);
   }
@@ -211,7 +234,15 @@ abstract final class KuronToast {
   static void dismiss() {
     _timer?.cancel();
     _timer = null;
-    _entry?.remove();
+    final entry = _entry;
+    if (entry != null && _entryInserted) {
+      try {
+        entry.remove();
+      } catch (_) {
+        // Overlay already disposed the entry (host teardown).
+      }
+    }
+    _entryInserted = false;
     _entry = null;
     final controller = _controller;
     _controller = null;
@@ -220,6 +251,14 @@ abstract final class KuronToast {
       ..dispose();
   }
 }
+
+/// One-call entry point for new screens: Sakuga toast when motion allows,
+/// plain SnackBar otherwise (handled inside [KuronToast.show]).
+void showKuronSnackBar(
+  BuildContext context, {
+  required String message,
+  bool isReader = false,
+}) => KuronToast.show(context, message: message, isReader: isReader);
 
 /// Streak-in tail line and the ground puffs/shards/ticks that accompany the
 /// landing BYAR! burst. All paints are hoisted; loops are bounded and allocate
@@ -248,6 +287,11 @@ class _KuronToastStreakPainter extends CustomPainter {
     ..style = PaintingStyle.stroke
     ..strokeCap = StrokeCap.round;
 
+  /// Clamp a landing x into the painted area (with a small inset) so
+  /// puffs/shards/ticks are never clipped off-screen horizontally.
+  double clampX(double x, double width) =>
+      x.clamp(8.0, math.max(8.0, width - 8.0)).toDouble();
+
   @override
   void paint(Canvas canvas, Size size) {
     final accent = monochrome ? Colors.white : _coral;
@@ -256,10 +300,11 @@ class _KuronToastStreakPainter extends CustomPainter {
       // One speed line at the tail, thinning out (never fading) as it lands.
       _tail.color = accent;
       _tail.strokeWidth = 3 * (1 - progress);
-      final tail = anchor.center - Offset(anchor.width * 2.2, 0);
+      final tailX = clampX(anchor.center.dx - anchor.width * 2.2, size.width);
+      final tail = Offset(tailX, anchor.center.dy);
       canvas.drawLine(
-        tail - Offset(40 * (1 - progress), 0),
-        tail + Offset(20 * progress, 0),
+        Offset(clampX(tail.dx - 40 * (1 - progress), size.width), tail.dy),
+        Offset(clampX(tail.dx + 20 * progress, size.width), tail.dy),
         _tail,
       );
       return;
@@ -267,24 +312,35 @@ class _KuronToastStreakPainter extends CustomPainter {
     // Land: 3 ground puffs, 4 shards and 2 ticks under the anchor.
     _puff.color = accent;
     for (var i = 0; i < 3; i++) {
-      final p =
-          anchor.center +
-          Offset((i - 1) * anchor.width * 0.8, anchor.height * 1.6);
-      canvas.drawCircle(p, anchor.width * (0.22 - i * 0.04), _puff);
+      final p = Offset(
+        clampX(anchor.center.dx + (i - 1) * anchor.width * 0.8, size.width),
+        anchor.center.dy + anchor.height * 1.6,
+      );
+      canvas.drawCircle(
+        p,
+        math.min(20.0, anchor.width * (0.22 - i * 0.04)),
+        _puff,
+      );
     }
     _shard.color = ground;
     _shard.strokeWidth = 2;
     for (var i = 0; i < 4; i++) {
-      final p =
-          anchor.center + Offset((i - 1.5) * anchor.width, anchor.height * 1.4);
+      final p = Offset(
+        clampX(anchor.center.dx + (i - 1.5) * anchor.width, size.width),
+        anchor.center.dy + anchor.height * 1.4,
+      );
       canvas.drawLine(p, p + Offset((i - 1.5) * 4, -anchor.height), _shard);
     }
     _tick.color = accent;
     _tick.strokeWidth = 2.5;
     for (var i = 0; i < 2; i++) {
-      final p =
-          anchor.center +
-          Offset((i == 0 ? -1 : 1) * anchor.width * 1.8, anchor.height);
+      final p = Offset(
+        clampX(
+          anchor.center.dx + (i == 0 ? -1 : 1) * anchor.width * 1.8,
+          size.width,
+        ),
+        anchor.center.dy + anchor.height,
+      );
       canvas.drawLine(p, p + Offset(0, -anchor.height * 0.9), _tick);
     }
   }

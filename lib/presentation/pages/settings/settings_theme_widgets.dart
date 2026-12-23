@@ -13,7 +13,7 @@ import 'package:nhasixapp/core/network/source_health_monitor.dart';
 import 'package:nhasixapp/core/utils/storage_settings.dart';
 import 'package:nhasixapp/presentation/cubits/settings/settings_cubit.dart';
 import 'package:nhasixapp/presentation/downloads/state/download_bloc.dart';
-import 'package:nhasixapp/presentation/widgets/kuron_fx.dart';
+import 'package:nhasixapp/presentation/widgets/kuron_components.dart';
 
 // ======================================================================
 // Shared Builder Helpers
@@ -149,86 +149,13 @@ Widget buildSettingsSwitchTile({
   required ThemeData theme,
   bool enabled = true,
 }) {
-  return _KuronSettingsSwitchTile(
+  return KuronSwitchTile(
     title: title,
     subtitle: subtitle,
     value: value,
     onChanged: onChanged,
-    theme: theme,
     enabled: enabled,
   );
-}
-
-class _KuronSettingsSwitchTile extends StatefulWidget {
-  const _KuronSettingsSwitchTile({
-    required this.title,
-    required this.subtitle,
-    required this.value,
-    required this.onChanged,
-    required this.theme,
-    required this.enabled,
-  });
-
-  final String title;
-  final String subtitle;
-  final bool value;
-  final Function(bool) onChanged;
-  final ThemeData theme;
-  final bool enabled;
-
-  @override
-  State<_KuronSettingsSwitchTile> createState() =>
-      _KuronSettingsSwitchTileState();
-}
-
-class _KuronSettingsSwitchTileState extends State<_KuronSettingsSwitchTile> {
-  final GlobalKey _switchKey = GlobalKey();
-
-  void _handleToggle(bool next) {
-    // Anchor on the Switch itself (trailing), not the full-width ListTile row.
-    final switchContext = _switchKey.currentContext;
-    final rect = switchContext != null
-        ? KuronFx.targetRectOf(switchContext)
-        : null;
-    if (rect != null && switchContext != null) {
-      KuronFx.triggerOn(
-        switchContext,
-        rect: rect,
-        kind: next ? KuronFxKind.toggleOn : KuronFxKind.toggleOff,
-      );
-    }
-    widget.onChanged(next);
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final theme = widget.theme;
-    return ListTile(
-      contentPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 4),
-      title: Text(
-        widget.title,
-        style: TextStyleConst.bodyLarge.copyWith(
-          fontWeight: FontWeight.w600,
-          color: widget.enabled
-              ? theme.colorScheme.onSurface
-              : theme.disabledColor,
-        ),
-      ),
-      subtitle: Text(
-        widget.subtitle,
-        style: TextStyleConst.bodySmall.copyWith(
-          color: theme.colorScheme.onSurfaceVariant,
-        ),
-      ),
-      onTap: widget.enabled ? () => _handleToggle(!widget.value) : null,
-      trailing: Switch(
-        key: _switchKey,
-        value: widget.value,
-        onChanged: widget.enabled ? _handleToggle : null,
-        activeThumbColor: theme.colorScheme.primary,
-      ),
-    );
-  }
 }
 
 Widget buildSettingsActionTile({
