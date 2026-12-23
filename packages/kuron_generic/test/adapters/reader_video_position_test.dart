@@ -763,6 +763,7 @@ void main() {
               extraAdHosts,
               enforceAllowedHosts,
               sniffQueryStrip,
+              sniffTriggerSelectors,
             }) async {
               sniffedUrl = url;
               sniffedHeaders = headers;
@@ -790,6 +791,55 @@ void main() {
       expect(sniffedTimeout, 15000);
     });
 
+    test('sniffTriggerSelectors filters non-string entries cleanly', () async {
+      final dio = Dio(BaseOptions(baseUrl: _baseUrl));
+      mockEpisode(dio, noStreamHtml);
+
+      List<String>? capturedSelectors;
+      var snifferCalled = false;
+      final adapter = buildAdapter(
+        dio,
+        sniffer:
+            ({
+              required url,
+              headers,
+              timeoutMs,
+              allowedHosts,
+              extraAdHosts,
+              enforceAllowedHosts,
+              sniffQueryStrip,
+              sniffTriggerSelectors,
+            }) async {
+              snifferCalled = true;
+              capturedSelectors = sniffTriggerSelectors;
+              return [
+                {'url': 'https://sniffed.example.com/v/master.m3u8'},
+              ];
+            },
+      );
+
+      await adapter.fetchChapterImages(
+        'ep-9/',
+        configWithVideo({
+          ...playerVideoBlock(),
+          'sniffTriggerSelectors': [
+            42,
+            true,
+            null,
+            {'sel': '#map-entry'},
+            ['#list-entry'],
+            ' #play-me ',
+            '',
+            '#play-me',
+          ],
+        }),
+      );
+
+      expect(snifferCalled, isTrue);
+      // Non-strings are skipped, never stringified ('42', 'true', ...).
+      expect(capturedSelectors, ['#play-me']);
+    });
+
     test('webviewSniff mode merges sniffed streams with static ones', () async {
       final dio = Dio(BaseOptions(baseUrl: _baseUrl));
       mockEpisode(dio, staticStreamHtml);
@@ -805,6 +855,7 @@ void main() {
               extraAdHosts,
               enforceAllowedHosts,
               sniffQueryStrip,
+              sniffTriggerSelectors,
             }) async {
               sniffed = true;
               return [
@@ -841,6 +892,7 @@ void main() {
               extraAdHosts,
               enforceAllowedHosts,
               sniffQueryStrip,
+              sniffTriggerSelectors,
             }) async {
               throw StateError('webview gone');
             },
@@ -872,6 +924,7 @@ void main() {
               extraAdHosts,
               enforceAllowedHosts,
               sniffQueryStrip,
+              sniffTriggerSelectors,
             }) async {
               sniffed = true;
               return [

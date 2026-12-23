@@ -2351,6 +2351,26 @@ extension _GenericScraperReader on GenericScraperAdapter {
       }
     }
 
+    // Generic config-driven sniff trigger selectors: CSS selectors the
+    // native repeating trigger clicks once each (embed-button sites).
+    // Malformed/absent degrades to null (generic-only); Kotlin re-caps
+    // (max 8, max 120 chars each) as defense in depth.
+    List<String>? sniffTriggerSelectors;
+    final triggerRaw = videoConfig['sniffTriggerSelectors'];
+    if (triggerRaw is List) {
+      final parsed = <String>[];
+      for (final raw in triggerRaw) {
+        if (raw is! String) continue;
+        final sel = raw.trim();
+        if (sel.isEmpty || sel.length > 120 || parsed.contains(sel)) {
+          continue;
+        }
+        parsed.add(sel);
+        if (parsed.length >= 8) break;
+      }
+      if (parsed.isNotEmpty) sniffTriggerSelectors = parsed;
+    }
+
     final timeoutRaw = videoConfig['sniffTimeoutMs'];
     final timeoutMs = timeoutRaw is int
         ? timeoutRaw
@@ -2365,6 +2385,7 @@ extension _GenericScraperReader on GenericScraperAdapter {
         extraAdHosts: extraAdHosts.isEmpty ? null : extraAdHosts,
         enforceAllowedHosts: configuredHosts.isEmpty ? null : configuredHosts,
         sniffQueryStrip: sniffQueryStrip,
+        sniffTriggerSelectors: sniffTriggerSelectors,
       );
       _throwIfCancelled(cancelToken, pageUrl);
       // Defense in depth (native gate is primary): never collect sniffed

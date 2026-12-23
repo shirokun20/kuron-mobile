@@ -969,6 +969,7 @@ void _setupDataSources() {
               List<String>? extraAdHosts,
               List<String>? enforceAllowedHosts,
               Map<String, dynamic>? sniffQueryStrip,
+              List<String>? sniffTriggerSelectors,
             }) => KuronNative.instance.sniffVideoStreams(
               url: url,
               headers: headers ?? const {},
@@ -977,6 +978,7 @@ void _setupDataSources() {
               extraAdHosts: extraAdHosts ?? const [],
               enforceAllowedHosts: enforceAllowedHosts ?? const [],
               sniffQueryStrip: sniffQueryStrip,
+              sniffTriggerSelectors: sniffTriggerSelectors ?? const [],
             )
           : null,
       // Keep multi-page webviewDom extraction disabled by default until

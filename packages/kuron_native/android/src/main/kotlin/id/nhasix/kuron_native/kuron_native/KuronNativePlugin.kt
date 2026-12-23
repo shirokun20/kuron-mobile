@@ -1013,6 +1013,8 @@ class KuronNativePlugin :
                     val extraAdHosts = safeStringListArg(call, "extraAdHosts")
                     val enforceAllowedHosts = safeStringListArg(call, "enforceAllowedHosts")
                     val sniffQueryStrip = safeSniffQueryStripArg(call, "sniffQueryStrip")
+                    val sniffTriggerSelectors =
+                        safeStringListArg(call, "sniffTriggerSelectors")
                     val profile = call.argument<String>("profile")
                     val requestId = call.argument<String>("requestId")
                     val handler = proxyWebViewHandler
@@ -1027,6 +1029,7 @@ class KuronNativePlugin :
                         extraAdHosts = extraAdHosts,
                         enforceAllowedHosts = enforceAllowedHosts,
                         sniffQueryStrip = sniffQueryStrip,
+                        sniffTriggerSelectors = sniffTriggerSelectors,
                         profile = profile,
                         requestId = requestId,
                     ) { streams ->

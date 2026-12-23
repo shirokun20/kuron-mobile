@@ -249,6 +249,28 @@ void main() {
       ]);
     });
 
+    test('forwards sniffTriggerSelectors only when non-empty', () async {
+      MethodCall? capturedCall;
+      TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+          .setMockMethodCallHandler(channel, (MethodCall methodCall) async {
+            capturedCall = methodCall;
+            return <Object?>[];
+          });
+
+      await platform.sniffVideoStreams(
+        url: 'https://embed.example.com/watch/1',
+        sniffTriggerSelectors: ['#vserver.play-button'],
+      );
+      expect(capturedCall?.arguments['sniffTriggerSelectors'], [
+        '#vserver.play-button',
+      ]);
+
+      await platform.sniffVideoStreams(
+        url: 'https://embed.example.com/watch/2',
+      );
+      expect(capturedCall?.arguments, isNot(contains('sniffTriggerSelectors')));
+    });
+
     test('returns empty list when native channel returns null', () async {
       TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
           .setMockMethodCallHandler(channel, (MethodCall methodCall) async {

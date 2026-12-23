@@ -36,6 +36,7 @@ class MockKuronNativePlatform extends KuronNativePlatform {
     List<String> extraAdHosts = const [],
     List<String> enforceAllowedHosts = const [],
     Map<String, dynamic>? sniffQueryStrip,
+    List<String> sniffTriggerSelectors = const [],
     String? profile,
     String? requestId,
   }) => Future.value(const []);

@@ -306,6 +306,7 @@ abstract class KuronNativePlatform extends PlatformInterface {
     List<String> extraAdHosts = const [],
     List<String> enforceAllowedHosts = const [],
     Map<String, dynamic>? sniffQueryStrip,
+    List<String> sniffTriggerSelectors = const [],
     String? profile,
     String? requestId,
   }) {

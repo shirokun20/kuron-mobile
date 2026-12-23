@@ -539,6 +539,9 @@ class ProxyWebViewHandler(
         // Generic query-strip rewrite for sniffed page requests; null =
         // disabled (prior sniff behavior). See [SniffQueryStripRule].
         sniffQueryStrip: SniffQueryStripRule? = null,
+        // Config-only CSS selectors clicked once each by the repeating
+        // sniff trigger (embed-button sites); empty = generic-only.
+        sniffTriggerSelectors: List<String> = emptyList(),
         profile: String? = null,
         requestId: String? = null,
         onResult: (List<Map<String, Any?>>) -> Unit,
@@ -577,6 +580,9 @@ class ProxyWebViewHandler(
                 .getOrNull()
                 ?.takeIf { it.isNotEmpty() }
                 ?.let { allowedSet.add(it) }
+
+            val sanitizedTriggerSelectors =
+                sanitizeSniffTriggerSelectors(sniffTriggerSelectors)
 
             val webView = try {
                 WebView(context)
@@ -739,31 +745,7 @@ class ProxyWebViewHandler(
                         }",
                     )
                     runCatching { view.evaluateJavascript(SNIFF_MUTE_JS, null) }
-                    val triggerJs = """
-                        (function() {
-                          try {
-                            function triggerDoc(doc) {
-                              if (!doc) return;
-                              var media = doc.querySelectorAll('video, audio');
-                              for (var m = 0; m < media.length; m++) {
-                                try { media[m].defaultMuted = true; media[m].muted = true; media[m].volume = 0; } catch (_) {}
-                              }
-                              var v = doc.querySelector('video');
-                              if (v && v.paused) { v.muted = true; v.volume = 0; v.play().catch(function(){}); }
-                              var sels = ['.jw-display-icon-container', '.jw-icon-display', '.plyr__control--overlaid', '.vjs-big-play-button', '#play', '.play-btn', '.btn-play', '[aria-label="Play"]', '#playback'];
-                              for (var i = 0; i < sels.length; i++) {
-                                var el = doc.querySelector(sels[i]);
-                                if (el) { el.click(); break; }
-                              }
-                            }
-                            triggerDoc(document);
-                            var frames = document.querySelectorAll('iframe');
-                            for (var j = 0; j < frames.length; j++) {
-                              try { triggerDoc(frames[j].contentDocument); } catch (_) {}
-                            }
-                          } catch (_) {}
-                        })();
-                    """.trimIndent()
+                    val triggerJs = buildSniffTriggerJs(sanitizedTriggerSelectors)
                     if (profile == "hanime") {
                         // Install fetch/XHR tee + scan window.__NUXT__ for Hanime's
                         // videos_manifest so all resolutions (1080/720/480/360) are
@@ -1208,6 +1190,155 @@ class ProxyWebViewHandler(
         private const val TRIGGER_INTERVAL_MS = 1200L
         // Sniff query-strip refetch body cap (xhr JSON / manifests are small).
         internal const val SNIFF_QUERY_STRIP_MAX_BYTES = 2 * 1024 * 1024
+        internal const val SNIFF_TRIGGER_SELECTOR_MAX = 8
+        internal const val SNIFF_TRIGGER_SELECTOR_MAX_LEN = 120
+
+        /**
+         * Pure-JVM sanitization for config-driven sniff trigger selectors:
+         * trim, drop blank/oversized (>120 chars), dedupe (order-preserving),
+         * cap at 8. Absent/empty/malformed input degrades to empty (generic
+         * trigger only), never a crash.
+         */
+        internal fun sanitizeSniffTriggerSelectors(
+            raw: List<String>?,
+        ): List<String> {
+            if (raw.isNullOrEmpty()) return emptyList()
+            val out = LinkedHashSet<String>()
+            for (item in raw) {
+                val sel = item.trim()
+                if (sel.isEmpty() || sel.length > SNIFF_TRIGGER_SELECTOR_MAX_LEN) continue
+                out.add(sel)
+                if (out.size >= SNIFF_TRIGGER_SELECTOR_MAX) break
+            }
+            return out.toList()
+        }
+
+        /**
+         * Builds the repeating sniff-trigger JS. Configured selectors are
+         * JSON-encoded via [org.json.JSONArray] (never raw-interpolated),
+         * so quotes/backslashes/control chars in a selector cannot break
+         * out of the JS string (CWE-79). Each configured selector is
+         * clicked at most once per element (`data-kuron-sniff-clicked`),
+         * first visible match per invocation; the generic play-button
+         * selectors below run unchanged afterwards. Cross-origin frames
+         * still throw on `contentDocument` and are caught (follow-up: a
+         * nested cross-origin embed that needs its own play click cannot
+         * be driven from here; if it auto-requests its manifest once the
+         * parent trigger mounts it, sniffing already captures it).
+         */
+        internal fun buildSniffTriggerJs(configuredRaw: List<String>?): String {
+            val configured = sanitizeSniffTriggerSelectors(configuredRaw)
+            // Absent/empty: return the EXACT legacy generic trigger JS
+            // (no marker helpers, legacy first-match click) so existing
+            // sites see zero behavior change.
+            if (configured.isEmpty()) return LEGACY_SNIFF_TRIGGER_JS
+            val configuredJson = org.json.JSONArray(configured).toString()
+                .replace("<", "\\u003c")
+                .replace(">", "\\u003e")
+                .replace("\u2028", "\\u2028")
+                .replace("\u2029", "\\u2029")
+            return """
+                        (function() {
+                          try {
+                            var configuredSels = $configuredJson;
+                            function triggerDoc(doc) {
+                              if (!doc) return;
+                              var media = doc.querySelectorAll('video, audio');
+                              for (var m = 0; m < media.length; m++) {
+                                try { media[m].defaultMuted = true; media[m].muted = true; media[m].volume = 0; } catch (_) {}
+                              }
+                              var v = doc.querySelector('video');
+                              if (v && v.paused) { v.muted = true; v.volume = 0; v.play().catch(function(){}); }
+                              function alreadyClicked(el) {
+                                try { return el.getAttribute('data-kuron-sniff-clicked') === '1'; } catch (_) { return false; }
+                              }
+                              function markClicked(el) {
+                                try { el.setAttribute('data-kuron-sniff-clicked', '1'); } catch (_) {}
+                              }
+                              function isVisible(el) {
+                                try {
+                                  if (el.getClientRects().length === 0) return false;
+                                  if (doc.defaultView) {
+                                    var cs = doc.defaultView.getComputedStyle(el);
+                                    if (cs && (cs.display === 'none' || cs.visibility === 'hidden')) return false;
+                                  }
+                                  return true;
+                                } catch (_) { return false; }
+                              }
+                              for (var c = 0; c < configuredSels.length; c++) {
+                                var matches = null;
+                                try { matches = doc.querySelectorAll(configuredSels[c]); } catch (_) { continue; }
+                                if (!matches) continue;
+                                var clickedConfigured = false;
+                                for (var k = 0; k < matches.length; k++) {
+                                  var cel = matches[k];
+                                  if (alreadyClicked(cel) || !isVisible(cel)) continue;
+                                  markClicked(cel);
+                                  try { cel.click(); } catch (_) {}
+                                  clickedConfigured = true;
+                                  break;
+                                }
+                                if (clickedConfigured) break;
+                              }
+                              var sels = ['.jw-display-icon-container', '.jw-icon-display', '.plyr__control--overlaid', '.vjs-big-play-button', '#play', '.play-btn', '.btn-play', '[aria-label="Play"]', '#playback'];
+                              for (var i = 0; i < sels.length; i++) {
+                                var gm = null;
+                                try { gm = doc.querySelectorAll(sels[i]); } catch (_) { continue; }
+                                if (!gm) continue;
+                                var clickedGeneric = false;
+                                for (var g = 0; g < gm.length; g++) {
+                                  var gel = gm[g];
+                                  // Dedupe strictly in configured mode: skip
+                                  // elements a configured selector already
+                                  // clicked, but never mark generic-only
+                                  // elements (legacy click cadence kept).
+                                  if (alreadyClicked(gel)) continue;
+                                  try { gel.click(); } catch (_) {}
+                                  clickedGeneric = true;
+                                  break;
+                                }
+                                if (clickedGeneric) break;
+                              }
+                            }
+                            triggerDoc(document);
+                            var frames = document.querySelectorAll('iframe');
+                            for (var j = 0; j < frames.length; j++) {
+                              try { triggerDoc(frames[j].contentDocument); } catch (_) {}
+                            }
+                          } catch (_) {}
+                        })();
+                    """.trimIndent()
+        }
+        /**
+         * Exact pre-config legacy sniff trigger JS, returned verbatim
+         * when no configured selectors are present.
+         */
+        private val LEGACY_SNIFF_TRIGGER_JS = """
+                        (function() {
+                          try {
+                            function triggerDoc(doc) {
+                              if (!doc) return;
+                              var media = doc.querySelectorAll('video, audio');
+                              for (var m = 0; m < media.length; m++) {
+                                try { media[m].defaultMuted = true; media[m].muted = true; media[m].volume = 0; } catch (_) {}
+                              }
+                              var v = doc.querySelector('video');
+                              if (v && v.paused) { v.muted = true; v.volume = 0; v.play().catch(function(){}); }
+                              var sels = ['.jw-display-icon-container', '.jw-icon-display', '.plyr__control--overlaid', '.vjs-big-play-button', '#play', '.play-btn', '.btn-play', '[aria-label="Play"]', '#playback'];
+                              for (var i = 0; i < sels.length; i++) {
+                                var el = doc.querySelector(sels[i]);
+                                if (el) { el.click(); break; }
+                              }
+                            }
+                            triggerDoc(document);
+                            var frames = document.querySelectorAll('iframe');
+                            for (var j = 0; j < frames.length; j++) {
+                              try { triggerDoc(frames[j].contentDocument); } catch (_) {}
+                            }
+                          } catch (_) {}
+                        })();
+                    """.trimIndent()
+
         private val JSON_HTTP_STRING_REGEX =
             Regex(""""(https?://[^"\\\s]{1,2048})"""", RegexOption.IGNORE_CASE)
 

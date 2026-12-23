@@ -104,6 +104,7 @@ void main() {
               extraAdHosts,
               enforceAllowedHosts,
               sniffQueryStrip,
+              sniffTriggerSelectors,
             }) async {
               sniffed = true;
               return const [];
