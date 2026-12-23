@@ -137,11 +137,35 @@ void main() {
       ).thenReturn(null);
       when(() => mockNotifications.cancelDownloadGroup())
           .thenAnswer((_) async => {});
+      when(() => mockNotifications.cancelDownloadNotification(any()))
+          .thenAnswer((_) async => {});
+      when(
+        () => mockNotifications.updateDownloadProgress(
+          contentId: any(named: 'contentId'),
+          progress: any(named: 'progress'),
+          title: any(named: 'title'),
+          isPaused: any(named: 'isPaused'),
+          pagesPacked: any(named: 'pagesPacked'),
+          totalPages: any(named: 'totalPages'),
+          mbDownloaded: any(named: 'mbDownloaded'),
+          totalMb: any(named: 'totalMb'),
+          etaSeconds: any(named: 'etaSeconds'),
+          speedText: any(named: 'speedText'),
+          activityText: any(named: 'activityText'),
+        ),
+      ).thenAnswer((_) async => {});
       when(
         () => mockNotifications.updateDownloadGroupProgress(
           activeCount: any(named: 'activeCount'),
           totalProgress: any(named: 'totalProgress'),
           speedText: any(named: 'speedText'),
+          activeTitle: any(named: 'activeTitle'),
+          queuePages: any(named: 'queuePages'),
+          queueTotalPages: any(named: 'queueTotalPages'),
+          etaSeconds: any(named: 'etaSeconds'),
+          upNextText: any(named: 'upNextText'),
+          pausedCount: any(named: 'pausedCount'),
+          status: any(named: 'status'),
         ),
       ).thenAnswer((_) async => {});
       when(() => mockConnectivity.checkConnectivity())

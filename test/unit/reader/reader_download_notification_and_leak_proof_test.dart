@@ -156,6 +156,7 @@ void main() {
           totalMb: any(named: 'totalMb'),
           etaSeconds: any(named: 'etaSeconds'),
           speedText: any(named: 'speedText'),
+          activityText: any(named: 'activityText'),
         ),
       ).thenAnswer((_) async => {});
       when(
@@ -163,6 +164,13 @@ void main() {
           activeCount: any(named: 'activeCount'),
           totalProgress: any(named: 'totalProgress'),
           speedText: any(named: 'speedText'),
+          activeTitle: any(named: 'activeTitle'),
+          queuePages: any(named: 'queuePages'),
+          queueTotalPages: any(named: 'queueTotalPages'),
+          etaSeconds: any(named: 'etaSeconds'),
+          upNextText: any(named: 'upNextText'),
+          pausedCount: any(named: 'pausedCount'),
+          status: any(named: 'status'),
         ),
       ).thenAnswer((_) async => {});
 
@@ -249,7 +257,7 @@ void main() {
       ).called(greaterThanOrEqualTo(1));
     });
 
-    test('Entering reader auto-pauses download and cancels group notification (NO "Downloading 1 item" beside "Paused")', () async {
+    test('Entering reader auto-pauses download and switches group notification to paused (NO "Downloading 1 item" beside "Paused")', () async {
       // User opens reader
       readerNotifier.value = true;
 
@@ -273,9 +281,25 @@ void main() {
         ),
       ).called(1);
 
-      // PROOF: Group notification (777778) is CANCELLED! It never stays stuck beside the "Paused" notification!
-      verify(() => mockNotifications.cancelDownloadGroup())
-          .called(greaterThanOrEqualTo(1));
+      // PROOF: Group notification (777778) switches to its paused card
+      // (status: 'paused', Resume All reachable) instead of staying stuck
+      // as "Downloading 1 item" beside the "Paused" notification. Matches
+      // the paused-group contract asserted in download_bloc_bulk_native_test.
+      final groupTitle = verify(
+        () => mockNotifications.updateDownloadGroupProgress(
+          activeCount: 0,
+          totalProgress: 50,
+          speedText: any(named: 'speedText'),
+          activeTitle: captureAny(named: 'activeTitle'),
+          queuePages: any(named: 'queuePages'),
+          queueTotalPages: any(named: 'queueTotalPages'),
+          etaSeconds: any(named: 'etaSeconds'),
+          upNextText: any(named: 'upNextText'),
+          pausedCount: 1,
+          status: 'paused',
+        ),
+      ).captured;
+      expect(groupTitle.first as String, contains('Resume All'));
     });
 
     test('Completed download shows completion notification and never lingers as Paused or in group', () async {

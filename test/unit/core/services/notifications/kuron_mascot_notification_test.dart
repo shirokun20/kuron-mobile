@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:nhasixapp/core/services/notifications/kuron_mascot_notification_handler.dart';
@@ -74,6 +76,91 @@ void main() {
       expect(call.arguments['meta'], contains('Queue: 48/136 pgs'));
       expect(call.arguments['meta'], contains('42.8/112.0 MB'));
       expect(call.arguments['upNext'], 'Up next: Ch. 13 • Ch. 14');
+    });
+
+    test('batch update inside debounce window does not drop pending single paused update', () async {
+      final handler = KuronMascotNotificationHandler();
+
+      // First single and batch updates flush immediately, opening each
+      // card's own debounce window.
+      await handler.updateSingleDownload(
+        notificationId: 101,
+        title: 'Ch. 12',
+        progress: 42,
+        contentId: 'ch-123',
+      );
+      await handler.updateBatchDownload(
+        notificationId: 777778,
+        activeTitle: 'Ch. 12 in progress',
+        activeProgress: 42,
+      );
+      expect(methodCalls.length, 2);
+
+      // Paused single update lands inside the window: debounced, pending.
+      unawaited(
+        handler.updateSingleDownload(
+          notificationId: 101,
+          title: 'Ch. 12',
+          progress: 50,
+          contentId: 'ch-123',
+          status: 'paused',
+        ),
+      );
+      // Batch (group) update in the same window must not cancel it:
+      // debounce is keyed per method+notificationId.
+      unawaited(
+        handler.updateBatchDownload(
+          notificationId: 777778,
+          activeTitle: '1 paused — tap Resume All',
+          activeProgress: 50,
+          status: 'paused',
+        ),
+      );
+      await Future<void>.delayed(const Duration(milliseconds: 100));
+      expect(methodCalls.length, 2);
+
+      await Future<void>.delayed(const Duration(milliseconds: 600));
+      final methods = methodCalls.map((c) => c.method).toList();
+      expect(methods, contains('updateSingleDownload'));
+      expect(methods, contains('updateBatchDownload'));
+      final paused = methodCalls.lastWhere(
+        (c) => c.method == 'updateSingleDownload',
+      );
+      expect(paused.arguments['notificationId'], 101);
+      expect(paused.arguments['status'], 'paused');
+
+      final batch = methodCalls.lastWhere(
+        (c) => c.method == 'updateBatchDownload',
+      );
+      expect(batch.arguments['notificationId'], 777778);
+      expect(batch.arguments['status'], 'paused');
+      expect(batch.arguments['activeProgress'], 50);
+      expect(batch.arguments['activeTitle'], contains('Resume All'));
+      expect(methodCalls.length, 4);
+    });
+
+    test('dispose cancels pending debounced trailing updates', () async {
+      final handler = KuronMascotNotificationHandler();
+
+      await handler.updateSingleDownload(
+        notificationId: 101,
+        title: 'Ch. 12',
+        progress: 42,
+        contentId: 'ch-123',
+      );
+      unawaited(
+        handler.updateSingleDownload(
+          notificationId: 101,
+          title: 'Ch. 12',
+          progress: 50,
+          contentId: 'ch-123',
+          status: 'paused',
+        ),
+      );
+
+      handler.dispose();
+      await Future<void>.delayed(const Duration(milliseconds: 600));
+      expect(methodCalls.length, 1);
     });
 
     test(

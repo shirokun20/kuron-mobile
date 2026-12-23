@@ -83,8 +83,49 @@ class KuronMascotNotificationHandler {
     }
   }
 
-  DateTime? _lastUpdateTime;
-  Timer? _debounceTimer;
+  // Debounce state is keyed by `method:notificationId`: distinct cards
+  // (single download vs batch group vs PDF/task) must never cancel each
+  // other's trailing update. One shared timer let a batch update inside
+  // the 500ms window silently drop a pending individual paused flush.
+  final Map<String, DateTime> _lastUpdateTimes = <String, DateTime>{};
+  final Map<String, Timer> _debounceTimers = <String, Timer>{};
+
+  static const Duration _debounceWindow = Duration(milliseconds: 500);
+
+  /// Bounds [_lastUpdateTimes]: entries whose window has elapsed and that
+  /// have no pending trailing timer no longer throttle anything, so they
+  /// are dropped on insert instead of accumulating per notification id
+  /// for the handler's lifetime.
+  void _pruneStaleLastUpdateTimes(DateTime now) {
+    _lastUpdateTimes.removeWhere(
+      (key, last) =>
+          !_debounceTimers.containsKey(key) &&
+          now.difference(last) >= _debounceWindow,
+    );
+  }
+
+  /// Cancels every pending trailing update and clears debounce state.
+  /// NotificationService is an app-lifetime singleton with no dispose
+  /// lifecycle, so production never calls this; it bounds timer lifetime
+  /// for owners/tests that do.
+  void dispose() {
+    for (final timer in _debounceTimers.values) {
+      timer.cancel();
+    }
+    _debounceTimers.clear();
+    _lastUpdateTimes.clear();
+  }
+
+  /// Drops pending trailing updates for [notificationId] only (terminal
+  /// cards and [cancel]); other cards keep their own debounce timers.
+  void _cancelPendingFor(int notificationId) {
+    final suffix = ':$notificationId';
+    for (final key
+        in _debounceTimers.keys.where((k) => k.endsWith(suffix)).toList()) {
+      _debounceTimers.remove(key)?.cancel();
+    }
+    _lastUpdateTimes.removeWhere((key, _) => key.endsWith(suffix));
+  }
 
   /// Bulk-action delivery lifecycle (Pause All / Cancel All / Resume All).
   ///
@@ -236,30 +277,29 @@ class KuronMascotNotificationHandler {
     Map<String, dynamic> payload, {
     required bool immediate,
   }) async {
-    if (immediate) {
-      _debounceTimer?.cancel();
-      _debounceTimer = null;
-      _lastUpdateTime = DateTime.now();
-      await _channel.invokeMethod<void>(method, payload);
-      return;
-    }
-
+    final key = '$method:${payload['notificationId']}';
     final now = DateTime.now();
-    final last = _lastUpdateTime;
-    if (last == null ||
-        now.difference(last) >= const Duration(milliseconds: 500)) {
-      _debounceTimer?.cancel();
-      _debounceTimer = null;
-      _lastUpdateTime = now;
+    _pruneStaleLastUpdateTimes(now);
+    if (immediate) {
+      _debounceTimers.remove(key)?.cancel();
+      _lastUpdateTimes[key] = DateTime.now();
       await _channel.invokeMethod<void>(method, payload);
       return;
     }
 
-    final remaining = const Duration(milliseconds: 500) - now.difference(last);
-    _debounceTimer?.cancel();
-    _debounceTimer = Timer(remaining, () {
-      _lastUpdateTime = DateTime.now();
-      _debounceTimer = null;
+    final last = _lastUpdateTimes[key];
+    if (last == null || now.difference(last) >= _debounceWindow) {
+      _debounceTimers.remove(key)?.cancel();
+      _lastUpdateTimes[key] = now;
+      await _channel.invokeMethod<void>(method, payload);
+      return;
+    }
+
+    final remaining = _debounceWindow - now.difference(last);
+    _debounceTimers.remove(key)?.cancel();
+    _debounceTimers[key] = Timer(remaining, () {
+      _lastUpdateTimes[key] = DateTime.now();
+      _debounceTimers.remove(key);
       unawaited(_channel.invokeMethod<void>(method, payload));
     });
   }
@@ -402,8 +442,7 @@ class KuronMascotNotificationHandler {
     String? actionType,
     String? actionLabel,
   }) async {
-    _debounceTimer?.cancel();
-    _debounceTimer = null;
+    _cancelPendingFor(notificationId);
     final speech =
         speechText ?? '🐾 Kuron: Delivery arrived! Ready to read~ 🎉';
     final meta =
@@ -421,8 +460,7 @@ class KuronMascotNotificationHandler {
   }
 
   Future<void> cancel(int id) async {
-    _debounceTimer?.cancel();
-    _debounceTimer = null;
+    _cancelPendingFor(id);
     await _channel.invokeMethod<void>('cancel', <String, dynamic>{'id': id});
   }
 
@@ -477,8 +515,7 @@ class KuronMascotNotificationHandler {
     String? speechText,
     String? metaText,
   }) async {
-    _debounceTimer?.cancel();
-    _debounceTimer = null;
+    _cancelPendingFor(notificationId);
     final speech = speechText ?? '🐾 Kuron: PDF siap dibaca! Rapi & bersih ✨';
     final meta = metaText ?? 'PDF Created Successfully • Tap to open';
     final payload = <String, dynamic>{
@@ -499,8 +536,7 @@ class KuronMascotNotificationHandler {
     String? speechText,
     String? metaText,
   }) async {
-    _debounceTimer?.cancel();
-    _debounceTimer = null;
+    _cancelPendingFor(notificationId);
     final speech = speechText ?? '⚠️ PDF Cancelled';
     final meta = metaText ?? 'Conversion cancelled • Nothing saved';
     final payload = <String, dynamic>{
@@ -552,8 +588,7 @@ class KuronMascotNotificationHandler {
     required String speechText,
     required String metaText,
   }) async {
-    _debounceTimer?.cancel();
-    _debounceTimer = null;
+    _cancelPendingFor(notificationId);
     final payload = <String, dynamic>{
       'notificationId': notificationId,
       'title': title,
@@ -569,8 +604,7 @@ class KuronMascotNotificationHandler {
     required String speechText,
     required String metaText,
   }) async {
-    _debounceTimer?.cancel();
-    _debounceTimer = null;
+    _cancelPendingFor(notificationId);
     final payload = <String, dynamic>{
       'notificationId': notificationId,
       'title': title,

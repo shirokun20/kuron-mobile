@@ -390,6 +390,16 @@ void main() {
           break;
         }
       }
+      expect(
+        installerCubit.state.activeItemIds.isEmpty &&
+            remoteConfig.getInstalledVersion('hentairead') == '1.1.0',
+        isTrue,
+        reason:
+            'Inline hentairead install did not finish within the bounded '
+            'poll (active=${installerCubit.state.activeItemIds}, '
+            'version=${remoteConfig.getInstalledVersion('hentairead')}); '
+            'refusing pumpAndSettle while the busy spinner may be active.',
+      );
       await tester.pumpAndSettle();
 
       expect(remoteConfig.getInstalledVersion('hentairead'), '1.1.0');
@@ -442,8 +452,25 @@ void main() {
       await tester.pumpAndSettle();
 
       await tester.tap(find.text('Check Updates'));
-      await tester.runAsync(
-        () => Future<void>.delayed(const Duration(milliseconds: 50)),
+      await tester.pump();
+      // checkForUpdates does real async work (manifest fetch + metadata
+      // loads) behind an indeterminate CircularProgressIndicator. A fixed
+      // delay + pumpAndSettle stalls forever on a slow runner: the fake
+      // clock never drives the real futures, so the spinner never clears.
+      // Poll the cubit state in the real zone instead, bounded, and only
+      // pumpAndSettle once no spinner can be on screen.
+      for (var i = 0; i < 500 && installerCubit.state.isCheckingUpdates; i++) {
+        await tester.runAsync(
+          () => Future<void>.delayed(const Duration(milliseconds: 10)),
+        );
+        await tester.pump(const Duration(milliseconds: 10));
+      }
+      expect(
+        installerCubit.state.isCheckingUpdates,
+        isFalse,
+        reason:
+            'Update check did not finish within the bounded poll; '
+            'refusing pumpAndSettle while the checking spinner may be active.',
       );
       await tester.pumpAndSettle();
 
@@ -452,8 +479,25 @@ void main() {
       await tester.pumpAndSettle();
       await tester.tap(komikUpdateBtn);
       await tester.pump();
-      await tester.runAsync(
-        () => Future<void>.delayed(const Duration(milliseconds: 25)),
+      // Origin-conflict detection also awaits real async metadata loads
+      // before the dialog is pushed; poll for it (bounded) in the real
+      // zone rather than pumpAndSettle on a fixed delay.
+      for (
+        var i = 0;
+        i < 500 && find.text('Different Manifest Origin').evaluate().isEmpty;
+        i++
+      ) {
+        await tester.runAsync(
+          () => Future<void>.delayed(const Duration(milliseconds: 10)),
+        );
+        await tester.pump(const Duration(milliseconds: 10));
+      }
+      expect(
+        find.text('Different Manifest Origin').evaluate().isNotEmpty,
+        isTrue,
+        reason:
+            'Origin-conflict dialog did not appear within the bounded poll; '
+            'refusing pumpAndSettle before the dialog is on screen.',
       );
       await tester.pumpAndSettle();
 
@@ -464,7 +508,10 @@ void main() {
       // Confirm overwrite -> proceeds to install v1.2.0.
       await tester.tap(find.text('Overwrite'));
       await tester.pump();
-      for (var i = 0; i < 20; i++) {
+      // Bounded condition poll (was 20x10ms, too tight for slow CI): the
+      // install runs real async IO leaving the busy spinner up, so
+      // pumpAndSettle before this condition holds would time out.
+      for (var i = 0; i < 500; i++) {
         await tester.runAsync(
           () => Future<void>.delayed(const Duration(milliseconds: 10)),
         );
@@ -474,6 +521,16 @@ void main() {
           break;
         }
       }
+      expect(
+        installerCubit.state.activeItemIds.isEmpty &&
+            remoteConfig.getInstalledVersion('komikcast') == '1.2.0',
+        isTrue,
+        reason:
+            'Overwrite install did not finish within the bounded poll '
+            '(active=${installerCubit.state.activeItemIds}, '
+            'version=${remoteConfig.getInstalledVersion('komikcast')}); '
+            'refusing pumpAndSettle while the busy spinner may be active.',
+      );
       await tester.pumpAndSettle();
 
       expect(remoteConfig.getInstalledVersion('komikcast'), '1.2.0');
