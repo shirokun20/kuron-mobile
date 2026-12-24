@@ -401,6 +401,10 @@ class MethodChannelKuronNative extends KuronNativePlatform {
     List<String> webSourceHostKeywords = const [],
     List<String> extraAdHosts = const [],
     List<String> webAllowedHosts = const [],
+    String? fallbackReferer,
+    Map<String, String> webHeaders = const {},
+    String? webBaseHost,
+    String? webBaseOrigin,
     String? sourceId,
     String? orientationMode,
     Map<String, int>? themeColors,
@@ -419,6 +423,13 @@ class MethodChannelKuronNative extends KuronNativePlatform {
         'webSourceHostKeywords': webSourceHostKeywords,
       if (extraAdHosts.isNotEmpty) 'extraAdHosts': extraAdHosts,
       if (webAllowedHosts.isNotEmpty) 'webAllowedHosts': webAllowedHosts,
+      if (fallbackReferer != null && fallbackReferer.trim().isNotEmpty)
+        'fallbackReferer': fallbackReferer.trim(),
+      if (webHeaders.isNotEmpty) 'webHeaders': webHeaders,
+      if (webBaseHost != null && webBaseHost.trim().isNotEmpty)
+        'webBaseHost': webBaseHost.trim(),
+      if (webBaseOrigin != null && webBaseOrigin.trim().isNotEmpty)
+        'webBaseOrigin': webBaseOrigin.trim(),
       if (sourceId != null && sourceId.trim().isNotEmpty) 'sourceId': sourceId,
       if (orientation != null && orientation.isNotEmpty)
         'orientationMode': orientation,
@@ -440,6 +451,10 @@ class MethodChannelKuronNative extends KuronNativePlatform {
     List<String> webSourceHostKeywords = const [],
     List<String> extraAdHosts = const [],
     List<String> webAllowedHosts = const [],
+    String? fallbackReferer,
+    Map<String, String> webHeaders = const {},
+    String? webBaseHost,
+    String? webBaseOrigin,
     String? sourceId,
     String? orientationMode,
     Map<String, int>? themeColors,
@@ -459,6 +474,13 @@ class MethodChannelKuronNative extends KuronNativePlatform {
         'webSourceHostKeywords': webSourceHostKeywords,
       if (extraAdHosts.isNotEmpty) 'extraAdHosts': extraAdHosts,
       if (webAllowedHosts.isNotEmpty) 'webAllowedHosts': webAllowedHosts,
+      if (fallbackReferer != null && fallbackReferer.trim().isNotEmpty)
+        'fallbackReferer': fallbackReferer.trim(),
+      if (webHeaders.isNotEmpty) 'webHeaders': webHeaders,
+      if (webBaseHost != null && webBaseHost.trim().isNotEmpty)
+        'webBaseHost': webBaseHost.trim(),
+      if (webBaseOrigin != null && webBaseOrigin.trim().isNotEmpty)
+        'webBaseOrigin': webBaseOrigin.trim(),
       if (sourceId != null && sourceId.trim().isNotEmpty) 'sourceId': sourceId,
       if (orientation != null && orientation.isNotEmpty)
         'orientationMode': orientation,
@@ -482,6 +504,10 @@ class MethodChannelKuronNative extends KuronNativePlatform {
     List<String> webSourceHostKeywords = const [],
     List<String> extraAdHosts = const [],
     List<String> webAllowedHosts = const [],
+    String? fallbackReferer,
+    Map<String, String> webHeaders = const {},
+    String? webBaseHost,
+    String? webBaseOrigin,
     String? sourceId,
     String? orientationMode,
     Map<String, int>? themeColors,
@@ -505,6 +531,13 @@ class MethodChannelKuronNative extends KuronNativePlatform {
           'webSourceHostKeywords': webSourceHostKeywords,
         if (extraAdHosts.isNotEmpty) 'extraAdHosts': extraAdHosts,
         if (webAllowedHosts.isNotEmpty) 'webAllowedHosts': webAllowedHosts,
+        if (fallbackReferer != null && fallbackReferer.trim().isNotEmpty)
+          'fallbackReferer': fallbackReferer.trim(),
+        if (webHeaders.isNotEmpty) 'webHeaders': webHeaders,
+        if (webBaseHost != null && webBaseHost.trim().isNotEmpty)
+          'webBaseHost': webBaseHost.trim(),
+        if (webBaseOrigin != null && webBaseOrigin.trim().isNotEmpty)
+          'webBaseOrigin': webBaseOrigin.trim(),
         if (sourceId != null && sourceId.trim().isNotEmpty)
           'sourceId': sourceId,
         if (orientation != null && orientation.isNotEmpty)

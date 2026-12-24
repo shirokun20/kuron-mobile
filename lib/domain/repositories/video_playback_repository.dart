@@ -31,6 +31,10 @@ class VideoPlaybackLaunchRequest {
     this.webSourceHostKeywords = const [],
     this.extraAdHosts = const [],
     this.webAllowedHosts = const [],
+    this.fallbackReferer,
+    this.webHeaders = const <String, String>{},
+    this.webBaseHost,
+    this.webBaseOrigin,
     this.sourceId,
     this.iwaraRelayTemplate,
     this.orientationMode,
@@ -50,6 +54,21 @@ class VideoPlaybackLaunchRequest {
   final List<String> webSourceHostKeywords;
   final List<String> extraAdHosts;
   final List<String> webAllowedHosts;
+
+  /// Chapter `Referer` (`ChapterData.videoReferer`) for the Web Page
+  /// fallback page; wins over any per-stream referer on a Web Page hop.
+  final String? fallbackReferer;
+
+  /// Sanitized `network.headers` forwarded to the WebView fallback load.
+  final Map<String, String> webHeaders;
+
+  /// Strictly sanitized source `baseUrl` host; cookies are only ever
+  /// applied natively when the Web Page target matches this host.
+  final String? webBaseHost;
+
+  /// Configured source base origin (`scheme://host[:port]`); native
+  /// header forwarding compares scheme+port against this origin.
+  final String? webBaseOrigin;
 
   /// Owning source ID (`iwara`/`iwaraai`): lets the native player scope
   /// its range transport to Iwara even for non-iwara-host URLs.

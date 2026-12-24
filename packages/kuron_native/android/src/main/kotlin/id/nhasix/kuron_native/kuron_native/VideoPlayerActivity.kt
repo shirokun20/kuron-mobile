@@ -36,6 +36,7 @@ import android.webkit.JavascriptInterface
 import android.webkit.WebChromeClient
 import android.webkit.WebResourceRequest
 import android.webkit.WebResourceResponse
+import android.webkit.WebSettings
 import android.webkit.WebView
 import android.webkit.WebViewClient
 import android.content.res.ColorStateList
@@ -98,6 +99,21 @@ class VideoPlayerActivity : AppCompatActivity() {
         const val EXTRA_WEB_SOURCE_HOST_KEYWORDS = "extra_web_source_host_keywords"
         const val EXTRA_EXTRA_AD_HOSTS = "extra_extra_ad_hosts"
         const val EXTRA_WEB_ALLOWED_HOSTS = "extra_web_allowed_hosts"
+        const val EXTRA_WEB_HEADERS = "extra_web_headers"
+        const val EXTRA_WEB_BASE_HOST = "extra_web_base_host"
+
+        /**
+         * Configured source base origin (`scheme://host[:port]`). Scheme
+         * and effective port for header forwarding are compared against
+         * THIS origin — never against a chapter referer.
+         */
+        const val EXTRA_WEB_BASE_ORIGIN = "extra_web_base_origin"
+
+        /**
+         * Web-only chapter `Referer` for fallback hops. Always distinct
+         * from [EXTRA_REFERER], which is the native stream's own referer.
+         */
+        const val EXTRA_FALLBACK_REFERER = "extra_fallback_referer"
         const val EXTRA_ORIENTATION_MODE = "extra_orientation_mode"
 
         // Item 208 — active Dart theme colors (opaque ARGB ints), written by
@@ -134,6 +150,7 @@ class VideoPlayerActivity : AppCompatActivity() {
         private const val STATE_LAST_COMPLETED = "state_last_completed"
         private const val STATE_NEXT_SEQ = "state_next_seq"
         private const val STATE_STALL_EXCLUDED = "state_stall_excluded"
+        private const val STATE_FALLBACK_REFERER = "state_fallback_referer"
         private const val STATE_ORIENTATION_LOCKED = "state_orientation_locked"
         private const val STATE_ORIENTATION_MODE_OVERRIDE = "state_orientation_mode_override"
         private const val PROGRESS_INTERVAL_MS = 15_000L
@@ -581,12 +598,285 @@ class VideoPlayerActivity : AppCompatActivity() {
             val src = escapeHtmlAttribute(embedUrl)
             return "<!DOCTYPE html><html><head>" +
                 "<meta name=\"viewport\" content=\"width=device-width,initial-scale=1\">" +
+                "<meta name=\"referrer\" content=\"origin\">" +
                 "<style>html,body{margin:0;padding:0;height:100%;background:#000;overflow:hidden}" +
                 "iframe{position:fixed;inset:0;width:100vw;height:100vh;border:0}</style>" +
                 "</head><body>" +
                 "<iframe src=\"$src\" allowfullscreen " +
                 "allow=\"autoplay; fullscreen; encrypted-media\" frameborder=\"0\">" +
                 "</iframe></body></html>"
+        }
+
+        /** True only for parseable absolute `http`/`https` URLs with a host. */
+        internal fun isHttpUrl(url: String?): Boolean {
+            val trimmed = url?.trim().orEmpty()
+            if (trimmed.isEmpty()) return false
+            val uri = runCatching { java.net.URI(trimmed) }.getOrNull() ?: return false
+            val scheme = uri.scheme?.lowercase().orEmpty()
+            if (scheme != "http" && scheme != "https") return false
+            if (uri.userInfo != null) return false
+            return !uri.host.isNullOrBlank()
+        }
+
+        /**
+         * Canonical self-comparison key: lowercase scheme/host, default
+         * ports (`:80` http / `:443` https) dropped, trailing slashes on
+         * the path ignored. Two URLs that canonicalize alike are the
+         * same page for self-referer purposes.
+         */
+        private fun canonicalUrlKey(uri: java.net.URI): String {
+            val scheme = uri.scheme?.lowercase().orEmpty()
+            val host = uri.host?.lowercase().orEmpty()
+            val port = uri.port
+            val isDefaultPort = (scheme == "http" && port == 80) ||
+                (scheme == "https" && port == 443)
+            val portPart = if (port == -1 || isDefaultPort) "" else ":$port"
+            val path = uri.rawPath.orEmpty().trimEnd('/')
+            val query = uri.rawQuery?.let { "?$it" }.orEmpty()
+            return "$scheme://$host$portPart$path$query"
+        }
+
+        /**
+         * A usable Web Page `Referer`: valid http(s) URL that is not a
+         * canonical self-referer of the target. A chapter referer on the
+         * same host but a different page stays valid.
+         */
+        internal fun isValidWebReferer(referer: String?, url: String): Boolean {
+            val ref = referer?.trim().orEmpty()
+            if (!isHttpUrl(ref)) return false
+            val refUri = runCatching { java.net.URI(ref) }.getOrNull() ?: return false
+            val urlUri = runCatching { java.net.URI(url.trim()) }.getOrNull() ?: return false
+            if (!urlUri.host.isNullOrBlank() &&
+                canonicalUrlKey(refUri) == canonicalUrlKey(urlUri)
+            ) {
+                return false
+            }
+            return true
+        }
+
+        /**
+         * Chapter `Referer` wins on every Web Page hop when valid;
+         * otherwise the caller's explicit referer is the legacy fallback,
+         * again only when valid and non-self. Hotlink-protected embeds
+         * validate the framing chapter page, while a native stream's own
+         * referer (or the page URL used as its own referer) bounces to a
+         * landing page. Pure — unit-testable.
+         */
+        internal fun resolveWebFallbackReferer(
+            chapterReferer: String?,
+            explicitReferer: String?,
+            url: String,
+        ): String? {
+            if (isValidWebReferer(chapterReferer, url)) return chapterReferer?.trim()
+            if (isValidWebReferer(explicitReferer, url)) return explicitReferer?.trim()
+            return null
+        }
+
+        /** True for dotted-quad IPv4 or any IPv6 literal (contains `:`). */
+        private fun isIpHost(host: String): Boolean {
+            if (host.contains(':')) return true
+            return Regex("^\\d{1,3}(\\.\\d{1,3}){3}$").matches(host)
+        }
+
+        /**
+         * Strict source-host binding: exact lowercase match, or a proper
+         * subdomain of the source host (`cdn.example.com` under
+         * `example.com`). IP literals match exactly only — never by
+         * suffix. Sibling subdomains and shared multi-part TLDs
+         * (`a.co.uk` vs `b.co.uk`) are NOT the same source host. Blank
+         * input fails closed. Pure.
+         */
+        internal fun isSameSourceHost(targetHost: String?, sourceHost: String?): Boolean {
+            val target = targetHost?.trim()?.lowercase()?.trim('.').orEmpty()
+            val source = sourceHost?.trim()?.lowercase()?.trim('.').orEmpty()
+            if (target.isEmpty() || source.isEmpty()) return false
+            if (target == source) return true
+            if (isIpHost(target) || isIpHost(source)) return false
+            return target.endsWith(".$source")
+        }
+
+        /**
+         * Cookie pairs allowed for [targetHost]: the validated configured
+         * `Cookie` pairs, but only when the target strictly matches the
+         * source `baseUrl` host ([webBaseHost]). There is deliberately no
+         * referer-based fallback authority — a null/empty base host
+         * suppresses cookies entirely. Pure.
+         */
+        internal fun acceptedCookiePairs(
+            webHeaders: Map<String, String>,
+            entryHeaders: Map<String, String>,
+            targetHost: String?,
+            webBaseHost: String?,
+        ): List<String> {
+            if (!isSameSourceHost(targetHost, webBaseHost)) return emptyList()
+            return parseCookiePairs(webCookieHeader(webHeaders, entryHeaders))
+        }
+
+        /** Effective port of a parsed http(s) URI (explicit, else 80/443). */
+        private fun effectivePort(uri: java.net.URI): Int {
+            if (uri.port != -1) return uri.port
+            return if (uri.scheme?.lowercase() == "https") 443 else 80
+        }
+
+        /**
+         * Headers for a Web Page load: only on the source's own ORIGIN —
+         * strict host policy ([isSameSourceHost] vs `webBaseHost`) AND the
+         * configured source base origin's scheme/port (`baseOrigin`,
+         * from the configured `baseUrl`): scheme must match exactly
+         * (no downgrade, no cross-scheme) and the effective port must
+         * match (80/443 defaults, explicit otherwise). A chapter
+         * referer is never the authority here.
+         * Everything else — third-party origins, downgrades, port
+         * mismatches — receives ONLY the resolved `Referer`; arbitrary
+         * source-wide custom headers never cross. Pure.
+         */
+        internal fun webFallbackHeadersForTarget(
+            webHeaders: Map<String, String>,
+            entryHeaders: Map<String, String>,
+            referer: String?,
+            targetUrl: String?,
+            webBaseHost: String?,
+            baseOrigin: String?,
+        ): Map<String, String> {
+            val targetUri = targetUrl?.trim()?.takeIf { isHttpUrl(it) }
+                ?.let { runCatching { java.net.URI(it) }.getOrNull() }
+            val baseUri = baseOrigin?.trim()?.takeIf { isHttpUrl(it) }
+                ?.let { runCatching { java.net.URI(it) }.getOrNull() }
+            val sameOrigin = targetUri != null && baseUri != null &&
+                isSameSourceHost(targetUri.host, webBaseHost) &&
+                targetUri.scheme?.lowercase() == baseUri.scheme?.lowercase() &&
+                effectivePort(targetUri) == effectivePort(baseUri)
+            if (sameOrigin) {
+                return buildWebFallbackHeaders(webHeaders, entryHeaders, referer)
+            }
+            val ref = referer?.trim().orEmpty()
+            if (ref.isEmpty() || ref.any { it == '\r' || it == '\n' }) return emptyMap()
+            return mapOf("Referer" to ref)
+        }
+
+        /**
+         * Splits a raw `Cookie` header into validated `name=value` pairs.
+         * Pairs without `=`, with blank/control-char names, or with
+         * control-char values are dropped — the result is safe to hand to
+         * `CookieManager.setCookie` one pair at a time. Pure.
+         */
+        internal fun parseCookiePairs(header: String?): List<String> {
+            val raw = header?.trim().orEmpty()
+            if (raw.isEmpty()) return emptyList()
+            val nameToken = Regex("^[!#\$%&'*+\\-.^_`|~0-9A-Za-z]+$")
+            return raw.split(';').mapNotNull { part ->
+                val pair = part.trim()
+                val eq = pair.indexOf('=')
+                if (eq <= 0) return@mapNotNull null
+                val name = pair.substring(0, eq).trim()
+                val value = pair.substring(eq + 1).trim()
+                if (!nameToken.matches(name)) return@mapNotNull null
+                if (value.any { it.code < 0x20 || it.code == 0x7F }) return@mapNotNull null
+                "$name=$value"
+            }
+        }
+
+        /**
+         * Base URL for the iframe wrapper shell: the valid chapter
+         * referer's origin when present (so the iframe's document
+         * Referer, via the shell's `referrer=origin` policy, is the
+         * chapter origin hotlink hosts validate), else the embed's own
+         * origin. Pure.
+         */
+        internal fun wrapperBaseUrl(url: String, referer: String?): String {
+            val refOrigin = referer?.takeIf { isHttpUrl(it) }?.let { originOf(it) }.orEmpty()
+            return refOrigin.ifEmpty { originOf(url) }
+        }
+
+        /** One sanitized header entry, or null when blank/injection-shaped. */
+        private fun sanitizeWebHeader(key: String, value: String): Pair<String, String>? {
+            val k = key.trim()
+            val v = value.trim()
+            if (k.isEmpty() || v.isEmpty()) return null
+            if (k.any { it == '\r' || it == '\n' || it == ':' || it.code < 0x20 || it.code == 0x7F }) return null
+            if (v.any { it == '\r' || it == '\n' || it.code < 0x20 || it.code == 0x7F }) return null
+            return k to v
+        }
+
+        /**
+         * Headers for the WebView fallback initial load: configured
+         * `network.headers` first, per-entry headers overlay, resolved
+         * `Referer` last. `User-Agent` is applied via settings (not a load
+         * header), `Cookie` via `CookieManager` (domain-scoped), and
+         * `Authorization`/`Host` are never forwarded — the WebView must not
+         * leak credentials or forge hosts on navigations. Pure.
+         */
+        internal fun buildWebFallbackHeaders(
+            webHeaders: Map<String, String>,
+            entryHeaders: Map<String, String>,
+            referer: String?,
+        ): Map<String, String> {
+            val out = LinkedHashMap<String, String>()
+            fun applyAll(source: Map<String, String>) {
+                for ((key, value) in source) {
+                    val (k, v) = sanitizeWebHeader(key, value) ?: continue
+                    when {
+                        k.equals("User-Agent", ignoreCase = true) -> Unit
+                        k.equals("Referer", ignoreCase = true) -> Unit
+                        k.equals("Referrer", ignoreCase = true) -> Unit
+                        k.equals("Cookie", ignoreCase = true) -> Unit
+                        k.equals("Authorization", ignoreCase = true) -> Unit
+                        k.equals("Proxy-Authorization", ignoreCase = true) -> Unit
+                        k.equals("Host", ignoreCase = true) -> Unit
+                        k.equals("Content-Length", ignoreCase = true) -> Unit
+                        k.equals("Connection", ignoreCase = true) -> Unit
+                        else -> {
+                            // Case-insensitive overlay: an entry header
+                            // replaces any configured header with the same
+                            // name regardless of casing (no duplicates).
+                            out.keys.filter { it.equals(k, ignoreCase = true) }
+                                .toList().forEach { out.remove(it) }
+                            out[k] = v
+                        }
+                    }
+                }
+            }
+            applyAll(webHeaders)
+            applyAll(entryHeaders)
+            val ref = referer?.trim().orEmpty()
+            if (ref.isNotEmpty() && ref.none { it == '\r' || it == '\n' }) {
+                out["Referer"] = ref
+            }
+            return out
+        }
+
+        /** Custom `User-Agent` (entry headers win over configured ones). */
+        internal fun webUserAgent(
+            webHeaders: Map<String, String>,
+            entryHeaders: Map<String, String>,
+        ): String? {
+            fun find(source: Map<String, String>): String? =
+                source.entries.firstOrNull { it.key.trim().equals("User-Agent", ignoreCase = true) }
+                    ?.let { sanitizeWebHeader(it.key, it.value)?.second }
+            return find(entryHeaders) ?: find(webHeaders)
+        }
+
+        /** `Cookie` header value (entry headers win), for `CookieManager`. */
+        internal fun webCookieHeader(
+            webHeaders: Map<String, String>,
+            entryHeaders: Map<String, String>,
+        ): String? {
+            fun find(source: Map<String, String>): String? =
+                source.entries.firstOrNull { it.key.trim().equals("Cookie", ignoreCase = true) }
+                    ?.let { sanitizeWebHeader(it.key, it.value)?.second }
+            return find(entryHeaders) ?: find(webHeaders)
+        }
+
+        /** Rebuilds the header map from flattened key,value pairs. */
+        internal fun parseWebHeaders(flat: List<String>?): Map<String, String> {
+            if (flat.isNullOrEmpty()) return emptyMap()
+            val out = LinkedHashMap<String, String>()
+            var i = 0
+            while (i + 1 < flat.size) {
+                sanitizeWebHeader(flat[i], flat[i + 1])?.let { (k, v) -> out[k] = v }
+                i += 2
+            }
+            return out
         }
 
         /**
@@ -944,6 +1234,32 @@ class VideoPlayerActivity : AppCompatActivity() {
             .orEmpty()
     }
 
+    /** Sanitized `network.headers` for the Web Page fallback initial load. */
+    private val webHeaders: Map<String, String> by lazy {
+        parseWebHeaders(intent.getStringArrayListExtra(EXTRA_WEB_HEADERS))
+    }
+
+    /** Chapter `Referer` for Web Page hops (session value, else legacy). */
+    private var fallbackReferer: String? = null
+
+    /**
+     * Strictly sanitized source `baseUrl` host from the launch intent.
+     * A configured `Cookie` is only ever applied when the Web Page target
+     * host matches this host (exact/subdomain/registrable domain).
+     */
+    private val webBaseHost: String? by lazy {
+        intent.getStringExtra(EXTRA_WEB_BASE_HOST)?.trim()?.lowercase()
+            ?.takeIf { it.isNotEmpty() }
+    }
+
+    /** Configured source base origin; sole scheme/port authority. */
+    private val webBaseOrigin: String? by lazy {
+        intent.getStringExtra(EXTRA_WEB_BASE_ORIGIN)?.trim()?.takeIf { it.isNotEmpty() }
+    }
+
+    /** Stock WebView UA captured at creation; restored when a hop has none. */
+    private var defaultUserAgent: String? = null
+
     private var sources: List<VideoStreamEntry> = emptyList()
     private var webSources: List<WebSourceOption> = emptyList()
     private var fallbackPageUrl: String? = null
@@ -1030,6 +1346,8 @@ class VideoPlayerActivity : AppCompatActivity() {
         if (session != null) {
             sources = session.sources
             fallbackPageUrl = session.fallbackPageUrl
+            fallbackReferer = session.fallbackReferer
+                ?.trim()?.takeIf { it.isNotEmpty() }
             playlistSourceId = session.sourceId?.trim()?.takeIf { it.isNotEmpty() }
             currentSource = sources.firstOrNull { it.id == session.selectedSourceId }
                 ?: sources.firstOrNull()
@@ -1049,6 +1367,12 @@ class VideoPlayerActivity : AppCompatActivity() {
             )
             sources = listOf(entry)
             currentSource = entry
+            // Web-only fallback referer stays distinct from the native
+            // stream referer above (entry.referer / EXTRA_REFERER); the
+            // legacy stream referer is only its last-resort fallback.
+            fallbackReferer = intent.getStringExtra(EXTRA_FALLBACK_REFERER)
+                ?.trim()?.takeIf { it.isNotEmpty() }
+                ?: legacyReferer?.trim()?.takeIf { it.isNotEmpty() }
         }
 
         if (currentSource == null && fallbackPageUrl.isNullOrBlank()) {
@@ -1167,6 +1491,12 @@ class VideoPlayerActivity : AppCompatActivity() {
             lastValidDurationMs = if (savedDur > 0L) savedDur else null
             lastValidCompleted = savedInstanceState.getBoolean(STATE_LAST_COMPLETED, false)
             nextSequence = savedInstanceState.getLong(STATE_NEXT_SEQ, 1L)
+            // Session values survive recreation via the store; the bundle
+            // value is the belt-and-braces when the store entry is gone.
+            if (fallbackReferer.isNullOrBlank()) {
+                fallbackReferer = savedInstanceState.getString(STATE_FALLBACK_REFERER)
+                    ?.trim()?.takeIf { it.isNotEmpty() }
+            }
         }
 
         val initial = currentSource
@@ -1175,7 +1505,7 @@ class VideoPlayerActivity : AppCompatActivity() {
             playNativeSource(initial, resumePositionMs = resumeMs, playWhenReady = true)
         } else {
             val targetUrl = initial?.url ?: fallbackPageUrl.orEmpty()
-            openWebFallback(targetUrl, initial?.referer ?: legacyReferer)
+            openWebFallback(targetUrl, initial?.referer, initial?.headers ?: emptyMap())
         }
 
         // Item 107 cold-start landscape/tablet: onConfigurationChanged never
@@ -1355,9 +1685,9 @@ class VideoPlayerActivity : AppCompatActivity() {
                             "Stream unavailable, opening web player",
                             Toast.LENGTH_SHORT,
                         ).show()
-                        // The fallback page's own URL is the Referer: never
-                        // leak another tab's referer into this request.
-                        openWebFallback(nextFallback, nextFallback)
+                        // Chapter Referer (resolved inside), never the
+                        // page URL as its own referer.
+                        openWebFallback(nextFallback, null)
                     } else {
                         Toast.makeText(
                             this@VideoPlayerActivity,
@@ -1577,12 +1907,22 @@ class VideoPlayerActivity : AppCompatActivity() {
         if (target.isNativePlayable) {
             playNativeSource(target, confirmedPositionMs, wasPlaying)
         } else {
-            openWebFallback(target.url, target.referer ?: target.url)
+            openWebFallback(target.url, target.referer, target.headers)
         }
     }
 
     @SuppressLint("SetJavaScriptEnabled", "ClickableViewAccessibility")
-    private fun openWebFallback(url: String, ref: String?) {
+    private fun openWebFallback(
+        url: String,
+        ref: String?,
+        headers: Map<String, String> = emptyMap(),
+    ) {
+        // Only http(s) pages may load in the WebView fallback — never
+        // javascript:/file:/content: or other schemes from a source list.
+        if (!isHttpUrl(url)) {
+            Toast.makeText(this, "Unsupported URL", Toast.LENGTH_SHORT).show()
+            return
+        }
         // A stall HOP_FALLBACK (or any error/user hop to the WebView) must
         // not leave the blocked native chunk calls running: cancel them now
         // instead of dripping in the background while the WebView plays.
@@ -1607,7 +1947,18 @@ class VideoPlayerActivity : AppCompatActivity() {
         sourcesChip?.visibility = View.GONE
         val ytLoad = resolveYouTubeEmbedLoad(url)
         val effectiveUrl = ytLoad?.url ?: url
-        val effectiveRef = ytLoad?.referer ?: ref
+        // Chapter Referer wins; a per-entry referer is used only when no
+        // chapter referer was supplied. A self-referer is discarded.
+        val resolvedRef = resolveWebFallbackReferer(fallbackReferer, ref, url)
+        val effectiveRef = ytLoad?.referer ?: resolvedRef
+        // Source-wide custom headers only ever ride on the source's own
+        // host; third-party embed origins receive the Referer only.
+        val effectiveTargetHost = runCatching { java.net.URI(effectiveUrl).host }
+            .getOrNull()?.lowercase()
+        val effectiveHeaders = webFallbackHeadersForTarget(
+            webHeaders, headers, effectiveRef, effectiveUrl, webBaseHost,
+            webBaseOrigin,
+        )
         webSources = emptyList()
         activeWebPageUrl = effectiveUrl
         refreshQualityMenu()
@@ -1641,12 +1992,47 @@ class VideoPlayerActivity : AppCompatActivity() {
                 mediaPlaybackRequiresUserGesture = false
                 setSupportMultipleWindows(true)
                 javaScriptCanOpenWindowsAutomatically = false
+                // Embeds commonly mix HTTPS pages with HTTP subresources;
+                // COMPATIBILITY keeps blocking the active mixed content
+                // HTTPS pages must block while letting passive subresources
+                // load. Never ALWAYS_ALLOW.
+                mixedContentMode = WebSettings.MIXED_CONTENT_COMPATIBILITY_MODE
                 userAgentString = userAgentString.replace("; wv", "")
+                defaultUserAgent = userAgentString
             }
         }.also {
             root.addView(it, 0)
             it.setPadding(0, 0, 0, barPadding[3])
             webView = it
+        }
+        // Desktop UA from `network.headers` / the entry wins; otherwise the
+        // stock WebView UA captured at creation is restored so a previous
+        // hop's custom UA never leaks into an unrelated page (including
+        // WebView-to-WebView switches on the reused instance).
+        // The stock UA is captured exactly once, at WebView creation
+        // (before any custom UA can be applied) — it is never re-captured
+        // here, so a stale custom UA can never become the "stock" value.
+        val customUa = webUserAgent(webHeaders, headers)
+        if (customUa != null) {
+            wv.settings.userAgentString = customUa
+        } else {
+            defaultUserAgent?.let { wv.settings.userAgentString = it }
+        }
+        // Cookie rides via the domain-scoped jar, never as a load header —
+        // and only ever to the strict `baseUrl` host (`webBaseHost` is the
+        // sole authority; null/empty suppresses cookies entirely). Each
+        // validated pair is set individually; the raw `Cookie:` header is
+        // never passed through.
+        val secureSuffix = if (effectiveUrl.startsWith("https://", ignoreCase = true)) {
+            "; Secure"
+        } else {
+            ""
+        }
+        val cookieManager = CookieManager.getInstance()
+        for (pair in acceptedCookiePairs(
+            webHeaders, headers, effectiveTargetHost, webBaseHost,
+        )) {
+            cookieManager.setCookie(effectiveUrl, pair + secureSuffix)
         }
         wv.visibility = View.VISIBLE
         // Tap the page to toggle the chrome, the way Media3's player surface
@@ -1836,10 +2222,13 @@ class VideoPlayerActivity : AppCompatActivity() {
             // Frame-busting embed (LK21 `player.abyssplayer.com` redirects a
             // top-level load to `https://abyss.to/`): host it inside a
             // same-origin wrapper page so `top.location !== self.location`
-            // and the guard never fires. `loadDataWithBaseURL` sends no
-            // Referer for the iframe, but the wrapper's base URL keeps the
-            // embed's origin intact for its own subresource/doc requests.
-            val baseUrl = originOf(effectiveUrl).ifEmpty { null }
+            // and the guard never fires. `loadDataWithBaseURL` cannot send
+            // arbitrary request headers (UA/cookies above are already
+            // applied WebView-wide), so the shell's `<meta name="referrer"
+            // content="origin">` lets the iframe present the wrapper base
+            // origin (chapter referer origin when valid, else the embed's
+            // own) as its Referer.
+            val baseUrl = wrapperBaseUrl(effectiveUrl, effectiveRef).ifEmpty { null }
             wv.loadDataWithBaseURL(
                 baseUrl,
                 buildEmbedIframeShell(effectiveUrl),
@@ -1847,10 +2236,10 @@ class VideoPlayerActivity : AppCompatActivity() {
                 "utf-8",
                 null,
             )
-        } else if (effectiveRef.isNullOrBlank()) {
+        } else if (effectiveHeaders.isEmpty()) {
             wv.loadUrl(effectiveUrl)
         } else {
-            wv.loadUrl(effectiveUrl, mapOf("Referer" to effectiveRef))
+            wv.loadUrl(effectiveUrl, effectiveHeaders)
         }
     }
 
@@ -2305,9 +2694,15 @@ class VideoPlayerActivity : AppCompatActivity() {
             if (activeWebPageUrl != null && activeWebPageUrl == fb) {
                 checkedIndex = options.size
             }
-            // Chapter Referer, not self-referer: hotlink-protected embeds
-            // validate the framing page, and the fallback page is the embed.
-            val fbRef = currentSource?.referer?.takeIf { it.isNotBlank() } ?: fb
+            // Chapter Referer wins over the current native stream's
+            // referer and over any self-referer: hotlink-protected embeds
+            // validate the framing chapter page, and the fallback page is
+            // the embed. The stream referer below is only a legacy fallback.
+            // Valid chapter referer wins; the current stream's referer is
+            // only the legacy fallback when the chapter one is absent or
+            // invalid/self.
+            val fbRef = resolveWebFallbackReferer(fallbackReferer, null, fb)
+                ?: resolveWebFallbackReferer(currentSource?.referer, null, fb)
             options.add("Web Page" to { openWebFallback(fb, fbRef) })
         }
         if (options.isEmpty()) return
@@ -2606,6 +3001,8 @@ class VideoPlayerActivity : AppCompatActivity() {
             webProgressBar = null
         }
         val wv = webView ?: return
+        // Never leak a hop's custom UA into a later WebView lifecycle.
+        defaultUserAgent?.let { wv.settings.userAgentString = it }
         wv.stopLoading()
         root.removeView(wv)
         wv.destroy()
@@ -2754,6 +3151,7 @@ class VideoPlayerActivity : AppCompatActivity() {
         outState.putBoolean(STATE_LAST_COMPLETED, lastValidCompleted)
         outState.putLong(STATE_NEXT_SEQ, nextSequence)
         outState.putStringArrayList(STATE_STALL_EXCLUDED, ArrayList(stallExcludedHosts))
+        outState.putString(STATE_FALLBACK_REFERER, fallbackReferer)
     }
 
     override fun onPause() {
@@ -2973,9 +3371,9 @@ class VideoPlayerActivity : AppCompatActivity() {
                     getString(R.string.video_stall_reconnecting),
                     Toast.LENGTH_SHORT,
                 ).show()
-                // The fallback page's own URL is the Referer: never leak
-                // another tab's referer into this request.
-                openWebFallback(fallback!!, fallback)
+                // Chapter Referer (resolved inside), never the
+                // page URL as its own referer.
+                openWebFallback(fallback!!, null)
                 stallWatchdog.onRecoveryIssued(null)
             }
             StalledPlaybackWatchdog.StallAction.MANUAL -> {

@@ -493,6 +493,9 @@ class WebPlayerConfig {
     this.sourceHostKeywords = const <String>[],
     this.extraAdHosts = const <String>[],
     this.webAllowedHosts = const <String>[],
+    this.webHeaders = const <String, String>{},
+    this.webBaseHost,
+    this.webBaseOrigin,
   });
 
   final String? sourceStripSelector;
@@ -501,55 +504,137 @@ class WebPlayerConfig {
 
   /// Extra hosts permitted in the `VideoPlayerActivity` WebView fallback
   /// (e.g. `abyss.to`, `iamcdn.net`, `acek-cdn.com`), read from
-  /// `reader.video.allowedHosts` alongside the sniff gate.
+  /// `reader.video.allowedHosts` alongside the sniff gate and merged with
+  /// `network.allowedHosts` (rotated/CDN hosts declared there must work in
+  /// Web Page mode too, not only in the sniff gate). `extraAdHosts` still
+  /// wins over this list on the native side.
   final List<String> webAllowedHosts;
 
-  static WebPlayerConfig fromRawConfig(Map<String, dynamic>? rawConfig) {
-    final scraper = rawConfig?['scraper'];
-    if (scraper is! Map) return const WebPlayerConfig();
-    final selectors = scraper['selectors'];
-    if (selectors is! Map) return const WebPlayerConfig();
-    final reader = selectors['reader'];
-    if (reader is! Map) return const WebPlayerConfig();
-    final video = reader['video'];
-    if (video is! Map) return const WebPlayerConfig();
+  /// Sanitized `network.headers` (e.g. desktop `User-Agent`, `Cookie`)
+  /// forwarded to the WebView fallback initial load. Blank/control-char
+  /// entries are dropped here and again natively (defense in depth).
+  final Map<String, String> webHeaders;
 
-    final rawSelector = video['webSourceStripSelector'];
+  /// Strictly sanitized `baseUrl` host. The native Web Page fallback only
+  /// ever applies a configured `Cookie` when the target host matches this
+  /// (or its registrable domain) — never to arbitrary embed origins.
+  /// Null when `baseUrl` is absent or its host fails strict validation.
+  final String? webBaseHost;
+
+  /// Configured source base ORIGIN (`scheme://host[:port]`) derived from
+  /// `baseUrl`. The native Web Page fallback compares scheme+effective
+  /// port against this origin — never against a chapter `Referer`, so a
+  /// referer on a non-default port can never widen the authority of the
+  /// configured source. Null when `baseUrl` is absent/malformed/non-http(s).
+  final String? webBaseOrigin;
+
+  static WebPlayerConfig fromRawConfig(Map<String, dynamic>? rawConfig) {
+    // `network.*` is read independently of the video block: a source with
+    // no `reader.video` section can still declare rotated CDN hosts and
+    // request headers that Web Page mode must honor.
+    final network = rawConfig?['network'];
+    final networkMap = network is Map ? network : null;
+    final networkHosts = _hostList(networkMap?['allowedHosts']);
+    final headers = _headerMap(networkMap?['headers']);
+
+    final scraper = rawConfig?['scraper'];
+    final selectors = scraper is Map ? scraper['selectors'] : null;
+    final reader = selectors is Map ? selectors['reader'] : null;
+    final videoRaw = reader is Map ? reader['video'] : null;
+    final video = videoRaw is Map ? videoRaw : null;
+
+    final rawSelector = video?['webSourceStripSelector'];
     final stripSelector = rawSelector is String && rawSelector.trim().isNotEmpty
         ? rawSelector.trim()
         : null;
 
     // The WebView fallback allow-list merges every video-host signal: the
     // sniff gate (`allowedHosts`), the confirmed embed family (`embedHosts`,
-    // e.g. `player.abyssplayer.com`), and the source's own first-party host
-    // from `baseUrl` — so chapter-page navigations are never ad-blocked.
+    // e.g. `player.abyssplayer.com`), `network.allowedHosts`, and the
+    // source's own first-party host from `baseUrl` — so chapter-page
+    // navigations are never ad-blocked.
     final mergedHosts = _hostList([
-      ..._stringList(video['allowedHosts']),
-      ..._stringList(video['embedHosts']),
+      ..._stringList(video?['allowedHosts']),
+      ..._stringList(video?['embedHosts']),
+      ...networkHosts,
     ]);
-    final baseHost =
-        Uri.tryParse(rawConfig?['baseUrl']?.toString() ?? '')?.host
-            .trim()
-            .toLowerCase() ??
-        '';
+    // `baseUrl` is a URL by definition, so its host is extracted first and
+    // then held to the same strict bare-host validation as every other
+    // allow-list entry — a malformed host never truncates into a partial
+    // (and possibly attacker-chosen) suffix.
+    final baseUri = Uri.tryParse(rawConfig?['baseUrl']?.toString() ?? '');
+    final baseHost = _sanitizeHost(baseUri?.host ?? '') ?? '';
+    final baseScheme = baseUri?.scheme.toLowerCase() ?? '';
+    final baseOrigin =
+        (baseScheme == 'http' || baseScheme == 'https') &&
+            baseHost.isNotEmpty &&
+            (baseUri?.userInfo.isEmpty ?? true)
+        ? '$baseScheme://$baseHost'
+              '${baseUri!.hasPort && !((baseScheme == 'https' && baseUri.port == 443) || (baseScheme == 'http' && baseUri.port == 80)) ? ':${baseUri.port}' : ''}'
+        : null;
     if (baseHost.isNotEmpty && !mergedHosts.contains(baseHost)) {
       mergedHosts.add(baseHost);
     }
 
     return WebPlayerConfig(
       sourceStripSelector: stripSelector,
-      sourceHostKeywords: _stringList(video['webSourceHostKeywords']),
-      extraAdHosts: _stringList(video['extraAdHosts']),
+      sourceHostKeywords: _stringList(video?['webSourceHostKeywords']),
+      extraAdHosts: _stringList(video?['extraAdHosts']),
       webAllowedHosts: mergedHosts,
+      webHeaders: headers,
+      webBaseHost: baseHost.isNotEmpty ? baseHost : null,
+      webBaseOrigin: baseOrigin,
     );
   }
 
-  /// Lowercased host allow-list (`reader.video.allowedHosts`).
+  /// Lowercased bare-host allow-list. Only strictly valid bare hosts
+  /// survive (see [_sanitizeHost]); anything else is dropped whole.
   static List<String> _hostList(Object? raw) {
     final out = <String>[];
     for (final item in _stringList(raw)) {
-      final host = item.toLowerCase();
-      if (host.isNotEmpty && !out.contains(host)) out.add(host);
+      final host = _sanitizeHost(item);
+      if (host != null && !out.contains(host)) out.add(host);
+    }
+    return out;
+  }
+
+  /// Strict bare-host validation: returns the lowercased host, or null for
+  /// anything that is not a plain hostname — schemes (`://`), userinfo
+  /// (`@`), wildcards (`*`), backslashes, whitespace, path/query/fragment
+  /// or port delimiters, and invalid labels (empty, leading/trailing dot
+  /// or hyphen, underscores, >63 chars) are all rejected whole, never
+  /// truncated into a partial host.
+  static String? _sanitizeHost(String raw) {
+    final value = raw.trim().toLowerCase();
+    if (value.isEmpty || value.length > 253) return null;
+    if (value.contains('://') || RegExp(r'[@*\\/\s:?#\[\]_]').hasMatch(value)) {
+      return null;
+    }
+    for (final label in value.split('.')) {
+      if (label.isEmpty || label.length > 63) return null;
+      if (!RegExp(r'^[a-z0-9](?:[a-z0-9-]*[a-z0-9])?$').hasMatch(label)) {
+        return null;
+      }
+    }
+    return value;
+  }
+
+  /// Trimmed string headers; blank keys/values and any CR/LF (header
+  /// injection) are dropped.
+  static Map<String, String> _headerMap(Object? raw) {
+    if (raw is! Map) return const <String, String>{};
+    final out = <String, String>{};
+    for (final entry in raw.entries) {
+      final key = entry.key;
+      final value = entry.value;
+      if (key is! String || value is! String) continue;
+      final k = key.trim();
+      final v = value.trim();
+      if (k.isEmpty || v.isEmpty) continue;
+      if (k.contains(RegExp(r'[\r\n:]')) || v.contains(RegExp(r'[\r\n]'))) {
+        continue;
+      }
+      out[k] = v;
     }
     return out;
   }

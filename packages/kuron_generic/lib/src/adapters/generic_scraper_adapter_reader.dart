@@ -1717,7 +1717,12 @@ extension _GenericScraperReader on GenericScraperAdapter {
       // the page that framed them, so the chapter URL is the truthful default;
       // `reader.video.referer` overrides it when the site expects another origin.
       String? videoReferer;
-      if (videoUrls.isNotEmpty) {
+      // Structured-only/page-mode chapters carry `videoSources` (or a
+      // fallback page) without legacy `videoUrls`; they still need the
+      // chapter Referer for the Web Page hop.
+      if (videoUrls.isNotEmpty ||
+          videoSources.isNotEmpty ||
+          (fallbackPage != null && fallbackPage.isNotEmpty)) {
         if (declaredReferer != null && declaredReferer.isNotEmpty) {
           videoReferer = declaredReferer;
         } else {

@@ -8,7 +8,7 @@ import '../../domain/repositories/video_playback_repository.dart';
 /// `url_launcher`.
 class VideoPlaybackRepositoryImpl implements VideoPlaybackRepository {
   VideoPlaybackRepositoryImpl({KuronNative? kuronNative})
-      : _kuronNative = kuronNative ?? KuronNative.instance;
+    : _kuronNative = kuronNative ?? KuronNative.instance;
 
   final KuronNative _kuronNative;
 
@@ -57,6 +57,10 @@ class VideoPlaybackRepositoryImpl implements VideoPlaybackRepository {
       webSourceHostKeywords: request.webSourceHostKeywords,
       extraAdHosts: request.extraAdHosts,
       webAllowedHosts: request.webAllowedHosts,
+      fallbackReferer: request.fallbackReferer,
+      webHeaders: request.webHeaders,
+      webBaseHost: request.webBaseHost,
+      webBaseOrigin: request.webBaseOrigin,
       sourceId: request.sourceId,
       orientationMode: request.orientationMode,
       themeColors: request.themeColors,
@@ -79,6 +83,10 @@ class VideoPlaybackRepositoryImpl implements VideoPlaybackRepository {
       webSourceHostKeywords: request.webSourceHostKeywords,
       extraAdHosts: request.extraAdHosts,
       webAllowedHosts: request.webAllowedHosts,
+      fallbackReferer: request.fallbackReferer,
+      webHeaders: request.webHeaders,
+      webBaseHost: request.webBaseHost,
+      webBaseOrigin: request.webBaseOrigin,
       sourceId: request.sourceId,
       orientationMode: request.orientationMode,
       themeColors: request.themeColors,
@@ -115,13 +123,16 @@ class VideoPlaybackRepositoryImpl implements VideoPlaybackRepository {
     if (positionMs < 0) positionMs = 0;
 
     final rawDuration = raw['durationMs'];
-    final durationMs =
-        rawDuration is num && rawDuration.toInt() > 0 ? rawDuration.toInt() : null;
+    final durationMs = rawDuration is num && rawDuration.toInt() > 0
+        ? rawDuration.toInt()
+        : null;
     if (durationMs != null && positionMs > durationMs) {
       positionMs = durationMs;
     }
 
-    final completed = raw['completed'] is bool ? raw['completed'] as bool : false;
+    final completed = raw['completed'] is bool
+        ? raw['completed'] as bool
+        : false;
 
     return VideoProgressEvent(
       sessionId: rawSessionId,

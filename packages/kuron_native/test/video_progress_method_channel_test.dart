@@ -46,6 +46,10 @@ void main() {
       initialPositionMs: -50,
       selectedSourceId: 's1',
       fallbackPageUrl: 'https://example.com/watch',
+      fallbackReferer: 'https://example.com/watch/1',
+      webHeaders: const {'User-Agent': 'DesktopUA/1.0'},
+      webBaseHost: 'example.com',
+      webBaseOrigin: 'https://example.com',
       title: 'Episode 1',
     );
 
@@ -54,6 +58,10 @@ void main() {
     expect(args['sessionId'], 'sess-1');
     expect(args['initialPositionMs'], 0);
     expect(args['selectedSourceId'], 's1');
+    expect(args['fallbackReferer'], 'https://example.com/watch/1');
+    expect(args['webHeaders'], {'User-Agent': 'DesktopUA/1.0'});
+    expect(args['webBaseHost'], 'example.com');
+    expect(args['webBaseOrigin'], 'https://example.com');
     expect(result?['positionMs'], 734000);
     expect(result?['durationMs'], 1440000);
     expect(result?['completed'], false);

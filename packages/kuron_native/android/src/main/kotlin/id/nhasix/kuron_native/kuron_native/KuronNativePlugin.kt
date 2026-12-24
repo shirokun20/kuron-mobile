@@ -2562,7 +2562,11 @@ class KuronNativePlugin :
                 result.error("INVALID_ARGS", "URL is required", null)
                 return
             }
+            // Native stream referer and Web-only fallback referer stay in
+            // distinct extras/fields — never overwrite one with the other.
             val referer = call.argument<String>("referer")
+            val fallbackReferer = call.argument<String>("fallbackReferer")
+                ?.trim()?.takeIf { it.isNotEmpty() }
 
             val playerIntent = android.content.Intent(
                 context,
@@ -2579,6 +2583,12 @@ class KuronNativePlugin :
                     putExtra(
                         id.nhasix.kuron_native.kuron_native.VideoPlayerActivity.EXTRA_REFERER,
                         referer,
+                    )
+                }
+                if (!fallbackReferer.isNullOrBlank()) {
+                    putExtra(
+                        id.nhasix.kuron_native.kuron_native.VideoPlayerActivity.EXTRA_FALLBACK_REFERER,
+                        fallbackReferer,
                     )
                 }
                 call.argument<String>("title")?.let {
@@ -2631,6 +2641,8 @@ class KuronNativePlugin :
                     selectedSourceId = selectedId,
                     fallbackPageUrl = fallbackPageUrl,
                     sourceId = playlistSourceId,
+                    fallbackReferer = call.argument<String>("fallbackReferer")
+                        ?.trim()?.takeIf { it.isNotEmpty() },
                 )
             )
             val initialUrl = sources.firstOrNull { it.id == selectedId }?.url
@@ -2704,6 +2716,8 @@ class KuronNativePlugin :
                     trackingSessionId = sessionId,
                     initialPositionMs = initialPositionMs,
                     sourceId = call.argument<String>("sourceId")?.trim()?.takeIf { it.isNotEmpty() },
+                    fallbackReferer = call.argument<String>("fallbackReferer")
+                        ?.trim()?.takeIf { it.isNotEmpty() },
                 )
             )
             val initialUrl = sources.firstOrNull { it.id == selectedId }?.url
@@ -2807,6 +2821,37 @@ class KuronNativePlugin :
                     ArrayList(it),
                 )
             }
+        call.argument<String>("webBaseHost")?.trim()?.lowercase()
+            ?.takeIf { it.isNotEmpty() }
+            ?.let {
+                intent.putExtra(VideoPlayerActivity.EXTRA_WEB_BASE_HOST, it)
+            }
+        call.argument<String>("webBaseOrigin")?.trim()?.takeIf { it.isNotEmpty() }
+            ?.let {
+                intent.putExtra(VideoPlayerActivity.EXTRA_WEB_BASE_ORIGIN, it)
+            }
+        // Sanitized `network.headers` for the Web Page fallback initial
+        // load, flattened as key,value pairs. CR/LF and blank entries are
+        // dropped here and again in the activity (defense in depth).
+        val webHeaders = safeStringMapArg(call, "webHeaders")
+        if (webHeaders.isNotEmpty()) {
+            val flat = ArrayList<String>()
+            for ((key, value) in webHeaders) {
+                val k = key.trim()
+                val v = value.trim()
+                if (k.isEmpty() || v.isEmpty()) continue
+                if (k.contains('\r') || k.contains('\n') || k.contains(':')) continue
+                if (v.contains('\r') || v.contains('\n')) continue
+                flat.add(k)
+                flat.add(v)
+            }
+            if (flat.isNotEmpty()) {
+                intent.putStringArrayListExtra(
+                    VideoPlayerActivity.EXTRA_WEB_HEADERS,
+                    flat,
+                )
+            }
+        }
     }
 
     private fun handleOpenPdf(call: MethodCall, result: Result) {

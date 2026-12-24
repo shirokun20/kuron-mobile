@@ -6,22 +6,28 @@ import 'package:nhasixapp/data/repositories/video_playback_repository_impl.dart'
 import 'package:nhasixapp/domain/repositories/video_playback_repository.dart';
 
 class _CapturedLaunch {
-  _CapturedLaunch(
-      {required this.sources,
-      required this.sourceId,
-      required this.orientationMode});
+  _CapturedLaunch({
+    required this.sources,
+    required this.sourceId,
+    required this.orientationMode,
+    this.fallbackReferer,
+    this.webHeaders = const <String, String>{},
+    this.webBaseHost,
+  });
 
   final List<Map<String, dynamic>> sources;
   final String? sourceId;
   final String? orientationMode;
+  final String? fallbackReferer;
+  final Map<String, String> webHeaders;
+  final String? webBaseHost;
 }
 
 class _FakeKuronPlatform extends KuronNativePlatform {
   final List<_CapturedLaunch> tracked = [];
 
   @override
-  Stream<Map<String, dynamic>> get videoProgressEvents =>
-      const Stream.empty();
+  Stream<Map<String, dynamic>> get videoProgressEvents => const Stream.empty();
 
   @override
   Future<Map<String, dynamic>?> openTrackedVideoPlaylist({
@@ -38,12 +44,24 @@ class _FakeKuronPlatform extends KuronNativePlatform {
     List<String> webSourceHostKeywords = const [],
     List<String> extraAdHosts = const [],
     List<String> webAllowedHosts = const [],
+    String? fallbackReferer,
+    Map<String, String> webHeaders = const {},
+    String? webBaseHost,
+    String? webBaseOrigin,
     String? sourceId,
     String? orientationMode,
     Map<String, int>? themeColors,
   }) async {
-    tracked.add(_CapturedLaunch(
-        sources: sources, sourceId: sourceId, orientationMode: orientationMode));
+    tracked.add(
+      _CapturedLaunch(
+        sources: sources,
+        sourceId: sourceId,
+        orientationMode: orientationMode,
+        fallbackReferer: fallbackReferer,
+        webHeaders: webHeaders,
+        webBaseHost: webBaseHost,
+      ),
+    );
     return null;
   }
 }
@@ -66,13 +84,23 @@ void main() {
     };
   }
 
-  VideoPlaybackLaunchRequest request(String? template,
-      {String? orientationMode}) {
+  VideoPlaybackLaunchRequest request(
+    String? template, {
+    String? orientationMode,
+    String? fallbackReferer,
+    Map<String, String> webHeaders = const <String, String>{},
+    String? webBaseHost,
+    String? webBaseOrigin,
+  }) {
     return VideoPlaybackLaunchRequest(
       sessionId: 's1',
       sourceId: 'iwara',
       iwaraRelayTemplate: template,
       orientationMode: orientationMode,
+      fallbackReferer: fallbackReferer,
+      webHeaders: webHeaders,
+      webBaseHost: webBaseHost,
+      webBaseOrigin: webBaseOrigin,
       sources: [
         streamMap(view360),
         streamMap(viewSource),
@@ -146,6 +174,31 @@ void main() {
       fake.tracked.clear();
       await repo.openTrackedPlaylist(request(null));
       expect(fake.tracked.single.orientationMode, isNull);
+    },
+  );
+
+  test(
+    'forwards chapter fallbackReferer and webHeaders to the player',
+    () async {
+      final fake = _FakeKuronPlatform();
+      KuronNativePlatform.instance = fake;
+      final repo = VideoPlaybackRepositoryImpl();
+
+      await repo.openTrackedPlaylist(
+        request(
+          null,
+          fallbackReferer: 'https://chapter.example/watch/1',
+          webHeaders: const {'User-Agent': 'DesktopUA/1.0'},
+          webBaseHost: 'chapter.example',
+        ),
+      );
+
+      expect(
+        fake.tracked.single.fallbackReferer,
+        'https://chapter.example/watch/1',
+      );
+      expect(fake.tracked.single.webHeaders, {'User-Agent': 'DesktopUA/1.0'});
+      expect(fake.tracked.single.webBaseHost, 'chapter.example');
     },
   );
 }

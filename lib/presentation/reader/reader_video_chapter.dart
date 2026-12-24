@@ -110,6 +110,9 @@ Future<void> openChapterPlaylist(
   required List<VideoStreamSource> sources,
   int selectedIndex = 0,
   String? fallbackPageUrl,
+  // Chapter `Referer` for the Web Page fallback hop; when null the native
+  // player derives it from the selected source (legacy behavior).
+  String? fallbackReferer,
   String? title,
   WebPlayerConfig webPlayer = const WebPlayerConfig(),
   String? iwaraRelayTemplate,
@@ -162,6 +165,10 @@ Future<void> openChapterPlaylist(
       webSourceHostKeywords: webPlayer.sourceHostKeywords,
       extraAdHosts: webPlayer.extraAdHosts,
       webAllowedHosts: webPlayer.webAllowedHosts,
+      fallbackReferer: fallbackReferer,
+      webHeaders: webPlayer.webHeaders,
+      webBaseHost: webPlayer.webBaseHost,
+      webBaseOrigin: webPlayer.webBaseOrigin,
       sourceId: sourceId,
     );
   } catch (e) {
@@ -601,6 +608,7 @@ class _ReaderVideoChapterState extends State<ReaderVideoChapter> {
                   sources: sources,
                   selectedIndex: selected,
                   fallbackPageUrl: widget.chapterData.fallbackPageUrl,
+                  fallbackReferer: widget.chapterData.videoReferer,
                   title: widget.cubit.state.content?.title,
                   webPlayer: widget.cubit.webPlayerConfigFor(
                     widget.cubit.state.content?.sourceId,
@@ -871,6 +879,7 @@ class _ReaderVideoStripState extends State<ReaderVideoStrip> {
                   sources: sources,
                   selectedIndex: selected,
                   fallbackPageUrl: widget.chapterData.fallbackPageUrl,
+                  fallbackReferer: widget.chapterData.videoReferer,
                   title: widget.title,
                   webPlayer: widget.webPlayer,
                   iwaraRelayTemplate: iwaraRelayTemplateOf(context),

@@ -139,16 +139,19 @@ object AdBlocker {
             return true
         }
 
+        // Built-in ad hosts are never bypassed by allowedHosts: expanding
+        // the allow-list (e.g. with `network.allowedHosts`) must not
+        // resurrect a known ad domain that also happens to be listed.
+        if (STREAM_AD_HOSTS.any { d -> host == d || host.endsWith(".$d") }) {
+            return true
+        }
+
         // Honor allowedHosts bypass so the source's own domain/CDN is never blocked.
         val isAllowed = allowedHosts.any { raw ->
             val domain = raw.trim().lowercase().removePrefix(".")
             domain.isNotEmpty() && (host == domain || host.endsWith(".$domain"))
         }
         if (isAllowed) return false
-
-        if (STREAM_AD_HOSTS.any { d -> host == d || host.endsWith(".$d") }) {
-            return true
-        }
 
         val path = uri.path?.lowercase().orEmpty()
         if (

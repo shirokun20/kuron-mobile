@@ -635,5 +635,120 @@ void main() {
         'lk21layarkaca21.cam',
       ]);
     });
+
+    test('merges network.allowedHosts, sanitized and deduped', () {
+      remoteConfigService.registerSourceConfig('rotated', <String, dynamic>{
+        'source': 'rotated',
+        'version': '1.0.0',
+        'baseUrl': 'https://rotated.example',
+        'network': <String, dynamic>{
+          'allowedHosts': [
+            'CDN-Rotated.example',
+            'cdn-rotated.example',
+            'Edge.Example.com',
+            // Everything below is rejected whole by the strict sanitizer
+            // (never truncated into a partial host):
+            'https://evil.example:8443/path',
+            'user@evil2.example',
+            '*.wild.example',
+            'back\\slash.example',
+            'white space.example',
+            'under_score.example',
+            'trailingdot.example.',
+            '-lead.example',
+            'double..dot.example',
+            'good2.example',
+            '  ',
+            42,
+          ],
+          'headers': <String, dynamic>{
+            'User-Agent': ' DesktopUA/1.0 ',
+            'Cookie': 'dekstop=1',
+            'X-Blank': '  ',
+            'X-Bad': 'line1\nline2',
+            'X-Num': 7,
+          },
+        },
+        'scraper': <String, dynamic>{
+          'enabled': true,
+          'selectors': <String, dynamic>{
+            'reader': <String, dynamic>{
+              'video': <String, dynamic>{
+                'allowedHosts': ['abyss.to'],
+                'extraAdHosts': ['ads.example.com'],
+              },
+            },
+          },
+        },
+      });
+      final cfg = resolver.webPlayerConfigFor('rotated');
+      expect(cfg.webAllowedHosts, [
+        'abyss.to',
+        'cdn-rotated.example',
+        'edge.example.com',
+        'good2.example',
+        'rotated.example',
+      ]);
+      expect(cfg.webBaseHost, 'rotated.example');
+      expect(cfg.webBaseOrigin, 'https://rotated.example');
+      // extraAdHosts stays separate so the native ad check still wins.
+      expect(cfg.extraAdHosts, ['ads.example.com']);
+      expect(cfg.webHeaders, {
+        'User-Agent': 'DesktopUA/1.0',
+        'Cookie': 'dekstop=1',
+      });
+    });
+
+    test('network hosts/headers apply without a reader.video block', () {
+      remoteConfigService.registerSourceConfig('plainnet', <String, dynamic>{
+        'source': 'plainnet',
+        'version': '1.0.0',
+        'network': <String, dynamic>{
+          'allowedHosts': ['cdn.only.example'],
+          'headers': <String, dynamic>{'User-Agent': 'DesktopUA/2.0'},
+        },
+      });
+      final cfg = resolver.webPlayerConfigFor('plainnet');
+      expect(cfg.webAllowedHosts, ['cdn.only.example']);
+      expect(cfg.webHeaders, {'User-Agent': 'DesktopUA/2.0'});
+      expect(cfg.webBaseHost, isNull);
+      expect(cfg.webBaseOrigin, isNull);
+      expect(cfg.sourceStripSelector, isNull);
+    });
+
+    test('malformed baseUrl host is excluded and yields no webBaseHost', () {
+      remoteConfigService.registerSourceConfig('badbase', <String, dynamic>{
+        'source': 'badbase',
+        'version': '1.0.0',
+        'baseUrl': 'https://bad_host.example/play',
+        'network': <String, dynamic>{
+          'allowedHosts': ['cdn.ok.example'],
+        },
+      });
+      final cfg = resolver.webPlayerConfigFor('badbase');
+      expect(cfg.webAllowedHosts, ['cdn.ok.example']);
+      expect(cfg.webBaseHost, isNull);
+      expect(cfg.webBaseOrigin, isNull);
+    });
+
+    test('base origin keeps a non-default port, drops userinfo urls', () {
+      remoteConfigService.registerSourceConfig('ported', <String, dynamic>{
+        'source': 'ported',
+        'version': '1.0.0',
+        'baseUrl': 'https://ported.example:8443/app',
+      });
+      expect(
+        resolver.webPlayerConfigFor('ported').webBaseOrigin,
+        'https://ported.example:8443',
+      );
+      remoteConfigService.registerSourceConfig('userinfo', <String, dynamic>{
+        'source': 'userinfo',
+        'version': '1.0.0',
+        'baseUrl': 'https://user:pass@userinfo.example/app',
+      });
+      final cfg = resolver.webPlayerConfigFor('userinfo');
+      expect(cfg.webBaseOrigin, isNull);
+      expect(cfg.webBaseHost, 'userinfo.example');
+    });
   });
 }

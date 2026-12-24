@@ -53,6 +53,19 @@ internal class StreamAdFilterTest {
     }
 
     @Test
+    fun `built-in ad hosts are never bypassed by allowedHosts`() {
+        val url = "https://www.mgid.com/widget.js"
+        withParsedUri(url) {
+            assertTrue(
+                AdBlocker.isStreamAd(url, allowedHosts = setOf("mgid.com")),
+            )
+            assertTrue(
+                AdBlocker.isStreamAd(url, allowedHosts = setOf("example.com", "mgid.com")),
+            )
+        }
+    }
+
+    @Test
     fun `extraAdHosts blocks even when host is in allowedHosts`() {
         val url = "https://ads.cdn.example.com/4294.mp4/?v-acctoken=xyz"
         withParsedUri(url) {

@@ -48,6 +48,11 @@ data class VideoPlaylistSession(
      * scope the range transport to Iwara even for non-iwara-host URLs.
      */
     val sourceId: String? = null,
+    /**
+     * Chapter `Referer` for the Web Page fallback hop. Wins over a
+     * per-stream referer when the user switches into Web Page mode.
+     */
+    val fallbackReferer: String? = null,
 )
 
 data class VideoProgressSnapshot(
