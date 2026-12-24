@@ -1690,6 +1690,12 @@ class AppLocalizationsId extends AppLocalizations {
   String get selectFavoritesTooltip => 'Pilih favorit';
 
   @override
+  String get switchToListView => 'Beralih ke tampilan daftar';
+
+  @override
+  String get switchToGridView => 'Beralih ke tampilan grid';
+
+  @override
   String get deleteSelectedTooltip => 'Hapus yang dipilih';
 
   @override

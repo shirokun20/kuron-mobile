@@ -393,10 +393,9 @@ void main() {
         // Prime the ImageCache under the exact ResizeImage key the
         // card will use, with a corrupt (errored) completer: B's
         // load must hit it, error, and evict that exact key.
-        final primedProvider = ResizeImage.resizeIfNeeded(
-          400,
-          600,
+        final primedProvider = ResizeImage(
           FileImage(File('/tmp/b1-cover.img')),
+          width: 400,
         );
         final primedCompleter = _PrimedErrorCompleter();
         final primedKey = await primedProvider.obtainKey(
@@ -422,6 +421,31 @@ void main() {
         expect(
           PaintingBinding.instance.imageCache.containsKey(primedKey),
           isTrue,
+        );
+        // Prime the ambient width-48 key too: version-change eviction
+        // must clear it alongside the foreground key.
+        final primedAmbientProvider = ResizeImage(
+          FileImage(File('/tmp/b1-cover.img')),
+          width: 48,
+        );
+        final primedAmbientCompleter = _PrimedErrorCompleter();
+        final primedAmbientKey = await primedAmbientProvider.obtainKey(
+          ImageConfiguration.empty,
+        );
+        PaintingBinding.instance.imageCache.putIfAbsent(
+          primedAmbientKey,
+          () => primedAmbientCompleter,
+        );
+        primedAmbientCompleter.addListener(
+          ImageStreamListener(
+            (_, _) {},
+            onError: (_, _) {},
+            reportErrors: false,
+          ),
+        );
+        primedAmbientCompleter.reportError(
+          exception: StateError('corrupt'),
+          stack: StackTrace.empty,
         );
 
         await pumpScreen(
@@ -459,6 +483,10 @@ void main() {
         // change, so a same-path replacement decodes fresh bytes.
         expect(
           PaintingBinding.instance.imageCache.containsKey(primedKey),
+          isFalse,
+        );
+        expect(
+          PaintingBinding.instance.imageCache.containsKey(primedAmbientKey),
           isFalse,
         );
         verifyNever(
@@ -506,6 +534,106 @@ void main() {
           coverUrl: any(named: 'coverUrl'),
         ),
       );
+    });
+
+    testWidgets('Online card actually fetches bytes via coverStore and renders '
+        'cover with zero disk writes', (tester) async {
+      final store = stubStore();
+      final jpegBytes = Uint8List.fromList(<int>[
+        0xFF,
+        0xD8,
+        0xFF,
+        0xE0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+      ]);
+      when(
+        () => store.fetchCoverBytes(
+          sourceId: any(named: 'sourceId'),
+          coverUrl: any(named: 'coverUrl'),
+        ),
+      ).thenAnswer((_) async => jpegBytes);
+      when(() => mockAuthService.getSourcesSupportingOnlineFavorites())
+          .thenReturn(['online-src']);
+      when(() => mockRemoteConfig.isFeatureEnabled(any(), any()))
+          .thenReturn(true);
+      when(() => mockAuthService.hasSession(any()))
+          .thenAnswer((_) async => true);
+      when(
+        () => mockAuthService.getFavorites(
+          'online-src',
+          query: any(named: 'query'),
+          page: any(named: 'page'),
+        ),
+      ).thenAnswer(
+        (_) async => <Map<String, dynamic>>[
+          <String, dynamic>{
+            'id': 'o2',
+            'english_title': 'Online Two',
+            'thumbnail': 'https://cdn.example/o2.jpg',
+            'cover_url': 'https://cdn.example/o2.jpg',
+            'cover': '',
+            'source_id': 'online-src',
+          },
+        ],
+      );
+
+      await pumpScreen(tester, emptyLoaded());
+      await tester.tap(find.text('Online'));
+      await pumpFrames(tester);
+      await tester.pump(const Duration(milliseconds: 100));
+      await tester.pump();
+
+      // Positive fetch: the Online card must really call the
+      // store's validated read-only byte fetch (screen passes
+      // coverStore) and render the returned bytes.
+      // At least once: screen-level rebuilds while the Online
+      // tab settles may recreate the card State (each new State
+      // kicks its own single-flight load), so exact-once is a
+      // stage-level guarantee, not a screen-level one.
+      verify(
+        () => store.fetchCoverBytes(
+          sourceId: 'online-src',
+          coverUrl: 'https://cdn.example/o2.jpg',
+        ),
+      ).called(greaterThanOrEqualTo(1));
+      final memoryImages = find
+          .byWidgetPredicate((w) {
+            if (w is! Image) return false;
+            final provider = w.image;
+            return provider is ResizeImage &&
+                provider.imageProvider is MemoryImage;
+          })
+          .evaluate()
+          .map((e) => e.widget as Image)
+          .toList();
+      expect(memoryImages, isNotEmpty);
+      expect(
+        memoryImages.every(
+          (image) => identical(
+            ((image.image as ResizeImage).imageProvider as MemoryImage).bytes,
+            jpegBytes,
+          ),
+        ),
+        isTrue,
+      );
+      // Zero writes to favorites_covers/: Online never persists.
+      verifyNever(() => store.resolveLocalFileEntry(any(), any()));
+      verifyNever(
+        () => store.saveCover(
+          sourceId: any(named: 'sourceId'),
+          contentId: any(named: 'contentId'),
+          coverUrl: any(named: 'coverUrl'),
+        ),
+      );
+      verifyNever(() => store.deleteCover(any(), any()));
+      verifyNever(() => store.deleteCoverIfVersionMatches(any(), any(), any()));
     });
   });
 }

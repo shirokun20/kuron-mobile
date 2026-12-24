@@ -1685,6 +1685,12 @@ class AppLocalizationsEn extends AppLocalizations {
   String get selectFavoritesTooltip => 'Select favorites';
 
   @override
+  String get switchToListView => 'Switch to list view';
+
+  @override
+  String get switchToGridView => 'Switch to grid view';
+
+  @override
   String get deleteSelectedTooltip => 'Delete selected';
 
   @override

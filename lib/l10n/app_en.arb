@@ -829,6 +829,8 @@
     }
   },
   "selectFavoritesTooltip": "Select favorites",
+  "switchToListView": "Switch to list view",
+  "switchToGridView": "Switch to grid view",
   "deleteSelectedTooltip": "Delete selected",
   "exportAction": "Export",
   "refreshAction": "Refresh",

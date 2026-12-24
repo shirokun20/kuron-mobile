@@ -25,6 +25,7 @@ import 'package:nhasixapp/presentation/cubits/source/source_cubit.dart';
 import 'package:nhasixapp/presentation/cubits/source/source_state.dart';
 import 'package:nhasixapp/presentation/cubits/streak/streak_cubit.dart';
 import 'package:nhasixapp/presentation/pages/favorites/favorites_screen.dart';
+import 'package:nhasixapp/presentation/pages/favorites/widgets/favorite_ambient_cards.dart';
 import 'package:nhasixapp/presentation/widgets/kuron_checkbox.dart';
 
 class MockFavoriteCubit extends Mock implements FavoriteCubit {}
@@ -380,5 +381,63 @@ void main() {
         ),
       ).called(1);
     });
+
+    testWidgets('Offline AppBar toggles between Grid (V1) and List (L1)', (
+      tester,
+    ) async {
+      await pumpScreen(tester, testLoaded());
+
+      expect(find.byType(FavoriteAmbientGridCard), findsWidgets);
+      expect(find.byTooltip('Switch to list view'), findsOneWidget);
+
+      await tester.tap(find.byTooltip('Switch to list view'));
+      await pumpFrames(tester);
+
+      expect(find.byType(FavoriteAmbientListCard), findsWidgets);
+      expect(find.byType(FavoriteAmbientGridCard), findsNothing);
+      expect(find.byTooltip('Switch to grid view'), findsOneWidget);
+
+      await tester.tap(find.byTooltip('Switch to grid view'));
+      await pumpFrames(tester);
+
+      expect(find.byType(FavoriteAmbientGridCard), findsWidgets);
+      expect(find.byType(FavoriteAmbientListCard), findsNothing);
+    });
+
+    testWidgets(
+      'toggling Grid and List preserves selection mode and selected items',
+      (tester) async {
+        await pumpScreen(tester, testLoaded());
+
+        await tester.longPress(find.text('Alpha'));
+        await pumpFrames(tester);
+        expect(find.text('1 selected'), findsOneWidget);
+
+        // Toggle stays available mid-selection (offline tab only).
+        await tester.tap(find.byTooltip('Switch to list view'));
+        await pumpFrames(tester);
+
+        expect(find.byType(FavoriteAmbientListCard), findsWidgets);
+        expect(find.text('1 selected'), findsOneWidget);
+        expect(find.byTooltip('Add to folder'), findsOneWidget);
+        expect(find.byTooltip('Delete selected'), findsOneWidget);
+        // Folder/heart card actions hide while selecting.
+        expect(find.byIcon(Icons.folder_special_outlined), findsNothing);
+        expect(find.byIcon(Icons.favorite), findsNothing);
+        expect(find.byIcon(Icons.check_circle), findsWidgets);
+
+        // Exact selected item survives the toggle: batch delete
+        // targets Alpha (id '1', nhentai) and only Alpha.
+        await tester.tap(find.byTooltip('Delete selected'));
+        await pumpFrames(tester);
+        await tester.tap(find.text('Delete'));
+        await pumpFrames(tester);
+        verify(
+          () => mockCubit.removeBatchFavorites(const [
+            (id: '1', sourceId: 'nhentai'),
+          ]),
+        ).called(1);
+      },
+    );
   });
 }

@@ -833,6 +833,8 @@
   "dayAgo": "{count} hari{plural} lalu",
   "hourAgo": "{count} jam{plural} lalu",
   "selectFavoritesTooltip": "Pilih favorit",
+  "switchToListView": "Beralih ke tampilan daftar",
+  "switchToGridView": "Beralih ke tampilan grid",
   "deleteSelectedTooltip": "Hapus yang dipilih",
   "exportAction": "Ekspor",
   "refreshAction": "Segarkan",

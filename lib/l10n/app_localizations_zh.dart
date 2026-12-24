@@ -1621,6 +1621,12 @@ class AppLocalizationsZh extends AppLocalizations {
   String get selectFavoritesTooltip => '选择收藏';
 
   @override
+  String get switchToListView => '切换到列表视图';
+
+  @override
+  String get switchToGridView => '切换到网格视图';
+
+  @override
   String get deleteSelectedTooltip => '已选择删除项';
 
   @override

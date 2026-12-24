@@ -1,7 +1,5 @@
 import 'dart:async';
 import 'dart:convert';
-import 'dart:io';
-import 'dart:ui';
 
 import 'package:dio/dio.dart';
 import 'package:material_ui/material_ui.dart';
@@ -36,7 +34,8 @@ import '../../widgets/kuron_checkbox.dart';
 import '../../widgets/kuron_fx.dart';
 import '../../widgets/widgets.dart';
 import '../../widgets/app_scaffold_with_offline.dart';
-import '../../widgets/highlighted_text_widget.dart';
+import 'widgets/favorite_ambient_cards.dart';
+import 'widgets/favorite_cover_stage.dart';
 
 // Screen for managing user's favorite content
 // Features: favorites list, search, batch operations, export/import
@@ -45,6 +44,9 @@ import '../../widgets/highlighted_text_widget.dart';
 /// Route `?tab=bookmarks|watchlist` selects the initial scope; without it the
 /// default follows the active single-source video profile.
 enum FavoritesMediaScope { bookmarks, watchlist }
+
+/// Offline favorites layout: V1 ambient poster grid or L1 shelf list.
+enum FavoritesViewMode { grid, list }
 
 class FavoritesScreen extends StatefulWidget {
   const FavoritesScreen({super.key, this.initialScope});
@@ -96,6 +98,18 @@ class _FavoritesScreenState extends State<FavoritesScreen> {
   }
 
   int _activeTabIndex = 0;
+
+  // ponytail: in-memory only (YAGNI); persist via SharedPreferences
+  // only if cross-restart retention is ever requested.
+  FavoritesViewMode _viewMode = FavoritesViewMode.grid;
+
+  void _toggleViewMode() {
+    setState(() {
+      _viewMode = _viewMode == FavoritesViewMode.grid
+          ? FavoritesViewMode.list
+          : FavoritesViewMode.grid;
+    });
+  }
 
   /// Active local scope (Bookmarks vs Watchlist). Drives
   /// [FavoriteCubit.setMediaFilter]; the outer Online tab is untouched.
@@ -1380,6 +1394,19 @@ class _FavoritesScreenState extends State<FavoritesScreen> {
             )
           : null,
       actions: [
+        if (!isOnlineTab)
+          IconButton(
+            icon: Icon(
+              _viewMode == FavoritesViewMode.grid
+                  ? Icons.view_list_outlined
+                  : Icons.grid_view_outlined,
+              color: Theme.of(context).colorScheme.onSurface,
+            ),
+            tooltip: _viewMode == FavoritesViewMode.grid
+                ? AppLocalizations.of(context)!.switchToListView
+                : AppLocalizations.of(context)!.switchToGridView,
+            onPressed: _toggleViewMode,
+          ),
         if (isOnlineTab) ...[
           IconButton(
             icon: Icon(
@@ -1965,15 +1992,20 @@ class _FavoritesScreenState extends State<FavoritesScreen> {
                   child: SizedBox(
                     width: 64,
                     height: 84,
-                    child: _FavoriteCoverImage(
+                    child: FavoriteCoverStage(
                       contentId: id,
                       sourceId: item['source_id']?.toString(),
                       coverUrl: coverUrl,
                       blurThumbnails: blurThumbnails,
                       // Online account tab (Item #229 fix): no local
                       // persistence — there is no local-row cleanup
-                      // hook for account favorites.
+                      // hook for account favorites. The store is
+                      // still passed so the stage can do its one
+                      // read-only validated `fetchCoverBytes` load
+                      // (zero writes to `favorites_covers/`).
+                      coverStore: _favoriteCoverStore,
                       persistLocalCover: false,
+                      foregroundFit: BoxFit.cover,
                       registry: _contentSourceRegistry,
                     ),
                   ),
@@ -2396,43 +2428,106 @@ class _FavoritesScreenState extends State<FavoritesScreen> {
               ? settingsState.preferences.blurThumbnails
               : false;
 
+          Widget loadMoreIndicator() => Center(
+            child: Padding(
+              padding: const EdgeInsets.all(DesignTokens.spaceLg),
+              child: CircularProgressIndicator(
+                color: Theme.of(context).colorScheme.primary,
+              ),
+            ),
+          );
+
           return NotificationListener<ScrollNotification>(
             onNotification: _handleOfflineScrollNotification,
-            child: GridView.builder(
-              padding: const EdgeInsets.all(16),
-              gridDelegate: ResponsiveGridDelegate.createStandardGridDelegate(
-                context,
-                context.read<SettingsCubit>(),
-                crossAxisSpacing: 12,
-                mainAxisSpacing: 12,
-              ),
-              itemCount: favorites.length + (state.hasMore ? 1 : 0),
-              itemBuilder: (context, index) {
-                if (index >= favorites.length) {
-                  // Loading more indicator
-                  return Center(
-                    child: Padding(
-                      padding: const EdgeInsets.all(16),
-                      child: CircularProgressIndicator(
-                        color: Theme.of(context).colorScheme.primary,
-                      ),
-                    ),
-                  );
-                }
-
-                final favorite = favorites[index];
-                final isSelected = _selectedItems.contains(
-                  favoriteKeyFromRow(favorite),
-                );
-
-                return _buildFavoriteCard(
-                  favorite,
-                  isSelected,
-                  searchQuery: state.searchQuery,
-                  blurThumbnails: blurThumbnails,
-                );
-              },
-            ),
+            child: _viewMode == FavoritesViewMode.grid
+                ? GridView.builder(
+                    padding: const EdgeInsets.all(DesignTokens.spaceLg),
+                    gridDelegate:
+                        ResponsiveGridDelegate.createStandardGridDelegate(
+                          context,
+                          context.read<SettingsCubit>(),
+                          childAspectRatio: 0.75,
+                          crossAxisSpacing: DesignTokens.spaceMd,
+                          mainAxisSpacing: DesignTokens.spaceMd,
+                        ),
+                    itemCount: favorites.length + (state.hasMore ? 1 : 0),
+                    itemBuilder: (context, index) {
+                      if (index >= favorites.length) {
+                        return loadMoreIndicator();
+                      }
+                      final favorite = favorites[index];
+                      final contentId = favorite['id'].toString();
+                      final sourceId = favorite['source_id']?.toString();
+                      return FavoriteAmbientGridCard(
+                        contentId: contentId,
+                        sourceId: sourceId,
+                        title: favorite['title']?.toString() ?? '#$contentId',
+                        coverUrl: favorite['cover_url']?.toString() ?? '',
+                        searchQuery: state.searchQuery ?? '',
+                        blurThumbnails: blurThumbnails,
+                        isSelected: _selectedItems.contains(
+                          favoriteKeyFromRow(favorite),
+                        ),
+                        isSelectionMode: _isSelectionMode,
+                        sourceColor: _getSourceColor(
+                          sourceId ?? SourceType.nhentai.id,
+                        ),
+                        onTap: () => _onFavoriteTap(favorite),
+                        onLongPress: () => _onFavoriteLongPress(favorite),
+                        onFolderTap: () =>
+                            _showManageCollectionsSheet(favorite),
+                        onRemoveTap: () => _confirmRemoveFavorite(
+                          contentId,
+                          sourceId: sourceId,
+                        ),
+                        coverStore: _favoriteCoverStore,
+                        registry: _contentSourceRegistry,
+                      );
+                    },
+                  )
+                : ListView.builder(
+                    padding: const EdgeInsets.all(DesignTokens.spaceLg),
+                    itemCount: favorites.length + (state.hasMore ? 1 : 0),
+                    itemBuilder: (context, index) {
+                      if (index >= favorites.length) {
+                        return loadMoreIndicator();
+                      }
+                      final favorite = favorites[index];
+                      final contentId = favorite['id'].toString();
+                      final sourceId = favorite['source_id']?.toString();
+                      return Padding(
+                        padding: const EdgeInsets.only(
+                          bottom: DesignTokens.spaceMd,
+                        ),
+                        child: FavoriteAmbientListCard(
+                          contentId: contentId,
+                          sourceId: sourceId,
+                          title: favorite['title']?.toString() ?? '#$contentId',
+                          subtitle: _buildListSubtitle(state, favorite),
+                          coverUrl: favorite['cover_url']?.toString() ?? '',
+                          searchQuery: state.searchQuery ?? '',
+                          blurThumbnails: blurThumbnails,
+                          isSelected: _selectedItems.contains(
+                            favoriteKeyFromRow(favorite),
+                          ),
+                          isSelectionMode: _isSelectionMode,
+                          sourceColor: _getSourceColor(
+                            sourceId ?? SourceType.nhentai.id,
+                          ),
+                          onTap: () => _onFavoriteTap(favorite),
+                          onLongPress: () => _onFavoriteLongPress(favorite),
+                          onFolderTap: () =>
+                              _showManageCollectionsSheet(favorite),
+                          onRemoveTap: () => _confirmRemoveFavorite(
+                            contentId,
+                            sourceId: sourceId,
+                          ),
+                          coverStore: _favoriteCoverStore,
+                          registry: _contentSourceRegistry,
+                        ),
+                      );
+                    },
+                  ),
           );
         },
       ),
@@ -2530,300 +2625,98 @@ class _FavoritesScreenState extends State<FavoritesScreen> {
     );
   }
 
-  Widget _buildFavoriteCard(
-    Map<String, dynamic> favorite,
-    bool isSelected, {
-    String? searchQuery,
-    required bool blurThumbnails,
-  }) {
+  void _onFavoriteTap(Map<String, dynamic> favorite) {
     final contentId = favorite['id'].toString();
-    final coverUrl = favorite['cover_url']?.toString() ?? '';
     final sourceId = favorite['source_id']?.toString();
+    if (_isSelectionMode) {
+      _toggleItemSelection(favoriteKeyFromRow(favorite));
+    } else {
+      // Central gate: locked rows show the lock notice (the router
+      // also refuses, returning null without navigating).
+      if (!AppRouter.isSourceAccessible(sourceId)) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(AppLocalizations.of(context)!.contentLockedMessage),
+          ),
+        );
+        return;
+      }
+      AppRouter.goToContentDetail(context, contentId, sourceId: sourceId);
+    }
+  }
 
-    return GestureDetector(
-      onTap: () {
-        if (_isSelectionMode) {
-          _toggleItemSelection(favoriteKeyFromRow(favorite));
-        } else {
-          // Central gate: locked rows show the lock notice (the router
-          // also refuses, returning null without navigating).
-          if (!AppRouter.isSourceAccessible(sourceId)) {
-            ScaffoldMessenger.of(context).showSnackBar(
-              SnackBar(
-                content: Text(
-                  AppLocalizations.of(context)!.contentLockedMessage,
-                ),
-              ),
-            );
-            return;
-          }
-          // Navigate to content detail
-          AppRouter.goToContentDetail(context, contentId, sourceId: sourceId);
-        }
-      },
-      onLongPress: () {
-        if (!_isSelectionMode) {
-          _toggleSelectionMode();
-          _toggleItemSelection(favoriteKeyFromRow(favorite));
-        }
-      },
-      child: Container(
-        decoration: BoxDecoration(
-          color: Theme.of(context).colorScheme.surfaceContainer,
-          borderRadius: BorderRadius.circular(DesignTokens.radiusLg),
-          border: isSelected
-              ? Border.all(
-                  color: Theme.of(context).colorScheme.primary,
-                  width: 2,
-                )
-              : null,
+  void _onFavoriteLongPress(Map<String, dynamic> favorite) {
+    if (!_isSelectionMode) {
+      _toggleSelectionMode();
+      _toggleItemSelection(favoriteKeyFromRow(favorite));
+    }
+  }
+
+  Future<void> _confirmRemoveFavorite(
+    String contentId, {
+    String? sourceId,
+  }) async {
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (context) => AlertDialog(
+        backgroundColor: Theme.of(context).colorScheme.surfaceContainer,
+        title: Text(
+          AppLocalizations.of(context)!.removeFavorite,
+          style: TextStyleConst.withColor(
+            TextStyleConst.headingMedium,
+            Theme.of(context).colorScheme.onSurface,
+          ),
         ),
-        child: Stack(
-          children: [
-            Column(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                Expanded(
-                  child: ClipRRect(
-                    borderRadius: const BorderRadius.vertical(
-                      top: Radius.circular(12),
-                    ),
-                    child: _FavoriteCoverImage(
-                      contentId: contentId,
-                      sourceId: sourceId,
-                      coverUrl: coverUrl,
-                      blurThumbnails: blurThumbnails,
-                      coverStore: _favoriteCoverStore,
-                      registry: _contentSourceRegistry,
-                    ),
-                  ),
-                ),
-                Padding(
-                  padding: const EdgeInsets.all(8),
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      // Source badge + Title row
-                      Row(
-                        children: [
-                          // Source badge
-                          Container(
-                            padding: const EdgeInsets.symmetric(
-                              horizontal: 4,
-                              vertical: 1,
-                            ),
-                            decoration: BoxDecoration(
-                              color: _getSourceColor(
-                                favorite['source_id']?.toString() ??
-                                    SourceType.nhentai.id,
-                              ),
-                              borderRadius: BorderRadius.circular(3),
-                            ),
-                            child: Text(
-                              (favorite['source_id']?.toString() ??
-                                      SourceType.nhentai.id)
-                                  .toUpperCase(),
-                              style: TextStyleConst.caption.copyWith(
-                                color: Colors.white,
-                                fontWeight: FontWeight.bold,
-                                fontSize: 8,
-                              ),
-                            ),
-                          ),
-                          const SizedBox(width: 4),
-                          // Title (if available)
-                          if (favorite['title'] != null)
-                            Expanded(
-                              child: HighlightedText(
-                                text: favorite['title'].toString(),
-                                highlight: searchQuery ?? '',
-                                style: TextStyleConst.caption.copyWith(
-                                  color: Theme.of(context)
-                                      .colorScheme
-                                      .onSurface,
-                                  fontWeight: FontWeight.w500,
-                                ),
-                                maxLines: 1,
-                                overflow: TextOverflow.ellipsis,
-                              ),
-                            ),
-                        ],
-                      ),
-                      const SizedBox(height: 2),
-                      // ID + Date row
-                      Row(
-                        mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                        children: [
-                          Expanded(
-                            child: Text(
-                              '#$contentId',
-                              style: TextStyleConst.caption.copyWith(
-                                color: Theme.of(context)
-                                    .colorScheme
-                                    .onSurfaceVariant
-                                    .withValues(alpha: 0.7),
-                                fontSize: 10,
-                              ),
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                            ),
-                          ),
-                          const SizedBox(width: 8),
-                          Text(
-                            _formatDate(favorite['added_at']),
-                            style: TextStyleConst.caption.copyWith(
-                              color: Theme.of(context).colorScheme.outline,
-                              fontSize: 10,
-                            ),
-                          ),
-                        ],
-                      ),
-                    ],
-                  ),
-                ),
-              ],
+        content: Text(
+          AppLocalizations.of(context)!.removeFavoriteConfirmation,
+          style: TextStyleConst.withColor(
+            TextStyleConst.bodyMedium,
+            Theme.of(context).colorScheme.onSurfaceVariant,
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => context.pop(),
+            child: Text(
+              AppLocalizations.of(context)!.cancel,
+              style: TextStyleConst.withColor(
+                TextStyleConst.buttonMedium,
+                Theme.of(context).colorScheme.onSurfaceVariant,
+              ),
             ),
-            if (_isSelectionMode)
-              Positioned(
-                top: 8,
-                right: 8,
-                child: Container(
-                  decoration: BoxDecoration(
-                    color: isSelected
-                        ? Theme.of(context).colorScheme.primary
-                        : Theme.of(context).colorScheme.surface
-                              .withValues(alpha: 0.8),
-                    shape: BoxShape.circle,
-                  ),
-                  child: Icon(
-                    isSelected ? Icons.check_circle : Icons.circle_outlined,
-                    color: isSelected
-                        ? Theme.of(context).colorScheme.onPrimary
-                        : Theme.of(context).colorScheme.onSurfaceVariant,
-                    size: 24,
-                  ),
-                ),
+          ),
+          TextButton(
+            onPressed: () => context.pop(true),
+            child: Text(
+              AppLocalizations.of(context)!.remove,
+              style: TextStyleConst.withColor(
+                TextStyleConst.buttonMedium,
+                Theme.of(context).colorScheme.error,
               ),
-            if (!_isSelectionMode)
-              Positioned(
-                top: 8,
-                left: 8,
-                child: Container(
-                  decoration: BoxDecoration(
-                    color: Theme.of(context).colorScheme.surface
-                        .withValues(alpha: 0.9),
-                    shape: BoxShape.circle,
-                    boxShadow: [
-                      BoxShadow(
-                        color: Theme.of(context).colorScheme.shadow
-                            .withValues(alpha: 0.3),
-                        blurRadius: 4,
-                        offset: const Offset(0, 2),
-                      ),
-                    ],
-                  ),
-                  child: IconButton(
-                    icon: Icon(
-                      Icons.folder_special_outlined,
-                      color: Theme.of(context).colorScheme.primary,
-                    ),
-                    onPressed: () => _showManageCollectionsSheet(favorite),
-                    iconSize: 20,
-                    constraints: const BoxConstraints(
-                      minWidth: 36,
-                      minHeight: 36,
-                    ),
-                  ),
-                ),
-              ),
-            if (!_isSelectionMode)
-              Positioned(
-                top: 8,
-                right: 8,
-                child: Container(
-                  decoration: BoxDecoration(
-                    color: Theme.of(context).colorScheme.surface
-                        .withValues(alpha: 0.9),
-                    shape: BoxShape.circle,
-                    boxShadow: [
-                      BoxShadow(
-                        color: Theme.of(context).colorScheme.shadow
-                            .withValues(alpha: 0.3),
-                        blurRadius: 4,
-                        offset: const Offset(0, 2),
-                      ),
-                    ],
-                  ),
-                  child: IconButton(
-                    icon: Icon(
-                      Icons.favorite,
-                      color: Theme.of(context).colorScheme.error,
-                    ),
-                    onPressed: () {
-                      // Show confirmation dialog before removing
-                      showDialog(
-                        context: context,
-                        builder: (context) => AlertDialog(
-                          backgroundColor: Theme.of(context)
-                              .colorScheme
-                              .surfaceContainer,
-                          title: Text(
-                            AppLocalizations.of(context)!.removeFavorite,
-                            style: TextStyleConst.withColor(
-                              TextStyleConst.headingMedium,
-                              Theme.of(context).colorScheme.onSurface,
-                            ),
-                          ),
-                          content: Text(
-                            AppLocalizations.of(context)!
-                                .removeFavoriteConfirmation,
-                            style: TextStyleConst.withColor(
-                              TextStyleConst.bodyMedium,
-                              Theme.of(context).colorScheme.onSurfaceVariant,
-                            ),
-                          ),
-                          actions: [
-                            TextButton(
-                              onPressed: () => context.pop(),
-                              child: Text(
-                                AppLocalizations.of(context)!.cancel,
-                                style: TextStyleConst.withColor(
-                                  TextStyleConst.buttonMedium,
-                                  Theme.of(context)
-                                      .colorScheme
-                                      .onSurfaceVariant,
-                                ),
-                              ),
-                            ),
-                            TextButton(
-                              onPressed: () {
-                                context.pop();
-                                _removeFavorite(contentId, sourceId: sourceId);
-                              },
-                              child: Text(
-                                AppLocalizations.of(context)!.remove,
-                                style: TextStyleConst.withColor(
-                                  TextStyleConst.buttonMedium,
-                                  Theme.of(context).colorScheme.error,
-                                ),
-                              ),
-                            ),
-                          ],
-                        ),
-                      );
-                    },
-                    iconSize: 20,
-                    constraints: const BoxConstraints(
-                      minWidth: 36,
-                      minHeight: 36,
-                    ),
-                  ),
-                ),
-              ),
-          ],
-        ),
+            ),
+          ),
+        ],
       ),
     );
+    if (confirmed ?? false) {
+      await _removeFavorite(contentId, sourceId: sourceId);
+    }
+  }
+
+  /// L1 subtitle from already-loaded state (zero extra DB queries).
+  String _buildListSubtitle(
+    FavoriteLoaded state,
+    Map<String, dynamic> favorite,
+  ) {
+    final date = _formatDate(favorite['added_at']);
+    if (!_isInsideCollection(state)) {
+      return '#${favorite['id']} · $date';
+    }
+    final collection = state.collections
+        .where((c) => c.id == state.activeCollectionId)
+        .firstOrNull;
+    final name = collection?.name;
+    return name == null ? date : '$name · $date';
   }
 
   Color _getSourceColor(String sourceId) {
@@ -2954,292 +2847,5 @@ class _FavoritesScreenState extends State<FavoritesScreen> {
       // Log error for debugging (use logger instead of print in production)
       // print('Error removing favorite $contentId: $e');
     }
-  }
-}
-
-class _FavoriteCoverImage extends StatefulWidget {
-  const _FavoriteCoverImage({
-    required this.contentId,
-    required this.sourceId,
-    required this.coverUrl,
-    required this.blurThumbnails,
-    this.coverStore,
-    this.registry,
-    this.persistLocalCover = true,
-  });
-
-  final String contentId;
-  final String? sourceId;
-  final String coverUrl;
-  final bool blurThumbnails;
-
-  /// False on the Online account tab: never resolve/backfill local
-  /// covers there (no local favorite row owns cleanup).
-  final bool persistLocalCover;
-
-  /// Item #229: durable local covers + source headers, injected from
-  /// [FavoritesScreen] initState (never `getIt` in build).
-  final FavoriteCoverStore? coverStore;
-  final ContentSourceRegistry? registry;
-
-  @override
-  State<_FavoriteCoverImage> createState() => _FavoriteCoverImageState();
-}
-
-class _FavoriteCoverImageState extends State<_FavoriteCoverImage> {
-  /// Shared by [Image.file] sizing and [ImageCache] eviction so the
-  /// evicted `ResizeImage` provider key can never drift from the
-  /// displayed one.
-  static const int _coverCacheWidth = 400;
-  static const int _coverCacheHeight = 600;
-
-  static final Map<String, String> _resolvedHitomiCoverCache =
-      <String, String>{};
-  static final Map<String, Future<String?>> _hitomiCoverInFlight =
-      <String, Future<String?>>{};
-
-  String? _resolvedCoverUrl;
-  String? _localCoverPath;
-  int? _localCoverVersion;
-  bool _backfillEnqueued = false;
-
-  /// Bumped whenever the card identity changes; async completions
-  /// captured under an older token are dropped so a reused card
-  /// never flashes another item's cover.
-  int _identityToken = 0;
-
-  @override
-  void initState() {
-    super.initState();
-    _resolvedCoverUrl = widget.coverUrl;
-    _refreshHitomiCoverIfNeeded();
-    _resolveLocalCover();
-  }
-
-  @override
-  void didUpdateWidget(covariant _FavoriteCoverImage oldWidget) {
-    super.didUpdateWidget(oldWidget);
-    if (oldWidget.contentId != widget.contentId ||
-        oldWidget.coverUrl != widget.coverUrl ||
-        oldWidget.sourceId != widget.sourceId) {
-      _identityToken++;
-      _resolvedCoverUrl =
-          _resolvedHitomiCoverCache[widget.contentId] ?? widget.coverUrl;
-      _setLocalCover(null, null);
-      _backfillEnqueued = false;
-      _refreshHitomiCoverIfNeeded();
-      _resolveLocalCover();
-    }
-  }
-
-  /// Item #229: local durable cover first; when this visible card has
-  /// none, enqueue one bounded backfill (store caps concurrency at 2
-  /// and suppresses failed keys, so scrolling never stampedes).
-  Future<void> _resolveLocalCover() async {
-    if (!widget.persistLocalCover) return;
-    final store = widget.coverStore;
-    final sourceId = widget.sourceId;
-    if (store == null || sourceId == null || sourceId.isEmpty) return;
-    final contentId = widget.contentId;
-    final token = _identityToken;
-    bool isCurrent() =>
-        mounted &&
-        _identityToken == token &&
-        widget.sourceId == sourceId &&
-        widget.contentId == contentId;
-    LocalCoverEntry? entry;
-    try {
-      entry = await store.resolveLocalFileEntry(sourceId, contentId);
-    } catch (_) {
-      return;
-    }
-    final file = entry?.file;
-    final fileVersion = entry?.version;
-    if (!isCurrent()) return;
-    if (file != null) {
-      setState(() => _setLocalCover(file.path, fileVersion));
-      return;
-    }
-    if (_backfillEnqueued || store.hasFailed(sourceId, contentId)) return;
-    _backfillEnqueued = true;
-    final url = (_resolvedCoverUrl?.isNotEmpty ?? false)
-        ? _resolvedCoverUrl!
-        : widget.coverUrl;
-    if (url.isEmpty) return;
-    // Async closure: sync/async store failures stay contained.
-    unawaited(() async {
-      try {
-        final saved = await store.saveCover(
-          sourceId: sourceId,
-          contentId: contentId,
-          coverUrl: url,
-        );
-        if (!saved || !isCurrent()) return;
-        final refreshed = await store.resolveLocalFileEntry(
-          sourceId,
-          contentId,
-        );
-        if (isCurrent() && refreshed != null) {
-          setState(
-            () => _setLocalCover(refreshed.file.path, refreshed.version),
-          );
-        }
-      } catch (_) {}
-    }());
-  }
-
-  /// Assign the displayed local cover, evicting the previous image
-  /// from [ImageCache] when path OR version changed at the same path
-  /// (providers compare by path, so a retained decode error from the
-  /// old version must never be reused for the replacement bytes).
-  void _setLocalCover(String? path, int? version) {
-    final previousPath = _localCoverPath;
-    if (previousPath != null &&
-        (previousPath != path || _localCoverVersion != version)) {
-      // Image.file(cacheWidth/cacheHeight) caches under a ResizeImage
-      // key, not the bare FileImage: evict via the exact provider so
-      // obtainKey computes the identical ResizeImageKey.
-      unawaited(
-        ResizeImage.resizeIfNeeded(
-          _coverCacheWidth,
-          _coverCacheHeight,
-          FileImage(File(previousPath)),
-        ).evict(configuration: ImageConfiguration.empty),
-      );
-    }
-    _localCoverPath = path;
-    _localCoverVersion = version;
-  }
-
-  Future<void> _refreshHitomiCoverIfNeeded() async {
-    if (widget.sourceId != 'hitomi') return;
-    final token = _identityToken;
-    final contentId = widget.contentId;
-
-    final cachedUrl = _resolvedHitomiCoverCache[widget.contentId];
-    if (cachedUrl != null && cachedUrl.isNotEmpty) {
-      if (mounted) {
-        setState(() {
-          _resolvedCoverUrl = cachedUrl;
-        });
-      }
-      return;
-    }
-
-    final inFlight = _hitomiCoverInFlight.putIfAbsent(
-      widget.contentId,
-      () => _resolveLatestHitomiCover(),
-    );
-    final latestCoverUrl = await inFlight;
-    final removedFuture = _hitomiCoverInFlight.remove(widget.contentId);
-    if (removedFuture != null && !identical(removedFuture, inFlight)) {
-      _hitomiCoverInFlight[widget.contentId] = removedFuture;
-    }
-
-    if (latestCoverUrl == null ||
-        latestCoverUrl.isEmpty ||
-        !mounted ||
-        _identityToken != token ||
-        widget.contentId != contentId) {
-      return;
-    }
-
-    setState(() {
-      _resolvedCoverUrl = latestCoverUrl;
-    });
-  }
-
-  Future<String?> _resolveLatestHitomiCover() async {
-    final source = widget.registry?.getSource('hitomi');
-    if (source == null) return null;
-
-    try {
-      final latest = await source.getDetail(widget.contentId);
-      final latestCoverUrl = latest.coverUrl.trim();
-      if (latestCoverUrl.isEmpty) return null;
-      _resolvedHitomiCoverCache[widget.contentId] = latestCoverUrl;
-      return latestCoverUrl;
-    } catch (_) {
-      // Keep the persisted URL as fallback when refresh fails.
-      return null;
-    }
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final displayUrl = (_resolvedCoverUrl?.isNotEmpty ?? false)
-        ? _resolvedCoverUrl!
-        : widget.coverUrl;
-    final headers = widget.sourceId == null
-        ? null
-        : widget.registry
-              ?.getSource(widget.sourceId!)
-              ?.getImageDownloadHeaders(imageUrl: displayUrl);
-
-    final Widget networkImage = ContentCard.buildImage(
-      imageUrl: displayUrl,
-      fit: BoxFit.cover,
-      httpHeaders: headers,
-      context: context,
-    );
-
-    // Item #229 render order: durable local file -> network cover.
-    final localPath = _localCoverPath;
-    final coverVersion = _localCoverVersion;
-    final identityToken = _identityToken;
-    Widget image = networkImage;
-    if (localPath != null) {
-      image = Image.file(
-        File(localPath),
-        // Versioned identity: a same-path replacement (new version)
-        // must never reuse this Image's provider/error state.
-        key: ValueKey<String>(
-          '${FavoriteCoverStore.coverKey(widget.sourceId ?? '', widget.contentId)}:$coverVersion',
-        ),
-        fit: BoxFit.cover,
-        cacheWidth: _coverCacheWidth,
-        cacheHeight: _coverCacheHeight,
-        errorBuilder: (context, error, stackTrace) {
-          final store = widget.coverStore;
-          final sourceId = widget.sourceId;
-          final contentId = widget.contentId;
-          WidgetsBinding.instance.addPostFrameCallback((_) {
-            if (store != null && sourceId != null && coverVersion != null) {
-              // Corrupt local file: delete ONLY this exact version
-              // (best effort) so a valid replacement written at the
-              // same path meanwhile is never removed; the cleared
-              // failure state lets a fresh download retry.
-              unawaited(() async {
-                try {
-                  await store.deleteCoverIfVersionMatches(
-                    sourceId,
-                    contentId,
-                    coverVersion,
-                  );
-                } catch (_) {}
-              }());
-            }
-            // State is reset only if this card still shows the same
-            // item AND the same file version whose image failed
-            // (never clear a newer revision of the same item).
-            if (mounted &&
-                _identityToken == identityToken &&
-                _localCoverVersion == coverVersion) {
-              setState(() => _setLocalCover(null, null));
-            }
-          });
-          return networkImage;
-        },
-      );
-    }
-
-    if (widget.blurThumbnails) {
-      image = ImageFiltered(
-        imageFilter: ImageFilter.blur(sigmaX: 10, sigmaY: 10),
-        child: image,
-      );
-    }
-
-    return image;
   }
 }

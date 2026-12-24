@@ -727,14 +727,15 @@ class FavoriteCoverStore {
     File? tmpFile;
     try {
       final target = await _fileFor(sourceId, contentId);
-      tmpFile = File('${target.path}.tmp');
+      final tmp = File('${target.path}.tmp');
+      tmpFile = tmp;
       final downloaded = await _downloadCover(
         dio: dio,
         initial: initial,
         initialAddresses: initialAddresses,
         stopwatch: stopwatch,
         sourceId: sourceId,
-        tmpFile: tmpFile,
+        consumeBody: (stream, token) => _streamToTempFile(stream, tmp, token),
       );
       if (!downloaded) {
         if (!isStale()) _markFailed(key);
@@ -776,17 +777,61 @@ class FavoriteCoverStore {
     }
   }
 
+  /// Fetch [coverUrl] bytes through the exact validated transport
+  /// (safe-destination check, DNS pinning, per-hop origin-scoped
+  /// headers, redirect validation, total deadline, [maxBytes] cap,
+  /// image-magic check, concurrency slot) WITHOUT writing to disk
+  /// or touching failed-key/cache state. For read-only consumers
+  /// (Online favorites tab, which has no local row to persist to).
+  /// Returns null on any validation/transport failure.
+  Future<Uint8List?> fetchCoverBytes({
+    required String sourceId,
+    required String coverUrl,
+  }) async {
+    final initial = Uri.tryParse(coverUrl.trim());
+    if (initial == null || !isSafeCoverDestination(initial)) return null;
+    final stopwatch = Stopwatch()..start();
+    final initialAddresses = await _resolveSafeAddresses(initial, stopwatch);
+    if (initialAddresses == null) return null;
+    await _acquireSlot();
+    try {
+      Uint8List? fetched;
+      final ok = await _downloadCover(
+        dio: _effectiveDio,
+        initial: initial,
+        initialAddresses: initialAddresses,
+        stopwatch: stopwatch,
+        sourceId: sourceId,
+        consumeBody: (stream, token) async {
+          fetched = await _streamToMemoryBytes(stream, token);
+          return fetched != null;
+        },
+      );
+      return ok ? fetched : null;
+    } catch (e) {
+      _logger?.d('FavoriteCoverStore.fetchCoverBytes failed: $e');
+      return null;
+    } finally {
+      _releaseSlot();
+    }
+  }
+
   /// Stream [initial] (validating every redirect hop, max
-  /// [maxRedirects]) into [tmpFile], aborting the moment the body
-  /// exceeds [maxBytes] so oversized payloads never fill RAM. Returns
-  /// true only for a non-empty body with valid image magic bytes.
+  /// [maxRedirects]) into the [consumeBody] sink, aborting the
+  /// moment the body exceeds [maxBytes] so oversized payloads never
+  /// fill RAM. Returns true only for a non-empty body with valid
+  /// image magic bytes (magic enforcement lives in the consumers).
   Future<bool> _downloadCover({
     required Dio dio,
     required Uri initial,
     required List<InternetAddress> initialAddresses,
     required Stopwatch stopwatch,
     required String sourceId,
-    required File tmpFile,
+    required Future<bool> Function(
+      Stream<List<int>> stream,
+      CancelToken cancelToken,
+    )
+    consumeBody,
   }) async {
     final deadlineToken = CancelToken();
     // One total deadline for lookup + every hop + the body: the timer
@@ -872,7 +917,7 @@ class FavoriteCoverStore {
         }
         final stream = response.data?.stream;
         if (stream == null) return false;
-        return await _streamToTempFile(stream, tmpFile, hopToken);
+        return await consumeBody(stream, hopToken);
       }
     } finally {
       // Always cancel the active hop (success, error status, or
@@ -914,6 +959,76 @@ class FavoriteCoverStore {
     } catch (_) {
       // Already done/cancelled: the discard is best-effort here.
     }
+  }
+
+  /// Pump [stream] into bounded memory with the same hard byte cap,
+  /// magic check, and cancellation semantics as [_streamToTempFile].
+  /// Returns the bytes, or null when the body is empty, oversized,
+  /// errored, cancelled, or fails the magic check. Never touches
+  /// disk.
+  Future<Uint8List?> _streamToMemoryBytes(
+    Stream<List<int>> stream,
+    CancelToken cancelToken,
+  ) async {
+    final chunks = <Uint8List>[];
+    var total = 0;
+    var exceeded = false;
+    Object? streamError;
+    final head = <int>[];
+    final done = Completer<void>();
+    late final StreamSubscription<List<int>> sub;
+    sub = stream.listen(
+      (chunk) {
+        total += chunk.length;
+        if (total > maxBytes) {
+          exceeded = true;
+          cancelToken.cancel('cover exceeds size cap');
+          unawaited(sub.cancel());
+          if (!done.isCompleted) done.complete();
+          return;
+        }
+        if (head.length < 12) {
+          head.addAll(chunk.take(12 - head.length));
+        }
+        chunks.add(Uint8List.fromList(chunk));
+      },
+      onError: (Object e) {
+        streamError = e;
+        if (!done.isCompleted) done.complete();
+      },
+      onDone: () {
+        if (!done.isCompleted) done.complete();
+      },
+    );
+    unawaited(() async {
+      try {
+        await cancelToken.whenCancel;
+      } catch (_) {}
+      if (!done.isCompleted) done.complete();
+      try {
+        await sub.cancel();
+      } catch (_) {}
+    }());
+
+    await done.future;
+    try {
+      await sub.cancel();
+    } catch (_) {}
+
+    if (exceeded ||
+        streamError != null ||
+        cancelToken.isCancelled ||
+        total == 0 ||
+        !hasValidImageMagicBytes(head)) {
+      return null;
+    }
+    final bytes = Uint8List(total);
+    var offset = 0;
+    for (final chunk in chunks) {
+      bytes.setRange(offset, offset + chunk.length, chunk);
+      offset += chunk.length;
+    }
+    return bytes;
   }
 
   /// Pump [stream] into [tmpFile] with a hard byte cap. Write/close

@@ -921,6 +921,8 @@
     }
   },
   "selectFavoritesTooltip": "选择收藏",
+  "switchToListView": "切换到列表视图",
+  "switchToGridView": "切换到网格视图",
   "deleteSelectedTooltip": "已选择删除项",
   "selectAllAction": "全选",
   "clearAction": "清除",

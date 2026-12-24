@@ -317,6 +317,70 @@ void main() {
       expect(await store.resolveLocalFile('src', 'big'), isNull);
     });
 
+    test('fetchCoverBytes returns validated bytes without writing', () async {
+      final bytes = await store.fetchCoverBytes(
+        sourceId: 'src',
+        coverUrl: 'https://cdn.example/cover.jpg',
+      );
+      expect(bytes, _jpegBytes());
+      expect(adapter.fetchCount, 1);
+      expect(await root.list().toList(), isEmpty);
+    });
+
+    test('fetchCoverBytes rejects HTML payload without disk writes', () async {
+      adapter = _FakeAdapter(
+        (_) async => _ok('<html>Attention Required</html>'.codeUnits),
+      );
+      store = makeStore();
+      final bytes = await store.fetchCoverBytes(
+        sourceId: 'src',
+        coverUrl: 'https://cdn.example/x.jpg',
+      );
+      expect(bytes, isNull);
+      expect(await root.list().toList(), isEmpty);
+    });
+
+    test('fetchCoverBytes rejects oversized payload', () async {
+      adapter = _FakeAdapter((_) async => _ok(_jpegBytes(100)));
+      store = makeStore(maxBytes: 16);
+      final bytes = await store.fetchCoverBytes(
+        sourceId: 'src',
+        coverUrl: 'https://cdn.example/big.jpg',
+      );
+      expect(bytes, isNull);
+      expect(adapter.fetchCount, lessThanOrEqualTo(1));
+      expect(await root.list().toList(), isEmpty);
+    });
+
+    test(
+      'fetchCoverBytes rejects private-host resolution without fetching',
+      () async {
+        store = makeStore(
+          lookupHost: (_) async => <InternetAddress>[
+            InternetAddress.loopbackIPv4,
+          ],
+        );
+        final bytes = await store.fetchCoverBytes(
+          sourceId: 'src',
+          coverUrl: 'https://cdn.example/cover.jpg',
+        );
+        expect(bytes, isNull);
+        expect(adapter.fetchCount, 0);
+      },
+    );
+
+    test(
+      'fetchCoverBytes rejects unsafe destination without fetching',
+      () async {
+        final bytes = await store.fetchCoverBytes(
+          sourceId: 'src',
+          coverUrl: 'http://127.0.0.1/cover.jpg',
+        );
+        expect(bytes, isNull);
+        expect(adapter.fetchCount, 0);
+      },
+    );
+
     test('in-flight dedupe + concurrency cap of 2', () async {
       adapter = _FakeAdapter((_) async {
         await Future<void>.delayed(const Duration(milliseconds: 60));

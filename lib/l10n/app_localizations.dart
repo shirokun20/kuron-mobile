@@ -3154,6 +3154,18 @@ abstract class AppLocalizations {
   /// **'Select favorites'**
   String get selectFavoritesTooltip;
 
+  /// No description provided for @switchToListView.
+  ///
+  /// In en, this message translates to:
+  /// **'Switch to list view'**
+  String get switchToListView;
+
+  /// No description provided for @switchToGridView.
+  ///
+  /// In en, this message translates to:
+  /// **'Switch to grid view'**
+  String get switchToGridView;
+
   /// No description provided for @deleteSelectedTooltip.
   ///
   /// In en, this message translates to:
