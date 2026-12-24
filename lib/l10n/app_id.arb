@@ -1077,7 +1077,7 @@
   "wifi": "WIFI",
   "ethernet": "ETHERNET",
   "mobile": "MOBILE",
-  "online": "ONLINE",
+  "online": "Online",
   "offlineMode": "Mode Offline",
   "applySearch": "Terapkan Pencarian",
   "addFiltersToSearch": "Tambahkan filter di atas untuk mengaktifkan pencarian",

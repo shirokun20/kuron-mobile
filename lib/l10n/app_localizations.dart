@@ -4189,7 +4189,7 @@ abstract class AppLocalizations {
   /// No description provided for @online.
   ///
   /// In en, this message translates to:
-  /// **'ONLINE'**
+  /// **'Online'**
   String get online;
 
   /// No description provided for @offlineMode.

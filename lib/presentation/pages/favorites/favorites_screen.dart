@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:convert';
+import 'dart:io';
 import 'dart:ui';
 
 import 'package:dio/dio.dart';
@@ -26,6 +27,7 @@ import '../../../domain/value_objects/favorite_media_filter.dart';
 import '../../../l10n/app_localizations.dart';
 import '../../../core/utils/responsive_grid_delegate.dart';
 import '../../../core/services/source_auth_service.dart';
+import '../../../core/services/favorite_cover_store.dart';
 import '../../cubits/favorite/favorite_cubit.dart';
 import '../../cubits/settings/settings_cubit.dart';
 import '../../cubits/watch_hub/watch_hub_cubit.dart';
@@ -71,6 +73,9 @@ class _FavoritesScreenState extends State<FavoritesScreen> {
   // Cubit instance to avoid context issues
   late FavoriteCubit _favoriteCubit;
   late SourceAuthService _sourceAuthService;
+  // Item #229: resolved once in initState (never getIt in build).
+  FavoriteCoverStore? _favoriteCoverStore;
+  ContentSourceRegistry? _contentSourceRegistry;
   // Central RBAC gate (initState scope, never getIt in build).
   WatchHubCubit? _watchHubCubit;
 
@@ -137,6 +142,20 @@ class _FavoritesScreenState extends State<FavoritesScreen> {
     super.initState();
     _favoriteCubit = getIt<FavoriteCubit>();
     _sourceAuthService = getIt<SourceAuthService>();
+    try {
+      _favoriteCoverStore = getIt.isRegistered<FavoriteCoverStore>()
+          ? getIt<FavoriteCoverStore>()
+          : null;
+    } catch (_) {
+      _favoriteCoverStore = null;
+    }
+    try {
+      _contentSourceRegistry = getIt.isRegistered<ContentSourceRegistry>()
+          ? getIt<ContentSourceRegistry>()
+          : null;
+    } catch (_) {
+      _contentSourceRegistry = null;
+    }
     // Absent in widget tests → favorites render unfiltered.
     try {
       _watchHubCubit = getIt.isRegistered<WatchHubCubit>()
@@ -1951,6 +1970,11 @@ class _FavoritesScreenState extends State<FavoritesScreen> {
                       sourceId: item['source_id']?.toString(),
                       coverUrl: coverUrl,
                       blurThumbnails: blurThumbnails,
+                      // Online account tab (Item #229 fix): no local
+                      // persistence — there is no local-row cleanup
+                      // hook for account favorites.
+                      persistLocalCover: false,
+                      registry: _contentSourceRegistry,
                     ),
                   ),
                 ),
@@ -2172,8 +2196,13 @@ class _FavoritesScreenState extends State<FavoritesScreen> {
   /// Online favorites keep their own auth flow and are unaffected.
   Widget _buildMediaScopeSwitch() {
     final loc = AppLocalizations.of(context)!;
-    return Padding(
-      padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
+    final cs = Theme.of(context).colorScheme;
+    // Option A (Item #229): full-width recessed band sharing the
+    // surfaceContainer header chrome; segments expand evenly.
+    return Container(
+      width: double.infinity,
+      color: cs.surfaceContainer,
+      padding: const EdgeInsets.fromLTRB(16, 0, 16, 10),
       child: SegmentedButton<FavoritesMediaScope>(
         segments: [
           ButtonSegment(
@@ -2193,6 +2222,14 @@ class _FavoritesScreenState extends State<FavoritesScreen> {
         style: ButtonStyle(
           visualDensity: VisualDensity.compact,
           tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+          backgroundColor: WidgetStateProperty.resolveWith<Color>(
+            (states) => states.contains(WidgetState.selected)
+                ? cs.primaryContainer
+                : cs.surface,
+          ),
+          side: WidgetStatePropertyAll<BorderSide>(
+            BorderSide(color: cs.outlineVariant),
+          ),
         ),
       ),
     );
@@ -2556,6 +2593,8 @@ class _FavoritesScreenState extends State<FavoritesScreen> {
                       sourceId: sourceId,
                       coverUrl: coverUrl,
                       blurThumbnails: blurThumbnails,
+                      coverStore: _favoriteCoverStore,
+                      registry: _contentSourceRegistry,
                     ),
                   ),
                 ),
@@ -2924,6 +2963,9 @@ class _FavoriteCoverImage extends StatefulWidget {
     required this.sourceId,
     required this.coverUrl,
     required this.blurThumbnails,
+    this.coverStore,
+    this.registry,
+    this.persistLocalCover = true,
   });
 
   final String contentId;
@@ -2931,23 +2973,47 @@ class _FavoriteCoverImage extends StatefulWidget {
   final String coverUrl;
   final bool blurThumbnails;
 
+  /// False on the Online account tab: never resolve/backfill local
+  /// covers there (no local favorite row owns cleanup).
+  final bool persistLocalCover;
+
+  /// Item #229: durable local covers + source headers, injected from
+  /// [FavoritesScreen] initState (never `getIt` in build).
+  final FavoriteCoverStore? coverStore;
+  final ContentSourceRegistry? registry;
+
   @override
   State<_FavoriteCoverImage> createState() => _FavoriteCoverImageState();
 }
 
 class _FavoriteCoverImageState extends State<_FavoriteCoverImage> {
+  /// Shared by [Image.file] sizing and [ImageCache] eviction so the
+  /// evicted `ResizeImage` provider key can never drift from the
+  /// displayed one.
+  static const int _coverCacheWidth = 400;
+  static const int _coverCacheHeight = 600;
+
   static final Map<String, String> _resolvedHitomiCoverCache =
       <String, String>{};
   static final Map<String, Future<String?>> _hitomiCoverInFlight =
       <String, Future<String?>>{};
 
   String? _resolvedCoverUrl;
+  String? _localCoverPath;
+  int? _localCoverVersion;
+  bool _backfillEnqueued = false;
+
+  /// Bumped whenever the card identity changes; async completions
+  /// captured under an older token are dropped so a reused card
+  /// never flashes another item's cover.
+  int _identityToken = 0;
 
   @override
   void initState() {
     super.initState();
     _resolvedCoverUrl = widget.coverUrl;
     _refreshHitomiCoverIfNeeded();
+    _resolveLocalCover();
   }
 
   @override
@@ -2956,14 +3022,99 @@ class _FavoriteCoverImageState extends State<_FavoriteCoverImage> {
     if (oldWidget.contentId != widget.contentId ||
         oldWidget.coverUrl != widget.coverUrl ||
         oldWidget.sourceId != widget.sourceId) {
+      _identityToken++;
       _resolvedCoverUrl =
           _resolvedHitomiCoverCache[widget.contentId] ?? widget.coverUrl;
+      _setLocalCover(null, null);
+      _backfillEnqueued = false;
       _refreshHitomiCoverIfNeeded();
+      _resolveLocalCover();
     }
+  }
+
+  /// Item #229: local durable cover first; when this visible card has
+  /// none, enqueue one bounded backfill (store caps concurrency at 2
+  /// and suppresses failed keys, so scrolling never stampedes).
+  Future<void> _resolveLocalCover() async {
+    if (!widget.persistLocalCover) return;
+    final store = widget.coverStore;
+    final sourceId = widget.sourceId;
+    if (store == null || sourceId == null || sourceId.isEmpty) return;
+    final contentId = widget.contentId;
+    final token = _identityToken;
+    bool isCurrent() =>
+        mounted &&
+        _identityToken == token &&
+        widget.sourceId == sourceId &&
+        widget.contentId == contentId;
+    LocalCoverEntry? entry;
+    try {
+      entry = await store.resolveLocalFileEntry(sourceId, contentId);
+    } catch (_) {
+      return;
+    }
+    final file = entry?.file;
+    final fileVersion = entry?.version;
+    if (!isCurrent()) return;
+    if (file != null) {
+      setState(() => _setLocalCover(file.path, fileVersion));
+      return;
+    }
+    if (_backfillEnqueued || store.hasFailed(sourceId, contentId)) return;
+    _backfillEnqueued = true;
+    final url = (_resolvedCoverUrl?.isNotEmpty ?? false)
+        ? _resolvedCoverUrl!
+        : widget.coverUrl;
+    if (url.isEmpty) return;
+    // Async closure: sync/async store failures stay contained.
+    unawaited(() async {
+      try {
+        final saved = await store.saveCover(
+          sourceId: sourceId,
+          contentId: contentId,
+          coverUrl: url,
+        );
+        if (!saved || !isCurrent()) return;
+        final refreshed = await store.resolveLocalFileEntry(
+          sourceId,
+          contentId,
+        );
+        if (isCurrent() && refreshed != null) {
+          setState(
+            () => _setLocalCover(refreshed.file.path, refreshed.version),
+          );
+        }
+      } catch (_) {}
+    }());
+  }
+
+  /// Assign the displayed local cover, evicting the previous image
+  /// from [ImageCache] when path OR version changed at the same path
+  /// (providers compare by path, so a retained decode error from the
+  /// old version must never be reused for the replacement bytes).
+  void _setLocalCover(String? path, int? version) {
+    final previousPath = _localCoverPath;
+    if (previousPath != null &&
+        (previousPath != path || _localCoverVersion != version)) {
+      // Image.file(cacheWidth/cacheHeight) caches under a ResizeImage
+      // key, not the bare FileImage: evict via the exact provider so
+      // obtainKey computes the identical ResizeImageKey.
+      unawaited(
+        ResizeImage.resizeIfNeeded(
+          _coverCacheWidth,
+          _coverCacheHeight,
+          FileImage(File(previousPath)),
+        ).evict(configuration: ImageConfiguration.empty),
+      );
+    }
+    _localCoverPath = path;
+    _localCoverVersion = version;
   }
 
   Future<void> _refreshHitomiCoverIfNeeded() async {
     if (widget.sourceId != 'hitomi') return;
+    final token = _identityToken;
+    final contentId = widget.contentId;
 
     final cachedUrl = _resolvedHitomiCoverCache[widget.contentId];
     if (cachedUrl != null && cachedUrl.isNotEmpty) {
@@ -2985,7 +3136,13 @@ class _FavoriteCoverImageState extends State<_FavoriteCoverImage> {
       _hitomiCoverInFlight[widget.contentId] = removedFuture;
     }
 
-    if (latestCoverUrl == null || latestCoverUrl.isEmpty || !mounted) return;
+    if (latestCoverUrl == null ||
+        latestCoverUrl.isEmpty ||
+        !mounted ||
+        _identityToken != token ||
+        widget.contentId != contentId) {
+      return;
+    }
 
     setState(() {
       _resolvedCoverUrl = latestCoverUrl;
@@ -2993,7 +3150,7 @@ class _FavoriteCoverImageState extends State<_FavoriteCoverImage> {
   }
 
   Future<String?> _resolveLatestHitomiCover() async {
-    final source = getIt<ContentSourceRegistry>().getSource('hitomi');
+    final source = widget.registry?.getSource('hitomi');
     if (source == null) return null;
 
     try {
@@ -3015,16 +3172,66 @@ class _FavoriteCoverImageState extends State<_FavoriteCoverImage> {
         : widget.coverUrl;
     final headers = widget.sourceId == null
         ? null
-        : getIt<ContentSourceRegistry>()
-              .getSource(widget.sourceId!)
+        : widget.registry
+              ?.getSource(widget.sourceId!)
               ?.getImageDownloadHeaders(imageUrl: displayUrl);
 
-    Widget image = ContentCard.buildImage(
+    final Widget networkImage = ContentCard.buildImage(
       imageUrl: displayUrl,
       fit: BoxFit.cover,
       httpHeaders: headers,
       context: context,
     );
+
+    // Item #229 render order: durable local file -> network cover.
+    final localPath = _localCoverPath;
+    final coverVersion = _localCoverVersion;
+    final identityToken = _identityToken;
+    Widget image = networkImage;
+    if (localPath != null) {
+      image = Image.file(
+        File(localPath),
+        // Versioned identity: a same-path replacement (new version)
+        // must never reuse this Image's provider/error state.
+        key: ValueKey<String>(
+          '${FavoriteCoverStore.coverKey(widget.sourceId ?? '', widget.contentId)}:$coverVersion',
+        ),
+        fit: BoxFit.cover,
+        cacheWidth: _coverCacheWidth,
+        cacheHeight: _coverCacheHeight,
+        errorBuilder: (context, error, stackTrace) {
+          final store = widget.coverStore;
+          final sourceId = widget.sourceId;
+          final contentId = widget.contentId;
+          WidgetsBinding.instance.addPostFrameCallback((_) {
+            if (store != null && sourceId != null && coverVersion != null) {
+              // Corrupt local file: delete ONLY this exact version
+              // (best effort) so a valid replacement written at the
+              // same path meanwhile is never removed; the cleared
+              // failure state lets a fresh download retry.
+              unawaited(() async {
+                try {
+                  await store.deleteCoverIfVersionMatches(
+                    sourceId,
+                    contentId,
+                    coverVersion,
+                  );
+                } catch (_) {}
+              }());
+            }
+            // State is reset only if this card still shows the same
+            // item AND the same file version whose image failed
+            // (never clear a newer revision of the same item).
+            if (mounted &&
+                _identityToken == identityToken &&
+                _localCoverVersion == coverVersion) {
+              setState(() => _setLocalCover(null, null));
+            }
+          });
+          return networkImage;
+        },
+      );
+    }
 
     if (widget.blurThumbnails) {
       image = ImageFiltered(

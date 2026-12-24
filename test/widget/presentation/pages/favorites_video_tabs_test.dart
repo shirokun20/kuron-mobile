@@ -1,3 +1,6 @@
+import 'dart:async';
+import 'dart:io';
+
 import 'package:bloc_test/bloc_test.dart';
 import 'package:cupertino_ui/cupertino_ui.dart';
 import 'package:flutter/services.dart';
@@ -12,6 +15,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:mocktail/mocktail.dart';
 import 'package:nhasixapp/core/config/config_models.dart';
 import 'package:nhasixapp/core/config/remote_config_service.dart';
+import 'package:nhasixapp/core/services/favorite_cover_store.dart';
 import 'package:nhasixapp/core/config/source_loader.dart';
 import 'package:nhasixapp/core/services/source_auth_service.dart';
 import 'package:nhasixapp/domain/value_objects/favorite_key.dart';
@@ -45,6 +49,11 @@ class MockDownloadBloc extends Mock implements DownloadBloc {}
 class MockStreakCubit extends Mock implements StreakCubit {}
 
 class MockSourceLoader extends Mock implements SourceLoader {}
+
+class MockFavoriteCoverStore extends Mock implements FavoriteCoverStore {}
+
+/// Pre-errored completer used to prime the ImageCache in tests.
+class _PrimedErrorCompleter extends ImageStreamCompleter {}
 
 void main() {
   late MockFavoriteCubit mockCubit;
@@ -93,6 +102,7 @@ void main() {
       );
 
   setUpAll(() {
+    registerFallbackValue(0);
     registerFallbackValue('');
     registerFallbackValue(<String>[]);
     registerFallbackValue((id: '', sourceId: ''));
@@ -190,6 +200,7 @@ void main() {
     WidgetTester tester,
     FavoriteLoaded loaded, {
     FavoritesMediaScope? initialScope,
+    Stream<FavoriteState>? stateStream,
   }) async {
     tester.view.physicalSize = const Size(1400, 900);
     tester.view.devicePixelRatio = 1.0;
@@ -202,7 +213,7 @@ void main() {
     when(() => mockCubit.state).thenReturn(loaded);
     whenListen<FavoriteState>(
       mockCubit,
-      Stream<FavoriteState>.value(loaded),
+      stateStream ?? Stream<FavoriteState>.value(loaded),
       initialState: loaded,
     );
 
@@ -278,7 +289,7 @@ void main() {
       verify(() => mockCubit.setMediaFilter(FavoriteMediaFilter.video))
           .called(1);
       // Online tab untouched: no login forced, offline content intact.
-      expect(find.text('ONLINE'), findsOneWidget);
+      expect(find.text('Online'), findsOneWidget);
       expect(find.text('Video One'), findsOneWidget);
     });
 
@@ -290,6 +301,211 @@ void main() {
       );
 
       expect(find.textContaining('Your watchlist is empty'), findsWidgets);
+    });
+
+    FavoriteLoaded loadedWith(String id, String title, String coverUrl) =>
+        FavoriteLoaded(
+          favorites: [
+            <String, dynamic>{
+              'id': id,
+              'source_id': 'src',
+              'title': title,
+              'cover_url': coverUrl,
+              'added_at': 1710000000000,
+            },
+          ],
+          collections: const [],
+          currentPage: 1,
+          hasMore: false,
+          totalCount: 1,
+          lastUpdated: DateTime(2026, 4, 12),
+          totalAllCount: 1,
+          uncategorizedCount: 1,
+          mediaFilter: FavoriteMediaFilter.reading,
+        );
+
+    MockFavoriteCoverStore stubStore() {
+      final store = MockFavoriteCoverStore();
+      when(() => store.hasFailed(any(), any())).thenReturn(false);
+      when(
+        () => store.saveCover(
+          sourceId: any(named: 'sourceId'),
+          contentId: any(named: 'contentId'),
+          coverUrl: any(named: 'coverUrl'),
+        ),
+      ).thenAnswer((_) async => true);
+      when(() => store.deleteCover(any(), any())).thenAnswer((_) async {});
+      when(() => store.resolveLocalFileEntry(any(), any()))
+          .thenAnswer((_) async => null);
+      when(() => store.deleteCoverIfVersionMatches(any(), any(), any()))
+          .thenAnswer((_) async => false);
+      GetIt.I.registerSingleton<FavoriteCoverStore>(store);
+      return store;
+    }
+
+    bool hasLocalImage(String marker) => find
+        .byWidgetPredicate((w) {
+          if (w is! Image) return false;
+          // Image.file may wrap its provider in ResizeImage.
+          final provider = w.image;
+          final inner = provider is ResizeImage
+              ? provider.imageProvider
+              : provider;
+          return inner is FileImage && inner.file.path.contains(marker);
+        })
+        .evaluate()
+        .isNotEmpty;
+
+    testWidgets('local favorite visible card backfills its cover', (
+      tester,
+    ) async {
+      final store = stubStore();
+      when(() => store.resolveLocalFileEntry(any(), any()))
+          .thenAnswer((_) async => null);
+      await pumpScreen(
+        tester,
+        loadedWith('l1', 'Local One', 'https://cdn.example/c.jpg'),
+      );
+      await pumpFrames(tester);
+
+      verify(
+        () => store.saveCover(
+          sourceId: 'src',
+          contentId: 'l1',
+          coverUrl: 'https://cdn.example/c.jpg',
+        ),
+      ).called(1);
+    });
+
+    testWidgets(
+      'reused card ignores stale resolve completion after identity change',
+      (tester) async {
+        final store = stubStore();
+        final gateA = Completer<LocalCoverEntry?>();
+        when(() => store.resolveLocalFileEntry('src', 'a1'))
+            .thenAnswer((_) => gateA.future);
+        when(() => store.resolveLocalFileEntry('src', 'b1')).thenAnswer(
+          (_) async => LocalCoverEntry(File('/tmp/b1-cover.img'), 7),
+        );
+        final controller = StreamController<FavoriteState>();
+        addTearDown(controller.close);
+
+        // Prime the ImageCache under the exact ResizeImage key the
+        // card will use, with a corrupt (errored) completer: B's
+        // load must hit it, error, and evict that exact key.
+        final primedProvider = ResizeImage.resizeIfNeeded(
+          400,
+          600,
+          FileImage(File('/tmp/b1-cover.img')),
+        );
+        final primedCompleter = _PrimedErrorCompleter();
+        final primedKey = await primedProvider.obtainKey(
+          ImageConfiguration.empty,
+        );
+        PaintingBinding.instance.imageCache.putIfAbsent(
+          primedKey,
+          () => primedCompleter,
+        );
+        // Suppress FlutterError reporting for the primed error; the
+        // stored error still delivers to the card's Image listener.
+        primedCompleter.addListener(
+          ImageStreamListener(
+            (_, _) {},
+            onError: (_, _) {},
+            reportErrors: false,
+          ),
+        );
+        primedCompleter.reportError(
+          exception: StateError('corrupt'),
+          stack: StackTrace.empty,
+        );
+        expect(
+          PaintingBinding.instance.imageCache.containsKey(primedKey),
+          isTrue,
+        );
+
+        await pumpScreen(
+          tester,
+          loadedWith('a1', 'Alpha', ''),
+          stateStream: controller.stream,
+        );
+        // Same grid slot now shows item B: the card state is reused
+        // with a new identity, invalidating A's pending resolve.
+        controller.add(loadedWith('b1', 'Beta', ''));
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 100));
+
+        // B's local Image carries the versioned load identity.
+        expect(
+          find.byKey(const ValueKey<String>('["src","b1"]:7')),
+          findsOneWidget,
+        );
+
+        gateA.complete(null);
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 100));
+
+        expect(hasLocalImage('a1-cover'), isFalse);
+        // Let B's missing local file deliver its Image.file error so
+        // the versioned corrupt cleanup runs for B only.
+        await tester.runAsync(() async {
+          await Future<void>.delayed(const Duration(milliseconds: 100));
+        });
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 100));
+        verify(() => store.deleteCoverIfVersionMatches('src', 'b1', 7))
+            .called(1);
+        // The exact ResizeImage cache key was evicted on version
+        // change, so a same-path replacement decodes fresh bytes.
+        expect(
+          PaintingBinding.instance.imageCache.containsKey(primedKey),
+          isFalse,
+        );
+        verifyNever(
+          () => store.deleteCoverIfVersionMatches('src', 'a1', any()),
+        );
+      },
+    );
+
+    testWidgets('Online tab skips local cover persistence', (tester) async {
+      final store = stubStore();
+      when(() => mockAuthService.getSourcesSupportingOnlineFavorites())
+          .thenReturn(['online-src']);
+      when(() => mockRemoteConfig.isFeatureEnabled(any(), any()))
+          .thenReturn(true);
+      when(() => mockAuthService.hasSession(any()))
+          .thenAnswer((_) async => true);
+      when(
+        () => mockAuthService.getFavorites(
+          'online-src',
+          query: any(named: 'query'),
+          page: any(named: 'page'),
+        ),
+      ).thenAnswer(
+        (_) async => <Map<String, dynamic>>[
+          <String, dynamic>{
+            'id': 'o1',
+            'english_title': 'Online One',
+            'thumbnail': 'https://cdn.example/o.jpg',
+            'cover': '',
+            'source_id': 'online-src',
+          },
+        ],
+      );
+
+      await pumpScreen(tester, emptyLoaded());
+      await tester.tap(find.text('Online'));
+      await pumpFrames(tester);
+
+      expect(find.text('Online One'), findsWidgets);
+      verifyNever(() => store.resolveLocalFileEntry(any(), any()));
+      verifyNever(
+        () => store.saveCover(
+          sourceId: any(named: 'sourceId'),
+          contentId: any(named: 'contentId'),
+          coverUrl: any(named: 'coverUrl'),
+        ),
+      );
     });
   });
 }

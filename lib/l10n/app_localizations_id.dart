@@ -2264,7 +2264,7 @@ class AppLocalizationsId extends AppLocalizations {
   String get mobile => 'MOBILE';
 
   @override
-  String get online => 'ONLINE';
+  String get online => 'Online';
 
   @override
   String get offlineMode => 'Mode Offline';

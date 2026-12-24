@@ -1160,7 +1160,7 @@
   "wifi": "WI-FI",
   "ethernet": "ETHERNET",
   "mobile": "MOBILE",
-  "online": "ONLINE",
+  "online": "Online",
   "offlineMode": "Offline Mode",
   "applySearch": "Apply Search",
   "addFiltersToSearch": "Add filters to enable search",

@@ -1,12 +1,16 @@
+import 'dart:async';
+
 import '../base_usecase.dart';
 import '../../entities/entities.dart';
 import '../../repositories/repositories.dart';
+import '../../../core/services/favorite_cover_store.dart';
 
 // Use case for adding content to favorites
 class AddToFavoritesUseCase extends UseCase<void, AddToFavoritesParams> {
-  AddToFavoritesUseCase(this._userDataRepository);
+  AddToFavoritesUseCase(this._userDataRepository, {this._favoriteCoverStore});
 
   final UserDataRepository _userDataRepository;
+  final FavoriteCoverStore? _favoriteCoverStore;
 
   @override
   Future<void> call(AddToFavoritesParams params) async {
@@ -41,6 +45,26 @@ class AddToFavoritesUseCase extends UseCase<void, AddToFavoritesParams> {
         title: params.content.title,
         mediaKind: params.mediaKind,
       );
+
+      // Best-effort durable cover (Item #229): fire-and-forget so the
+      // toggle never blocks on the network. Hooked here (not in the
+      // repository) so bulk backup restore/import, which bypass this
+      // use case, never stampede concurrent downloads.
+      final store = _favoriteCoverStore;
+      if (store != null) {
+        // Async closure: containment holds even if the store throws
+        // synchronously or completes with an error — neither may
+        // escape into the add-to-favorites flow.
+        unawaited(() async {
+          try {
+            await store.saveCover(
+              sourceId: params.content.sourceId,
+              contentId: params.content.id,
+              coverUrl: params.content.coverUrl,
+            );
+          } catch (_) {}
+        }());
+      }
 
       // Best-effort tag seeding for the recommendation engine (same
       // recover-on-next-save rationale as AddToHistoryUseCase).

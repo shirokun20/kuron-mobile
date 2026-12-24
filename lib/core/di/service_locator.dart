@@ -28,6 +28,7 @@ import 'package:nhasixapp/presentation/cubits/recommendations/recommendation_cub
 import 'package:nhasixapp/presentation/cubits/recommendations/recommendation_refresh_bus.dart';
 
 import 'package:nhasixapp/core/services/offline_series_detail_service.dart';
+import 'package:nhasixapp/core/services/favorite_cover_store.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:logger/logger.dart';
 import 'package:connectivity_plus/connectivity_plus.dart';
@@ -274,6 +275,16 @@ void _setupCore() {
     userAgent: KuronUserAgent.fromPackageInfo(packageInfo),
   );
   getIt.registerSingleton<Dio>(dio);
+
+  // Favorite cover store (Item #229): durable covers under app-support.
+  getIt.registerLazySingleton<FavoriteCoverStore>(
+    () => FavoriteCoverStore(
+      // No Dio: the store owns a dedicated IO Dio pinned to validated
+      // addresses (shared Cronet Dio cannot bind by validated IP).
+      registry: getIt<ContentSourceRegistry>(),
+      logger: getIt<Logger>(),
+    ),
+  );
 
   // AI Dio — clean instance without browser headers (Accept: text/html etc.)
   // Used only for AI provider APIs (chat completions + model listing).
@@ -1684,10 +1695,16 @@ void _setupUseCases() {
 
   // Favorites Use Cases
   getIt.registerLazySingleton<AddToFavoritesUseCase>(
-    () => AddToFavoritesUseCase(getIt()),
+    () => AddToFavoritesUseCase(
+      getIt(),
+      favoriteCoverStore: getIt<FavoriteCoverStore>(),
+    ),
   );
   getIt.registerLazySingleton<RemoveFromFavoritesUseCase>(
-    () => RemoveFromFavoritesUseCase(getIt()),
+    () => RemoveFromFavoritesUseCase(
+      getIt(),
+      favoriteCoverStore: getIt<FavoriteCoverStore>(),
+    ),
   );
   getIt.registerLazySingleton<GetFavoritesUseCase>(
     () => GetFavoritesUseCase(getIt(), getIt()),
