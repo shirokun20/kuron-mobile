@@ -86,6 +86,113 @@ void main() {
       expect(inserted['appVersion'], '1.2.3');
       expect(inserted['createdAt'], isA<int>());
     });
+
+    test('403/blocked dropped by default, kept with bypassExclusion', () async {
+      await ErrorLog.setEnabled(true);
+      when(() => mockDb.insert(any(), any())).thenAnswer((_) async => 1);
+      when(() => mockDb.rawQuery('SELECT COUNT(*) AS c FROM error_log'))
+          .thenAnswer(
+            (_) async => [
+              {'c': 1},
+            ],
+          );
+      when(() => mockDb.query('error_log', columns: any(named: 'columns')))
+          .thenAnswer((_) async => <Map<String, Object?>>[]);
+
+      await ErrorLog.record(
+        sourceId: 'video',
+        feature: 'video.webpage.blocked-nav',
+        statusCode: 403,
+        message: 'blocked-nav: outside-web-allowed-hosts',
+        urlPath: 'ads.example.com/pop',
+      );
+      verifyNever(() => mockDb.insert(any(), any()));
+
+      await ErrorLog.record(
+        sourceId: 'video',
+        feature: 'video.webpage.blocked-nav',
+        statusCode: 403,
+        message: 'blocked-nav: outside-web-allowed-hosts',
+        urlPath: 'ads.example.com/pop?token=x',
+        bypassExclusion: true,
+      );
+      final inserted =
+          verify(() => mockDb.insert('error_log', captureAny())).captured.single
+              as Map<String, Object?>;
+      expect(inserted['statusCode'], 403);
+      expect(inserted['urlPath'], 'ads.example.com/pop');
+    });
+
+    test('concurrent records are serialized (insert never overlaps)', () async {
+      await ErrorLog.setEnabled(true);
+      var active = 0;
+      var maxActive = 0;
+      var inserts = 0;
+      when(() => mockDb.insert(any(), any())).thenAnswer((_) async {
+        active++;
+        if (active > maxActive) maxActive = active;
+        await Future<void>.delayed(const Duration(milliseconds: 10));
+        active--;
+        inserts++;
+        return 1;
+      });
+      when(() => mockDb.rawQuery('SELECT COUNT(*) AS c FROM error_log'))
+          .thenAnswer(
+            (_) async => [
+              {'c': 1},
+            ],
+          );
+      when(() => mockDb.query('error_log', columns: any(named: 'columns')))
+          .thenAnswer((_) async => <Map<String, Object?>>[]);
+
+      await Future.wait([
+        for (var i = 0; i < 10; i++)
+          ErrorLog.record(
+            sourceId: 'video',
+            feature: 'video.webpage.page-finished',
+            message: 'page-finished host=h$i.test',
+            urlPath: 'h$i.test',
+          ),
+      ]);
+      expect(inserts, 10);
+      expect(maxActive, 1);
+    });
+
+    test('failing queued write does not break the next queued write', () async {
+      await ErrorLog.setEnabled(true);
+      var attempts = 0;
+      when(() => mockDb.insert(any(), any())).thenAnswer((_) async {
+        attempts++;
+        if (attempts == 1) throw StateError('disk full');
+        return 1;
+      });
+      when(() => mockDb.rawQuery('SELECT COUNT(*) AS c FROM error_log'))
+          .thenAnswer(
+            (_) async => [
+              {'c': 1},
+            ],
+          );
+      when(() => mockDb.query('error_log', columns: any(named: 'columns')))
+          .thenAnswer((_) async => <Map<String, Object?>>[]);
+
+      await Future.wait([
+        ErrorLog.record(
+          sourceId: 'video',
+          feature: 'video.webpage.page-finished',
+          message: 'page-finished host=a.test',
+          urlPath: 'a.test',
+        ),
+        ErrorLog.record(
+          sourceId: 'video',
+          feature: 'video.webpage.page-finished',
+          message: 'page-finished host=b.test',
+          urlPath: 'b.test',
+        ),
+      ]);
+      // Serialized tail recovered: the second write still landed.
+      expect(attempts, 2);
+      verify(() => mockDb.insert(any(), any())).called(2);
+    });
   });
 
   group('entries', () {

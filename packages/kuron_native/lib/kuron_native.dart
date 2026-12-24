@@ -379,6 +379,14 @@ class KuronNative {
   Stream<Map<String, dynamic>> get videoProgressEvents =>
       KuronNativePlatform.instance.videoProgressEvents;
 
+  /// Stream of native Web Page diagnostics from `kuron_native/video_diagnostic`.
+  Stream<Map<String, dynamic>> get videoDiagnosticEvents =>
+      KuronNativePlatform.instance.videoDiagnosticEvents;
+
+  /// Opt-in gate for native diagnostic collection (Item #227).
+  Future<void> setVideoDiagnosticsEnabled(bool enabled) =>
+      KuronNativePlatform.instance.setVideoDiagnosticsEnabled(enabled);
+
   // Clears all cookies from the native WebView storage.
   // Useful for logout.
   Future<void> clearCookies() {

@@ -31,9 +31,12 @@ import android.view.Window
 import androidx.interpolator.view.animation.FastOutSlowInInterpolator
 import androidx.interpolator.view.animation.LinearOutSlowInInterpolator
 import android.view.WindowManager
+import android.net.http.SslError
 import android.webkit.CookieManager
 import android.webkit.JavascriptInterface
 import android.webkit.WebChromeClient
+import android.webkit.SslErrorHandler
+import android.webkit.WebResourceError
 import android.webkit.WebResourceRequest
 import android.webkit.WebResourceResponse
 import android.webkit.WebSettings
@@ -115,6 +118,13 @@ class VideoPlayerActivity : AppCompatActivity() {
          */
         const val EXTRA_FALLBACK_REFERER = "extra_fallback_referer"
         const val EXTRA_ORIENTATION_MODE = "extra_orientation_mode"
+
+        /**
+         * Item #227 round 6 — launching engine's diagnostic owner id
+         * (immutable value stamped by KuronNativePlugin; never a
+         * reference). Missing/unknown = diagnostics fail closed.
+         */
+        const val EXTRA_DIAGNOSTIC_OWNER_ID = "extra_diagnostic_owner_id"
 
         // Item 208 — active Dart theme colors (opaque ARGB ints), written by
         // KuronNativePlugin.applyThemeExtras. Absent = dark-warm defaults.
@@ -1242,6 +1252,27 @@ class VideoPlayerActivity : AppCompatActivity() {
     /** Chapter `Referer` for Web Page hops (session value, else legacy). */
     private var fallbackReferer: String? = null
 
+    /** Item #227 — blocked ad requests this session (summary-only logging). */
+    private val adBlockCounter = AdBlockCounter()
+
+    /**
+     * Item #227 — stable per-Activity-instance diagnostic session
+     * token, captured once in [onCreate] via beginSession(). Every
+     * emit from this instance passes THIS token; sampling the global
+     * generation at callback time would let an old player borrow a
+     * new player's session.
+     */
+    private var diagnosticSessionToken: Long = -1L
+
+    /**
+     * Launching engine owner id from the intent (value only), or null
+     * when missing/unknown — null fails closed everywhere (collection,
+     * ad counting, and delivery all reject).
+     */
+    private val diagnosticOwnerId: String? by lazy {
+        VideoDiagnosticSanitizer.tokenOf(intent.getStringExtra(EXTRA_DIAGNOSTIC_OWNER_ID))
+    }
+
     /**
      * Strictly sanitized source `baseUrl` host from the launch intent.
      * A configured `Cookie` is only ever applied when the Web Page target
@@ -1337,6 +1368,10 @@ class VideoPlayerActivity : AppCompatActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        // Item #227 — fresh diagnostic budget per player session; the
+        // returned token is this instance's immutable session identity.
+        diagnosticSessionToken = VideoDiagnosticDispatcher.beginSession(diagnosticOwnerId)
+        adBlockCounter.reset()
         WindowCompat.setDecorFitsSystemWindows(window, false)
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         decodeThemeColors()
@@ -1890,8 +1925,63 @@ class VideoPlayerActivity : AppCompatActivity() {
                 .build()
     }
 
+    // Item #227 — strictly typed Web Page diagnostics. The payload
+    // builder runs ONLY when collection is opted in (lazy lambda), so
+    // disabled logging costs one atomic read and builds nothing (no
+    // getCookie, no string work). Fields are host-only/enum/int/bool;
+    // diagnostics never alter navigation/playback behavior.
+    private fun emitDiagnostic(
+        event: String,
+        dedupeKey: String? = null,
+        build: () -> Map<String, Any?>,
+    ) {
+        // Owner+token gate BEFORE building anything: only the active
+        // opted-in owner's CURRENT player collects diagnostics — a
+        // superseded player of the same owner stops immediately.
+        if (!VideoDiagnosticDispatcher.isCollectionActiveFor(
+                diagnosticOwnerId, diagnosticSessionToken,
+            )
+        ) {
+            return
+        }
+        // Pass this instance's stable token + launching owner (never
+        // re-sampled): the dispatcher re-checks both at admission
+        // and again at delivery.
+        VideoDiagnosticDispatcher.emit(
+            event, build(), dedupeKey, diagnosticSessionToken, diagnosticOwnerId,
+        )
+    }
+
+    private fun noteAdBlocked() {
+        // Opt-out gate first: no counting (and no summary) while
+        // diagnostics are disabled.
+        val count = adBlockCounter.noteBlocked(
+            VideoDiagnosticDispatcher.isCollectionActiveFor(
+                diagnosticOwnerId, diagnosticSessionToken,
+            ),
+        ) ?: return
+        if (count % VideoDiagnosticRateLimiter.AD_BLOCK_SUMMARY_INTERVAL == 0) {
+            emitDiagnostic("ad-block-summary", "ad-$count") {
+                mapOf<String, Any?>(
+                    "blockedCount" to count,
+                    "sourceId" to (VideoDiagnosticSanitizer.tokenOf(playlistSourceId) ?: "video"),
+                    "extraAdHostsCount" to extraAdHosts.size,
+                    "webAllowedHostsCount" to webAllowedHosts.size,
+                )
+            }
+        }
+    }
+
     private fun switchToSource(target: VideoStreamEntry) {
         if (target.id == currentSource?.id && activeWebPageUrl == null) return
+        emitDiagnostic("source-switch") {
+            mapOf<String, Any?>(
+                "sourceId" to (VideoDiagnosticSanitizer.tokenOf(playlistSourceId) ?: "video"),
+                "sourceIndex" to sources.indexOf(target),
+                "kind" to DiagnosticKind.fromKind(target.kind).label,
+                "host" to VideoDiagnosticSanitizer.hostOf(target.url),
+            )
+        }
         if (hasStartedNativePlayback && !pendingRollback) {
             captureAndEmitProgress(completedOverride = null)
         }
@@ -2029,9 +2119,10 @@ class VideoPlayerActivity : AppCompatActivity() {
             ""
         }
         val cookieManager = CookieManager.getInstance()
-        for (pair in acceptedCookiePairs(
+        val cookiePairs = acceptedCookiePairs(
             webHeaders, headers, effectiveTargetHost, webBaseHost,
-        )) {
+        )
+        for (pair in cookiePairs) {
             cookieManager.setCookie(effectiveUrl, pair + secureSuffix)
         }
         wv.visibility = View.VISIBLE
@@ -2087,11 +2178,17 @@ class VideoPlayerActivity : AppCompatActivity() {
             override fun onPageStarted(view: WebView?, pageUrl: String?, favicon: android.graphics.Bitmap?) {
                 super.onPageStarted(view, pageUrl, favicon)
                 webProgressBar?.visibility = View.VISIBLE
+                emitDiagnostic("page-started") {
+                    mapOf("host" to VideoDiagnosticSanitizer.hostOf(pageUrl))
+                }
             }
 
             override fun onPageFinished(view: WebView?, pageUrl: String?) {
                 super.onPageFinished(view, pageUrl)
                 webProgressBar?.visibility = View.GONE
+                emitDiagnostic("page-finished") {
+                    mapOf("host" to VideoDiagnosticSanitizer.hostOf(pageUrl))
+                }
                 injectPopunderShim(view)
                 injectWebSourcesScanner(view)
                 postSourceScan(800L)
@@ -2105,6 +2202,15 @@ class VideoPlayerActivity : AppCompatActivity() {
             ) {
                 super.onReceivedError(view, request, error)
                 if (request?.isForMainFrame == true) {
+                    // Typed fields only: numeric errorCode + host. The
+                    // free-text description is never logged (may carry
+                    // URLs/credentials/markup).
+                    emitDiagnostic("received-error") {
+                        mapOf<String, Any?>(
+                            "errorCode" to (error?.errorCode ?: 0),
+                            "host" to VideoDiagnosticSanitizer.hostOf(request.url?.toString()),
+                        )
+                    }
                     webProgressBar?.visibility = View.GONE
                     Toast.makeText(
                         this@VideoPlayerActivity,
@@ -2114,11 +2220,49 @@ class VideoPlayerActivity : AppCompatActivity() {
                 }
             }
 
+            // Item #227 — main-frame HTTP errors only, so favicon/subresource
+            // 404s cannot spam the bounded log. Observation only.
+            override fun onReceivedHttpError(
+                view: WebView?,
+                request: WebResourceRequest?,
+                errorResponse: WebResourceResponse?,
+            ) {
+                super.onReceivedHttpError(view, request, errorResponse)
+                if (request?.isForMainFrame == true) {
+                    val status = errorResponse?.statusCode ?: 0
+                    emitDiagnostic("http-error") {
+                        mapOf<String, Any?>(
+                            "statusCode" to status,
+                            "host" to VideoDiagnosticSanitizer.hostOf(request.url?.toString()),
+                        )
+                    }
+                }
+            }
+
+            // Item #227 — NEVER bypass an SSL error: log the primary
+            // error + sanitized host, then keep the platform default
+            // (cancel the load). No proceed() path exists here.
+            override fun onReceivedSslError(
+                view: WebView?,
+                handler: SslErrorHandler?,
+                error: SslError?,
+            ) {
+                emitDiagnostic("ssl-error") {
+                    mapOf<String, Any?>(
+                        "primaryError" to (error?.primaryError ?: 0),
+                        "host" to (VideoDiagnosticSanitizer.hostOf(error?.url)
+                            ?: VideoDiagnosticSanitizer.configHostOf(view?.url)),
+                    )
+                }
+                handler?.cancel()
+            }
+
             override fun shouldInterceptRequest(
                 view: WebView?,
                 request: WebResourceRequest?,
             ): WebResourceResponse? {
                 if (AdBlocker.isStreamAd(request?.url?.toString(), allowedHosts, extraAdHosts)) {
+                    noteAdBlocked()
                     return AdBlocker.createEmptyResponse()
                 }
                 return super.shouldInterceptRequest(view, request)
@@ -2130,14 +2274,37 @@ class VideoPlayerActivity : AppCompatActivity() {
             ): Boolean {
                 val target = request?.url ?: return true
                 val scheme = target.scheme?.lowercase()
-                if (scheme != "http" && scheme != "https") return true
-                if (AdBlocker.isStreamAd(target.toString(), allowedHosts, extraAdHosts)) return true
+                if (scheme != "http" && scheme != "https") {
+                    // Scheme label only — never the target payload.
+                    emitDiagnostic("blocked-nav") {
+                        mapOf<String, Any?>(
+                            "host" to null,
+                            "scheme" to VideoDiagnosticSanitizer.schemeLabelOf(scheme),
+                            "reason" to "non-http-scheme",
+                            "isRedirect" to request.isRedirect,
+                            "isForMainFrame" to request.isForMainFrame,
+                        )
+                    }
+                    return true
+                }
+                if (AdBlocker.isStreamAd(target.toString(), allowedHosts, extraAdHosts)) {
+                    noteAdBlocked()
+                    return true
+                }
                 // Popunder/ad tabs must never hijack the main frame: only
                 // allow-listed video hosts (or their subdomains) may drive
                 // top-level navigation.
                 if (request.isForMainFrame && allowedHosts.isNotEmpty() &&
                     !isHostAllowed(target.host, allowedHosts)
                 ) {
+                    emitDiagnostic("blocked-nav") {
+                        mapOf<String, Any?>(
+                            "host" to VideoDiagnosticSanitizer.hostOf(target.toString()),
+                            "reason" to "outside-web-allowed-hosts",
+                            "isRedirect" to request.isRedirect,
+                            "isForMainFrame" to true,
+                        )
+                    }
                     // Blocked popunder/ad bounce: hide the spinner or it
                     // spins forever on a page that will never commit, and
                     // nudge once (throttled) instead of toasting per bounce.
@@ -2148,6 +2315,14 @@ class VideoPlayerActivity : AppCompatActivity() {
                 // Loop detection only sees main-frame navigations: subframes
                 // and XHRs cycle legitimately and must not trip the guard.
                 if (request.isForMainFrame && redirectGuard.shouldBreak(target.toString())) {
+                    emitDiagnostic("blocked-nav") {
+                        mapOf<String, Any?>(
+                            "host" to VideoDiagnosticSanitizer.hostOf(target.toString()),
+                            "reason" to "redirect-loop",
+                            "isRedirect" to request.isRedirect,
+                            "isForMainFrame" to true,
+                        )
+                    }
                     view?.stopLoading()
                     Toast.makeText(
                         this@VideoPlayerActivity,
@@ -2156,6 +2331,18 @@ class VideoPlayerActivity : AppCompatActivity() {
                     ).show()
                     if (!isFinishing && !isDestroyed) showSourcesDialog()
                     return true
+                }
+                // Allowed navigations: main-frame only (subresources never
+                // reach here per-request, and onPageStarted covers commits);
+                // the limiter de-duplicates repeats.
+                if (request.isForMainFrame) {
+                    emitDiagnostic("allowed-nav") {
+                        mapOf<String, Any?>(
+                            "host" to VideoDiagnosticSanitizer.hostOf(target.toString()),
+                            "isRedirect" to request.isRedirect,
+                            "isForMainFrame" to true,
+                        )
+                    }
                 }
                 return false
             }
@@ -2240,6 +2427,27 @@ class VideoPlayerActivity : AppCompatActivity() {
             wv.loadUrl(effectiveUrl)
         } else {
             wv.loadUrl(effectiveUrl, effectiveHeaders)
+        }
+        // Item #227 — launch/fallback-hop diagnostic. Lazy builder:
+        // when collection is disabled, NOTHING here runs (no getCookie,
+        // no payload construction). Typed fields only; cookie presence
+        // is a boolean, never a value.
+        emitDiagnostic("launch") {
+            mapOf<String, Any?>(
+                "sourceId" to (VideoDiagnosticSanitizer.tokenOf(playlistSourceId) ?: "video"),
+                "host" to VideoDiagnosticSanitizer.hostOf(effectiveUrl),
+                "webBaseHost" to VideoDiagnosticSanitizer.configHostOf(webBaseHost),
+                "webBaseOrigin" to VideoDiagnosticSanitizer.originOf(webBaseOrigin),
+                "webAllowedHosts" to allowedHosts.sorted().take(8)
+                    .mapNotNull { VideoDiagnosticSanitizer.configHostOf(it) },
+                "fallbackRefererHost" to VideoDiagnosticSanitizer.configHostOf(effectiveRef),
+                "headerKeys" to VideoDiagnosticSanitizer.headerKeys(effectiveHeaders.keys),
+                "sensitiveHeaderKeyCount" to VideoDiagnosticSanitizer.sensitiveHeaderKeyCount(
+                    effectiveHeaders.keys,
+                ),
+                "hasCookies" to (cookiePairs.isNotEmpty() ||
+                    cookieManager.getCookie(effectiveUrl) != null),
+            )
         }
     }
 

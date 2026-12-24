@@ -273,6 +273,18 @@ abstract class KuronNativePlatform extends PlatformInterface {
     throw UnimplementedError('videoProgressEvents has not been implemented.');
   }
 
+  /// Broadcast stream of secret-safe Web Page diagnostics emitted by the
+  /// native video player via `kuron_native/video_diagnostic`.
+  Stream<Map<String, dynamic>> get videoDiagnosticEvents {
+    throw UnimplementedError('videoDiagnosticEvents has not been implemented.');
+  }
+
+  /// Opt-in gate for native diagnostic collection (Item #227).
+  /// Default no-op so platform fakes that extend this interface keep
+  /// working; the method-channel implementation forwards to Kotlin,
+  /// where collection is OFF by default.
+  Future<void> setVideoDiagnosticsEnabled(bool enabled) async {}
+
   // Clears all cookies from the native WebView.
   Future<void> clearCookies() {
     throw UnimplementedError('clearCookies() has not been implemented.');

@@ -15,7 +15,13 @@ class MethodChannelKuronNative extends KuronNativePlatform {
     'kuron_native/video_progress',
   );
 
+  @visibleForTesting
+  final videoDiagnosticChannel = const EventChannel(
+    'kuron_native/video_diagnostic',
+  );
+
   Stream<Map<String, dynamic>>? _videoProgressStream;
+  Stream<Map<String, dynamic>>? _videoDiagnosticStream;
 
   // Progress callback for PDF conversion
   Function(int progress, String message)? _onPdfProgress;
@@ -555,6 +561,21 @@ class MethodChannelKuronNative extends KuronNativePlatform {
         .receiveBroadcastStream()
         .where((event) => event is Map)
         .map((event) => Map<String, dynamic>.from(event as Map));
+  }
+
+  @override
+  Stream<Map<String, dynamic>> get videoDiagnosticEvents {
+    return _videoDiagnosticStream ??= videoDiagnosticChannel
+        .receiveBroadcastStream()
+        .where((event) => event is Map)
+        .map((event) => Map<String, dynamic>.from(event as Map));
+  }
+
+  @override
+  Future<void> setVideoDiagnosticsEnabled(bool enabled) async {
+    await methodChannel.invokeMethod('setVideoDiagnosticsEnabled', {
+      'enabled': enabled,
+    });
   }
 
   @override

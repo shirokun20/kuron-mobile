@@ -45,6 +45,24 @@ class ErrorLog {
   static String? _appVersionOverride;
   static Future<SharedPreferences>? _prefsFutureOverride;
 
+  /// Serializes [record] writes: each call chains onto this tail so
+  /// insert+prune (200-entry / 1 MB FIFO) cannot race concurrent
+  /// callers. The tail itself never completes with an error.
+  static Future<void> _writeChain = Future<void>.value();
+
+  /// Listeners notified after a successful [setEnabled] toggle.
+  /// Used by the video diagnostic bridge to gate collection on opt-in
+  /// before subscribing/running. Must not throw (guarded at call site).
+  static final List<void Function(bool)> _enabledListeners = [];
+
+  static void addEnabledListener(void Function(bool) listener) {
+    if (!_enabledListeners.contains(listener)) _enabledListeners.add(listener);
+  }
+
+  static void removeEnabledListener(void Function(bool) listener) {
+    _enabledListeners.remove(listener);
+  }
+
   /// Test-only overrides.
   static void debugSetOverrides({
     DatabaseHelper? dbHelper,
@@ -61,17 +79,17 @@ class ErrorLog {
     DatabaseHelper? dbHelper,
     String? appVersion,
     Future<SharedPreferences>? prefsFuture,
-  }) =>
-      debugSetOverrides(
-        dbHelper: dbHelper,
-        appVersion: appVersion,
-        prefsFuture: prefsFuture,
-      );
+  }) => debugSetOverrides(
+    dbHelper: dbHelper,
+    appVersion: appVersion,
+    prefsFuture: prefsFuture,
+  );
 
   static void debugResetOverrides() {
     _dbHelperOverride = null;
     _appVersionOverride = null;
     _prefsFutureOverride = null;
+    _writeChain = Future<void>.value();
   }
 
   /// Alias for [debugResetOverrides].
@@ -105,16 +123,52 @@ class ErrorLog {
   }
 
   /// Records a real error response. No-op when logging is disabled or excluded.
+  ///
+  /// [bypassExclusion] (default false, behavior unchanged) skips
+  /// [shouldExclude] for explicit diagnostic events whose exclusion would
+  /// drop exactly the signal being captured (video Web Page mode: blocked
+  /// navigations carry an effective 403/blocked shape). Callers must still
+  /// pass sanitized, secret-free [message]/[urlPath] — bypass only skips
+  /// the exclusion filter, never the enabled gate or URL sanitization.
   static Future<void> record({
     required String sourceId,
     required String feature,
     int? statusCode,
     required String message,
     String? urlPath,
+    bool bypassExclusion = false,
+  }) {
+    // Serialized tail: writes land one at a time in call order, so the
+    // FIFO prune always observes a consistent count. Each caller still
+    // awaits only its own write.
+    final run = _writeChain.then(
+      (_) => _recordNow(
+        sourceId: sourceId,
+        feature: feature,
+        statusCode: statusCode,
+        message: message,
+        urlPath: urlPath,
+        bypassExclusion: bypassExclusion,
+      ),
+    );
+    _writeChain = run.then<void>((_) {}, onError: (Object _, StackTrace _) {});
+    return run;
+  }
+
+  static Future<void> _recordNow({
+    required String sourceId,
+    required String feature,
+    int? statusCode,
+    required String message,
+    String? urlPath,
+    required bool bypassExclusion,
   }) async {
     try {
       if (!await isEnabled()) return;
-      if (shouldExclude(statusCode: statusCode, message: message)) return;
+      if (!bypassExclusion &&
+          shouldExclude(statusCode: statusCode, message: message)) {
+        return;
+      }
       final db = await _db();
       if (db == null) return;
 
@@ -179,9 +233,7 @@ class ErrorLog {
       ];
       // Treat 403 from protective layers as excluded; generic 403 also excluded
       // as WAF/login-wall ambiguous in this context.
-      if (wafHints.any(lower.contains) ||
-          lower.contains('403') ||
-          true) {
+      if (wafHints.any(lower.contains) || lower.contains('403') || true) {
         return true;
       }
     }
@@ -226,8 +278,9 @@ class ErrorLog {
   static Future<void> _prune(Database db) async {
     try {
       // Entry cap: FIFO by oldest createdAt/id.
-      final countResult =
-          await db.rawQuery('SELECT COUNT(*) AS c FROM $tableName');
+      final countResult = await db.rawQuery(
+        'SELECT COUNT(*) AS c FROM $tableName',
+      );
       var count = (countResult.first['c'] as num?)?.toInt() ?? 0;
       while (count > _capEntries) {
         final overflow = count - _capEntries;
@@ -235,8 +288,7 @@ class ErrorLog {
           'DELETE FROM $tableName WHERE id IN (SELECT id FROM $tableName ORDER BY createdAt ASC, id ASC LIMIT ?)',
           [overflow],
         );
-        final again =
-            await db.rawQuery('SELECT COUNT(*) AS c FROM $tableName');
+        final again = await db.rawQuery('SELECT COUNT(*) AS c FROM $tableName');
         count = (again.first['c'] as num?)?.toInt() ?? 0;
       }
 
@@ -253,8 +305,10 @@ class ErrorLog {
   }
 
   static Future<int> _approxSize(Database db) async {
-    final rows = await db.query(tableName,
-        columns: ['message', 'urlPath', 'sourceId', 'feature', 'appVersion']);
+    final rows = await db.query(
+      tableName,
+      columns: ['message', 'urlPath', 'sourceId', 'feature', 'appVersion'],
+    );
     var total = 0;
     for (final row in rows) {
       for (final value in row.values) {
@@ -278,6 +332,13 @@ class ErrorLog {
     try {
       final prefs = await _prefs();
       await prefs.setBool(_enabledKey, v);
+      for (final listener in List.of(_enabledListeners)) {
+        try {
+          listener(v);
+        } catch (e) {
+          _logger.w('ErrorLog enabled listener failed: $e');
+        }
+      }
     } catch (e) {
       _logger.w('ErrorLog.setEnabled failed: $e');
     }
@@ -341,7 +402,8 @@ class ErrorLog {
         final ts = e.createdAt.toIso8601String();
         final status = e.statusCode != null ? 'HTTP ${e.statusCode}' : 'ERR';
         buffer.writeln(
-            '[$ts] [$status] ${e.sourceId}/${e.feature} ${e.urlPath}');
+          '[$ts] [$status] ${e.sourceId}/${e.feature} ${e.urlPath}',
+        );
         buffer.writeln(e.message);
         buffer.writeln('---');
       }

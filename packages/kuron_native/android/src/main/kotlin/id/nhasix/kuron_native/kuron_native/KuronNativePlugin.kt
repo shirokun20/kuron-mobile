@@ -202,6 +202,15 @@ class KuronNativePlugin :
     private lateinit var channel: MethodChannel
     private lateinit var downloadEventChannel: io.flutter.plugin.common.EventChannel
     private lateinit var videoProgressEventChannel: io.flutter.plugin.common.EventChannel
+    private lateinit var videoDiagnosticEventChannel: io.flutter.plugin.common.EventChannel
+
+    /**
+     * Item #227 round 6 — immutable per-engine-instance diagnostic
+     * owner id (value only; never the plugin/Activity reference).
+     * Stamped into every player launch intent so the player's
+     * diagnostic session token binds to this launching engine.
+     */
+    private val diagnosticOwnerId: String = java.util.UUID.randomUUID().toString()
     private lateinit var context: Context
     private var activityBinding: ActivityPluginBinding? = null
     private var pendingResult: Result? = null
@@ -822,6 +831,26 @@ class KuronNativePlugin :
             }
         )
 
+        // Item #227 — Web Page diagnostics, same pattern as video_progress.
+        videoDiagnosticEventChannel = io.flutter.plugin.common.EventChannel(
+            flutterPluginBinding.binaryMessenger,
+            "kuron_native/video_diagnostic",
+        )
+        videoDiagnosticEventChannel.setStreamHandler(
+            object : io.flutter.plugin.common.EventChannel.StreamHandler {
+                override fun onListen(
+                    arguments: Any?,
+                    events: io.flutter.plugin.common.EventChannel.EventSink?,
+                ) {
+                    VideoDiagnosticDispatcher.setSink(diagnosticOwnerId, events)
+                }
+
+                override fun onCancel(arguments: Any?) {
+                    VideoDiagnosticDispatcher.setSink(diagnosticOwnerId, null)
+                }
+            }
+        )
+
         // Initialize DNS resolver
         val prefs = context.getSharedPreferences("kuron_dns", Context.MODE_PRIVATE)
         dnsResolver = id.nhasix.kuron_native.kuron_native.network.DnsResolver(context, prefs)
@@ -853,6 +882,12 @@ class KuronNativePlugin :
         when (call.method) {
             "getPlatformVersion" -> {
                 result.success("Android ${android.os.Build.VERSION.RELEASE}")
+            }
+            "setVideoDiagnosticsEnabled" -> {
+                // Item #227 — opt-in gate, default OFF in Kotlin.
+                val enabled = call.argument<Boolean>("enabled") ?: false
+                VideoDiagnosticDispatcher.setCollectionEnabled(diagnosticOwnerId, enabled)
+                result.success(null)
             }
             "startDownload" -> {
                 handleStartDownload(call, result)
@@ -2764,6 +2799,13 @@ class KuronNativePlugin :
     // Item 208 — active Dart theme colors (opaque ARGB ints) for the native
     // video player chrome. Absent keys keep the activity's dark defaults.
     private fun applyThemeExtras(call: MethodCall, intent: android.content.Intent) {
+        // Item #227 round 6 — bind every plugin-launched player to
+        // this engine as diagnostic owner (all launch sites funnel
+        // through here). Intent carries the id VALUE only.
+        intent.putExtra(
+            id.nhasix.kuron_native.kuron_native.VideoPlayerActivity.EXTRA_DIAGNOSTIC_OWNER_ID,
+            diagnosticOwnerId,
+        )
         val colors = call.argument<Map<*, *>>("themeColors") ?: return
         val keys = listOf(
             "primary",
@@ -2990,6 +3032,11 @@ class KuronNativePlugin :
         channel.setMethodCallHandler(null)
         videoProgressEventChannel.setStreamHandler(null)
         VideoProgressDispatcher.setSink(null)
+        videoDiagnosticEventChannel.setStreamHandler(null)
+        // Actual engine detach: retire this owner's session entry.
+        // (Listener onCancel above only releases the sink and keeps
+        // the entry for opt-out -> re-enable within this engine.)
+        VideoDiagnosticDispatcher.retireOwner(diagnosticOwnerId)
         downloadHandler.dispose()
         dnsResolver.clearCache()
         // Detach-safe: unregister only the thumbnail jobs this instance

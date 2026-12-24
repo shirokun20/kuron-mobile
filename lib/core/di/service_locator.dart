@@ -19,6 +19,7 @@ import 'package:nhasixapp/presentation/pages/settings/anomaly/anomaly_store_cont
 import 'package:nhasixapp/presentation/pages/settings/anomaly/error_log_adapter.dart';
 import 'package:nhasixapp/presentation/pages/settings/anomaly/error_log_contract.dart';
 import 'package:nhasixapp/core/services/error_log/error_log.dart';
+import 'package:nhasixapp/core/services/error_log/video_diagnostic_bridge.dart';
 import 'package:nhasixapp/presentation/reader/state/reader_cubit.dart';
 import 'package:nhasixapp/presentation/reader/state/reader_prefetch_cubit.dart';
 import 'package:nhasixapp/presentation/reader/state/reader_translation_cubit.dart';
@@ -204,6 +205,25 @@ Future<void> setupLocator() async {
   _setupUseCases();
   _setupBlocs();
   _setupCubits();
+  // Item #227 — app-lifetime sink for native Web Page diagnostics.
+  // Attach is opt-in gated inside the bridge (no subscription and no
+  // native collection while ErrorLog is disabled); teardown via
+  // teardownLocator() detaches cleanly.
+  unawaited(
+    getIt<VideoDiagnosticBridge>().attach(
+      KuronNative.instance.videoDiagnosticEvents,
+    ),
+  );
+}
+
+/// Tears down the locator: detaches the diagnostic bridge subscription
+/// (and native collection flag) before resetting registrations, so no
+/// stream subscription or enabled-listener leaks across resets.
+Future<void> teardownLocator() async {
+  if (getIt.isRegistered<VideoDiagnosticBridge>()) {
+    await getIt<VideoDiagnosticBridge>().detach();
+  }
+  await getIt.reset();
 }
 
 // Setup external dependencies that require async initialization
@@ -1384,6 +1404,9 @@ void _setupRepositories() {
     () => VideoPlaybackRepositoryImpl(),
   );
 
+  // Item #227 — native Web Page diagnostics -> ErrorLog (bypassExclusion).
+  getIt.registerSingleton<VideoDiagnosticBridge>(VideoDiagnosticBridge());
+
   // Recommendation Repository (local content-based engine)
   getIt.registerLazySingleton<RecommendationRepository>(
     () => RecommendationRepositoryImpl(
@@ -2187,7 +2210,7 @@ void _setupCubits() {
   );
 }
 
-// Clean up all registered dependencies
-void cleanupLocator() {
-  getIt.reset();
-}
+// Clean up all registered dependencies. Single disposing teardown
+// path: detaches the diagnostic bridge (subscription + native flag)
+// before resetting registrations — never bypasses teardownLocator.
+Future<void> cleanupLocator() => teardownLocator();
