@@ -25,6 +25,7 @@ import android.view.Menu
 import android.view.MenuItem
 import android.view.MotionEvent
 import android.view.View
+import android.view.View.MeasureSpec
 import android.view.ViewGroup
 import android.view.ViewPropertyAnimator
 import android.view.Window
@@ -262,6 +263,34 @@ class VideoPlayerActivity : AppCompatActivity() {
             customViewActive: Boolean,
             nativeFullscreen: Boolean,
         ): Boolean = webPageActive && !customViewActive && !nativeFullscreen
+
+        /**
+         * Item #243 Part 2 — Web Page mode only: the WebView document must
+         * start below the status bar + toolbar, never under either. The
+         * inset is the toolbar's full height (status-bar top padding +
+         * content row + bottom fade room) and stays applied while the
+         * toolbar auto-hides, so showing/hiding chrome never re-layouts
+         * the page (no thrash, no header link ever lands behind the
+         * status bar). Native playback never takes this inset: the video
+         * surface stays full-bleed. Pure so it is unit-testable.
+         */
+        internal fun webPageTopInsetPx(
+            toolbarTopPaddingPx: Int,
+            toolbarContentHeightPx: Int,
+            toolbarBottomPaddingPx: Int,
+        ): Int =
+            maxOf(0, toolbarTopPaddingPx) + maxOf(0, toolbarContentHeightPx) +
+                maxOf(0, toolbarBottomPaddingPx)
+
+        /**
+         * Item #243 Part 2 — the WebView top inset applies only while a web
+         * page is active and no custom-view fullscreen owns the window.
+         * Pure so it is unit-testable.
+         */
+        internal fun shouldApplyWebPageTopInset(
+            webPageActive: Boolean,
+            customViewActive: Boolean,
+        ): Boolean = webPageActive && !customViewActive
 
         /**
          * Item 107 — orientation lock policy, extended by Item 149 with a
@@ -1052,6 +1081,71 @@ class VideoPlayerActivity : AppCompatActivity() {
     /** Spinner tint legible over the black canvas (see companion). */
     private fun spinnerTint(): Int = spinnerTintOverBlack(tc("primary"))
 
+    /**
+     * Item #243 Part 2 — apply the persistent Web Page top inset to the
+     * WebView (toolbar top padding + content row + bottom fade room) as
+     * layout margins, not padding: margins shrink the WebView's own
+     * bounds, so the Chromium document and its touch targets start below
+     * the toolbar regardless of how WebView draws inside its padding.
+     * The status component is the toolbar's actual current top padding
+     * (set by the insets listener), never the cached bar inset — after
+     * custom-view fullscreen the cache holds fullscreen values while the
+     * toolbar still carries pre-fullscreen padding, and mixing the two
+     * would mis-size the inset until the next insets dispatch.
+     * Called from the single root insets listener, on WebView
+     * creation/reuse, and on custom-view exit — never registered as a new
+     * listener, so repeated insets dispatches cannot stack callbacks.
+     * Idempotent: margins are written only when they actually change.
+     * Native mode and custom-view fullscreen are left untouched.
+     */
+    private fun applyWebPageTopInset() {
+        val wv = webView ?: return
+        if (!::toolbar.isInitialized) return
+        if (!shouldApplyWebPageTopInset(
+                webPageActive = activeWebPageUrl != null,
+                customViewActive = customView != null,
+            )
+        ) {
+            return
+        }
+        val lp = wv.layoutParams as? FrameLayout.LayoutParams ?: return
+        val top = webPageTopInsetPx(
+            toolbarTopPaddingPx = toolbar.paddingTop,
+            toolbarContentHeightPx = toolbarContentHeightPx(),
+            toolbarBottomPaddingPx = toolbarBottomPaddingPx,
+        )
+        val bottom = barPadding[3]
+        if (wv.paddingLeft != 0 || wv.paddingTop != 0 ||
+            wv.paddingRight != 0 || wv.paddingBottom != 0
+        ) {
+            wv.setPadding(0, 0, 0, 0)
+        }
+        if (lp.topMargin != top || lp.bottomMargin != bottom) {
+            lp.topMargin = top
+            lp.bottomMargin = bottom
+            wv.layoutParams = lp
+        }
+    }
+
+    /**
+     * Toolbar content-row height excluding its current top/bottom padding
+     * (the insets listener owns the top padding, [toolbarBottomPaddingPx]
+     * the bottom). Measured fresh on every call so a just-applied inset
+     * change and a GONE toolbar (cold-start landscape) both resolve —
+     * a laid-out height would be stale the moment padding changes.
+     */
+    private fun toolbarContentHeightPx(): Int {
+        val tb = toolbar
+        val widthPx = root.width.takeIf { it > 0 }
+            ?: resources.displayMetrics.widthPixels
+        tb.measure(
+            MeasureSpec.makeMeasureSpec(widthPx, MeasureSpec.AT_MOST),
+            MeasureSpec.makeMeasureSpec(0, MeasureSpec.UNSPECIFIED),
+        )
+        return (tb.measuredHeight - tb.paddingTop - tb.paddingBottom)
+            .coerceAtLeast(0)
+    }
+
     /** Merge launch-intent theme extras over the current dark-warm defaults. */
     private fun decodeThemeColors() {
         val defaults = mapOf(
@@ -1534,7 +1628,12 @@ class VideoPlayerActivity : AppCompatActivity() {
                     )
                 }
                 playerView?.setPadding(0, 0, 0, bars.bottom)
-                webView?.setPadding(0, 0, 0, bars.bottom)
+                // Item #243 Part 2 — Web Page mode only: margin the WebView
+                // top by the full toolbar height (status bar + title row +
+                // fade room) so the document bounds never start under the
+                // status bar / toolbar. Persistent across toolbar auto-hide
+                // (no relayout thrash); native mode is untouched full-bleed.
+                applyWebPageTopInset()
             }
             WindowInsetsCompat.CONSUMED
         }
@@ -2323,9 +2422,11 @@ class VideoPlayerActivity : AppCompatActivity() {
             }
         }.also {
             root.addView(it, 0)
-            it.setPadding(0, 0, 0, barPadding[3])
             webView = it
         }
+        // Item #243 Part 2 — cover first creation and instance reuse alike:
+        // re-apply the Web Page top inset against current bars/toolbar.
+        applyWebPageTopInset()
         // Desktop UA from `network.headers` / the entry wins for
         // non-bypass sources; bypass sources use the bypass-session UA or
         // (when none is stored) the stock WebView UA — never the config
@@ -2640,6 +2741,9 @@ class VideoPlayerActivity : AppCompatActivity() {
                 cancelPendingSourceScans()
                 revealWebToolbar()
                 wv.visibility = View.VISIBLE
+                // Item #243 Part 2 — fullscreen consumed the insets path;
+                // restore the Web Page top inset for the returned page.
+                applyWebPageTopInset()
                 applyOrientationPreference()
             }
         }
