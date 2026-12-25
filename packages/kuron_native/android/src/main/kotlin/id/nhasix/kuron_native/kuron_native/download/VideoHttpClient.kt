@@ -9,6 +9,7 @@ import okhttp3.Dns
 import okhttp3.Interceptor
 import okhttp3.Protocol
 import okhttp3.HttpUrl.Companion.toHttpUrl
+import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.Response
@@ -23,9 +24,15 @@ import java.util.concurrent.atomic.AtomicBoolean
  * Uses Cloudflare DoH + a warm connection pool to bypass slow ISP DNS
  * resolution and reuse TLS sockets across seeks and chunk reads.
  *
- * Streaming pins HTTP/1.1: Cloudflare Worker relays (`ss.ixq.pp.ua`)
- * reset multiplexed HTTP/2 Range GETs with
- * `StreamResetException: stream was reset: INTERNAL_ERROR`.
+ * Protocols: general streaming negotiates HTTP/2 + HTTP/1.1 (ALPN) —
+ * pinning HTTP/1.1 globally broke Cloudflare-fronted hosts such as
+ * MissAV `c.surrit.com` (HTTP 403 on the HTTP/1.1-only ALPN offer).
+ * HTTP/1.1 is pinned ONLY for Cloudflare Worker relay hosts
+ * (`ss.ixq.pp.ua`), which reset multiplexed HTTP/2 Range GETs with
+ * `StreamResetException: stream was reset: INTERNAL_ERROR`; see
+ * [clientForUrl]. Redirect hops stay on the originating client's
+ * protocol set (OkHttp protocol lists are per-client, immutable for a
+ * call), so selection is by the initial target URL host.
  */
 internal object VideoHttpClient {
     private val pool = ConnectionPool(8, 5, TimeUnit.MINUTES)
@@ -170,6 +177,47 @@ internal object VideoHttpClient {
         }
     }
 
+    /** Relay host whose HTTP/2 Range streams reset; HTTP/1.1-pinned. */
+    private const val RELAY_HOST = "ss.ixq.pp.ua"
+
+    /**
+     * Strict host-boundary relay match: exactly `ss.ixq.pp.ua` or a proper
+     * subdomain (`*.ss.ixq.pp.ua`). Spoofs (`notss.ixq.pp.ua`,
+     * `ss.ixq.pp.ua.evil.com`) do NOT pin. Null/blank never pins.
+     */
+    internal fun shouldPinHttp1(host: String?): Boolean {
+        // Strip at most ONE trailing dot (FQDN root): ss.ixq.pp.ua.. and
+        // empty labels (foo..ss.ixq.pp.ua) fail label validation below.
+        val normalized = host?.trim()?.lowercase()?.removeSuffix(".") ?: return false
+        if (normalized.isEmpty()) return false
+        val label = Regex("^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$")
+        if (normalized.split('.').any { it.isEmpty() || !label.matches(it) }) return false
+        return normalized == RELAY_HOST || normalized.endsWith(".$RELAY_HOST")
+    }
+
+    internal fun shouldPinHttp1ForUrl(url: String?): Boolean {
+        // Strict http(s):// authority only: https:/host and https:host
+        // (which toHttpUrlOrNull leniently parses) must never pin.
+        val trimmed = url?.trim() ?: return false
+        // Authority must start immediately after :// with a non-slash,
+        // non-backslash, non-whitespace char: https:///host and
+        // https:////host (extra slashes OkHttp would skip) never pin.
+        if (!Regex(
+                "^https?://[^/\\\\?#\\s]",
+                RegexOption.IGNORE_CASE,
+            ).containsMatchIn(trimmed)
+        ) {
+            return false
+        }
+        val host = trimmed.toHttpUrlOrNull()?.host?.takeIf { it.isNotEmpty() }
+            ?: return false
+        return shouldPinHttp1(host)
+    }
+
+    /** Default protocol set: HTTP/2 negotiated first, HTTP/1.1 fallback. */
+    internal val defaultProtocols: List<Protocol> =
+        listOf(Protocol.HTTP_2, Protocol.HTTP_1_1)
+
     fun create(
         connectTimeoutSeconds: Long = 15,
         readTimeoutSeconds: Long = 30,
@@ -181,7 +229,7 @@ internal object VideoHttpClient {
     ): OkHttpClient {
         return OkHttpClient.Builder()
             .connectionPool(pool)
-            .protocols(listOf(Protocol.HTTP_1_1))
+            .protocols(defaultProtocols)
             .connectTimeout(connectTimeoutSeconds, TimeUnit.SECONDS)
             .readTimeout(readTimeoutSeconds, TimeUnit.SECONDS)
             .callTimeout(callTimeoutMinutes, TimeUnit.MINUTES)
@@ -193,6 +241,36 @@ internal object VideoHttpClient {
             .apply {
                 dns(fallbackDns)
             }
+            .build()
+    }
+
+    /**
+     * Client for [url]: HTTP/1.1-only when [shouldPinHttp1ForUrl] matches
+     * the relay host, otherwise the default HTTP/2 + HTTP/1.1 [create]
+     * client. The relay variant is derived via `newBuilder()`, so it
+     * shares the connection pool, dispatcher, timeouts, DNS and
+     * interceptors with the default client — no second pool to leak.
+     */
+    // Single derivation source for [clientForUrl]: every returned client
+    // shares this instance's connection pool AND dispatcher (verified by
+    // VideoHttpClientTest); per-call timeouts/protocols are overridden on
+    // the derived builder below.
+    private val sharedBase: OkHttpClient by lazy { create() }
+
+    fun clientForUrl(
+        url: String,
+        connectTimeoutSeconds: Long = 15,
+        readTimeoutSeconds: Long = 30,
+        callTimeoutMinutes: Long = 0,
+    ): OkHttpClient {
+        return sharedBase.newBuilder()
+            .protocols(
+                if (shouldPinHttp1ForUrl(url)) listOf(Protocol.HTTP_1_1)
+                else defaultProtocols,
+            )
+            .connectTimeout(connectTimeoutSeconds, TimeUnit.SECONDS)
+            .readTimeout(readTimeoutSeconds, TimeUnit.SECONDS)
+            .callTimeout(callTimeoutMinutes, TimeUnit.MINUTES)
             .build()
     }
 }

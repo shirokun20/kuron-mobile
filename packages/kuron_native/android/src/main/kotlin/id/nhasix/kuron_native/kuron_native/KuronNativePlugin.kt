@@ -1643,15 +1643,12 @@ class KuronNativePlugin :
         contentId: String? = null,
     ) {
         if (!videoDownloadStates.containsKey(downloadId)) return
-        // Inherits HTTP/1.1 from VideoHttpClient.create: Cloudflare Worker
-        // relays reset multiplexed HTTP/2 streams with INTERNAL_ERROR. The
-        // 60s read timeout plus 10m call timeout turn a dead mid-stream
-        // socket into a retryable timeout instead of hanging forever.
-        val client = id.nhasix.kuron_native.kuron_native.download.VideoHttpClient.create(
-            connectTimeoutSeconds = 30,
-            readTimeoutSeconds = 60,
-            callTimeoutMinutes = 10,
-        )
+        // Per-route client selection (Item 239): HTTP/2+1.1 generally,
+        // HTTP/1.1 pinned only for the ss.ixq.pp.ua relay (its HTTP/2
+        // streams reset with INTERNAL_ERROR). Selected per attempt below
+        // from routeUrl; the 60s read timeout plus 10m call timeout turn a
+        // dead mid-stream socket into a retryable timeout instead of
+        // hanging forever.
         val staging = try {
             videoDownloadPublisher.openResumableStage(
                 destinationDir, outputDir, downloadId, context.cacheDir,
@@ -1705,6 +1702,13 @@ class KuronNativePlugin :
                 val routeHost =
                     id.nhasix.kuron_native.kuron_native.download.RangeChunkedDataSource.hostOf(routeUrl)
                         ?: "unparseable-url"
+                val client = id.nhasix.kuron_native.kuron_native.download.VideoHttpClient
+                    .clientForUrl(
+                        routeUrl,
+                        connectTimeoutSeconds = 30,
+                        readTimeoutSeconds = 60,
+                        callTimeoutMinutes = 10,
+                    )
                 try {
                     val attemptBuilder = okhttp3.Request.Builder()
                         .url(routeUrl)

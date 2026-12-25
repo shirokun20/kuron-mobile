@@ -1381,9 +1381,15 @@ class VideoPlayerActivity : AppCompatActivity() {
         }
     }
 
-    private val okHttpClient: OkHttpClient by lazy {
-        VideoHttpClient.create(connectTimeoutSeconds = 15, readTimeoutSeconds = 25)
-    }
+    // Per-URL client selection (Item 239): HTTP/2+1.1 generally, HTTP/1.1
+    // pinned only for the ss.ixq.pp.ua relay. Derived clients share the
+    // VideoHttpClient pool/timeouts, so per-entry selection leaks nothing.
+    private fun okHttpClientFor(url: String): OkHttpClient =
+        VideoHttpClient.clientForUrl(
+            url,
+            connectTimeoutSeconds = 15,
+            readTimeoutSeconds = 25,
+        )
 
     // Active bounded range transport for the current progressive source.
     // Force-closed on source switch and in onDestroy (anti-leak backup —
@@ -1922,7 +1928,7 @@ class VideoPlayerActivity : AppCompatActivity() {
                 // along, so a refreshed source never re-selects the mirror
                 // the stall was just attributed to.
                 val chunked = RangeChunkedDataSourceFactory(
-                    okHttpClient,
+                    okHttpClientFor(entry.url),
                     headers,
                     qualityHeight = entry.qualityHeight,
                     fallbackHosts = entry.cdnFallbackHosts,
@@ -1937,7 +1943,7 @@ class VideoPlayerActivity : AppCompatActivity() {
                             CacheDataSource.FLAG_IGNORE_CACHE_ON_ERROR,
                     )
             } else {
-                OkHttpDataSource.Factory(okHttpClient).apply {
+                OkHttpDataSource.Factory(okHttpClientFor(entry.url)).apply {
                     if (headers.isNotEmpty()) {
                         setDefaultRequestProperties(headers)
                     }
