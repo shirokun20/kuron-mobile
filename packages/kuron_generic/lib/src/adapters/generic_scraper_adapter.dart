@@ -64,8 +64,10 @@
 // `{page}`, `{query}` (URI-encoded), `{tag}` (first included tag, kebab-case).
 library;
 
+import 'dart:async';
 import 'dart:collection';
 import 'dart:convert';
+import 'dart:isolate';
 import 'dart:math' as math;
 
 import 'package:dio/dio.dart';

@@ -612,20 +612,45 @@ extension _GenericScraperDetail on GenericScraperAdapter {
                 .toList();
           }
           chapters = chList;
-          final pageHtml = detailHtml;
-          if (chapters.length <= 1 && pageHtml.contains('allEpisodes')) {
-            final inlineChapters = _extractInlineAllEpisodes(
-              pageHtml,
-              fallbackSlug: contentId,
-              baseUrl: _urlBuilder.baseUrl,
-            );
-            if (inlineChapters.isNotEmpty) {
-              chapters = inlineChapters;
-            }
-          }
           _logger.d(
             '$_sourceId: extracted ${chapters.length} chapters for $contentId',
           );
+        }
+        var usedInlineRegex = false;
+        final inlineRegexCfg = chaptersCfg['inlineRegex'];
+        final navigableDomCount =
+            chapters?.where((ch) {
+              final target = ch.url.isNotEmpty ? ch.url : ch.id;
+              return target.isNotEmpty && !target.startsWith('#');
+            }).length ??
+            0;
+        if ((chapters == null || navigableDomCount <= 1) &&
+            inlineRegexCfg is Map) {
+          final inlineChapters = await _extractInlineChaptersByRegex(
+            detailHtml,
+            inlineRegexCfg.cast<String, dynamic>(),
+            contentId: contentId,
+          );
+          if (inlineChapters.isNotEmpty) {
+            chapters = inlineChapters;
+            usedInlineRegex = true;
+            _logger.d(
+              '$_sourceId: inlineRegex extracted ${chapters.length} chapters for $contentId',
+            );
+          }
+        }
+        if (!usedInlineRegex &&
+            containerSel != null &&
+            (chapters == null || chapters.length <= 1) &&
+            detailHtml.contains('allEpisodes')) {
+          final inlineChapters = _extractInlineAllEpisodes(
+            detailHtml,
+            fallbackSlug: contentId,
+            baseUrl: _urlBuilder.baseUrl,
+          );
+          if (inlineChapters.isNotEmpty) {
+            chapters = inlineChapters;
+          }
         }
         // Deduplicate chapters by url/id (handles duplicate pagination blocks
         // like xiutaku top+bottom nav, or misskon repeated page-link).
@@ -646,7 +671,12 @@ extension _GenericScraperDetail on GenericScraperAdapter {
         // Requires explicit opt-in via chapters.addCurrentPageAsChapter=true.
         final addCurrentPageAsChapter =
             (chaptersCfg['addCurrentPageAsChapter'] as bool?) ?? false;
-        if (addCurrentPageAsChapter && chapters != null) {
+        if (addCurrentPageAsChapter &&
+            chapters == null &&
+            inlineRegexCfg is Map) {
+          chapters = <Chapter>[];
+        }
+        if (addCurrentPageAsChapter && chapters != null && !usedInlineRegex) {
           if (chapters.isEmpty) {
             final configuredTitle = (chaptersCfg['defaultTitle'] as String?)
                 ?.trim();
@@ -1668,4 +1698,540 @@ extension _GenericScraperDetail on GenericScraperAdapter {
     }
     return out;
   }
+
+  static final RegExp _placeholderPattern = RegExp(r'\{([^{}]+)\}');
+  static final RegExp _validPercentOrPlain = RegExp(r'%[0-9A-Fa-f]{2}|[^%]+|%');
+  static final RegExp _controlOrBackslash = RegExp(r'[\x00-\x1f\x7f\\]');
+  static final RegExp _leadingSchemePattern = RegExp(
+    r'^([a-zA-Z][a-zA-Z0-9+.-]*)://',
+  );
+  static final RegExp _leadingNonPathSchemePattern = RegExp(
+    r'^(?:[a-zA-Z][a-zA-Z0-9+.-]*:|[^/?#]*[{}][^/?#]*://)',
+  );
+  // Conservative static guard against classic nested-quantifier ReDoS shapes
+  // such as `(a+)+`, `(\w*)*`, or `([^/]+){2,}`.
+  static final RegExp _nestedQuantifierPattern = RegExp(
+    r'\((?:[^()\\]|\\.)*(?:[+*]|\{\d+,?\d*\})(?:[^()\\]|\\.)*\)(?:[+*?]|\{\d+,?\d*\})',
+  );
+  static const int _maxInlineRegexPatternLength = 512;
+  static const int _defaultInlineRegexMaxHtmlLength = 2 * 1024 * 1024;
+  static const int _maxInlineRegexMaxHtmlLength = 5 * 1024 * 1024;
+  static const int _defaultInlineRegexTimeoutMs = 500;
+  static const int _minInlineRegexTimeoutMs = 50;
+  static const int _maxInlineRegexTimeoutMs = 5000;
+  static const int _defaultInlineRegexMaxMatches = 2000;
+  static const int _maxInlineRegexMaxMatches = 10000;
+  static const int _defaultInlineRegexMaxChapters = 500;
+  static const int _maxInlineRegexMaxChapters = 5000;
+  static const int _maxInlineRegexOutputChars = 512 * 1024;
+
+  /// Extracts chapters by scanning [html] with a config-driven regex
+  /// (`chapters.inlineRegex`) inside a killable isolate with a hard deadline.
+  /// Supports capture-group templates for `id`, `title`, `url`, `dedupeKey`,
+  /// `preferValue`/`preferOrder` quality ranking, numeric-aware
+  /// `sortKey`/`sortOrder`, and bounded `maxMatches`/`maxChapters`/
+  /// `maxHtmlLength`/`timeoutMs` caps.
+  ///
+  /// Returns an empty list on missing/invalid/overlong/unsafe patterns,
+  /// oversized HTML input, timeout, or when no valid chapter matches are
+  /// found, leaving callers to fall back cleanly.
+  Future<List<Chapter>> _extractInlineChaptersByRegex(
+    String html,
+    Map<String, dynamic> config, {
+    required String contentId,
+  }) async {
+    final pattern = _trimmedString(config['pattern']);
+    final maxHtmlLength = _clampInt(
+      config['maxHtmlLength'],
+      defaultValue: _defaultInlineRegexMaxHtmlLength,
+      min: 1,
+      max: _maxInlineRegexMaxHtmlLength,
+    );
+    if (pattern.isEmpty ||
+        pattern.length > _maxInlineRegexPatternLength ||
+        html.isEmpty ||
+        html.length > maxHtmlLength) {
+      return const [];
+    }
+    if (_nestedQuantifierPattern.hasMatch(pattern)) {
+      _logger.w('$_sourceId inlineRegex: unsafe nested quantifier "$pattern"');
+      return const [];
+    }
+    // Validate compilation once on the caller side (and warm cache) before
+    // spawning an isolate.
+    if (SecondaryFetchSpec.cachedRegex(pattern) == null) {
+      _logger.w('$_sourceId inlineRegex: invalid pattern "$pattern"');
+      return const [];
+    }
+
+    final idTemplate = _trimmedString(config['id']);
+    final effectiveIdTemplate = idTemplate.isNotEmpty ? idTemplate : '{0}';
+    final titleTemplate = _trimmedString(config['title']);
+    final urlTemplate = _trimmedString(config['url']);
+    if (urlTemplate.isNotEmpty && !_isSafeUrlTemplate(urlTemplate)) {
+      _logger.w('$_sourceId inlineRegex: unsafe URL template "$urlTemplate"');
+      return const [];
+    }
+    final dedupeKeyTemplate = _trimmedString(config['dedupeKey']);
+    final preferValueTemplate = _trimmedString(config['preferValue']);
+    final sortKeyTemplate = _trimmedString(config['sortKey']);
+    final sortOrder = _trimmedString(config['sortOrder']).toLowerCase();
+    final sortDesc = sortOrder == 'desc';
+
+    final preferRanks = <String, int>{};
+    final rawPreferOrder = config['preferOrder'];
+    if (rawPreferOrder is List) {
+      for (final raw in rawPreferOrder) {
+        final item = _trimmedString(raw).toLowerCase();
+        if (item.isNotEmpty && !preferRanks.containsKey(item)) {
+          preferRanks[item] = preferRanks.length;
+        }
+      }
+    }
+    final unrankedValue = preferRanks.length;
+
+    final maxMatches = _clampInt(
+      config['maxMatches'],
+      defaultValue: _defaultInlineRegexMaxMatches,
+      min: 1,
+      max: _maxInlineRegexMaxMatches,
+    );
+    final maxChapters = _clampInt(
+      config['maxChapters'],
+      defaultValue: _defaultInlineRegexMaxChapters,
+      min: 1,
+      max: _maxInlineRegexMaxChapters,
+    );
+    final timeoutMs = _clampInt(
+      config['timeoutMs'],
+      defaultValue: _defaultInlineRegexTimeoutMs,
+      min: _minInlineRegexTimeoutMs,
+      max: _maxInlineRegexTimeoutMs,
+    );
+
+    final referencedKeys = <String>{
+      for (final tpl in [
+        effectiveIdTemplate,
+        urlTemplate,
+        titleTemplate,
+        dedupeKeyTemplate,
+        preferValueTemplate,
+        sortKeyTemplate,
+      ])
+        if (tpl.isNotEmpty)
+          for (final m in _placeholderPattern.allMatches(tpl))
+            m.group(1)!.trim(),
+    }..remove('');
+
+    final matches = await _runInlineRegexWithDeadline(
+      html: html,
+      pattern: pattern,
+      maxMatches: maxMatches,
+      referencedKeys: referencedKeys.toList(growable: false),
+      maxOutputChars: _maxInlineRegexOutputChars,
+      timeout: Duration(milliseconds: timeoutMs),
+    );
+    if (matches == null || matches.isEmpty) {
+      return const [];
+    }
+
+    final byKey =
+        <String, ({Chapter chapter, int rank, String sortKey, int order})>{};
+    for (final match in matches) {
+      final id = _formatInlineMatchTemplate(
+        effectiveIdTemplate,
+        match,
+        contentId: contentId,
+        sanitizePath: true,
+      );
+      if (id.isEmpty || !_isValidRenderedPath(id)) continue;
+
+      final rawUrl = urlTemplate.isNotEmpty
+          ? _formatInlineMatchTemplate(
+              urlTemplate,
+              match,
+              contentId: contentId,
+              sanitizePath: true,
+            )
+          : id;
+      if (rawUrl.isEmpty || !_isValidRenderedUrlInput(rawUrl)) continue;
+      final url = _resolveJsonChapterUrl(rawUrl);
+      if (url.isEmpty) continue;
+
+      final formattedTitle = titleTemplate.isNotEmpty
+          ? _formatInlineMatchTemplate(
+              titleTemplate,
+              match,
+              contentId: contentId,
+              sanitizePath: false,
+            )
+          : '';
+      final title = formattedTitle.isNotEmpty ? formattedTitle : id;
+
+      final dedupeKey = dedupeKeyTemplate.isNotEmpty
+          ? _formatInlineMatchTemplate(
+              dedupeKeyTemplate,
+              match,
+              contentId: contentId,
+              sanitizePath: false,
+            )
+          : url;
+      if (dedupeKey.isEmpty) continue;
+
+      final rank = (preferValueTemplate.isNotEmpty && preferRanks.isNotEmpty)
+          ? (preferRanks[_formatInlineMatchTemplate(
+                  preferValueTemplate,
+                  match,
+                  contentId: contentId,
+                  sanitizePath: false,
+                ).trim().toLowerCase()] ??
+                unrankedValue)
+          : unrankedValue;
+
+      final sortKey = sortKeyTemplate.isNotEmpty
+          ? _formatInlineMatchTemplate(
+              sortKeyTemplate,
+              match,
+              contentId: contentId,
+              sanitizePath: false,
+            )
+          : '';
+
+      final existing = byKey[dedupeKey];
+      if (existing != null && rank >= existing.rank) continue;
+
+      byKey[dedupeKey] = (
+        chapter: Chapter(id: id, title: title, url: url),
+        rank: rank,
+        sortKey: sortKey,
+        order: existing?.order ?? byKey.length,
+      );
+    }
+
+    if (byKey.isEmpty) return const [];
+
+    final entries = byKey.values.toList();
+    if (sortKeyTemplate.isNotEmpty) {
+      entries.sort((a, b) {
+        final aNum = _parseFiniteNum(a.sortKey);
+        final bNum = _parseFiniteNum(b.sortKey);
+        final int cmp;
+        if (aNum != null && bNum != null) {
+          cmp = aNum.compareTo(bNum);
+        } else if (aNum != null) {
+          cmp = -1;
+        } else if (bNum != null) {
+          cmp = 1;
+        } else {
+          cmp = a.sortKey.compareTo(b.sortKey);
+        }
+        if (cmp != 0) return sortDesc ? -cmp : cmp;
+        return a.order.compareTo(b.order);
+      });
+    }
+
+    // Dedupe by final chapter identity (url/id) BEFORE applying maxChapters
+    // so collisions between distinct dedupeKeys never underfill the cap.
+    final seenIdentity = <String>{};
+    final out = <Chapter>[];
+    for (final entry in entries) {
+      final identity = entry.chapter.url.isNotEmpty
+          ? entry.chapter.url
+          : entry.chapter.id;
+      if (!seenIdentity.add(identity)) continue;
+      out.add(entry.chapter);
+      if (out.length >= maxChapters) break;
+    }
+    return out;
+  }
+
+  static String _trimmedString(Object? raw) => raw is String ? raw.trim() : '';
+
+  static num? _parseFiniteNum(String raw) {
+    final parsed = num.tryParse(raw);
+    return (parsed != null && parsed.isFinite) ? parsed : null;
+  }
+
+  Future<List<Map<String, String?>>?> _runInlineRegexWithDeadline({
+    required String html,
+    required String pattern,
+    required int maxMatches,
+    required List<String> referencedKeys,
+    required int maxOutputChars,
+    required Duration timeout,
+  }) async {
+    final resultPort = ReceivePort();
+    final errorPort = ReceivePort();
+    final exitPort = ReceivePort();
+    final completer = Completer<List<Map<String, String?>>?>();
+    Isolate? isolate;
+
+    final timer = Timer(timeout, () {
+      if (!completer.isCompleted) {
+        _logger.w(
+          '$_sourceId inlineRegex: timed out after ${timeout.inMilliseconds}ms',
+        );
+        completer.complete(null);
+      }
+      isolate?.kill(priority: Isolate.immediate);
+    });
+
+    resultPort.listen((message) {
+      if (!completer.isCompleted) {
+        completer.complete(
+          message is List
+              ? [
+                  for (final row in message)
+                    if (row is Map) row.cast<String, String?>(),
+                ]
+              : null,
+        );
+      }
+    });
+    errorPort.listen((_) {
+      if (!completer.isCompleted) {
+        completer.complete(null);
+      }
+    });
+    exitPort.listen((_) {
+      if (!completer.isCompleted) {
+        completer.complete(null);
+      }
+    });
+
+    // Do NOT await Isolate.spawn before awaiting completer.future: if spawn
+    // stalls, the deadline timer must still resolve fallback immediately and
+    // any late-arriving isolate is killed in the .then handler.
+    Isolate.spawn<Map<String, Object>>(
+      _inlineRegexIsolateEntry,
+      {
+        'sendPort': resultPort.sendPort,
+        'html': html,
+        'pattern': pattern,
+        'maxMatches': maxMatches,
+        'referencedKeys': referencedKeys,
+        'maxOutputChars': maxOutputChars,
+      },
+      onError: errorPort.sendPort,
+      onExit: exitPort.sendPort,
+    ).then(
+      (spawned) {
+        if (completer.isCompleted) {
+          spawned.kill(priority: Isolate.immediate);
+        } else {
+          isolate = spawned;
+        }
+      },
+      onError: (_) {
+        if (!completer.isCompleted) {
+          completer.complete(null);
+        }
+      },
+    );
+
+    try {
+      return await completer.future;
+    } finally {
+      timer.cancel();
+      resultPort.close();
+      errorPort.close();
+      exitPort.close();
+      isolate?.kill(priority: Isolate.immediate);
+    }
+  }
+
+  bool _isSafeUrlTemplate(String template) {
+    if (template.startsWith('//')) return false;
+    final schemeMatch = _leadingSchemePattern.firstMatch(template);
+    if (schemeMatch != null) {
+      final scheme = schemeMatch.group(1)!.toLowerCase();
+      if (scheme != 'http' && scheme != 'https') return false;
+      final afterScheme = template.substring(schemeMatch.end);
+      final pathIdx = afterScheme.indexOf(RegExp(r'[/?#]'));
+      final authority = pathIdx < 0
+          ? afterScheme
+          : afterScheme.substring(0, pathIdx);
+      return authority.isNotEmpty &&
+          !authority.contains('{') &&
+          !authority.contains('}');
+    }
+    return !_leadingNonPathSchemePattern.hasMatch(template);
+  }
+
+  bool _isValidRenderedPath(String value) {
+    if (value.isEmpty ||
+        value.startsWith('//') ||
+        _controlOrBackslash.hasMatch(value)) {
+      return false;
+    }
+    return !_hasForbiddenPathSegment(value);
+  }
+
+  bool _isValidRenderedUrlInput(String value) {
+    if (value.isEmpty ||
+        value.startsWith('//') ||
+        _controlOrBackslash.hasMatch(value)) {
+      return false;
+    }
+    // Extract the raw path using a leading scheme check BEFORE Uri.tryParse
+    // so an embedded `://` in a relative path or query string never masks a
+    // forbidden segment (%2e%2e, %2f, %5c, ..) in the actual path.
+    String rawPath = value;
+    final schemeMatch = _leadingSchemePattern.firstMatch(rawPath);
+    if (schemeMatch != null) {
+      final scheme = schemeMatch.group(1)!.toLowerCase();
+      if (scheme != 'http' && scheme != 'https') return false;
+      final afterScheme = rawPath.substring(schemeMatch.end);
+      final slashIdx = afterScheme.indexOf(RegExp(r'[/?#]'));
+      if (slashIdx < 0) return true;
+      rawPath = afterScheme.substring(slashIdx);
+    }
+    final cutoff = rawPath.indexOf(RegExp(r'[?#]'));
+    if (cutoff >= 0) {
+      rawPath = rawPath.substring(0, cutoff);
+    }
+    return !_hasForbiddenPathSegment(rawPath);
+  }
+
+  bool _hasForbiddenPathSegment(String rawPath) {
+    for (final seg in rawPath.split('/')) {
+      if (seg == '.' || seg == '..') return true;
+      String decoded;
+      try {
+        decoded = Uri.decodeComponent(seg);
+      } catch (_) {
+        return true;
+      }
+      if (decoded == '.' ||
+          decoded == '..' ||
+          decoded.contains('/') ||
+          decoded.contains(r'\') ||
+          _controlOrBackslash.hasMatch(decoded)) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  String _formatInlineMatchTemplate(
+    String template,
+    Map<String, String?> match, {
+    required String contentId,
+    required bool sanitizePath,
+  }) {
+    var unresolved = false;
+    final formatted = template.replaceAllMapped(_placeholderPattern, (m) {
+      final key = m.group(1)!.trim();
+      final raw = match.containsKey(key)
+          ? match[key]
+          : (key == 'contentId' || key == 'id')
+          ? contentId
+          : null;
+      final trimmed = raw?.trim() ?? '';
+      if (trimmed.isEmpty) {
+        unresolved = true;
+        return '';
+      }
+      if (!sanitizePath) return trimmed;
+      final sanitized = _sanitizeInlinePathSegments(trimmed);
+      if (sanitized == null || sanitized.isEmpty) {
+        unresolved = true;
+        return '';
+      }
+      return sanitized;
+    });
+    return unresolved ? '' : formatted.trim();
+  }
+
+  // Preserves valid percent-encoded triplets (e.g. `SK%E2%88%9E`) and `/`
+  // separators while encoding unsafe characters and rejecting raw or decoded
+  // `.`/`..` traversal segments, encoded separators (`%2f`/`%5c`), and
+  // control chars.
+  String? _sanitizeInlinePathSegments(String raw) {
+    if (_controlOrBackslash.hasMatch(raw) || _hasForbiddenPathSegment(raw)) {
+      return null;
+    }
+    final segments = raw.split('/');
+    final out = <String>[];
+    for (final seg in segments) {
+      final encoded = _validPercentOrPlain.allMatches(seg).map((m) {
+        final token = m.group(0)!;
+        if (token.length == 3 && token.startsWith('%')) {
+          return token;
+        }
+        return Uri.encodeComponent(token);
+      }).join();
+      out.add(encoded);
+    }
+    return out.join('/');
+  }
+
+  static int _clampInt(
+    Object? raw, {
+    required int defaultValue,
+    required int min,
+    required int max,
+  }) {
+    final int? parsed;
+    if (raw is int) {
+      parsed = raw;
+    } else if (raw is num) {
+      parsed = raw.isFinite ? raw.toInt() : null;
+    } else if (raw is String) {
+      parsed = int.tryParse(raw.trim());
+    } else {
+      parsed = null;
+    }
+    if (parsed == null) return defaultValue;
+    if (parsed < min) return min;
+    if (parsed > max) return max;
+    return parsed;
+  }
+}
+
+void _inlineRegexIsolateEntry(Map<String, Object> args) {
+  final sendPort = args['sendPort']! as SendPort;
+  final html = args['html']! as String;
+  final pattern = args['pattern']! as String;
+  final maxMatches = args['maxMatches']! as int;
+  final referencedKeys = (args['referencedKeys']! as List).cast<String>();
+  final maxOutputChars = args['maxOutputChars']! as int;
+  final regex = RegExp(pattern);
+  final out = <Map<String, String?>>[];
+  var totalChars = 0;
+  var budgetExceeded = false;
+  for (final match in regex.allMatches(html).take(maxMatches)) {
+    if (match.start == match.end) continue;
+    final row = <String, String?>{};
+    var rowChars = 0;
+    for (final key in referencedKeys) {
+      var recognized = false;
+      String? val;
+      if (match.groupNames.contains(key)) {
+        recognized = true;
+        val = match.namedGroup(key);
+      } else {
+        final idx = int.tryParse(key);
+        if (idx != null && idx >= 0 && idx <= match.groupCount) {
+          recognized = true;
+          val = match.group(idx);
+        }
+      }
+      if (!recognized) continue;
+      if (val != null) {
+        if (totalChars + rowChars + val.length > maxOutputChars) {
+          budgetExceeded = true;
+          break;
+        }
+        rowChars += val.length;
+      }
+      // Preserve null for recognized-but-unmatched groups so a declared
+      // `(?<id>...)` or `(?<contentId>...)` never falls back to parent ID.
+      row[key] = val;
+    }
+    if (budgetExceeded) break;
+    totalChars += rowChars;
+    out.add(row);
+  }
+  sendPort.send(out);
 }
