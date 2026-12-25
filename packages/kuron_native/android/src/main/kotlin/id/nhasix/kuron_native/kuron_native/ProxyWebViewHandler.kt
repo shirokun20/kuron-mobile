@@ -595,7 +595,10 @@ class ProxyWebViewHandler(
             val webView = try {
                 WebView(context)
             } catch (e: Exception) {
-                android.util.Log.e(TAG, "sniffVideoStreams WebView init failed for $url", e)
+                android.util.Log.e(
+                    TAG,
+                    "sniff WebView init failed host=${safeLogHost(url)} type=${e.javaClass.simpleName}",
+                )
                 onResult(emptyList())
                 return@post
             }
@@ -710,6 +713,26 @@ class ProxyWebViewHandler(
                 ): Boolean = false
             }
 
+            val earlyExitGate = SniffEarlyExitGate(collected)
+            val rejectLogKeys = LinkedHashSet<String>()
+            val diagLogKeys = LinkedHashSet<String>()
+            fun logMediaReject(rawUrl: String, reason: MediaRejectReason) {
+                val host = safeLogHost(rawUrl)
+                val key = "$host:${reason.name}"
+                val shouldLog = synchronized(rejectLogKeys) {
+                    rejectLogKeys.size < MAX_SNIFF_REJECT_LOGS && rejectLogKeys.add(key)
+                }
+                if (shouldLog) {
+                    android.util.Log.d(
+                        TAG,
+                        "sniff media-reject host=$host reason=${reason.name}",
+                    )
+                }
+            }
+            fun canLogDiag(key: String): Boolean = synchronized(diagLogKeys) {
+                diagLogKeys.size < MAX_SNIFF_DIAG_LOGS && diagLogKeys.add(key)
+            }
+
             webView.webViewClient = object : WebViewClient() {
                 override fun onReceivedSslError(
                     view: WebView?,
@@ -717,8 +740,53 @@ class ProxyWebViewHandler(
                     error: SslError?,
                 ) {
                     handler?.cancel()
-                    android.util.Log.w(TAG, "sniffVideoStreams SSL error for $url: ${error?.primaryError}")
+                    val host = safeLogHost(error?.url ?: url)
+                    android.util.Log.w(
+                        TAG,
+                        "sniff ssl-error host=$host primaryError=${error?.primaryError}",
+                    )
                     settle(emptyList())
+                }
+
+                override fun onReceivedHttpError(
+                    view: WebView?,
+                    request: WebResourceRequest?,
+                    errorResponse: WebResourceResponse?,
+                ) {
+                    if (settled()) return
+                    val host = safeLogHost(request?.url?.toString())
+                    val statusCode = errorResponse?.statusCode ?: -1
+                    val isMainFrame = request?.isForMainFrame ?: false
+                    if (canLogDiag("http:$host:$statusCode:$isMainFrame")) {
+                        android.util.Log.w(
+                            TAG,
+                            "sniff http-error host=$host status=$statusCode mainFrame=$isMainFrame",
+                        )
+                    }
+                    if (earlyExitGate.tryEarlyExit(isMainFrame, statusCode)) {
+                        android.util.Log.w(
+                            TAG,
+                            "sniff early-exit http=$statusCode host=$host",
+                        )
+                        settle(emptyList())
+                    }
+                }
+
+                override fun onReceivedError(
+                    view: WebView?,
+                    request: WebResourceRequest?,
+                    error: android.webkit.WebResourceError?,
+                ) {
+                    if (settled()) return
+                    val host = safeLogHost(request?.url?.toString())
+                    val errorCode = error?.errorCode ?: -1
+                    val isMainFrame = request?.isForMainFrame ?: false
+                    if (canLogDiag("err:$host:$errorCode:$isMainFrame")) {
+                        android.util.Log.w(
+                            TAG,
+                            "sniff error host=$host code=$errorCode mainFrame=$isMainFrame",
+                        )
+                    }
                 }
 
                 override fun shouldOverrideUrlLoading(
@@ -726,8 +794,18 @@ class ProxyWebViewHandler(
                     request: WebResourceRequest?,
                 ): Boolean {
                     val targetUri = request?.url ?: return true
+                    val rawTarget = targetUri.toString()
+                    val host = safeLogHost(rawTarget)
+                    val isMainFrame = request.isForMainFrame
+                    val isRedirect = request.isRedirect
                     val scheme = targetUri.scheme?.lowercase()
                     if (scheme != "http" && scheme != "https") {
+                        if (canLogDiag("nav-reject:$host:$isMainFrame:$isRedirect:SCHEME")) {
+                            android.util.Log.d(
+                                TAG,
+                                "sniff nav-reject host=$host mainFrame=$isMainFrame redirect=$isRedirect reason=SCHEME",
+                            )
+                        }
                         return true
                     }
                     // During sniffing the main frame must stay on the
@@ -735,12 +813,32 @@ class ProxyWebViewHandler(
                     // included): off-origin redirects (popunder/ad
                     // bounces) end the sniff instead of dragging it
                     // across ad domains.
-                    if (request.isForMainFrame && allowedSet.isNotEmpty() &&
+                    if (isMainFrame && allowedSet.isNotEmpty() &&
                         !VideoPlayerActivity.isHostAllowed(targetUri.host, allowedSet)
                     ) {
+                        if (canLogDiag("nav-reject:$host:$isMainFrame:$isRedirect:HOST_GATE")) {
+                            android.util.Log.d(
+                                TAG,
+                                "sniff nav-reject host=$host mainFrame=$isMainFrame redirect=$isRedirect reason=HOST_GATE",
+                            )
+                        }
                         return true
                     }
-                    return AdBlocker.isStreamAd(targetUri.toString(), allowedSet, extraAdSet)
+                    val blockedAd = AdBlocker.isStreamAd(rawTarget, allowedSet, extraAdSet)
+                    if (blockedAd) {
+                        if (canLogDiag("nav-reject:$host:$isMainFrame:$isRedirect:AD")) {
+                            android.util.Log.d(
+                                TAG,
+                                "sniff nav-reject host=$host mainFrame=$isMainFrame redirect=$isRedirect reason=AD",
+                            )
+                        }
+                    } else if (canLogDiag("nav-allow:$host:$isMainFrame:$isRedirect")) {
+                        android.util.Log.d(
+                            TAG,
+                            "sniff nav-allow host=$host mainFrame=$isMainFrame redirect=$isRedirect",
+                        )
+                    }
+                    return blockedAd
                 }
 
                 override fun onPageStarted(
@@ -859,7 +957,15 @@ class ProxyWebViewHandler(
                                     var acceptedNew = false
                                     synchronized(collected) {
                                         for ((sUrl, item) in rawPairs) {
-                                            if (sUrl !in acceptedUrls) continue
+                                            if (sUrl !in acceptedUrls) {
+                                                val reason = if (AdBlocker.isStreamAd(sUrl, allowedSet, extraAdSet)) {
+                                                    MediaRejectReason.AD
+                                                } else {
+                                                    classifyMediaRejectReason(sUrl)
+                                                }
+                                                logMediaReject(sUrl, reason)
+                                                continue
+                                            }
                                             val h = item.optInt("height", 0)
                                             val mime = item.optString("mime", "application/vnd.apple.mpegurl")
                                             val entry = mutableMapOf<String, Any>(
@@ -869,7 +975,10 @@ class ProxyWebViewHandler(
                                                 "mimeHint" to mime,
                                             )
                                             if (h > 0) entry["qualityHeight"] = h
-                                            if (collected.put(sUrl, entry) == null) {
+                                            val added = earlyExitGate.tryRecordStream {
+                                                collected.put(sUrl, entry) == null
+                                            }
+                                            if (added) {
                                                 acceptedNew = true
                                             }
                                         }
@@ -911,7 +1020,12 @@ class ProxyWebViewHandler(
                     request: WebResourceRequest?,
                 ): WebResourceResponse? {
                     val reqUrl = request?.url?.toString() ?: return null
+                    val isHanimeProfile = profile == "hanime"
+                    val isMediaCandidate = isSniffMediaCandidate(reqUrl, isHanimeProfile)
                     if (AdBlocker.isStreamAd(reqUrl, allowedSet, extraAdSet)) {
+                        if (!settled() && isMediaCandidate) {
+                            logMediaReject(reqUrl, MediaRejectReason.AD)
+                        }
                         return AdBlocker.createEmptyResponse()
                     }
                     // Generic query-strip rewrite: refetch the stripped
@@ -937,8 +1051,15 @@ class ProxyWebViewHandler(
                                         var addedHls = false
                                         var addedAny = false
                                         for (cand in candidates) {
-                                            if (AdBlocker.isStreamAd(cand, allowedSet, extraAdSet)) continue
-                                            if (!isCollectedMediaAllowed(cand, collectionGateSet)) continue
+                                            val isCandMedia = isSniffMediaCandidate(cand, isHanimeProfile)
+                                            if (AdBlocker.isStreamAd(cand, allowedSet, extraAdSet)) {
+                                                if (isCandMedia) logMediaReject(cand, MediaRejectReason.AD)
+                                                continue
+                                            }
+                                            if (!isCollectedMediaAllowed(cand, collectionGateSet)) {
+                                                if (isCandMedia) logMediaReject(cand, classifyMediaRejectReason(cand))
+                                                continue
+                                            }
                                             val m = if (isHanimeProfile) null else STREAM_URL_REGEX.find(cand)
                                             val ext = if (isHanimeProfile) "m3u8" else m?.groupValues?.get(1)?.lowercase() ?: continue
                                             val mimeHint = when (ext) {
@@ -957,7 +1078,7 @@ class ProxyWebViewHandler(
                                                 ?.firstOrNull { it.key.equals("User-Agent", ignoreCase = true) }
                                                 ?.value
                                                 ?: effectiveUserAgent
-                                            val isNew = synchronized(collected) {
+                                            val isNew = earlyExitGate.tryRecordStream {
                                                 if (collected.containsKey(cand)) {
                                                     false
                                                 } else {
@@ -1010,16 +1131,17 @@ class ProxyWebViewHandler(
                     ) {
                         synchronized(collectedSubtitles) { collectedSubtitles.add(reqUrl) }
                     }
-                    val isHanimeProfile = profile == "hanime"
                     val isHanimeHls = isHanimeProfile && HANIME_HLS_REGEX.containsMatchIn(reqUrl)
                     val isHanimeHostM3u8 = isHanimeProfile &&
                         (reqUrl.contains("hanime.tv", ignoreCase = true) ||
                             reqUrl.contains("htv-services.com", ignoreCase = true)) &&
                         reqUrl.contains(".m3u8", ignoreCase = true)
                     val match = if (isHanimeProfile) null else STREAM_URL_REGEX.find(reqUrl)
-                    if ((match != null || isHanimeHls || isHanimeHostM3u8) && !settled() &&
-                        isCollectedMediaAllowed(reqUrl, collectionGateSet)
-                    ) {
+                    if ((match != null || isHanimeHls || isHanimeHostM3u8) && !settled()) {
+                        if (!isCollectedMediaAllowed(reqUrl, collectionGateSet)) {
+                            logMediaReject(reqUrl, classifyMediaRejectReason(reqUrl))
+                            return null
+                        }
                         val ext = if (isHanimeProfile) "m3u8" else match!!.groupValues[1].lowercase()
                         val mimeHint = when (ext) {
                             "m3u8" -> "application/vnd.apple.mpegurl"
@@ -1039,7 +1161,7 @@ class ProxyWebViewHandler(
                             ?.value
                             ?: effectiveUserAgent
 
-                        val isNew = synchronized(collected) {
+                        val isNew = earlyExitGate.tryRecordStream {
                             if (collected.containsKey(reqUrl)) {
                                 false
                             } else {
@@ -1226,6 +1348,65 @@ class ProxyWebViewHandler(
         internal const val SNIFF_QUERY_STRIP_MAX_BYTES = 2 * 1024 * 1024
         internal const val SNIFF_TRIGGER_SELECTOR_MAX = 8
         internal const val SNIFF_TRIGGER_SELECTOR_MAX_LEN = 120
+        internal const val MAX_SNIFF_REJECT_LOGS = 32
+        internal const val MAX_SNIFF_DIAG_LOGS = 32
+
+        internal class SniffEarlyExitGate(private val lock: Any = Any()) {
+            private var hasStreams = false
+            private var earlyExited = false
+
+            fun tryRecordStream(insert: () -> Boolean): Boolean = synchronized(lock) {
+                if (earlyExited) return false
+                val inserted = insert()
+                if (inserted) hasStreams = true
+                inserted
+            }
+
+            fun tryEarlyExit(isMainFrame: Boolean, statusCode: Int): Boolean = synchronized(lock) {
+                if (earlyExited) return false
+                if (!shouldEarlyExitSniffHttpError(isMainFrame, statusCode, hasStreams)) return false
+                earlyExited = true
+                true
+            }
+        }
+
+        internal enum class MediaRejectReason {
+            AD,
+            SCHEME,
+            HOST_GATE,
+        }
+
+        internal fun shouldEarlyExitSniffHttpError(
+            isMainFrame: Boolean,
+            statusCode: Int,
+            hasCollectedStreams: Boolean,
+        ): Boolean = isMainFrame && statusCode in 400..599 && !hasCollectedStreams
+
+        internal fun safeLogHost(rawUrl: String?): String {
+            if (rawUrl.isNullOrBlank()) return "unknown"
+            val host = runCatching { URI(rawUrl.trim()).host }.getOrNull()
+                ?.trim()
+                ?.lowercase()
+            return if (host.isNullOrEmpty()) "unknown" else host
+        }
+
+        internal fun classifyMediaRejectReason(rawUrl: String): MediaRejectReason {
+            val trimmed = rawUrl.trim()
+            val schemeEnd = trimmed.indexOf("://")
+            if (schemeEnd < 0) return MediaRejectReason.SCHEME
+            val rawScheme = trimmed.substring(0, schemeEnd).lowercase()
+            if (rawScheme != "http" && rawScheme != "https") return MediaRejectReason.SCHEME
+            return MediaRejectReason.HOST_GATE
+        }
+
+        private fun isSniffMediaCandidate(url: String, isHanimeProfile: Boolean): Boolean {
+            if (STREAM_URL_REGEX.containsMatchIn(url)) return true
+            if (!isHanimeProfile) return false
+            return HANIME_HLS_REGEX.containsMatchIn(url) ||
+                ((url.contains("hanime.tv", ignoreCase = true) ||
+                    url.contains("htv-services.com", ignoreCase = true)) &&
+                    url.contains(".m3u8", ignoreCase = true))
+        }
 
         /**
          * Item #242 boundary validation for sniff request headers: trim
