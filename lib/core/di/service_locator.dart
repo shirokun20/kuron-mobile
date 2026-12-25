@@ -349,6 +349,7 @@ void _setupCore() {
   getIt.registerLazySingleton<SourceVideoProfileResolver>(
     () => SourceVideoProfileResolver(
       remoteConfigService: getIt<RemoteConfigService>(),
+      bypassUserAgentForUrl: WebViewSessionAdapter.getCachedUserAgentForUrl,
     ),
   );
 
@@ -1001,16 +1002,43 @@ void _setupDataSources() {
               List<String>? enforceAllowedHosts,
               Map<String, dynamic>? sniffQueryStrip,
               List<String>? sniffTriggerSelectors,
-            }) => KuronNative.instance.sniffVideoStreams(
-              url: url,
-              headers: headers ?? const {},
-              timeoutMs: timeoutMs ?? 20000,
-              allowedHosts: allowedHosts ?? const [],
-              extraAdHosts: extraAdHosts ?? const [],
-              enforceAllowedHosts: enforceAllowedHosts ?? const [],
-              sniffQueryStrip: sniffQueryStrip,
-              sniffTriggerSelectors: sniffTriggerSelectors ?? const [],
-            )
+              bool? requiresBypass,
+            }) {
+              // Item #242 Fix A: UA precedence applies ONLY under the
+              // owning source's explicit bypass policy — non-bypass
+              // sniffing keeps its config headers untouched (a cached UA
+              // from an unrelated source must never leak in via Referer).
+              // Under bypass policy the stored UA is selected solely by
+              // the sniff TARGET url host, validated (no CR/LF/control),
+              // and wins over the config UA; with no valid stored UA the
+              // config UA is stripped so the stock WebView UA applies.
+              final effectiveHeaders = <String, String>{...?headers};
+              if (requiresBypass == true) {
+                effectiveHeaders.removeWhere(
+                  (key, _) => key.trim().toLowerCase() == 'user-agent',
+                );
+                final cached =
+                    WebViewSessionAdapter.getCachedUserAgentForUrl(url)
+                        ?.trim() ??
+                    '';
+                final valid =
+                    cached.isNotEmpty &&
+                    !cached.codeUnits.any((u) => u < 0x20 || u == 0x7F);
+                if (valid) {
+                  effectiveHeaders['User-Agent'] = cached;
+                }
+              }
+              return KuronNative.instance.sniffVideoStreams(
+                url: url,
+                headers: effectiveHeaders,
+                timeoutMs: timeoutMs ?? 20000,
+                allowedHosts: allowedHosts ?? const [],
+                extraAdHosts: extraAdHosts ?? const [],
+                enforceAllowedHosts: enforceAllowedHosts ?? const [],
+                sniffQueryStrip: sniffQueryStrip,
+                sniffTriggerSelectors: sniffTriggerSelectors ?? const [],
+              );
+            }
           : null,
       // Keep multi-page webviewDom extraction disabled by default until
       // single-session native pagination is complete; ordinary visible

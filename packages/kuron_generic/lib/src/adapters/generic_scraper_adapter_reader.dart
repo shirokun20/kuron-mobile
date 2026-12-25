@@ -2381,6 +2381,15 @@ extension _GenericScraperReader on GenericScraperAdapter {
         ? timeoutRaw
         : int.tryParse(timeoutRaw?.toString() ?? '') ?? 15000;
 
+    // Item #242 Fix A: pass the owning config's bypass policy explicitly.
+    // The app-layer sniffer closure applies UA precedence only when
+    // true; non-bypass sources keep their config headers untouched.
+    final networkMap = rawConfig['network'];
+    final cfMap = networkMap is Map ? networkMap['cloudflare'] : null;
+    final requiresBypass =
+        (networkMap is Map && networkMap['requiresBypass'] == true) ||
+        (cfMap is Map && cfMap['bypassEnabled'] == true);
+
     try {
       final sniffed = await sniffer(
         url: pageUrl,
@@ -2391,6 +2400,7 @@ extension _GenericScraperReader on GenericScraperAdapter {
         enforceAllowedHosts: configuredHosts.isEmpty ? null : configuredHosts,
         sniffQueryStrip: sniffQueryStrip,
         sniffTriggerSelectors: sniffTriggerSelectors,
+        requiresBypass: requiresBypass,
       );
       _throwIfCancelled(cancelToken, pageUrl);
       // Defense in depth (native gate is primary): never collect sniffed

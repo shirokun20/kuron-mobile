@@ -48,6 +48,8 @@ class _FakeKuronPlatform extends KuronNativePlatform {
     Map<String, String> webHeaders = const {},
     String? webBaseHost,
     String? webBaseOrigin,
+    bool webRequiresBypass = false,
+    String? webBypassUserAgent,
     String? sourceId,
     String? orientationMode,
     Map<String, int>? themeColors,
@@ -91,6 +93,8 @@ void main() {
     Map<String, String> webHeaders = const <String, String>{},
     String? webBaseHost,
     String? webBaseOrigin,
+    bool webRequiresBypass = false,
+    String? webBypassUserAgent,
   }) {
     return VideoPlaybackLaunchRequest(
       sessionId: 's1',
@@ -101,6 +105,8 @@ void main() {
       webHeaders: webHeaders,
       webBaseHost: webBaseHost,
       webBaseOrigin: webBaseOrigin,
+      webRequiresBypass: webRequiresBypass,
+      webBypassUserAgent: webBypassUserAgent,
       sources: [
         streamMap(view360),
         streamMap(viewSource),

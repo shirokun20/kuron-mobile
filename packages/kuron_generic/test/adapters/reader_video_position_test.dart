@@ -764,6 +764,7 @@ void main() {
               enforceAllowedHosts,
               sniffQueryStrip,
               sniffTriggerSelectors,
+              requiresBypass,
             }) async {
               sniffedUrl = url;
               sniffedHeaders = headers;
@@ -809,6 +810,7 @@ void main() {
               enforceAllowedHosts,
               sniffQueryStrip,
               sniffTriggerSelectors,
+              requiresBypass,
             }) async {
               snifferCalled = true;
               capturedSelectors = sniffTriggerSelectors;
@@ -856,6 +858,7 @@ void main() {
               enforceAllowedHosts,
               sniffQueryStrip,
               sniffTriggerSelectors,
+              requiresBypass,
             }) async {
               sniffed = true;
               return [
@@ -893,6 +896,7 @@ void main() {
               enforceAllowedHosts,
               sniffQueryStrip,
               sniffTriggerSelectors,
+              requiresBypass,
             }) async {
               throw StateError('webview gone');
             },
@@ -925,6 +929,7 @@ void main() {
               enforceAllowedHosts,
               sniffQueryStrip,
               sniffTriggerSelectors,
+              requiresBypass,
             }) async {
               sniffed = true;
               return [

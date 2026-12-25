@@ -2883,6 +2883,16 @@ class KuronNativePlugin :
             ?.let {
                 intent.putExtra(VideoPlayerActivity.EXTRA_WEB_BASE_ORIGIN, it)
             }
+        // Item #242 Fix A: bypass-source UA precedence for the Web Page hop.
+        if (call.argument<Boolean>("webRequiresBypass") == true) {
+            intent.putExtra(VideoPlayerActivity.EXTRA_WEB_REQUIRES_BYPASS, true)
+        }
+        call.argument<String>("webBypassUserAgent")?.trim()?.takeIf { it.isNotEmpty() }
+            ?.let {
+                if (!it.contains('\r') && !it.contains('\n')) {
+                    intent.putExtra(VideoPlayerActivity.EXTRA_WEB_BYPASS_USER_AGENT, it)
+                }
+            }
         // Sanitized `network.headers` for the Web Page fallback initial
         // load, flattened as key,value pairs. CR/LF and blank entries are
         // dropped here and again in the activity (defense in depth).

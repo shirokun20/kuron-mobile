@@ -29,6 +29,8 @@ class _FakeKuronNative extends KuronNative {
     Map<String, String> webHeaders = const {},
     String? webBaseHost,
     String? webBaseOrigin,
+    bool webRequiresBypass = false,
+    String? webBypassUserAgent,
     String? sourceId,
     String? orientationMode,
     Map<String, int>? themeColors,

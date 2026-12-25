@@ -1,8 +1,7 @@
 // ignore_for_file: prefer_initializing_formals
 import 'dart:async';
 
-import 'package:kuron_core/kuron_core.dart'
-    show ChapterData, VideoStreamSource;
+import 'package:kuron_core/kuron_core.dart' show ChapterData, VideoStreamSource;
 import 'package:kuron_generic/kuron_generic.dart' show IwaraRelay;
 import 'package:logger/logger.dart';
 
@@ -53,15 +52,15 @@ class WatchPlaybackCubit extends BaseCubit<WatchPlaybackState> {
     SourceVideoProfileResolver? sourceVideoProfileResolver,
     SettingsRepository? settingsRepository,
     Logger? logger,
-  })  : _videoPlaybackRepository = videoPlaybackRepository,
-        _userDataRepository = userDataRepository,
-        _getChapterImagesUseCase = getChapterImagesUseCase,
-        _sourceVideoProfileResolver = sourceVideoProfileResolver,
-        _settingsRepository = settingsRepository,
-        super(
-          initialState: const WatchPlaybackState(),
-          logger: logger ?? Logger(),
-        );
+  }) : _videoPlaybackRepository = videoPlaybackRepository,
+       _userDataRepository = userDataRepository,
+       _getChapterImagesUseCase = getChapterImagesUseCase,
+       _sourceVideoProfileResolver = sourceVideoProfileResolver,
+       _settingsRepository = settingsRepository,
+       super(
+         initialState: const WatchPlaybackState(),
+         logger: logger ?? Logger(),
+       );
 
   final VideoPlaybackRepository _videoPlaybackRepository;
   final UserDataRepository _userDataRepository;
@@ -114,7 +113,9 @@ class WatchPlaybackCubit extends BaseCubit<WatchPlaybackState> {
     if (relay == null) return sources;
     return [
       for (final s in sources)
-        IwaraRelay.isViewUrl(s.url) ? s.copyWith(url: IwaraRelay.wrap(s.url, relay)) : s,
+        IwaraRelay.isViewUrl(s.url)
+            ? s.copyWith(url: IwaraRelay.wrap(s.url, relay))
+            : s,
     ];
   }
 
@@ -155,18 +156,21 @@ class WatchPlaybackCubit extends BaseCubit<WatchPlaybackState> {
     );
     _activeSession = session;
 
-    emit(state.copyWith(
-      isLoading: true,
-      isPlaying: false,
-      activeSessionId: sessionId,
-      activeSourceId: sourceId,
-      activeContentId: contentId,
-      activeChapterId: chapterId,
-      errorMessage: null,
-    ));
+    emit(
+      state.copyWith(
+        isLoading: true,
+        isPlaying: false,
+        activeSessionId: sessionId,
+        activeSourceId: sourceId,
+        activeContentId: contentId,
+        activeChapterId: chapterId,
+        errorMessage: null,
+      ),
+    );
 
     try {
-      final resolvedChapter = chapterData ??
+      final resolvedChapter =
+          chapterData ??
           await _getChapterImagesUseCase(
             GetChapterImagesParams.fromString(chapterId, sourceId: sourceId),
           );
@@ -179,17 +183,22 @@ class WatchPlaybackCubit extends BaseCubit<WatchPlaybackState> {
       final relayTemplate = await _activeRelayTemplate();
       final sources = _relayedSources(rawSources, relayTemplate);
       if (sources.isEmpty && (fallbackPageUrl?.trim().isEmpty ?? true)) {
-        _finishSession(session, errorMessage: 'No playable video stream available.');
+        _finishSession(
+          session,
+          errorMessage: 'No playable video stream available.',
+        );
         return;
       }
 
-      final clampedIndex =
-          sources.isNotEmpty ? selectedIndex.clamp(0, sources.length - 1) : 0;
+      final clampedIndex = sources.isNotEmpty
+          ? selectedIndex.clamp(0, sources.length - 1)
+          : 0;
       final selected = sources.isNotEmpty ? sources[clampedIndex] : null;
 
       if (selected != null && _isMagnetUrl(selected.url)) {
-        final opened =
-            await _videoPlaybackRepository.openExternalUrl(selected.url);
+        final opened = await _videoPlaybackRepository.openExternalUrl(
+          selected.url,
+        );
         _finishSession(
           session,
           errorMessage: opened ? null : 'Unable to open magnet link.',
@@ -218,14 +227,13 @@ class WatchPlaybackCubit extends BaseCubit<WatchPlaybackState> {
         onError: (_) {},
       );
 
-      emit(state.copyWith(
-        isLoading: false,
-        isPlaying: true,
-      ));
+      emit(state.copyWith(isLoading: false, isPlaying: true));
 
-      final hasReferer = selected?.referer != null ||
-          sources.any((s) => s.referer != null);
-      final webPlayer = _sourceVideoProfileResolver?.webPlayerConfigFor(sourceId);
+      final hasReferer =
+          selected?.referer != null || sources.any((s) => s.referer != null);
+      final webPlayer = _sourceVideoProfileResolver?.webPlayerConfigFor(
+        sourceId,
+      );
 
       final orientationMode = await _activeOrientationMode();
       final effectiveThemeColors =
@@ -254,6 +262,8 @@ class WatchPlaybackCubit extends BaseCubit<WatchPlaybackState> {
           webHeaders: webPlayer?.webHeaders ?? const <String, String>{},
           webBaseHost: webPlayer?.webBaseHost,
           webBaseOrigin: webPlayer?.webBaseOrigin,
+          webRequiresBypass: webPlayer?.requiresBypass ?? false,
+          webBypassUserAgent: webPlayer?.bypassUserAgent,
         ),
       );
 
@@ -264,10 +274,7 @@ class WatchPlaybackCubit extends BaseCubit<WatchPlaybackState> {
       _finishSession(session);
     } catch (_) {
       await _writeQueue;
-      _finishSession(
-        session,
-        errorMessage: 'Unable to start video playback.',
-      );
+      _finishSession(session, errorMessage: 'Unable to start video playback.');
     }
   }
 
@@ -299,10 +306,9 @@ class WatchPlaybackCubit extends BaseCubit<WatchPlaybackState> {
       title: session.title,
       coverUrl: session.coverUrl,
       positionMs: event.positionMs < 0 ? 0 : event.positionMs,
-      durationMs:
-          event.durationMs != null && event.durationMs! > 0
-              ? event.durationMs
-              : null,
+      durationMs: event.durationMs != null && event.durationMs! > 0
+          ? event.durationMs
+          : null,
       lastViewed: DateTime.now(),
       isCompleted: event.completed,
     );
@@ -312,10 +318,12 @@ class WatchPlaybackCubit extends BaseCubit<WatchPlaybackState> {
       try {
         await _userDataRepository.saveWatchProgress(progress);
         if (!isClosed && !session.invalidated) {
-          emit(state.copyWith(
-            progressRevision: state.progressRevision + 1,
-            lastSavedProgress: progress,
-          ));
+          emit(
+            state.copyWith(
+              progressRevision: state.progressRevision + 1,
+              lastSavedProgress: progress,
+            ),
+          );
         }
       } catch (_) {
         // DB errors during background checkpoints must not crash playback.
@@ -323,25 +331,24 @@ class WatchPlaybackCubit extends BaseCubit<WatchPlaybackState> {
     });
   }
 
-  void _finishSession(
-    _ActiveTrackedSession session, {
-    String? errorMessage,
-  }) {
+  void _finishSession(_ActiveTrackedSession session, {String? errorMessage}) {
     if (_activeSession == session) {
       _activeSession = null;
     }
     unawaited(_progressSubscription?.cancel());
     _progressSubscription = null;
     if (isClosed) return;
-    emit(state.copyWith(
-      isLoading: false,
-      isPlaying: false,
-      activeSessionId: null,
-      activeSourceId: null,
-      activeContentId: null,
-      activeChapterId: null,
-      errorMessage: errorMessage,
-    ));
+    emit(
+      state.copyWith(
+        isLoading: false,
+        isPlaying: false,
+        activeSessionId: null,
+        activeSourceId: null,
+        activeContentId: null,
+        activeChapterId: null,
+        errorMessage: errorMessage,
+      ),
+    );
   }
 
   static bool _isMagnetUrl(String url) =>

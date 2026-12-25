@@ -659,7 +659,14 @@ class ReaderCubit extends BaseCubit<ReaderState> {
   WebPlayerConfig webPlayerConfigFor(String? sourceId) {
     final id = sourceId?.trim();
     if (id == null || id.isEmpty) return const WebPlayerConfig();
-    return WebPlayerConfig.fromRawConfig(remoteConfigService.getRawConfig(id));
+    final rawConfig = remoteConfigService.getRawConfig(id);
+    final baseUrl = rawConfig?['baseUrl']?.toString().trim() ?? '';
+    return WebPlayerConfig.fromRawConfig(
+      rawConfig,
+      bypassUserAgent: baseUrl.isEmpty
+          ? null
+          : WebViewSessionAdapter.getCachedUserAgentForUrl(baseUrl),
+    );
   }
 
   Future<void> _backgroundSeedBypassCaches() async {

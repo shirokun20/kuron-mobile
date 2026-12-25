@@ -169,6 +169,8 @@ Future<void> openChapterPlaylist(
       webHeaders: webPlayer.webHeaders,
       webBaseHost: webPlayer.webBaseHost,
       webBaseOrigin: webPlayer.webBaseOrigin,
+      webRequiresBypass: webPlayer.requiresBypass,
+      webBypassUserAgent: webPlayer.bypassUserAgent,
       sourceId: sourceId,
     );
   } catch (e) {

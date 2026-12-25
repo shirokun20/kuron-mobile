@@ -112,6 +112,85 @@ internal class VideoPlayerWebFallbackHeadersTest {
     }
 
     @Test
+    fun `Item 242 Fix A - bypass UA wins, missing bypass UA falls back to stock`() {
+        val configured = mapOf("User-Agent" to "WindowsUA/131")
+        val entry = mapOf("User-Agent" to "EntryWindowsUA/123")
+        // Bypass + stored bypass UA: bypass wins over config AND entry.
+        assertEquals(
+            "BypassUA/1.0",
+            VideoPlayerActivity.resolveWebUserAgent(
+                configured, entry, requiresBypass = true,
+                bypassUserAgent = "BypassUA/1.0",
+            ),
+        )
+        // Bypass + null/blank bypass UA: null (caller restores stock UA);
+        // config/entry desktop UAs are never forced.
+        assertNull(
+            VideoPlayerActivity.resolveWebUserAgent(
+                configured, entry, requiresBypass = true, bypassUserAgent = null,
+            ),
+        )
+        assertNull(
+            VideoPlayerActivity.resolveWebUserAgent(
+                configured, entry, requiresBypass = true, bypassUserAgent = "  ",
+            ),
+        )
+        assertNull(
+            VideoPlayerActivity.resolveWebUserAgent(
+                configured, entry, requiresBypass = true,
+                bypassUserAgent = "bad\r\nua",
+            ),
+        )
+        // Non-bypass: existing config/entry behavior unchanged.
+        assertEquals(
+            "EntryWindowsUA/123",
+            VideoPlayerActivity.resolveWebUserAgent(
+                configured, entry, requiresBypass = false,
+                bypassUserAgent = "BypassUA/1.0",
+            ),
+        )
+        assertEquals(
+            "WindowsUA/131",
+            VideoPlayerActivity.resolveWebUserAgent(
+                configured, emptyMap(), requiresBypass = false,
+                bypassUserAgent = null,
+            ),
+        )
+        // Cross-origin hop (bypass UA not scoped to source): stock UA,
+        // even with a stored bypass UA present.
+        assertNull(
+            VideoPlayerActivity.resolveWebUserAgent(
+                configured, entry, requiresBypass = true,
+                bypassUserAgent = "BypassUA/1.0",
+                bypassUaScopedToSource = false,
+            ),
+        )
+    }
+
+    @Test
+    fun `Item 242 sniff header sanitization rejects malformed UA values`() {
+        assertEquals(
+            mapOf("User-Agent" to "GoodUA/1.0", "Referer" to "https://x.example/"),
+            ProxyWebViewHandler.sanitizeSniffHeaders(
+                mapOf(
+                    "User-Agent" to "GoodUA/1.0",
+                    "Referer" to "https://x.example/",
+                ),
+            ),
+        )
+        assertTrue(
+            ProxyWebViewHandler.sanitizeSniffHeaders(
+                mapOf("User-Agent" to "bad\r\nInjected: 1"),
+            ).isEmpty(),
+        )
+        assertTrue(
+            ProxyWebViewHandler.sanitizeSniffHeaders(
+                mapOf("Bad:Key" to "v", "  " to "v", "X-Ok" to "  "),
+            ).isEmpty(),
+        )
+    }
+
+    @Test
     fun `flattened web headers parse pairs and drop odd trailing`() {
         assertEquals(
             mapOf("User-Agent" to "DesktopUA/1.0", "X-A" to "1"),

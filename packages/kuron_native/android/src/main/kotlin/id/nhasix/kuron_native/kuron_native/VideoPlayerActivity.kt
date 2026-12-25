@@ -111,6 +111,16 @@ class VideoPlayerActivity : AppCompatActivity() {
         const val EXTRA_WEB_BASE_HOST = "extra_web_base_host"
 
         /**
+         * Item #242 Fix A — true for `requiresBypass` sources: the Web Page
+         * WebView must use [EXTRA_WEB_BYPASS_USER_AGENT] (or the stock
+         * WebView UA when absent) and never a config/per-entry desktop UA.
+         */
+        const val EXTRA_WEB_REQUIRES_BYPASS = "extra_web_requires_bypass"
+
+        /** Stored bypass-session UA winning over config UA (Fix A). */
+        const val EXTRA_WEB_BYPASS_USER_AGENT = "extra_web_bypass_user_agent"
+
+        /**
          * Configured source base origin (`scheme://host[:port]`). Scheme
          * and effective port for header forwarding are compared against
          * THIS origin — never against a chapter referer.
@@ -878,6 +888,34 @@ class VideoPlayerActivity : AppCompatActivity() {
             return find(entryHeaders) ?: find(webHeaders)
         }
 
+        /**
+         * Item #242 Fix A precedence:
+         * - Non-bypass: identical to [webUserAgent] (config/entry UA).
+         * - Bypass + stored bypass UA: the bypass UA wins over both the
+         *   configured and per-entry desktop UAs.
+         * - Bypass + no stored bypass UA: null — caller restores the
+         *   stock WebView UA; config/entry UAs are never forced.
+         * Pure.
+         */
+        internal fun resolveWebUserAgent(
+            webHeaders: Map<String, String>,
+            entryHeaders: Map<String, String>,
+            requiresBypass: Boolean,
+            bypassUserAgent: String?,
+            // Item #242 review hardening: the bypass UA is bound to the
+            // clearance it minted, so it may only be presented to the
+            // source's own host (same-host policy vs `webBaseHost`).
+            // Cross-origin embed hops keep the stock WebView UA instead
+            // of leaking a source-bound UA WebView-wide.
+            bypassUaScopedToSource: Boolean = true,
+        ): String? {
+            if (!requiresBypass) return webUserAgent(webHeaders, entryHeaders)
+            if (!bypassUaScopedToSource) return null
+            val bypass = bypassUserAgent?.trim().orEmpty()
+            if (bypass.isEmpty()) return null
+            return sanitizeWebHeader("User-Agent", bypass)?.second
+        }
+
         /** `Cookie` header value (entry headers win), for `CookieManager`. */
         internal fun webCookieHeader(
             webHeaders: Map<String, String>,
@@ -1259,6 +1297,15 @@ class VideoPlayerActivity : AppCompatActivity() {
     /** Sanitized `network.headers` for the Web Page fallback initial load. */
     private val webHeaders: Map<String, String> by lazy {
         parseWebHeaders(intent.getStringArrayListExtra(EXTRA_WEB_HEADERS))
+    }
+
+    /** Item #242 Fix A — bypass-source UA precedence for the Web Page hop. */
+    private val webRequiresBypass: Boolean by lazy {
+        intent.getBooleanExtra(EXTRA_WEB_REQUIRES_BYPASS, false)
+    }
+    private val webBypassUserAgent: String? by lazy {
+        intent.getStringExtra(EXTRA_WEB_BYPASS_USER_AGENT)?.trim()
+            ?.takeIf { it.isNotEmpty() }
     }
 
     /** Chapter `Referer` for Web Page hops (session value, else legacy). */
@@ -2258,6 +2305,11 @@ class VideoPlayerActivity : AppCompatActivity() {
             with(settings) {
                 javaScriptEnabled = true
                 domStorageEnabled = true
+                // Item #242 Fix C parity: sniff (ProxyWebViewHandler),
+                // WebViewActivity, and CaptchaWebViewActivity all enable
+                // the WebSQL database; embeds expecting it must not see a
+                // different storage surface here.
+                databaseEnabled = true
                 mediaPlaybackRequiresUserGesture = false
                 setSupportMultipleWindows(true)
                 javaScriptCanOpenWindowsAutomatically = false
@@ -2274,14 +2326,22 @@ class VideoPlayerActivity : AppCompatActivity() {
             it.setPadding(0, 0, 0, barPadding[3])
             webView = it
         }
-        // Desktop UA from `network.headers` / the entry wins; otherwise the
-        // stock WebView UA captured at creation is restored so a previous
+        // Desktop UA from `network.headers` / the entry wins for
+        // non-bypass sources; bypass sources use the bypass-session UA or
+        // (when none is stored) the stock WebView UA — never the config
+        // desktop UA (Item #242 Fix A, `resolveWebUserAgent`). Otherwise
+        // the stock WebView UA captured at creation is restored so a previous
         // hop's custom UA never leaks into an unrelated page (including
         // WebView-to-WebView switches on the reused instance).
         // The stock UA is captured exactly once, at WebView creation
         // (before any custom UA can be applied) — it is never re-captured
         // here, so a stale custom UA can never become the "stock" value.
-        val customUa = webUserAgent(webHeaders, headers)
+        val customUa = resolveWebUserAgent(
+            webHeaders, headers, webRequiresBypass, webBypassUserAgent,
+            bypassUaScopedToSource = isSameSourceHost(
+                effectiveTargetHost, webBaseHost,
+            ),
+        )
         if (customUa != null) {
             wv.settings.userAgentString = customUa
         } else {

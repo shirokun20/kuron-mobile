@@ -118,6 +118,7 @@ void main() {
                   enforceAllowedHosts,
                   sniffQueryStrip,
                   sniffTriggerSelectors,
+                  requiresBypass,
                 }) async {
                   sniffed = true;
                   return [
@@ -223,6 +224,7 @@ void main() {
                     enforceAllowedHosts,
                     sniffQueryStrip,
                     sniffTriggerSelectors,
+                    requiresBypass,
                   }) async {
                     sniffed = true;
                     return [
@@ -328,6 +330,7 @@ void main() {
               enforceAllowedHosts,
               sniffQueryStrip,
               sniffTriggerSelectors,
+              requiresBypass,
             }) async {
               sniffed = true;
               return [
@@ -477,6 +480,7 @@ void main() {
                 enforceAllowedHosts,
                 sniffQueryStrip,
                 sniffTriggerSelectors,
+                requiresBypass,
               }) async {
                 sniffed = true;
                 return [
@@ -534,6 +538,7 @@ void main() {
               enforceAllowedHosts,
               sniffQueryStrip,
               sniffTriggerSelectors,
+              requiresBypass,
             }) async {
               sniffed = true;
               return const [];
@@ -573,6 +578,7 @@ void main() {
           enforceAllowedHosts,
           sniffQueryStrip,
           sniffTriggerSelectors,
+          requiresBypass,
         }) async => const [],
       ).fetchChapterImages('', ngefilmConfig(includeUnresolved: true));
 
@@ -616,6 +622,7 @@ void main() {
             enforceAllowedHosts,
             sniffQueryStrip,
             sniffTriggerSelectors,
+            requiresBypass,
           }) async => const [],
         ).fetchChapterImages('', ngefilmConfig(includeUnresolved: true));
 
@@ -660,6 +667,7 @@ void main() {
               enforceAllowedHosts,
               sniffQueryStrip,
               sniffTriggerSelectors,
+              requiresBypass,
             }) async => const [],
           ).fetchChapterImages(
             '',
@@ -703,6 +711,7 @@ void main() {
                   enforceAllowedHosts,
                   sniffQueryStrip,
                   sniffTriggerSelectors,
+                  requiresBypass,
                 }) async {
                   sniffedUrls.add(url);
                   if (url == 'https://unknownhost.example/e/1') {
@@ -768,6 +777,7 @@ void main() {
               enforceAllowedHosts,
               sniffQueryStrip,
               sniffTriggerSelectors,
+              requiresBypass,
             }) async => const [],
           ).fetchChapterImages(
             '',
@@ -813,6 +823,7 @@ void main() {
           enforceAllowedHosts,
           sniffQueryStrip,
           sniffTriggerSelectors,
+          requiresBypass,
         }) async => const [],
       ).fetchChapterImages('', ngefilmConfig(includeUnresolved: false));
 
@@ -848,6 +859,7 @@ void main() {
             enforceAllowedHosts,
             sniffQueryStrip,
             sniffTriggerSelectors,
+            requiresBypass,
           }) async => const [],
         ).fetchChapterImages(
           '',

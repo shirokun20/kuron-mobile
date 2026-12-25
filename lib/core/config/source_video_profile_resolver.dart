@@ -18,10 +18,19 @@ import 'remote_config_service.dart';
 /// profile, preserving mixed image/video sources such as mangadistrict,
 /// cosplaytele, and mitaku.
 class SourceVideoProfileResolver {
-  SourceVideoProfileResolver({required RemoteConfigService remoteConfigService})
-    : _remoteConfigService = remoteConfigService;
+  SourceVideoProfileResolver({
+    required RemoteConfigService remoteConfigService,
+    String? Function(String url)? bypassUserAgentForUrl,
+  }) : _remoteConfigService = remoteConfigService,
+       _bypassUserAgentForUrl = bypassUserAgentForUrl;
 
   final RemoteConfigService _remoteConfigService;
+
+  /// Stored bypass-session UA lookup (Item #242 Fix A), wired in DI to
+  /// `WebViewSessionAdapter.getCachedUserAgentForUrl`. Null in tests /
+  /// layout-only callers: `requiresBypass` sources then resolve to the
+  /// stock WebView UA (config desktop UA stripped), never the config UA.
+  final String? Function(String url)? _bypassUserAgentForUrl;
 
   /// Audited snapshot of legacy anime/video source IDs from `kuron-extensions`
   /// (`meta.contentType == 'anime'`) so offline installs, uninstalled sources,
@@ -413,7 +422,21 @@ class SourceVideoProfileResolver {
     final rawConfig =
         _remoteConfigService.getRawConfig(sourceId) ??
         _remoteConfigService.getRawConfig(normalizedId);
-    return WebPlayerConfig.fromRawConfig(rawConfig);
+    return WebPlayerConfig.fromRawConfig(
+      rawConfig,
+      bypassUserAgent: _bypassUaFor(rawConfig),
+    );
+  }
+
+  String? _bypassUaFor(Map<String, dynamic>? rawConfig) {
+    final lookup = _bypassUserAgentForUrl;
+    final baseUrl = rawConfig?['baseUrl']?.toString().trim() ?? '';
+    if (lookup == null || baseUrl.isEmpty) return null;
+    try {
+      return lookup(baseUrl);
+    } catch (_) {
+      return null;
+    }
   }
 
   /// Searchable side-menu directory list for [sourceId], read from the
@@ -496,6 +519,8 @@ class WebPlayerConfig {
     this.webHeaders = const <String, String>{},
     this.webBaseHost,
     this.webBaseOrigin,
+    this.requiresBypass = false,
+    this.bypassUserAgent,
   });
 
   final String? sourceStripSelector;
@@ -513,7 +538,24 @@ class WebPlayerConfig {
   /// Sanitized `network.headers` (e.g. desktop `User-Agent`, `Cookie`)
   /// forwarded to the WebView fallback initial load. Blank/control-char
   /// entries are dropped here and again natively (defense in depth).
+  ///
+  /// Item #242 Fix A: for `requiresBypass` sources the config desktop
+  /// `User-Agent` is REMOVED here — replaced by [bypassUserAgent] when a
+  /// bypass session UA exists, otherwise absent so the stock Android
+  /// WebView UA applies (matching the bypass WebView, which opens with
+  /// `userAgent: null`). Non-bypass sources keep their config UA.
   final Map<String, String> webHeaders;
+
+  /// True when the source config declares `network.requiresBypass`
+  /// (or legacy `network.cloudflare.bypassEnabled`). Forwarded natively
+  /// so the Web Page player never re-applies a per-entry config UA over
+  /// the bypass/stock UA.
+  final bool requiresBypass;
+
+  /// Winning bypass-session UA for `requiresBypass` sources (sanitized,
+  /// null/empty when no bypass session UA is stored). Always null for
+  /// non-bypass sources.
+  final String? bypassUserAgent;
 
   /// Strictly sanitized `baseUrl` host. The native Web Page fallback only
   /// ever applies a configured `Cookie` when the target host matches this
@@ -528,14 +570,64 @@ class WebPlayerConfig {
   /// configured source. Null when `baseUrl` is absent/malformed/non-http(s).
   final String? webBaseOrigin;
 
-  static WebPlayerConfig fromRawConfig(Map<String, dynamic>? rawConfig) {
+  /// Item #242 Fix A UA precedence for the WebView fallbacks. Pure.
+  ///
+  /// - Non-bypass: [headers] unchanged (config UA behavior preserved).
+  /// - Bypass + stored bypass UA: bypass UA wins; every config UA entry
+  ///   (any casing) is replaced by a single `User-Agent: <bypass>`.
+  /// - Bypass + no stored bypass UA: every config UA entry is stripped
+  ///   so the stock Android WebView UA applies.
+  /// A bypass UA containing CR/LF/control chars is treated as absent.
+  static Map<String, String> applyBypassUserAgentPrecedence(
+    Map<String, String> headers, {
+    required bool requiresBypass,
+    String? bypassUserAgent,
+  }) {
+    if (!requiresBypass) return headers;
+    final bypass = _sanitizeBypassUserAgent(bypassUserAgent);
+    final out = <String, String>{
+      for (final entry in headers.entries)
+        if (entry.key.trim().toLowerCase() != 'user-agent')
+          entry.key: entry.value,
+    };
+    if (bypass != null) out['User-Agent'] = bypass;
+    return out;
+  }
+
+  static String? _sanitizeBypassUserAgent(String? raw) {
+    final v = raw?.trim() ?? '';
+    if (v.isEmpty) return null;
+    for (final unit in v.codeUnits) {
+      if (unit == 0x0D || unit == 0x0A || unit < 0x20 || unit == 0x7F) {
+        return null;
+      }
+    }
+    return v;
+  }
+
+  static WebPlayerConfig fromRawConfig(
+    Map<String, dynamic>? rawConfig, {
+    String? bypassUserAgent,
+  }) {
     // `network.*` is read independently of the video block: a source with
     // no `reader.video` section can still declare rotated CDN hosts and
     // request headers that Web Page mode must honor.
     final network = rawConfig?['network'];
     final networkMap = network is Map ? network : null;
     final networkHosts = _hostList(networkMap?['allowedHosts']);
-    final headers = _headerMap(networkMap?['headers']);
+    final rawHeaders = _headerMap(networkMap?['headers']);
+    final cfMap = networkMap?['cloudflare'];
+    final requiresBypass =
+        networkMap?['requiresBypass'] == true ||
+        (cfMap is Map && cfMap['bypassEnabled'] == true);
+    final resolvedBypassUa = requiresBypass
+        ? _sanitizeBypassUserAgent(bypassUserAgent)
+        : null;
+    final headers = applyBypassUserAgentPrecedence(
+      rawHeaders,
+      requiresBypass: requiresBypass,
+      bypassUserAgent: resolvedBypassUa,
+    );
 
     final scraper = rawConfig?['scraper'];
     final selectors = scraper is Map ? scraper['selectors'] : null;
@@ -584,6 +676,8 @@ class WebPlayerConfig {
       webHeaders: headers,
       webBaseHost: baseHost.isNotEmpty ? baseHost : null,
       webBaseOrigin: baseOrigin,
+      requiresBypass: requiresBypass,
+      bypassUserAgent: resolvedBypassUa,
     );
   }
 

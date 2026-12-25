@@ -658,11 +658,16 @@ class ProxyWebViewHandler(
                 main.postDelayed(runnable, delayMs)
             }
 
-            val headerUserAgent = headers.entries
+            // Item #242 Fix A/C boundary hardening: channel headers are
+            // type-parsed only — re-validate here so a malformed UA (or
+            // any CR/LF/control-char key/value) can never reach
+            // userAgentString or the loadUrl additional-headers map.
+            val safeHeaders = sanitizeSniffHeaders(headers)
+            val headerUserAgent = safeHeaders.entries
                 .firstOrNull { it.key.equals("User-Agent", ignoreCase = true) }
                 ?.value
                 .orEmpty()
-            val headerReferer = headers.entries
+            val headerReferer = safeHeaders.entries
                 .firstOrNull { it.key.equals("Referer", ignoreCase = true) }
                 ?.value
 
@@ -1061,10 +1066,10 @@ class ProxyWebViewHandler(
 
             sniffDeadlineMs = System.nanoTime() / 1_000_000L + timeoutMs.coerceAtLeast(1000L)
             main.postDelayed({ settle(currentStreams()) }, timeoutMs.coerceAtLeast(1000L))
-            if (headers.isEmpty()) {
+            if (safeHeaders.isEmpty()) {
                 webView.loadUrl(url)
             } else {
-                webView.loadUrl(url, headers)
+                webView.loadUrl(url, safeHeaders)
             }
         }
     }
@@ -1192,6 +1197,26 @@ class ProxyWebViewHandler(
         internal const val SNIFF_QUERY_STRIP_MAX_BYTES = 2 * 1024 * 1024
         internal const val SNIFF_TRIGGER_SELECTOR_MAX = 8
         internal const val SNIFF_TRIGGER_SELECTOR_MAX_LEN = 120
+
+        /**
+         * Item #242 boundary validation for sniff request headers: trim
+         * keys/values, drop blank keys, keys containing `:`/CR/LF/control
+         * chars, and values containing CR/LF/control chars. Pure.
+         */
+        internal fun sanitizeSniffHeaders(
+            raw: Map<String, String>,
+        ): Map<String, String> {
+            val out = LinkedHashMap<String, String>()
+            for ((key, value) in raw) {
+                val k = key.trim()
+                val v = value.trim()
+                if (k.isEmpty() || v.isEmpty()) continue
+                if (k.any { it == ':' || it.code < 0x20 || it.code == 0x7F }) continue
+                if (v.any { it.code < 0x20 || it.code == 0x7F }) continue
+                out[k] = v
+            }
+            return out
+        }
 
         /**
          * Pure-JVM sanitization for config-driven sniff trigger selectors:

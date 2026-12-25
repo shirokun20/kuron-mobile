@@ -88,6 +88,7 @@ void main() {
               enforceAllowedHosts,
               sniffQueryStrip,
               sniffTriggerSelectors,
+              requiresBypass,
             }) async {
               sniffCalls++;
               return [];
@@ -192,6 +193,7 @@ void main() {
               enforceAllowedHosts,
               sniffQueryStrip,
               sniffTriggerSelectors,
+              requiresBypass,
             }) async {
               sniffCalls++;
               return [];
@@ -221,6 +223,7 @@ void main() {
             enforceAllowedHosts,
             sniffQueryStrip,
             sniffTriggerSelectors,
+            requiresBypass,
           }) async {
             sniffedUrl = url;
             return [];

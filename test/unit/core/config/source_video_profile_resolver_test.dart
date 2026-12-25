@@ -46,6 +46,88 @@ void main() {
     }
   });
 
+  group('WebPlayerConfig bypass UA precedence (Item #242 Fix A)', () {
+    const configUa =
+        'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 '
+        '(KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36';
+    const bypassUa =
+        'Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 '
+        '(KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36';
+
+    Map<String, dynamic> raw({required bool bypass}) => <String, dynamic>{
+      'baseUrl': 'https://supjav.example/',
+      'network': <String, dynamic>{
+        'requiresBypass': bypass,
+        'headers': <String, dynamic>{
+          'User-Agent': configUa,
+          'Referer': 'https://supjav.example/',
+        },
+      },
+    };
+
+    test('bypass + stored bypass UA: bypass UA wins, config UA replaced', () {
+      final cfg = WebPlayerConfig.fromRawConfig(
+        raw(bypass: true),
+        bypassUserAgent: bypassUa,
+      );
+      expect(cfg.requiresBypass, isTrue);
+      expect(cfg.bypassUserAgent, bypassUa);
+      expect(cfg.webHeaders['User-Agent'], bypassUa);
+      expect(cfg.webHeaders.values, isNot(contains(configUa)));
+      expect(cfg.webHeaders['Referer'], 'https://supjav.example/');
+    });
+
+    test('bypass + null bypass UA: config desktop UA stripped (stock UA)', () {
+      final cfg = WebPlayerConfig.fromRawConfig(raw(bypass: true));
+      expect(cfg.requiresBypass, isTrue);
+      expect(cfg.bypassUserAgent, isNull);
+      expect(
+        cfg.webHeaders.keys.map((k) => k.toLowerCase()),
+        isNot(contains('user-agent')),
+      );
+    });
+
+    test('bypass + empty/blank bypass UA: config desktop UA stripped', () {
+      final cfg = WebPlayerConfig.fromRawConfig(
+        raw(bypass: true),
+        bypassUserAgent: '  ',
+      );
+      expect(cfg.bypassUserAgent, isNull);
+      expect(cfg.webHeaders.containsKey('User-Agent'), isFalse);
+    });
+
+    test('bypass + CRLF bypass UA: treated as absent, config UA stripped', () {
+      final cfg = WebPlayerConfig.fromRawConfig(
+        raw(bypass: true),
+        bypassUserAgent: 'bad\r\nInjected: 1',
+      );
+      expect(cfg.bypassUserAgent, isNull);
+      expect(cfg.webHeaders.containsKey('User-Agent'), isFalse);
+    });
+
+    test('non-bypass: config UA kept, bypass UA ignored', () {
+      final cfg = WebPlayerConfig.fromRawConfig(
+        raw(bypass: false),
+        bypassUserAgent: bypassUa,
+      );
+      expect(cfg.requiresBypass, isFalse);
+      expect(cfg.bypassUserAgent, isNull);
+      expect(cfg.webHeaders['User-Agent'], configUa);
+    });
+
+    test('legacy cloudflare.bypassEnabled also counts as bypass', () {
+      final cfg = WebPlayerConfig.fromRawConfig(<String, dynamic>{
+        'baseUrl': 'https://x.example/',
+        'network': <String, dynamic>{
+          'cloudflare': <String, dynamic>{'bypassEnabled': true},
+          'headers': <String, dynamic>{'user-agent': configUa},
+        },
+      });
+      expect(cfg.requiresBypass, isTrue);
+      expect(cfg.webHeaders.containsKey('user-agent'), isFalse);
+    });
+  });
+
   group('SourceVideoLayout', () {
     test('isVideo is false for none and true for poster/tube', () {
       expect(SourceVideoLayout.none.isVideo, isFalse);

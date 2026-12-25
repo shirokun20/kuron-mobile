@@ -439,6 +439,56 @@ void main() {
       ]);
     });
 
+    test('Item #242 tracked playlist forwards webRequiresBypass/webBypassUserAgent', () async {
+      final calls = <MethodCall>[];
+      TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+          .setMockMethodCallHandler(channel, (MethodCall methodCall) async {
+            calls.add(methodCall);
+            return {'sessionId': 's1'};
+          });
+
+      await platform.openTrackedVideoPlaylist(
+        sessionId: 's1',
+        sources: const [
+          {'id': 's1', 'url': 'https://cdn.example.com/clip.m3u8'},
+        ],
+        webRequiresBypass: true,
+        webBypassUserAgent: 'BypassUA/1.0',
+      );
+      expect(calls.single.method, 'openTrackedVideoPlaylist');
+      expect(calls.single.arguments['webRequiresBypass'], isTrue);
+      expect(calls.single.arguments['webBypassUserAgent'], 'BypassUA/1.0');
+
+      // Bypass policy with NO stored UA: flag still forwarded (native
+      // then keeps the stock WebView UA), UA key omitted.
+      calls.clear();
+      await platform.openTrackedVideoPlaylist(
+        sessionId: 's1',
+        sources: const [
+          {'id': 's1', 'url': 'https://cdn.example.com/clip.m3u8'},
+        ],
+        webRequiresBypass: true,
+      );
+      expect(calls.single.arguments['webRequiresBypass'], isTrue);
+      expect(
+        (calls.single.arguments as Map).containsKey('webBypassUserAgent'),
+        isFalse,
+      );
+
+      // Non-bypass defaults: both keys omitted (existing behavior).
+      calls.clear();
+      await platform.openTrackedVideoPlaylist(
+        sessionId: 's1',
+        sources: const [
+          {'id': 's1', 'url': 'https://cdn.example.com/clip.m3u8'},
+        ],
+      );
+      expect(
+        (calls.single.arguments as Map).containsKey('webRequiresBypass'),
+        isFalse,
+      );
+    });
+
     test('forwards orientationMode when set, omits it when null', () async {
       final calls = <MethodCall>[];
       TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger

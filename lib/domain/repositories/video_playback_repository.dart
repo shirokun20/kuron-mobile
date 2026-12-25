@@ -35,6 +35,8 @@ class VideoPlaybackLaunchRequest {
     this.webHeaders = const <String, String>{},
     this.webBaseHost,
     this.webBaseOrigin,
+    this.webRequiresBypass = false,
+    this.webBypassUserAgent,
     this.sourceId,
     this.iwaraRelayTemplate,
     this.orientationMode,
@@ -69,6 +71,15 @@ class VideoPlaybackLaunchRequest {
   /// Configured source base origin (`scheme://host[:port]`); native
   /// header forwarding compares scheme+port against this origin.
   final String? webBaseOrigin;
+
+  /// Item #242 Fix A: true for `requiresBypass` sources — the native Web
+  /// Page WebView must use [webBypassUserAgent] (or the stock WebView UA
+  /// when null) instead of any config/per-entry desktop UA.
+  final bool webRequiresBypass;
+
+  /// Stored bypass-session UA winning over config UA for bypass sources;
+  /// null = stock WebView UA. Meaningless when [webRequiresBypass] is false.
+  final String? webBypassUserAgent;
 
   /// Owning source ID (`iwara`/`iwaraai`): lets the native player scope
   /// its range transport to Iwara even for non-iwara-host URLs.

@@ -411,6 +411,8 @@ class MethodChannelKuronNative extends KuronNativePlatform {
     Map<String, String> webHeaders = const {},
     String? webBaseHost,
     String? webBaseOrigin,
+    bool webRequiresBypass = false,
+    String? webBypassUserAgent,
     String? sourceId,
     String? orientationMode,
     Map<String, int>? themeColors,
@@ -436,6 +438,9 @@ class MethodChannelKuronNative extends KuronNativePlatform {
         'webBaseHost': webBaseHost.trim(),
       if (webBaseOrigin != null && webBaseOrigin.trim().isNotEmpty)
         'webBaseOrigin': webBaseOrigin.trim(),
+      if (webRequiresBypass) 'webRequiresBypass': true,
+      if (webBypassUserAgent != null && webBypassUserAgent.trim().isNotEmpty)
+        'webBypassUserAgent': webBypassUserAgent.trim(),
       if (sourceId != null && sourceId.trim().isNotEmpty) 'sourceId': sourceId,
       if (orientation != null && orientation.isNotEmpty)
         'orientationMode': orientation,
@@ -461,6 +466,8 @@ class MethodChannelKuronNative extends KuronNativePlatform {
     Map<String, String> webHeaders = const {},
     String? webBaseHost,
     String? webBaseOrigin,
+    bool webRequiresBypass = false,
+    String? webBypassUserAgent,
     String? sourceId,
     String? orientationMode,
     Map<String, int>? themeColors,
@@ -487,6 +494,9 @@ class MethodChannelKuronNative extends KuronNativePlatform {
         'webBaseHost': webBaseHost.trim(),
       if (webBaseOrigin != null && webBaseOrigin.trim().isNotEmpty)
         'webBaseOrigin': webBaseOrigin.trim(),
+      if (webRequiresBypass) 'webRequiresBypass': true,
+      if (webBypassUserAgent != null && webBypassUserAgent.trim().isNotEmpty)
+        'webBypassUserAgent': webBypassUserAgent.trim(),
       if (sourceId != null && sourceId.trim().isNotEmpty) 'sourceId': sourceId,
       if (orientation != null && orientation.isNotEmpty)
         'orientationMode': orientation,
@@ -514,6 +524,8 @@ class MethodChannelKuronNative extends KuronNativePlatform {
     Map<String, String> webHeaders = const {},
     String? webBaseHost,
     String? webBaseOrigin,
+    bool webRequiresBypass = false,
+    String? webBypassUserAgent,
     String? sourceId,
     String? orientationMode,
     Map<String, int>? themeColors,
@@ -544,6 +556,9 @@ class MethodChannelKuronNative extends KuronNativePlatform {
           'webBaseHost': webBaseHost.trim(),
         if (webBaseOrigin != null && webBaseOrigin.trim().isNotEmpty)
           'webBaseOrigin': webBaseOrigin.trim(),
+        if (webRequiresBypass) 'webRequiresBypass': true,
+        if (webBypassUserAgent != null && webBypassUserAgent.trim().isNotEmpty)
+          'webBypassUserAgent': webBypassUserAgent.trim(),
         if (sourceId != null && sourceId.trim().isNotEmpty)
           'sourceId': sourceId,
         if (orientation != null && orientation.isNotEmpty)

@@ -129,6 +129,11 @@ typedef VideoStreamSniffer = Future<List<Map<String, dynamic>>> Function({
   List<String>? enforceAllowedHosts,
   Map<String, dynamic>? sniffQueryStrip,
   List<String>? sniffTriggerSelectors,
+  // Item #242 Fix A: explicit source bypass policy from the owning
+  // config (null = non-bypass). The app-layer sniffer applies UA
+  // precedence ONLY when true — a stored bypass UA for the target host
+  // wins, otherwise the config UA in [headers] is stripped downstream.
+  bool? requiresBypass,
 });
 
 /// Result of extracting a single page's DOM via [WebViewDomPageExtractor].
