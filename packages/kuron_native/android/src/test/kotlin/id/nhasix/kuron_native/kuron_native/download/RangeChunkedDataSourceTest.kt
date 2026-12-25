@@ -1310,6 +1310,27 @@ class RangeChunkedDataSourceTest {
     }
 
     @Test
+    fun nonIwara404SurfacesTypedStatusToDiagnostics() {
+        // Item 237: the terminal refusal still surfaces its HTTP status
+        // through the typed diagnostic extraction (no retry/host switch,
+        // as asserted by nonIwara404StaysTerminal above).
+        origin.failStatusHosts["127.0.0.1"] = 404
+        origin.failStatusStarts.addAll(listOf(0L, CHUNK, 2 * CHUNK))
+        val source = newSource()
+        try {
+            val thrown = assertFailsWith<IOException> {
+                source.open(DataSpec(mockUri("$baseUrl/video"), 0L, TOTAL))
+            }
+            assertEquals(
+                404,
+                id.nhasix.kuron_native.kuron_native.NativeLoadMapping.httpStatusOf(thrown),
+            )
+        } finally {
+            source.close()
+        }
+    }
+
+    @Test
     fun finalCdnCandidateIsAttempted() {
         // The relay self-retry must not consume the CDN attempt budget:
         // relay x2 -> direct -> mikoto -> hime serves. (The old bound threw

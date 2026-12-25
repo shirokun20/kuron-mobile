@@ -1,6 +1,5 @@
 package id.nhasix.kuron_native.kuron_native.download
 
-import android.util.Log
 import androidx.media3.common.C
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.datasource.BaseDataSource
@@ -32,6 +31,15 @@ import java.util.Collections
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.Semaphore
 import kotlin.math.min
+
+/**
+ * Item 237 — a throwable carrying a typed HTTP status for the
+ * sanitized native diagnostics walk. The status is data only; it
+ * never changes which catch branch handles the failure.
+ */
+internal interface TypedHttpStatusCause {
+    val httpStatusCode: Int?
+}
 
 /**
  * Bounded parallel range transport for progressive MP4 over [client].
@@ -391,7 +399,6 @@ internal open class RangeChunkedDataSource(
         /** Chunks prefetched ahead of the read position. */
         private const val PREFETCH_AHEAD_CHUNKS = 2
 
-        private const val TAG = "RangeChunked"
 
         /**
          * Fast Iwara CDN nodes, tried in order when the origin host stalls.
@@ -671,7 +678,8 @@ internal open class RangeChunkedDataSource(
                 if (isTeardown(e)) throw e
                 // First chunk unusable (truncated, refused range, ...):
                 // plain streaming can still play it.
-                Log.w(TAG, "first chunk $index failed, streaming fallback", e)
+                // Item 237: no throwable/URL interpolation to logcat on
+                // the playback path — failures ride typed exceptions.
                 return openFallback(dataSpec, headers)
             }
             val total = fetched.total
@@ -783,7 +791,6 @@ internal open class RangeChunkedDataSource(
                 if ((code == 403 || code == 404) && isIwaraUrl(candidate)) {
                     // The route refused here too: bounded walk over the
                     // remaining eligible routes before failing cleanly.
-                    Log.w(TAG, "streaming fallback $candidate refused ($code), trying next route", e)
                     lastError = e
                     continue
                 }
@@ -1174,7 +1181,6 @@ internal open class RangeChunkedDataSource(
                     throw e
                 } catch (e: Exception) {
                     if (e is InterruptedException) Thread.currentThread().interrupt()
-                    Log.w(TAG, "prefetch chunk $index failed", e)
                     deferred.completeExceptionally(e)
                     // Best-effort: demand fetch retries on read().
                 } finally {
@@ -1252,17 +1258,17 @@ internal open class RangeChunkedDataSource(
                         // or 4xx (including 403/404 off Iwara routes) refuses
                         // the route itself and stays terminal.
                         if (code in 500..599 || code == 429) {
-                            throw IOException(
-                                "range response $code for chunk $index",
+                            throw RangeStatusException(
+                                "range response $code for chunk $index", code,
                             )
                         }
                         if ((code == 403 || code == 404) && isIwaraUrl(url)) {
-                            throw IOException(
-                                "range response $code for chunk $index (iwara route)",
+                            throw RangeStatusException(
+                                "range response $code for chunk $index (iwara route)", code,
                             )
                         }
                         throw NoFailoverException(
-                            "unexpected range response $code for chunk $index",
+                            "unexpected range response $code for chunk $index", code,
                         )
                     }
                     if (parseRangeStart(contentRange) != start) {
@@ -1302,7 +1308,6 @@ internal open class RangeChunkedDataSource(
                     return ChunkFetch(contentRange, multiHeaders, bytes, total)
                 }
             } catch (e: NoFailoverException) {
-                Log.w(TAG, "chunk $index fetch failed", e)
                 throw e
             } catch (e: IOException) {
                 // User seek / close cancellation is never a CDN or relay
@@ -1318,7 +1323,6 @@ internal open class RangeChunkedDataSource(
                 // retries the relay once, then arms relay→direct fallback.
                 val next = synchronized(lock) { tryFailoverLocked(attemptedHost, url) }
                 if (next == null || attempts >= failoverSession.fallbackCount() + 1) {
-                    Log.w(TAG, "chunk $index fetch failed", e)
                     throw e
                 }
                 // The bounded relay self-retry must not consume the CDN
@@ -1335,12 +1339,10 @@ internal open class RangeChunkedDataSource(
                     val forced = inner != null &&
                         synchronized(lock) { failoverSession.forceRelayFallback(inner) }
                     if (!forced) throw e
-                    Log.w(TAG, "chunk $index forcing relay fallback to $inner", e)
                     attempts++
                 } else {
                     relayRetries++
                 }
-                Log.w(TAG, "chunk $index fetch failed, failing over to $next", e)
             } finally {
                 activeCalls.remove(call)
             }
@@ -1410,7 +1412,6 @@ internal open class RangeChunkedDataSource(
             val inner = relayDirectUrl(attemptedUrl)
             if (inner != null) {
                 if (failoverSession.tryRelayFallback(inner)) {
-                    Log.w(TAG, "relay failed, falling back to direct $inner")
                     return inner
                 }
                 // First consecutive relay failure: bounded retry on the
@@ -1435,15 +1436,13 @@ internal open class RangeChunkedDataSource(
     ) {
         val threshold = slowThreshold()
         val bps = if (elapsedMs > 0L) bytes * 1000L / elapsedMs else Long.MAX_VALUE
-        val via = synchronized(lock) { failoverSession.override() }
-        Log.d(TAG, "chunk $index: $bytes B in ${elapsedMs}ms (${bps}B/s via ${via ?: "origin"})")
         if (elapsedMs >= SLOW_MIN_MS && bps < threshold) {
             // Same guarded path as failures: non-Iwara hosts never rewrite
             // to mikoto, and staleness is resolved atomically in-session. A
             // slow relay completion counts toward the bounded relay retry.
             val next = synchronized(lock) { tryFailoverLocked(attemptedHost, attemptedUrl) }
             if (next != null && next != attemptedUrl) {
-                Log.w(TAG, "chunk $index slow (${bps}B/s over ${elapsedMs}ms), switched to $next")
+                // Failover already applied inside the session; no log.
             }
         } else {
             failoverSession.noteRelaySuccess()
@@ -1828,8 +1827,25 @@ internal open class RangeChunkedDataSource(
         }
     }
 
-    /** Protocol refusal: never triggers Iwara host failover. */
-    private class NoFailoverException(message: String) : IOException(message)
+    /**
+     * Protocol refusal: never triggers Iwara host failover. Item 237:
+     * optionally carries the typed HTTP status for diagnostics; the
+     * no-failover catch path is unchanged.
+     */
+    internal class NoFailoverException(
+        message: String,
+        override val httpStatusCode: Int? = null,
+    ) : IOException(message), TypedHttpStatusCause
+
+    /**
+     * Retryable range refusal (5xx/429, Iwara 403/404): a plain
+     * [IOException] for catch-order purposes (never
+     * [NoFailoverException]), additionally carrying its typed status.
+     */
+    internal class RangeStatusException(
+        message: String,
+        override val httpStatusCode: Int,
+    ) : IOException(message), TypedHttpStatusCause
 
     /**
      * Mid-chunk slow drip below [SLOW_BYTES_PER_SEC]: eligible for Iwara

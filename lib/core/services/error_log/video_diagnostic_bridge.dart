@@ -33,6 +33,12 @@ typedef VideoDiagnosticRecorder = Future<void> Function({
 typedef VideoDiagnosticEnabledChecker = Future<bool> Function();
 typedef VideoDiagnosticNativeFlagSetter = Future<void> Function(bool);
 
+/// Item 237 — app-logger sink for informational native playback
+/// events (`native-handoff`/`native-selected`/`native-recovery`).
+/// Injected from the registered `Logger` in DI; info events never
+/// become ErrorLog rows.
+typedef VideoDiagnosticInfoLogger = void Function(String message);
+
 /// Pure strict validators for diagnostic payloads. Hosts are either
 /// parsed from HTTP(S) URLs (host only — path/query/fragment/userinfo
 /// discarded, encoded authorities rejected, never decoded) or
@@ -202,6 +208,64 @@ class VideoDiagnosticRateLimiter {
   }
 }
 
+/// Item 237 — bounded per-playback admission for native playback
+/// events, independent of the legacy Web Page limiter. Separate
+/// caps for info (8), load errors (8) and player decisions (8), so
+/// repeated load errors cannot consume decision slots. A new
+/// playback reference (marked on channel arrival, before any async
+/// opt-in check) resets the budget.
+class NativeDiagnosticBudget {
+  static const int maxPerGroup = 8;
+  static const int maxDedupeKeys = 64;
+
+  static const String groupInfo = 'info';
+  static const String groupLoad = 'load';
+  static const String groupDecision = 'decision';
+
+  String? _currentPlayback;
+  final Map<String, int> _admitted = {
+    groupInfo: 0,
+    groupLoad: 0,
+    groupDecision: 0,
+  };
+  final Set<String> _seen = <String>{};
+
+  String? get currentPlayback => _currentPlayback;
+
+  /// Marks a playback change from arrival order. Returns true when
+  /// the reference changed (budget reset).
+  bool notePlayback(String? ref) {
+    if (ref == _currentPlayback) return false;
+    _currentPlayback = ref;
+    reset();
+    return true;
+  }
+
+  bool admit(String group, String event, String key) {
+    final count = _admitted[group] ?? 0;
+    if (count >= maxPerGroup) return false;
+    final dedupeKey = '$group|$event|$key';
+    if (_seen.contains(dedupeKey)) return false;
+    if (_seen.length >= maxDedupeKeys) _seen.clear();
+    _seen.add(dedupeKey);
+    _admitted[group] = count + 1;
+    return true;
+  }
+
+  void reset() {
+    for (final group in _admitted.keys) {
+      _admitted[group] = 0;
+    }
+    _seen.clear();
+  }
+
+  /// Full detach reset: also forgets the current playback reference.
+  void resetAll() {
+    _currentPlayback = null;
+    reset();
+  }
+}
+
 /// Subscribes to native diagnostic events and records them in [ErrorLog]
 /// with `bypassExclusion: true` (blocked/403-shaped events would
 /// otherwise be dropped by `ErrorLog.shouldExclude`).
@@ -217,8 +281,10 @@ class VideoDiagnosticBridge {
     VideoDiagnosticRateLimiter? limiter,
     VideoDiagnosticEnabledChecker? isEnabled,
     VideoDiagnosticNativeFlagSetter? setNativeEnabled,
+    VideoDiagnosticInfoLogger? infoLogger,
   }) : _recorder = recorder ?? _defaultRecorder,
        _limiter = limiter ?? VideoDiagnosticRateLimiter(),
+       _infoLogger = infoLogger ?? _noInfoLogger,
        _isEnabled = isEnabled ?? ErrorLog.isEnabled,
        _setNativeEnabled =
            setNativeEnabled ??
@@ -229,6 +295,8 @@ class VideoDiagnosticBridge {
                // Native gate is best-effort; Dart-side checks still apply.
              }
            });
+
+  static void _noInfoLogger(String message) {}
 
   static Future<void> _defaultRecorder({
     required String sourceId,
@@ -267,6 +335,8 @@ class VideoDiagnosticBridge {
 
   final VideoDiagnosticRecorder _recorder;
   final VideoDiagnosticRateLimiter _limiter;
+  final VideoDiagnosticInfoLogger _infoLogger;
+  final NativeDiagnosticBudget _nativeBudget = NativeDiagnosticBudget();
   final VideoDiagnosticEnabledChecker _isEnabled;
   final VideoDiagnosticNativeFlagSetter _setNativeEnabled;
 
@@ -405,6 +475,7 @@ class VideoDiagnosticBridge {
         _listenerRegistered = false;
       }
       _limiter.reset();
+      _nativeBudget.resetAll();
       await sub?.cancel();
       await _setNativeEnabled(false);
     });
@@ -415,6 +486,13 @@ class VideoDiagnosticBridge {
 
   Future<void> _onEvent(Map<String, dynamic> raw) async {
     try {
+      final earlyEvent = raw['event'];
+      // Item 237 — native playback events have their own strict
+      // schema, budget and routing; handled before the legacy path.
+      if (earlyEvent is String && nativeEvents.contains(earlyEvent)) {
+        await _onNativeEvent(raw, earlyEvent);
+        return;
+      }
       if (!await _isEnabled()) return;
       final event = raw['event'];
       if (event is! String || !knownEvents.contains(event)) return;
@@ -529,6 +607,275 @@ class VideoDiagnosticBridge {
     } catch (_) {
       // Diagnostics must never break playback.
     }
+  }
+
+  // --- Item 237: native playback diagnostics -------------------------------
+
+  static const Set<String> nativeEvents = {
+    'native-handoff',
+    'native-selected',
+    'native-load-error',
+    'native-player-error',
+    'native-recovery',
+  };
+
+  static const Set<String> _nativeHandoffs = {
+    'single',
+    'playlist',
+    'tracked',
+    'other',
+  };
+  static const Set<String> _nativeSourceTypes = {
+    'hls',
+    'dash',
+    'progressive',
+    'web',
+    'other',
+  };
+  static const Set<String> _nativeStages = {
+    'playlist',
+    'init',
+    'segment',
+    'other',
+  };
+  static const Set<String> _nativePlayerDecisions = {
+    'rollback',
+    'live_rejoin',
+    'retry',
+    'next_native',
+    'web',
+    'terminal',
+  };
+  static const Set<String> _nativeRecoveries = {
+    'stall_refresh',
+    'next_native',
+    'web',
+    'manual',
+  };
+  static const Set<String> _nativeSchemes = {
+    'http',
+    'https',
+    'file',
+    'content',
+    'other',
+  };
+  static const Set<String> _nativeApprovedHosts = {
+    'iwara.tv',
+    'api.iwara.tv',
+    'mikoto.iwara.tv',
+    'hime.iwara.tv',
+  };
+  static const Set<String> _nativeLoadTimes = {
+    'lt1s',
+    '1to5s',
+    '5to15s',
+    'gte15s',
+  };
+
+  /// UUID v4 only (lowercase, as generated natively). Ephemeral
+  /// correlation reference, never a persistent identifier.
+  static final RegExp _uuidV4Re = RegExp(
+    r'^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$',
+  );
+
+  static const int _maxOrdinal = 9999;
+
+  Future<void> _onNativeEvent(Map<String, dynamic> raw, String event) async {
+    // Arrival-order marking BEFORE the async opt-in check: a newer
+    // playback supersedes this event even while it is parked.
+    final playbackRaw = raw['playback'];
+    final capturedPlayback = playbackRaw is String ? playbackRaw : null;
+    _nativeBudget.notePlayback(capturedPlayback);
+    final capturedGeneration = _generation;
+
+    if (!await _isEnabled()) return;
+    if (capturedGeneration != _generation) return;
+    if (_nativeBudget.currentPlayback != capturedPlayback) return;
+
+    // Strict validation: any malformed field drops the whole event.
+    if (capturedPlayback == null || !_uuidV4Re.hasMatch(capturedPlayback)) {
+      return;
+    }
+    final handoff = _string(raw['handoff']);
+    if (handoff == null || !_nativeHandoffs.contains(handoff)) return;
+    final scheme = _string(raw['scheme']);
+    if (scheme == null || !_nativeSchemes.contains(scheme)) return;
+
+    String? host;
+    final hostRaw = raw['host'];
+    if (hostRaw == null) {
+      host = null;
+    } else if (hostRaw is String && _nativeApprovedHosts.contains(hostRaw)) {
+      host = hostRaw;
+    } else {
+      return; // unknown/unapproved host combination: drop
+    }
+
+    final attempt = _optionalOrdinal(raw, 'attempt');
+    if (attempt == _invalid) return;
+    final sourceIndex = _optionalOrdinal(raw, 'sourceIndex');
+    if (sourceIndex == _invalid) return;
+    final nextSourceIndex = _optionalOrdinal(raw, 'nextSourceIndex');
+    if (nextSourceIndex == _invalid) return;
+
+    String? sourceType;
+    final sourceTypeRaw = raw['sourceType'];
+    if (sourceTypeRaw != null) {
+      if (sourceTypeRaw is! String ||
+          !_nativeSourceTypes.contains(sourceTypeRaw)) {
+        return;
+      }
+      sourceType = sourceTypeRaw;
+    }
+    if (event == 'native-selected' && sourceType == null) return;
+
+    String? stage;
+    if (event == 'native-load-error' || event == 'native-player-error') {
+      final rawStage = _string(raw['stage']);
+      if (rawStage == null || !_nativeStages.contains(rawStage)) return;
+      stage = rawStage;
+    }
+
+    String? decision;
+    if (event == 'native-load-error') {
+      if (_string(raw['decision']) != 'load_only') return;
+      decision = 'load_only';
+    } else if (event == 'native-player-error') {
+      final rawDecision = _string(raw['decision']);
+      if (rawDecision == null ||
+          !_nativePlayerDecisions.contains(rawDecision)) {
+        return;
+      }
+      decision = rawDecision;
+    }
+
+    String? recovery;
+    if (event == 'native-recovery') {
+      final rawRecovery = _string(raw['recovery']);
+      if (rawRecovery == null || !_nativeRecoveries.contains(rawRecovery)) {
+        return;
+      }
+      recovery = rawRecovery;
+    }
+
+    int? statusCode;
+    if (raw.containsKey('statusCode') && raw['statusCode'] != null) {
+      final status = _strictInt(raw['statusCode']);
+      if (status == null || status < 100 || status > 599) return;
+      statusCode = status;
+    }
+    final errorCode = _optionalCode(raw, 'errorCode');
+    if (errorCode == _invalid) return;
+    final reason = _optionalCode(raw, 'reason');
+    if (reason == _invalid) return;
+
+    String? loadTime;
+    final loadTimeRaw = raw['loadTime'];
+    if (loadTimeRaw != null) {
+      if (loadTimeRaw is! String || !_nativeLoadTimes.contains(loadTimeRaw)) {
+        return;
+      }
+      loadTime = loadTimeRaw;
+    }
+    bool? wasCanceled;
+    final wasCanceledRaw = raw['wasCanceled'];
+    if (wasCanceledRaw != null) {
+      if (wasCanceledRaw is! bool) return;
+      wasCanceled = wasCanceledRaw;
+    }
+
+    final group = switch (event) {
+      'native-load-error' => NativeDiagnosticBudget.groupLoad,
+      'native-player-error' => NativeDiagnosticBudget.groupDecision,
+      _ => NativeDiagnosticBudget.groupInfo,
+    };
+    final dedupeKey = switch (event) {
+      'native-handoff' => 'handoff',
+      'native-selected' => 'sel|$attempt|$sourceIndex|$sourceType',
+      'native-load-error' =>
+        'load|$attempt|$stage|$statusCode|$wasCanceled|$decision',
+      'native-player-error' =>
+        'player|$attempt|$decision|$nextSourceIndex|$errorCode|$stage',
+      _ => 'rec|$attempt|$recovery|$nextSourceIndex',
+    };
+    if (!_nativeBudget.admit(group, event, dedupeKey)) return;
+
+    // Rebuild the message from validated primitives only. Unknown
+    // extra fields (messages, headers, URLs, titles) have no path in.
+    final parts = <String>[
+      event,
+      'playback=$capturedPlayback',
+      'handoff=$handoff',
+      'scheme=$scheme',
+    ];
+    if (attempt != null) parts.add('attempt=$attempt');
+    if (sourceIndex != null) parts.add('sourceIndex=$sourceIndex');
+    if (sourceType != null) parts.add('sourceType=$sourceType');
+    if (host != null) parts.add('host=$host');
+    if (stage != null) parts.add('stage=$stage');
+    if (statusCode != null) parts.add('status=$statusCode');
+    if (errorCode != null) parts.add('errorCode=$errorCode');
+    if (reason != null) parts.add('reason=$reason');
+    if (loadTime != null) parts.add('loadTime=$loadTime');
+    if (wasCanceled != null) parts.add('wasCanceled=$wasCanceled');
+    if (decision != null) parts.add('decision=$decision');
+    if (nextSourceIndex != null) {
+      parts.add('nextSourceIndex=$nextSourceIndex');
+    }
+    if (recovery != null) parts.add('recovery=$recovery');
+    var message = parts.join(' ');
+    if (message.length > 300) message = message.substring(0, 300);
+
+    if (event == 'native-load-error' || event == 'native-player-error') {
+      await _recorder(
+        sourceId: 'video',
+        feature: 'video.native.${event.substring('native-'.length)}',
+        statusCode: statusCode,
+        message: message,
+        urlPath: host,
+        bypassExclusion: true,
+      );
+    } else {
+      try {
+        _infoLogger(message);
+      } catch (_) {
+        // Diagnostics must never break playback.
+      }
+    }
+  }
+
+  /// Sentinel for "present but structurally invalid" optional ints.
+  static const int _invalid = -0x7fffffffffffffff;
+
+  /// Absent/null -> null; bounded nonnegative ordinal -> value;
+  /// anything else -> [_invalid].
+  static int? _optionalOrdinal(Map<String, dynamic> raw, String key) {
+    final value = raw[key];
+    if (value == null) return null;
+    final parsed = _strictInt(value);
+    if (parsed == null || parsed < 0 || parsed > _maxOrdinal) return _invalid;
+    return parsed;
+  }
+
+  /// Absent/null -> null; signed 32-bit code -> value; else [_invalid].
+  static int? _optionalCode(Map<String, dynamic> raw, String key) {
+    final value = raw[key];
+    if (value == null) return null;
+    final parsed = _strictInt(value);
+    if (parsed == null || parsed < -2147483648 || parsed > 2147483647) {
+      return _invalid;
+    }
+    return parsed;
+  }
+
+  /// Strict integer: int, or integral double (platform channel may
+  /// widen). Fractional/string values are invalid.
+  static int? _strictInt(dynamic value) {
+    if (value is int) return value;
+    if (value is double && value == value.truncateToDouble()) {
+      return value.toInt();
+    }
+    return null;
   }
 
   String _dedupeKey(String event, Map<String, dynamic> raw, String host) {

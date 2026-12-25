@@ -357,6 +357,7 @@ class DiagnosticSessionGate(
     private class SessionEntry(
         val token: Long,
         val limiter: VideoDiagnosticRateLimiter,
+        val nativeBudget: NativeDiagnosticBudget = NativeDiagnosticBudget(),
     )
 
     private val sessionByOwner = HashMap<String, SessionEntry>()
@@ -408,6 +409,45 @@ class DiagnosticSessionGate(
         synchronized(lock) {
             ownerId != null && sessionByOwner[ownerId]?.token == token
         }
+
+    /**
+     * Item 237 — native playback admission under the same session
+     * gate, with its own per-group budget (info/load/decision), so
+     * repeated load errors cannot consume decision slots and legacy
+     * Web events cannot reset the native budget.
+     */
+    fun admitNative(
+        expectedSession: Long?,
+        expectedOwnerId: String?,
+        group: NativeDiagnosticBudget.Group,
+        event: String,
+        key: String,
+    ): Boolean =
+        synchronized(lock) {
+            val entry = expectedOwnerId?.let { sessionByOwner[it] }
+            if (entry == null) {
+                false
+            } else if (expectedSession != null && entry.token != expectedSession) {
+                false
+            } else {
+                entry.nativeBudget.admit(group, event, key)
+            }
+        }
+
+    /**
+     * Item 237 — token-matching session end (Activity teardown):
+     * removes [ownerId]'s entry only when [token] is still its live
+     * token, so a superseded Activity can never retire its
+     * successor's session. Queued deliveries then fail the
+     * [isCurrent] delivery re-check.
+     */
+    fun endSession(ownerId: String?, token: Long) {
+        synchronized(lock) {
+            if (ownerId != null && sessionByOwner[ownerId]?.token == token) {
+                sessionByOwner.remove(ownerId)
+            }
+        }
+    }
 
     /**
      * Retires [ownerId]'s session entry (engine detach). Sink
@@ -491,6 +531,58 @@ object VideoDiagnosticDispatcher {
         sessionGate.beginSession(ownerId)
     }
 
+    /** Item 237 — token-matching session end at Activity teardown. */
+    fun endSession(ownerId: String?, token: Long) {
+        sessionGate.endSession(ownerId, token)
+    }
+
+    /**
+     * Item 237 — native playback emission under the separate
+     * per-group native budget (see [NativeDiagnosticBudget]). Same
+     * owner/session/sink delivery re-checks as [emit].
+     */
+    fun emitNative(
+        event: String,
+        fields: Map<String, Any?>,
+        dedupeKey: String,
+        group: NativeDiagnosticBudget.Group,
+        expectedSession: Long? = null,
+        expectedOwnerId: String? = null,
+    ) {
+        if (!scopedState.isEnabledForOwner(expectedOwnerId)) return
+        val (sink, generation) = scopedState.current() ?: return
+        val session = expectedSession ?: return
+        if (!sessionGate.admitNative(expectedSession, expectedOwnerId, group, event, dedupeKey)) {
+            return
+        }
+        deliverPayload(event, fields, sink, generation, session, expectedOwnerId)
+    }
+
+    private fun deliverPayload(
+        event: String,
+        fields: Map<String, Any?>,
+        sink: EventChannel.EventSink,
+        generation: Long,
+        session: Long,
+        expectedOwnerId: String?,
+    ) {
+        val payload = LinkedHashMap<String, Any?>(fields.size + 1)
+        payload["event"] = event
+        payload.putAll(fields)
+        fun deliver() {
+            if (!scopedState.isEnabledForOwner(expectedOwnerId)) return
+            if (!sessionGate.isCurrent(session, expectedOwnerId)) return
+            if (scopedState.isCurrent(sink, generation)) {
+                sink.success(payload)
+            }
+        }
+        if (Looper.myLooper() == Looper.getMainLooper()) {
+            deliver()
+        } else {
+            mainHandler.post { deliver() }
+        }
+    }
+
     /**
      * Emits [fields] tagged with [event] when collection is enabled, a
      * Dart listener is attached, and the session limiter admits.
@@ -523,23 +615,6 @@ object VideoDiagnosticDispatcher {
         if (!sessionGate.admit(expectedSession, expectedOwnerId, event, key)) {
             return
         }
-        val payload = LinkedHashMap<String, Any?>(fields.size + 1)
-        payload["event"] = event
-        payload.putAll(fields)
-        // Delivery check (both paths): owner still active+opted-in,
-        // sink identity/generation AND owner session must still
-        // match, else drop silently.
-        fun deliver() {
-            if (!scopedState.isEnabledForOwner(expectedOwnerId)) return
-            if (!sessionGate.isCurrent(session, expectedOwnerId)) return
-            if (scopedState.isCurrent(sink, generation)) {
-                sink.success(payload)
-            }
-        }
-        if (Looper.myLooper() == Looper.getMainLooper()) {
-            deliver()
-        } else {
-            mainHandler.post { deliver() }
-        }
+        deliverPayload(event, fields, sink, generation, session, expectedOwnerId)
     }
 }

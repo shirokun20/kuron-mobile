@@ -474,4 +474,373 @@ void main() {
       expect(recorded, isEmpty);
     });
   });
+
+  group('VideoDiagnosticBridge native playback (item 237)', () {
+    const ref = 'aaaaaaaa-2222-4333-8444-555555555555';
+    const ref2 = '66666666-7777-4888-8999-000000000000';
+    late List<Map<String, dynamic>> recorded;
+    late List<String> infos;
+    late bool enabled;
+    late VideoDiagnosticBridge bridge;
+
+    Map<String, dynamic> nativeEvent(String event, Map<String, dynamic> extra) {
+      return {
+        'event': event,
+        'playback': ref,
+        'handoff': 'playlist',
+        'attempt': 0,
+        'sourceIndex': 0,
+        'sourceType': 'hls',
+        'scheme': 'https',
+        'host': 'mikoto.iwara.tv',
+        ...extra,
+      };
+    }
+
+    setUp(() {
+      recorded = [];
+      infos = [];
+      enabled = true;
+      bridge = VideoDiagnosticBridge(
+        recorder:
+            ({
+              required String sourceId,
+              required String feature,
+              int? statusCode,
+              required String message,
+              String? urlPath,
+              bool bypassExclusion = false,
+            }) async {
+              recorded.add({
+                'sourceId': sourceId,
+                'feature': feature,
+                'statusCode': statusCode,
+                'message': message,
+                'urlPath': urlPath,
+                'bypassExclusion': bypassExclusion,
+              });
+            },
+        infoLogger: infos.add,
+        isEnabled: () async => enabled,
+        setNativeEnabled: (_) async {},
+      );
+    });
+
+    tearDown(() async => bridge.detach());
+
+    test(
+      'handoff/selected/recovery go to info only, never the DB recorder',
+      () async {
+        await bridge.handleEvent(nativeEvent('native-handoff', {}));
+        await bridge.handleEvent(nativeEvent('native-selected', {}));
+        await bridge.handleEvent(
+          nativeEvent('native-recovery', {
+            'recovery': 'stall_refresh',
+            'url': 'https://mikoto.iwara.tv/a.m3u8?token=SECRET',
+            'title': 'SECRET',
+          }),
+        );
+        expect(recorded, isEmpty);
+        expect(infos, hasLength(3));
+        expect(infos[0], contains('native-handoff'));
+        expect(infos[0], contains('playback=$ref'));
+        expect(infos[0], contains('handoff=playlist'));
+        expect(infos[2], contains('recovery=stall_refresh'));
+        expect(infos.join(), isNot(contains('SECRET')));
+        expect(infos.join(), isNot(contains('/a.m3u8')));
+      },
+    );
+
+    test('load-error 403 recorded with bypass, stage and correlation; extras dropped', () async {
+      await bridge.handleEvent(
+        nativeEvent('native-load-error', {
+          'stage': 'playlist',
+          'statusCode': 403,
+          'decision': 'load_only',
+          'loadTime': 'lt1s',
+          'wasCanceled': false,
+          'errorMessage': 'SECRET https://x.test/?token=SECRET',
+          'headers': {'Cookie': 'SECRET'},
+        }),
+      );
+      expect(recorded, hasLength(1));
+      final row = recorded.single;
+      expect(row['sourceId'], 'video');
+      expect(row['feature'], 'video.native.load-error');
+      expect(row['statusCode'], 403);
+      expect(row['bypassExclusion'], isTrue);
+      expect(row['urlPath'], 'mikoto.iwara.tv');
+      final message = row['message'].toString();
+      expect(message, contains('playback=$ref'));
+      expect(message, contains('stage=playlist'));
+      expect(message, contains('status=403'));
+      expect(message, contains('decision=load_only'));
+      expect(message, contains('host=mikoto.iwara.tv'));
+      expect(message, isNot(contains('SECRET')));
+      expect(message, isNot(contains('Cookie')));
+    });
+
+    test(
+      'handoff -> load -> player decision -> selected share one playback',
+      () async {
+        await bridge.handleEvent(nativeEvent('native-handoff', {}));
+        await bridge.handleEvent(
+          nativeEvent('native-load-error', {
+            'stage': 'playlist',
+            'statusCode': 403,
+            'decision': 'load_only',
+          }),
+        );
+        await bridge.handleEvent(
+          nativeEvent('native-player-error', {
+            'stage': 'playlist',
+            'errorCode': 2004,
+            'decision': 'next_native',
+            'nextSourceIndex': 1,
+          }),
+        );
+        await bridge.handleEvent(
+          nativeEvent('native-selected', {
+            'attempt': 1,
+            'sourceIndex': 1,
+            'host': 'hime.iwara.tv',
+          }),
+        );
+        await bridge.handleEvent(
+          nativeEvent('native-selected', {
+            'attempt': 1,
+            'sourceType': 'web',
+            'sourceIndex': null,
+            'host': null,
+            'scheme': 'https',
+          }),
+        );
+        expect(recorded, hasLength(2));
+        for (final row in recorded) {
+          expect(row['message'].toString(), contains('playback=$ref'));
+        }
+        expect(recorded[0]['feature'], 'video.native.load-error');
+        expect(recorded[1]['feature'], 'video.native.player-error');
+        expect(recorded[1]['statusCode'], isNull);
+        final decision = recorded[1]['message'].toString();
+        expect(decision, contains('decision=next_native'));
+        expect(decision, contains('nextSourceIndex=1'));
+        expect(decision, contains('errorCode=2004'));
+        expect(decision, contains('stage=playlist'));
+        // Info rows: selected #1 then web (no index).
+        expect(infos, hasLength(3));
+        expect(infos[1], contains('sourceIndex=1'));
+        expect(infos[2], contains('sourceType=web'));
+      },
+    );
+
+    test('malformed native maps emit nothing', () async {
+      final bad = <Map<String, dynamic>>[
+        nativeEvent('native-handoff', {'playback': 'not-a-uuid'}),
+        nativeEvent('native-handoff', {
+          'playback': '11111111-2222-1333-8444-555555555555',
+        }),
+        nativeEvent('native-handoff', {'playback': ref.toUpperCase()}),
+        nativeEvent('native-load-error', {
+          'stage': 'SECRET',
+          'decision': 'load_only',
+        }),
+        nativeEvent('native-load-error', {
+          'stage': 'playlist',
+          'decision': 'retry',
+        }),
+        nativeEvent('native-player-error', {
+          'stage': 'playlist',
+          'decision': 'explode',
+        }),
+        nativeEvent('native-player-error', {
+          'stage': 'playlist',
+          'decision': 'terminal',
+          'errorCode': 'SECRET',
+        }),
+        nativeEvent('native-load-error', {
+          'stage': 'playlist',
+          'decision': 'load_only',
+          'statusCode': 99,
+        }),
+        nativeEvent('native-load-error', {
+          'stage': 'playlist',
+          'decision': 'load_only',
+          'statusCode': 600,
+        }),
+        nativeEvent('native-load-error', {
+          'stage': 'playlist',
+          'decision': 'load_only',
+          'statusCode': 403.5,
+        }),
+        nativeEvent('native-selected', {'sourceType': 'SECRET'}),
+        nativeEvent('native-selected', {'attempt': -1}),
+        nativeEvent('native-selected', {'sourceIndex': '0'}),
+        nativeEvent('native-handoff', {'handoff': 'SECRET'}),
+        nativeEvent('native-handoff', {'host': 'evil.example.com'}),
+        nativeEvent('native-handoff', {'host': 'mikoto.iwara.tv.evil.test'}),
+        nativeEvent('native-handoff', {'scheme': 'SECRET'}),
+        nativeEvent('native-recovery', {'recovery': 'SECRET'}),
+        nativeEvent('native-load-error', {
+          'stage': 'playlist',
+          'decision': 'load_only',
+          'loadTime': 'soon',
+        }),
+        nativeEvent('native-load-error', {
+          'stage': 'playlist',
+          'decision': 'load_only',
+          'wasCanceled': 'yes',
+        }),
+        nativeEvent('native-handoff', {'attempt': 999999}),
+      ];
+      for (final event in bad) {
+        await bridge.handleEvent(event);
+      }
+      expect(recorded, isEmpty);
+      expect(infos, isEmpty);
+    });
+
+    test(
+      'native budgets are per-group and independent of legacy/web',
+      () async {
+        // Exhaust load-error budget (8) with distinct dedupe keys.
+        for (var i = 0; i < 10; i++) {
+          await bridge.handleEvent(
+            nativeEvent('native-load-error', {
+              'stage': i.isEven ? 'playlist' : 'segment',
+              'statusCode': 403,
+              'decision': 'load_only',
+              'attempt': i,
+            }),
+          );
+        }
+        expect(recorded, hasLength(8));
+        // Decision budget untouched by load exhaustion.
+        await bridge.handleEvent(
+          nativeEvent('native-player-error', {
+            'stage': 'other',
+            'decision': 'terminal',
+            'errorCode': 2004,
+          }),
+        );
+        expect(recorded, hasLength(9));
+        expect(recorded.last['feature'], 'video.native.player-error');
+        // Legacy web launch must not reset the native budget: a repeat of a
+        // retained load-error key stays deduped/capped.
+        await bridge.handleEvent({
+          'event': 'launch',
+          'host': 'cdn.example.com',
+        });
+        recorded.clear();
+        infos.clear();
+        await bridge.handleEvent(
+          nativeEvent('native-load-error', {
+            'stage': 'playlist',
+            'statusCode': 403,
+            'decision': 'load_only',
+            'attempt': 0,
+          }),
+        );
+        expect(recorded, isEmpty);
+        // A new playback reference resets native budgets.
+        await bridge.handleEvent(
+          nativeEvent('native-load-error', {
+            'playback': ref2,
+            'stage': 'playlist',
+            'statusCode': 403,
+            'decision': 'load_only',
+          }),
+        );
+        expect(recorded, hasLength(1));
+        expect(
+          recorded.single['message'].toString(),
+          contains('playback=$ref2'),
+        );
+      },
+    );
+
+    test('identical native repeats deduped within a playback', () async {
+      final event = nativeEvent('native-load-error', {
+        'stage': 'playlist',
+        'statusCode': 403,
+        'decision': 'load_only',
+      });
+      await bridge.handleEvent(event);
+      await bridge.handleEvent(event);
+      expect(recorded, hasLength(1));
+    });
+
+    test(
+      'opt-out drops native events; pending check invalidated by detach',
+      () async {
+        enabled = false;
+        await bridge.handleEvent(nativeEvent('native-handoff', {}));
+        expect(infos, isEmpty);
+        expect(recorded, isEmpty);
+
+        final gate = Completer<bool>();
+        final gatedInfos = <String>[];
+        final gated = VideoDiagnosticBridge(
+          recorder: ({
+            required String sourceId,
+            required String feature,
+            int? statusCode,
+            required String message,
+            String? urlPath,
+            bool bypassExclusion = false,
+          }) async {},
+          infoLogger: gatedInfos.add,
+          isEnabled: () => gate.future,
+          setNativeEnabled: (_) async {},
+        );
+        addTearDown(gated.detach);
+        final pending = gated.handleEvent(nativeEvent('native-handoff', {}));
+        await Future<void>.delayed(Duration.zero);
+        await gated.detach();
+        gate.complete(true);
+        await pending;
+        expect(gatedInfos, isEmpty);
+      },
+    );
+
+    test(
+      'stale playback arrival does not emit after newer playback marked',
+      () async {
+        final gate = Completer<bool>();
+        final gatedInfos = <String>[];
+        var first = true;
+        final gated = VideoDiagnosticBridge(
+          recorder: ({
+            required String sourceId,
+            required String feature,
+            int? statusCode,
+            required String message,
+            String? urlPath,
+            bool bypassExclusion = false,
+          }) async {},
+          infoLogger: gatedInfos.add,
+          isEnabled: () {
+            if (first) {
+              first = false;
+              return gate.future;
+            }
+            return Future.value(true);
+          },
+          setNativeEnabled: (_) async {},
+        );
+        addTearDown(gated.detach);
+        // Park ref event on the enabled gate, then a newer playback arrives
+        // and completes: the parked older event must drop on recheck.
+        final pending = gated.handleEvent(nativeEvent('native-handoff', {}));
+        await Future<void>.delayed(Duration.zero);
+        await gated.handleEvent(
+          nativeEvent('native-handoff', {'playback': ref2}),
+        );
+        gate.complete(true);
+        await pending;
+        expect(gatedInfos, hasLength(1));
+        expect(gatedInfos.single, contains('playback=$ref2'));
+      },
+    );
+  });
 }

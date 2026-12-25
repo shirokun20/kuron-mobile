@@ -28,8 +28,7 @@ import android.view.View
 import android.view.ViewGroup
 import android.view.ViewPropertyAnimator
 import android.view.Window
-import androidx.interpolator.view.animation.FastOutSlowInInterpolator
-import androidx.interpolator.view.animation.LinearOutSlowInInterpolator
+import android.view.animation.PathInterpolator
 import android.view.WindowManager
 import android.net.http.SslError
 import android.webkit.CookieManager
@@ -64,6 +63,12 @@ import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
 import androidx.media3.common.Tracks
 import androidx.media3.common.util.UnstableApi
+import androidx.media3.common.util.Util
+import androidx.media3.exoplayer.source.LoadEventInfo
+import androidx.media3.exoplayer.source.MediaLoadData
+import androidx.media3.exoplayer.source.MediaSource
+import androidx.media3.exoplayer.source.MediaSourceEventListener
+import java.io.IOException
 import androidx.media3.datasource.DataSource
 import androidx.media3.datasource.DefaultDataSource
 import androidx.media3.datasource.cache.CacheDataSource
@@ -125,6 +130,13 @@ class VideoPlayerActivity : AppCompatActivity() {
          * reference). Missing/unknown = diagnostics fail closed.
          */
         const val EXTRA_DIAGNOSTIC_OWNER_ID = "extra_diagnostic_owner_id"
+
+        /**
+         * Item 237 — fixed handoff type stamped by KuronNativePlugin
+         * (`single` / `playlist` / `tracked`). Closed enum label only;
+         * missing/unknown maps to `other` in diagnostics.
+         */
+        const val EXTRA_HANDOFF_TYPE = "extra_handoff_type"
 
         // Item 208 — active Dart theme colors (opaque ARGB ints), written by
         // KuronNativePlugin.applyThemeExtras. Absent = dark-warm defaults.
@@ -1274,6 +1286,18 @@ class VideoPlayerActivity : AppCompatActivity() {
     }
 
     /**
+     * Item 237 — per-Activity native playback diagnostics state.
+     * Created in [onCreate] after the session token is captured; the
+     * reference is generated lazily only when collection admits work.
+     */
+    private var nativeDiagnostics: NativePlaybackDiagnostics? = null
+
+    /** Exactly-installed media source + its load listener (detach on swap). */
+    private var activeMediaSource: MediaSource? = null
+    private var activeMediaSourceListener: MediaSourceEventListener? = null
+    private val mediaSourceHandler = Handler(Looper.getMainLooper())
+
+    /**
      * Strictly sanitized source `baseUrl` host from the launch intent.
      * A configured `Cookie` is only ever applied when the Web Page target
      * host matches this host (exact/subdomain/registrable domain).
@@ -1372,6 +1396,18 @@ class VideoPlayerActivity : AppCompatActivity() {
         // returned token is this instance's immutable session identity.
         diagnosticSessionToken = VideoDiagnosticDispatcher.beginSession(diagnosticOwnerId)
         adBlockCounter.reset()
+        // Item 237 — native diagnostics state bound to THIS instance's
+        // owner+token; emissions re-check collection at delivery.
+        nativeDiagnostics = NativePlaybackDiagnostics(
+            emit = { event, fields, dedupeKey, group ->
+                emitNativeDiagnostic(event, fields, dedupeKey, group)
+            },
+            isActive = {
+                VideoDiagnosticDispatcher.isCollectionActiveFor(
+                    diagnosticOwnerId, diagnosticSessionToken,
+                )
+            },
+        )
         WindowCompat.setDecorFitsSystemWindows(window, false)
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         decodeThemeColors()
@@ -1534,6 +1570,10 @@ class VideoPlayerActivity : AppCompatActivity() {
             }
         }
 
+        // Item 237 — first native event of the launch, even when the
+        // valid handoff starts on the Web Page.
+        nativeDiagnostics?.begin(intent.getStringExtra(EXTRA_HANDOFF_TYPE))
+
         val initial = currentSource
         if (initial != null && initial.isNativePlayable) {
             val resumeMs = if (hasStartedNativePlayback) lastValidPositionMs else 0L
@@ -1662,6 +1702,10 @@ class VideoPlayerActivity : AppCompatActivity() {
                     val rollback = confirmedSource
                     if (pendingRollback && rollback != null && rollback.id != currentSource?.id) {
                         pendingRollback = false
+                        // Item 237 — one decision record at the executed branch.
+                        nativeDiagnostics?.onPlayerDecision(
+                            "rollback", error.errorCode, error,
+                        )
                         Toast.makeText(
                             this@VideoPlayerActivity,
                             "Source failed, restoring ${rollback.label}",
@@ -1676,6 +1720,9 @@ class VideoPlayerActivity : AppCompatActivity() {
                     // STATE_IDLE and seekToDefaultPosition() alone never
                     // leaves it.
                     if (error.errorCode == PlaybackException.ERROR_CODE_BEHIND_LIVE_WINDOW) {
+                        nativeDiagnostics?.onPlayerDecision(
+                            "live_rejoin", error.errorCode, error,
+                        )
                         exoPlayer?.seekToDefaultPosition()
                         exoPlayer?.prepare()
                         exoPlayer?.playWhenReady = true
@@ -1689,6 +1736,9 @@ class VideoPlayerActivity : AppCompatActivity() {
                         val strikes = (nativeErrorStrikes[failedId] ?: 0) + 1
                         nativeErrorStrikes[failedId] = strikes
                         if (strikes <= 2) {
+                            nativeDiagnostics?.onPlayerDecision(
+                                "retry", error.errorCode, error,
+                            )
                             exoPlayer?.let {
                                 it.prepare()
                                 it.playWhenReady = true
@@ -1701,6 +1751,10 @@ class VideoPlayerActivity : AppCompatActivity() {
                     val order = sources.indexOfFirst { it.id == failedId }.takeIf { it >= 0 } ?: -1
                     val nextNative = sources.drop(order + 1).firstOrNull { it.isNativePlayable }
                     if (nextNative != null) {
+                        nativeDiagnostics?.onPlayerDecision(
+                            "next_native", error.errorCode, error,
+                            nextSourceIndex = sources.indexOf(nextNative).takeIf { it >= 0 },
+                        )
                         Toast.makeText(
                             this@VideoPlayerActivity,
                             "Source failed, trying ${nextNative.label}",
@@ -1714,7 +1768,10 @@ class VideoPlayerActivity : AppCompatActivity() {
                         return
                     }
                     val nextFallback = fallbackPageUrl
-                    if (!nextFallback.isNullOrBlank()) {
+                    if (!nextFallback.isNullOrBlank() && isHttpUrl(nextFallback)) {
+                        nativeDiagnostics?.onPlayerDecision(
+                            "web", error.errorCode, error,
+                        )
                         Toast.makeText(
                             this@VideoPlayerActivity,
                             "Stream unavailable, opening web player",
@@ -1723,7 +1780,21 @@ class VideoPlayerActivity : AppCompatActivity() {
                         // Chapter Referer (resolved inside), never the
                         // page URL as its own referer.
                         openWebFallback(nextFallback, null)
+                    } else if (!nextFallback.isNullOrBlank()) {
+                        // Invalid Web target: terminal, never a web hop.
+                        nativeDiagnostics?.onPlayerDecision(
+                            "terminal", error.errorCode, error,
+                        )
+                        Toast.makeText(
+                            this@VideoPlayerActivity,
+                            "Stream unavailable, opening web player",
+                            Toast.LENGTH_SHORT,
+                        ).show()
+                        openWebFallback(nextFallback, null)
                     } else {
+                        nativeDiagnostics?.onPlayerDecision(
+                            "terminal", error.errorCode, error,
+                        )
                         Toast.makeText(
                             this@VideoPlayerActivity,
                             error.message ?: "Playback error",
@@ -1778,6 +1849,9 @@ class VideoPlayerActivity : AppCompatActivity() {
         playWhenReady: Boolean,
     ) {
         teardownWebView()
+        // Item 237 — detach the exact previous source listener before
+        // replacing the installed source (no diagnostics player calls).
+        detachNativeSourceListener()
         val player = ensureNativePlayer()
         playerView?.visibility = View.VISIBLE
         // No proactive show here: the spinner is strictly STATE_BUFFERING
@@ -1897,6 +1971,51 @@ class VideoPlayerActivity : AppCompatActivity() {
 
         val mediaSource = DefaultMediaSourceFactory(dataSourceFactory)
             .createMediaSource(mediaItemBuilder.build())
+        // Item 237 — selection increments the attempt; the load
+        // listener attaches to this exact source before prepare so
+        // even an initial-manifest failure (no timeline yet) is
+        // attributed source-locally. Observation only: no new
+        // player/source calls beyond addEventListener.
+        val diagAttempt = nativeDiagnostics?.onSourceSelected(
+            sources.indexOfFirst { it.id == entry.id }.takeIf { it >= 0 },
+            nativeSourceType(entry),
+            NativePlaybackRoutes.sanitize(entry.url),
+        ) ?: -1
+        val loadListener = object : MediaSourceEventListener {
+            override fun onLoadError(
+                windowIndex: Int,
+                mediaPeriodId: MediaSource.MediaPeriodId?,
+                loadEventInfo: LoadEventInfo,
+                mediaLoadData: MediaLoadData,
+                error: IOException,
+                wasCanceled: Boolean,
+            ) {
+                // Stale-attempt / closed data is ignored inside the
+                // diagnostics state without touching recovery handling.
+                nativeDiagnostics?.onLoadError(
+                    diagAttempt,
+                    error,
+                    mediaLoadData.dataType,
+                    mediaLoadData.trackType,
+                    loadEventInfo.dataSpec,
+                    loadEventInfo.loadDurationMs,
+                    wasCanceled,
+                )
+            }
+
+            override fun onLoadCanceled(
+                windowIndex: Int,
+                mediaPeriodId: MediaSource.MediaPeriodId?,
+                loadEventInfo: LoadEventInfo,
+                mediaLoadData: MediaLoadData,
+            ) {
+                // User cancellation emits nothing (item 237).
+                nativeDiagnostics?.onLoadCanceled()
+            }
+        }
+        activeMediaSource = mediaSource
+        activeMediaSourceListener = loadListener
+        mediaSource.addEventListener(mediaSourceHandler, loadListener)
         player.setMediaSource(mediaSource, resumePositionMs.coerceAtLeast(0L))
         player.playWhenReady = playWhenReady
         player.prepare()
@@ -1930,6 +2049,56 @@ class VideoPlayerActivity : AppCompatActivity() {
     // disabled logging costs one atomic read and builds nothing (no
     // getCookie, no string work). Fields are host-only/enum/int/bool;
     // diagnostics never alter navigation/playback behavior.
+    // Item 237 — native diagnostic emission through the same
+    // owner+token gate as the Web Page lane, with the separate
+    // per-group native budget in the dispatcher.
+    private fun emitNativeDiagnostic(
+        event: String,
+        fields: Map<String, Any?>,
+        dedupeKey: String,
+        group: NativeDiagnosticBudget.Group,
+    ) {
+        if (!VideoDiagnosticDispatcher.isCollectionActiveFor(
+                diagnosticOwnerId, diagnosticSessionToken,
+            )
+        ) {
+            return
+        }
+        VideoDiagnosticDispatcher.emitNative(
+            event, fields, dedupeKey, group,
+            diagnosticSessionToken, diagnosticOwnerId,
+        )
+    }
+
+    /** Detach the exact installed source listener (swap/web/teardown). */
+    private fun detachNativeSourceListener() {
+        val source = activeMediaSource
+        val listener = activeMediaSourceListener
+        activeMediaSource = null
+        activeMediaSourceListener = null
+        if (source != null && listener != null) {
+            runCatching { source.removeEventListener(listener) }
+        }
+    }
+
+    /**
+     * Effective Media3 source type for [entry]: same
+     * `Util.inferContentTypeForUriAndMimeType` inputs as
+     * `DefaultMediaSourceFactory`, with progressive kinds Media3
+     * reports as OTHER resolved from the entry kind.
+     */
+    private fun nativeSourceType(entry: VideoStreamEntry): String {
+        val uri = runCatching { Uri.parse(entry.url) }.getOrNull()
+        val contentType = if (uri != null) {
+            runCatching {
+                Util.inferContentTypeForUriAndMimeType(uri, resolveMimeType(entry))
+            }.getOrDefault(C.CONTENT_TYPE_OTHER)
+        } else {
+            C.CONTENT_TYPE_OTHER
+        }
+        return NativeLoadMapping.resolveSourceType(contentType, entry.kind)
+    }
+
     private fun emitDiagnostic(
         event: String,
         dedupeKey: String? = null,
@@ -2013,6 +2182,10 @@ class VideoPlayerActivity : AppCompatActivity() {
             Toast.makeText(this, "Unsupported URL", Toast.LENGTH_SHORT).show()
             return
         }
+        // Item 237 — accepted Web Page: detach the native source
+        // listener and record the web selection (same playback ref).
+        detachNativeSourceListener()
+        nativeDiagnostics?.onWebSelected(NativePlaybackRoutes.sanitize(url))
         // A stall HOP_FALLBACK (or any error/user hop to the WebView) must
         // not leave the blocked native chunk calls running: cancel them now
         // instead of dripping in the background while the WebView plays.
@@ -2698,9 +2871,15 @@ class VideoPlayerActivity : AppCompatActivity() {
         val animator = toolbar.animate()
             .alpha(if (visible) 1f else 0f)
             .translationY(if (visible) 0f else -slidePx)
+            // Public platform equivalents of LinearOutSlowIn (show) and
+            // FastOutSlowIn (hide) with identical cubic control points.
+            // The androidx interpolator classes extend the package-private
+            // LookupTableInterpolator; after D8/R8 processing this callsite
+            // gained a direct access to it and crashed with
+            // IllegalAccessError on controller visibility changes (item 236).
             .setInterpolator(
-                if (visible) LinearOutSlowInInterpolator()
-                else FastOutSlowInInterpolator(),
+                if (visible) PathInterpolator(0f, 0f, 0.2f, 1f)
+                else PathInterpolator(0.4f, 0f, 0.2f, 1f),
             )
             .setDuration(TOOLBAR_ANIMATION_MS)
             .withEndAction {
@@ -3394,6 +3573,15 @@ class VideoPlayerActivity : AppCompatActivity() {
     }
 
     override fun onDestroy() {
+        // Item 237 — detach before player release; end only THIS
+        // instance's session (token-matching) so queued deliveries
+        // die and a successor session is never retired.
+        detachNativeSourceListener()
+        nativeDiagnostics?.close()
+        nativeDiagnostics = null
+        VideoDiagnosticDispatcher.endSession(
+            diagnosticOwnerId, diagnosticSessionToken,
+        )
         cancelToolbarAnimation()
         stopProgressTicker()
         stopStallTicker()
@@ -3509,6 +3697,7 @@ class VideoPlayerActivity : AppCompatActivity() {
         }
         if (stallWatchdog.isExhausted) {
             stallWatchdog.cancelPending()
+            nativeDiagnostics?.onRecovery("manual")
             manualStallFallback()
             return
         }
@@ -3527,6 +3716,7 @@ class VideoPlayerActivity : AppCompatActivity() {
             )
         ) {
             StalledPlaybackWatchdog.StallAction.REFRESH -> {
+                nativeDiagnostics?.onRecovery("stall_refresh")
                 stallRecoveryInFlight = true
                 try {
                     Toast.makeText(
@@ -3556,6 +3746,10 @@ class VideoPlayerActivity : AppCompatActivity() {
                 }
             }
             StalledPlaybackWatchdog.StallAction.HOP_NEXT -> {
+                nativeDiagnostics?.onRecovery(
+                    "next_native",
+                    nextSourceIndex = sources.indexOf(nextNative!!).takeIf { it >= 0 },
+                )
                 stallRecoveryInFlight = true
                 try {
                     Toast.makeText(
@@ -3573,6 +3767,9 @@ class VideoPlayerActivity : AppCompatActivity() {
                 }
             }
             StalledPlaybackWatchdog.StallAction.HOP_FALLBACK -> {
+                nativeDiagnostics?.onRecovery(
+                    if (isHttpUrl(fallback!!)) "web" else "manual",
+                )
                 pendingRollback = false
                 Toast.makeText(
                     this,
@@ -3586,6 +3783,7 @@ class VideoPlayerActivity : AppCompatActivity() {
             }
             StalledPlaybackWatchdog.StallAction.MANUAL -> {
                 stallWatchdog.cancelPending()
+                nativeDiagnostics?.onRecovery("manual")
                 manualStallFallback()
             }
         }

@@ -1416,7 +1416,11 @@ void _setupRepositories() {
   );
 
   // Item #227 — native Web Page diagnostics -> ErrorLog (bypassExclusion).
-  getIt.registerSingleton<VideoDiagnosticBridge>(VideoDiagnosticBridge());
+  // Item 237 — informational native playback events go to the
+  // registered app Logger only (never ErrorLog rows).
+  getIt.registerSingleton<VideoDiagnosticBridge>(
+    VideoDiagnosticBridge(infoLogger: (message) => getIt<Logger>().i(message)),
+  );
 
   // Recommendation Repository (local content-based engine)
   getIt.registerLazySingleton<RecommendationRepository>(

@@ -2607,6 +2607,11 @@ class KuronNativePlugin :
                 context,
                 id.nhasix.kuron_native.kuron_native.VideoPlayerActivity::class.java
             ).apply {
+                // Item 237 — fixed handoff type (closed label only).
+                putExtra(
+                    id.nhasix.kuron_native.kuron_native.VideoPlayerActivity.EXTRA_HANDOFF_TYPE,
+                    "single",
+                )
                 putExtra(id.nhasix.kuron_native.kuron_native.VideoPlayerActivity.EXTRA_URL, url)
                 call.argument<String>("sourceId")?.trim()?.takeIf { it.isNotEmpty() }?.let {
                     putExtra(
@@ -2688,6 +2693,7 @@ class KuronNativePlugin :
                 context,
                 id.nhasix.kuron_native.kuron_native.VideoPlayerActivity::class.java
             ).apply {
+                putExtra(VideoPlayerActivity.EXTRA_HANDOFF_TYPE, "playlist")
                 putExtra(VideoPlayerActivity.EXTRA_PLAYLIST_SESSION_TOKEN, sessionToken)
                 putExtra(VideoPlayerActivity.EXTRA_URL, initialUrl)
                 call.argument<String>("title")?.let {
@@ -2763,6 +2769,7 @@ class KuronNativePlugin :
                 activity,
                 id.nhasix.kuron_native.kuron_native.VideoPlayerActivity::class.java
             ).apply {
+                putExtra(VideoPlayerActivity.EXTRA_HANDOFF_TYPE, "tracked")
                 putExtra(VideoPlayerActivity.EXTRA_PLAYLIST_SESSION_TOKEN, sessionToken)
                 putExtra(VideoPlayerActivity.EXTRA_URL, initialUrl)
                 call.argument<String>("title")?.let {
