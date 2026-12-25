@@ -1,5 +1,9 @@
-import 'package:test/test.dart';
+import 'package:dio/dio.dart';
+import 'package:kuron_core/kuron_core.dart';
+import 'package:kuron_generic/kuron_generic.dart';
 import 'package:kuron_generic/src/readers/server_tab_extractor.dart';
+import 'package:logger/logger.dart';
+import 'package:test/test.dart';
 
 void main() {
   group('deriveReversedDataLinkEmbedUrl (Item #246)', () {
@@ -198,6 +202,161 @@ void main() {
       expect(out.map((c) => c.embedUrl).toList(), [
         'https://lk1.supremejav.com/supjav.php?c=abcdef',
       ]);
+    });
+  });
+
+  group('fallbackPageUrl with reversedDataLinkOptions (Item #247)', () {
+    const baseUrl = 'https://supjav.test';
+    const chapterId = '12345.html';
+    const chapterUrl = '$baseUrl/$chapterId';
+    const reversedCfg = {
+      'selector': '.btn-server[data-link]',
+      'template': 'https://lk1.supremejav.com/supjav.php?l={token}',
+    };
+
+    Future<({ChapterData chapter, List<String> sniffedUrls})> fetch(
+      String html,
+      Map<String, dynamic> video,
+    ) async {
+      final sniffedUrls = <String>[];
+      final dio = Dio()
+        ..interceptors.add(
+          InterceptorsWrapper(
+            onRequest: (options, handler) {
+              expect(options.uri.toString(), chapterUrl);
+              handler.resolve(
+                Response(requestOptions: options, statusCode: 200, data: html),
+              );
+            },
+          ),
+        );
+      addTearDown(() => dio.close());
+      final adapter = GenericScraperAdapter(
+        dio: dio,
+        urlBuilder: const GenericUrlBuilder(baseUrl: baseUrl),
+        parser: GenericHtmlParser(logger: Logger(level: Level.off)),
+        logger: Logger(level: Level.off),
+        sourceId: 'supjav-test',
+        videoStreamSniffer:
+            ({
+              required url,
+              headers,
+              timeoutMs,
+              allowedHosts,
+              extraAdHosts,
+              enforceAllowedHosts,
+              sniffQueryStrip,
+              sniffTriggerSelectors,
+              requiresBypass,
+            }) async {
+              sniffedUrls.add(url);
+              return [];
+            },
+      );
+      final chapter = await adapter.fetchChapterImages(chapterId, {
+        'source': 'supjav-test',
+        'schemaVersion': '2.0',
+        'baseUrl': baseUrl,
+        'features': {'reader': true},
+        'scraper': {
+          'urlPatterns': {'chapter': '/{id}'},
+          'selectors': {
+            'reader': {'video': video},
+          },
+        },
+      });
+      expect(chapter, isNotNull);
+      return (chapter: chapter!, sniffedUrls: sniffedUrls);
+    }
+
+    test('reversedDataLinkOptions-only candidate is sniffed while fallbackPage stays workingUrl', () async {
+      const html = '''
+          <div id="vserver">
+            <button class="btn-server" data-link="321cba">EVS</button>
+          </div>
+        ''';
+      final result = await fetch(html, {
+        'mode': 'webviewSniff',
+        'fallbackToPage': true,
+        'reversedDataLinkOptions': reversedCfg,
+      });
+      expect(
+        result.sniffedUrls,
+        contains('https://lk1.supremejav.com/supjav.php?l=abc123'),
+      );
+      expect(result.chapter.fallbackPageUrl, chapterUrl);
+    });
+
+    test(
+      'regular inline embed candidate preserves _preferFallbackPage behavior',
+      () async {
+        const html = '''
+          <script>var embed = "https://player.example/embed/abc";</script>
+        ''';
+        final result = await fetch(html, {
+          'mode': 'webviewSniff',
+          'fallbackToPage': true,
+          'inlineEmbedPattern': r'(https://player\.example/embed/[a-z0-9]+)',
+        });
+        expect(
+          result.chapter.fallbackPageUrl,
+          'https://player.example/embed/abc',
+        );
+      },
+    );
+
+    test('mixed reversed + regular candidates use regular candidate for fallbackPage', () async {
+      const html = '''
+          <div id="vserver">
+            <button class="btn-server" data-link="321cba">EVS</button>
+          </div>
+          <script>var embed = "https://player.example/embed/regular";</script>
+        ''';
+      final result = await fetch(html, {
+        'mode': 'webviewSniff',
+        'fallbackToPage': true,
+        'inlineEmbedPattern': r'(https://player\.example/embed/[a-z0-9]+)',
+        'reversedDataLinkOptions': reversedCfg,
+      });
+      expect(
+        result.sniffedUrls,
+        containsAll([
+          'https://player.example/embed/regular',
+          'https://lk1.supremejav.com/supjav.php?l=abc123',
+        ]),
+      );
+      expect(
+        result.chapter.fallbackPageUrl,
+        'https://player.example/embed/regular',
+      );
+    });
+
+    test('mixed reversed + multiple abyss-only regular candidates keep workingUrl as fallbackPage', () async {
+      const html = '''
+          <div id="vserver">
+            <button class="btn-server" data-link="321cba">EVS</button>
+          </div>
+          <script>
+            var e1 = "https://short.abyss.example/embed/one";
+            var e2 = "https://short.abyss.example/embed/two";
+          </script>
+        ''';
+      final result = await fetch(html, {
+        'mode': 'webviewSniff',
+        'fallbackToPage': true,
+        'inlineEmbedPattern':
+            r'(https://short\.abyss\.example/embed/[a-z0-9]+)',
+        'reversedDataLinkOptions': reversedCfg,
+      });
+      expect(
+        result.sniffedUrls,
+        containsAll([
+          'https://short.abyss.example/embed/one',
+          'https://short.abyss.example/embed/two',
+          'https://lk1.supremejav.com/supjav.php?l=abc123',
+        ]),
+      );
+      expect(result.chapter.fallbackPageUrl, chapterUrl);
     });
   });
 }

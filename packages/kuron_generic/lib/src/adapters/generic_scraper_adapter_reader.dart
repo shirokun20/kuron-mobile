@@ -1398,6 +1398,20 @@ extension _GenericScraperReader on GenericScraperAdapter {
         }
       }
 
+      // Fallback page for the player's "Web Page" entry. A raw iframe URL
+      // self-refers and drops tab context, so with several server tabs prefer
+      // a non-abyss candidate page; when every tab is a raw abyss embed keep
+      // the chapter page (tabs + proper chapter Referer) instead of the
+      // first iframe. Computed before `reversedDataLinkOptions` derivation so
+      // synthetic wrapper URLs (e.g. SupJav `lk1`) still enter Phase 1/2
+      // resolution and sniffing without replacing the source detail page.
+      final preferredFallbackPage = rawEmbedCandidates.isNotEmpty
+          ? _preferFallbackPage(rawEmbedCandidates, workingUrl)
+          : workingUrl;
+      final fallbackPage = videoMap['fallbackToPage'] == true
+          ? preferredFallbackPage
+          : null;
+
       // Item #246 — reversed `data-link` token embeds (SupJav): the raw
       // attribute is an opaque reversed token, not a URL, so it can never
       // become a candidate via inlineEmbedPattern. The derivation (reverse
@@ -1419,18 +1433,6 @@ extension _GenericScraperReader on GenericScraperAdapter {
           ),
         );
       }
-
-      // Fallback page for the player's "Web Page" entry. A raw iframe URL
-      // self-refers and drops tab context, so with several server tabs prefer
-      // a non-abyss candidate page; when every tab is a raw abyss embed keep
-      // the chapter page (tabs + proper chapter Referer) instead of the
-      // first iframe.
-      final preferredFallbackPage = rawEmbedCandidates.isNotEmpty
-          ? _preferFallbackPage(rawEmbedCandidates, workingUrl)
-          : workingUrl;
-      final fallbackPage = videoMap['fallbackToPage'] == true
-          ? preferredFallbackPage
-          : null;
 
       if (videoMode != 'page') {
         final embedCandidates = <ServerEmbedCandidate>[];
