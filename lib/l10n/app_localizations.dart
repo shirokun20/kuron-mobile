@@ -6951,6 +6951,72 @@ abstract class AppLocalizations {
   /// **'Newest'**
   String get sortNewest;
 
+  /// No description provided for @combinedHomeFallbackInitial.
+  ///
+  /// In en, this message translates to:
+  /// **'Showing initial recommendations'**
+  String get combinedHomeFallbackInitial;
+
+  /// No description provided for @combinedHomeFallbackSource.
+  ///
+  /// In en, this message translates to:
+  /// **'No history yet — showing {sourceId}'**
+  String combinedHomeFallbackSource(String sourceId);
+
+  /// No description provided for @combinedHomeLoadFailed.
+  ///
+  /// In en, this message translates to:
+  /// **'Couldn\'t load the Semua feed'**
+  String get combinedHomeLoadFailed;
+
+  /// No description provided for @combinedHomeRetry.
+  ///
+  /// In en, this message translates to:
+  /// **'Try again'**
+  String get combinedHomeRetry;
+
+  /// No description provided for @combinedHomeEmpty.
+  ///
+  /// In en, this message translates to:
+  /// **'No content in the Semua feed yet'**
+  String get combinedHomeEmpty;
+
+  /// No description provided for @typeManga.
+  ///
+  /// In en, this message translates to:
+  /// **'Manga'**
+  String get typeManga;
+
+  /// No description provided for @typeManhwa.
+  ///
+  /// In en, this message translates to:
+  /// **'Manhwa'**
+  String get typeManhwa;
+
+  /// No description provided for @typeManhua.
+  ///
+  /// In en, this message translates to:
+  /// **'Manhua'**
+  String get typeManhua;
+
+  /// No description provided for @typeDoujinshi.
+  ///
+  /// In en, this message translates to:
+  /// **'Doujinshi'**
+  String get typeDoujinshi;
+
+  /// No description provided for @typeArtistCg.
+  ///
+  /// In en, this message translates to:
+  /// **'Artist CG'**
+  String get typeArtistCg;
+
+  /// No description provided for @typeGameCg.
+  ///
+  /// In en, this message translates to:
+  /// **'Game CG'**
+  String get typeGameCg;
+
   /// No description provided for @sortOldToNew.
   ///
   /// In en, this message translates to:

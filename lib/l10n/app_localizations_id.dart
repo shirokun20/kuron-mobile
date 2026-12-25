@@ -4060,6 +4060,41 @@ class AppLocalizationsId extends AppLocalizations {
   String get sortNewest => 'Terbaru';
 
   @override
+  String get combinedHomeFallbackInitial => 'Menampilkan rekomendasi awal';
+
+  @override
+  String combinedHomeFallbackSource(String sourceId) {
+    return 'Belum ada riwayat — menampilkan $sourceId';
+  }
+
+  @override
+  String get combinedHomeLoadFailed => 'Gagal memuat feed Semua';
+
+  @override
+  String get combinedHomeRetry => 'Coba lagi';
+
+  @override
+  String get combinedHomeEmpty => 'Belum ada konten di feed Semua';
+
+  @override
+  String get typeManga => 'Manga';
+
+  @override
+  String get typeManhwa => 'Manhwa';
+
+  @override
+  String get typeManhua => 'Manhua';
+
+  @override
+  String get typeDoujinshi => 'Doujinshi';
+
+  @override
+  String get typeArtistCg => 'Artist CG';
+
+  @override
+  String get typeGameCg => 'Game CG';
+
+  @override
   String get sortOldToNew => 'Lama ke Baru';
 
   @override

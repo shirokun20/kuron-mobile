@@ -117,7 +117,6 @@ class ProgressiveImageWidget extends StatefulWidget {
   /// throw on every platform. Hashing keeps header-specific variants distinct
   /// while producing a safe 32-hex name, matching the reader's
   /// `ExtendedImageReaderWidget.stableReaderCacheKey` scheme.
-  @visibleForTesting
   static String buildSafeDiskCacheKey(
     String url, {
     Map<String, String>? headers,

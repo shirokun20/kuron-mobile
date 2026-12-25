@@ -1,4 +1,5 @@
 import 'package:equatable/equatable.dart';
+
 import 'tag.dart';
 import 'chapter.dart';
 import '../enums/content_type.dart';
@@ -117,32 +118,32 @@ class Content extends Equatable {
 
   @override
   List<Object?> get props => [
-        id,
-        sourceId,
-        title,
-        coverUrl,
-        tags,
-        artists,
-        characters,
-        parodies,
-        groups,
-        language,
-        pageCount,
-        imageUrls,
-        uploadDate,
-        url,
-        favorites,
-        englishTitle,
-        japaneseTitle,
-        subTitle,
-        mediaId,
-        relatedContent,
-        chapters,
-        contentType,
-        status,
-        sourceUrl,
-        totalChapters,
-      ];
+    id,
+    sourceId,
+    title,
+    coverUrl,
+    tags,
+    artists,
+    characters,
+    parodies,
+    groups,
+    language,
+    pageCount,
+    imageUrls,
+    uploadDate,
+    url,
+    favorites,
+    englishTitle,
+    japaneseTitle,
+    subTitle,
+    mediaId,
+    relatedContent,
+    chapters,
+    contentType,
+    status,
+    sourceUrl,
+    totalChapters,
+  ];
 
   Content copyWith({
     String? id,
@@ -207,12 +208,12 @@ class Content extends Equatable {
   // newlines/repeated spaces, which would clip the one-line Reader app bar.
   String getDisplayTitle({bool preferEnglish = true}) {
     if (preferEnglish && englishTitle != null && englishTitle!.isNotEmpty) {
-      return normalizeWhitespace(englishTitle!);
+      return stripLeadingDecorativeEmoji(normalizeWhitespace(englishTitle!));
     }
     if (japaneseTitle != null && japaneseTitle!.isNotEmpty) {
-      return normalizeWhitespace(japaneseTitle!);
+      return stripLeadingDecorativeEmoji(normalizeWhitespace(japaneseTitle!));
     }
-    return normalizeWhitespace(title);
+    return stripLeadingDecorativeEmoji(normalizeWhitespace(title));
   }
 
   // Check if content has specific tag
@@ -222,8 +223,9 @@ class Content extends Equatable {
 
   // Check if content has specific artist
   bool hasArtist(String artistName) {
-    return artists
-        .any((artist) => artist.toLowerCase() == artistName.toLowerCase());
+    return artists.any(
+      (artist) => artist.toLowerCase() == artistName.toLowerCase(),
+    );
   }
 
   // Get tags by type

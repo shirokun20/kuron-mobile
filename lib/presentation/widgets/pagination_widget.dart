@@ -1,5 +1,6 @@
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
+import 'package:nhasixapp/core/constants/design_tokens.dart';
 import 'package:nhasixapp/core/constants/text_style_const.dart';
 import 'package:nhasixapp/l10n/app_localizations.dart';
 
@@ -55,6 +56,10 @@ class _PaginationWidgetState extends State<PaginationWidget> {
     showDialog(
       context: context,
       builder: (context) => AlertDialog(
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(DesignTokens.radius2xl),
+        ),
+        contentPadding: const EdgeInsets.all(DesignTokens.spaceLg),
         backgroundColor: Theme.of(context).colorScheme.surfaceContainer,
         title: Text(
           AppLocalizations.of(context)!.goToPage,
@@ -71,40 +76,52 @@ class _PaginationWidgetState extends State<PaginationWidget> {
                 color: Theme.of(context).colorScheme.onSurfaceVariant,
               ),
             ),
-            const SizedBox(height: 16),
+            const SizedBox(height: DesignTokens.spaceLg),
             Builder(
-              builder: (_) => TextField(
+              builder: (dialogContext) => TextField(
                 controller: _pageController,
+                textAlign: TextAlign.center,
                 keyboardType: TextInputType.number,
                 inputFormatters: [
                   FilteringTextInputFormatter.digitsOnly,
                   LengthLimitingTextInputFormatter(6),
                 ],
                 style: TextStyleConst.bodyLarge.copyWith(
-                  color: Theme.of(context).colorScheme.onSurface,
+                  color: Theme.of(dialogContext).colorScheme.onSurface,
                 ),
                 decoration: InputDecoration(
-                  hintText: AppLocalizations.of(context)!
+                  hintText: AppLocalizations.of(dialogContext)!
                       .pageNumber(widget.currentPage),
-                  hintStyle: TextStyleConst.placeholderText.copyWith(
-                    fontSize: 16,
+                  hintStyle: TextStyleConst.bodyMedium.copyWith(
+                    color: Theme.of(dialogContext).colorScheme.onSurfaceVariant,
                   ),
+                  filled: true,
+                  fillColor: Theme.of(dialogContext)
+                      .colorScheme
+                      .surfaceContainerHighest,
                   border: OutlineInputBorder(
+                    borderRadius: BorderRadius.circular(DesignTokens.radiusLg),
                     borderSide: BorderSide(
-                      color: Theme.of(context).colorScheme.outline
-                          .withValues(alpha: 0.3),
+                      color: Theme.of(dialogContext).colorScheme.outline,
+                    ),
+                  ),
+                  enabledBorder: OutlineInputBorder(
+                    borderRadius: BorderRadius.circular(DesignTokens.radiusLg),
+                    borderSide: BorderSide(
+                      color: Theme.of(dialogContext).colorScheme.outline,
                     ),
                   ),
                   focusedBorder: OutlineInputBorder(
+                    borderRadius: BorderRadius.circular(DesignTokens.radiusLg),
                     borderSide: BorderSide(
-                      color: Theme.of(context).colorScheme.primary,
+                      color: Theme.of(dialogContext).colorScheme.primary,
+                      width: 2,
                     ),
                   ),
                 ),
                 autofocus: true,
                 onSubmitted: (value) {
-                  _goToPage();
-                  Navigator.of(context).pop();
+                  if (_goToPage()) Navigator.of(dialogContext).pop();
                 },
               ),
             ),
@@ -120,30 +137,37 @@ class _PaginationWidgetState extends State<PaginationWidget> {
               ),
             ),
           ),
-          ElevatedButton(
+          FilledButton(
             onPressed: () {
-              _goToPage();
-              Navigator.of(context).pop();
+              if (_goToPage()) Navigator.of(context).pop();
             },
-            style: ElevatedButton.styleFrom(
-              backgroundColor: Theme.of(context).colorScheme.primary,
+            style: FilledButton.styleFrom(
+              minimumSize: const Size(0, DesignTokens.space3xl),
             ),
-            child: Text(
-              AppLocalizations.of(context)!.go,
-              style: TextStyleConst.buttonMedium.copyWith(
-                color: Theme.of(context).colorScheme.onPrimary,
-                fontWeight: FontWeight.bold,
-              ),
-            ),
+            child: Text(AppLocalizations.of(context)!.go),
           ),
         ],
       ),
     );
   }
 
-  void _goToPage() {
+  bool _goToPage() {
     final pageText = _pageController.text.trim();
-    if (pageText.isEmpty) return;
+    if (pageText.isEmpty) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(
+            AppLocalizations.of(context)!
+                .validPageNumberError(widget.totalPages),
+            style: TextStyleConst.bodyMedium.copyWith(
+              color: Theme.of(context).colorScheme.onError,
+            ),
+          ),
+          backgroundColor: Theme.of(context).colorScheme.error,
+        ),
+      );
+      return false;
+    }
 
     final page = int.tryParse(pageText);
     if (page == null || page < 1 || page > widget.totalPages) {
@@ -159,10 +183,11 @@ class _PaginationWidgetState extends State<PaginationWidget> {
           backgroundColor: Theme.of(context).colorScheme.error,
         ),
       );
-      return;
+      return false;
     }
 
     widget.onGoToPage(page);
+    return true;
   }
 
   @override
@@ -198,68 +223,94 @@ class _PaginationWidgetState extends State<PaginationWidget> {
               // Page info section
               Expanded(
                 flex: 3,
-                child: GestureDetector(
-                  onTap: widget.showPageInput ? _showPageInputDialog : null,
-                  child: Column(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      // Page text
-                      Text(
-                        AppLocalizations.of(context)!
-                            .pageOfTotal(widget.currentPage, widget.totalPages),
-                        style: TextStyleConst.bodyLarge.copyWith(
-                          fontWeight: FontWeight.bold,
-                          color: Theme.of(context).colorScheme.onSurfaceVariant,
-                        ),
-                        textAlign: TextAlign.center,
+                child: Semantics(
+                  button: widget.showPageInput,
+                  label: widget.showPageInput
+                      ? AppLocalizations.of(context)!.goToPage
+                      : null,
+                  child: InkWell(
+                    borderRadius: BorderRadius.circular(DesignTokens.radiusLg),
+                    splashColor: Theme.of(context).colorScheme.primary
+                        .withValues(alpha: 0.1),
+                    highlightColor: Theme.of(context)
+                        .colorScheme
+                        .surfaceContainerHighest,
+                    onTap: widget.showPageInput ? _showPageInputDialog : null,
+                    child: ConstrainedBox(
+                      constraints: const BoxConstraints(
+                        minHeight: DesignTokens.space3xl,
                       ),
-
-                      if (widget.showProgressBar) ...[
-                        const SizedBox(height: 6),
-                        // Progress bar
-                        Container(
-                          height: 4,
-                          decoration: BoxDecoration(
-                            color: Theme.of(context).colorScheme.outline
-                                .withValues(alpha: 0.2),
-                            borderRadius: BorderRadius.circular(2),
+                      child: Column(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          // Page text
+                          Text(
+                            AppLocalizations.of(context)!.pageOfTotal(
+                              widget.currentPage,
+                              widget.totalPages,
+                            ),
+                            style: TextStyleConst.contentTitle.copyWith(
+                              color: Theme.of(context)
+                                  .colorScheme
+                                  .onSurfaceVariant,
+                            ),
+                            textAlign: TextAlign.center,
                           ),
-                          child: FractionallySizedBox(
-                            alignment: Alignment.centerLeft,
-                            widthFactor: progressPercentage,
-                            child: Container(
+
+                          if (widget.showProgressBar) ...[
+                            const SizedBox(height: DesignTokens.spaceXs),
+                            // Progress bar
+                            Container(
+                              height: DesignTokens.spaceXs,
                               decoration: BoxDecoration(
-                                color: Theme.of(context).colorScheme.primary,
-                                borderRadius: BorderRadius.circular(2),
+                                color: Theme.of(context).colorScheme.outline
+                                    .withValues(alpha: 0.2),
+                                borderRadius: BorderRadius.circular(
+                                  DesignTokens.spaceXs / 2,
+                                ),
+                              ),
+                              child: FractionallySizedBox(
+                                alignment: Alignment.centerLeft,
+                                widthFactor: progressPercentage,
+                                child: Container(
+                                  decoration: BoxDecoration(
+                                    color: Theme.of(context)
+                                        .colorScheme
+                                        .primary,
+                                    borderRadius: BorderRadius.circular(
+                                      DesignTokens.spaceXs / 2,
+                                    ),
+                                  ),
+                                ),
                               ),
                             ),
-                          ),
-                        ),
-                      ],
+                          ],
 
-                      if (widget.showPercentage) ...[
-                        const SizedBox(height: 4),
-                        // Progress percentage
-                        Text(
-                          '${(progressPercentage * 100).toStringAsFixed(1)}%',
-                          style: TextStyleConst.caption,
-                          textAlign: TextAlign.center,
-                        ),
-                      ],
+                          if (widget.showPercentage) ...[
+                            const SizedBox(height: DesignTokens.spaceXs),
+                            // Progress percentage
+                            Text(
+                              '${(progressPercentage * 100).toStringAsFixed(1)}%',
+                              style: TextStyleConst.caption,
+                              textAlign: TextAlign.center,
+                            ),
+                          ],
 
-                      if (widget.showPageInput) ...[
-                        const SizedBox(height: 2),
-                        Text(
-                          AppLocalizations.of(context)!.tapToJumpToPage,
-                          style: TextStyleConst.overline.copyWith(
-                            color: Theme.of(context)
-                                .colorScheme
-                                .onSurfaceVariant,
-                          ),
-                          textAlign: TextAlign.center,
-                        ),
-                      ],
-                    ],
+                          if (widget.showPageInput) ...[
+                            const SizedBox(height: DesignTokens.spaceXs),
+                            Text(
+                              AppLocalizations.of(context)!.tapToJumpToPage,
+                              style: TextStyleConst.overline.copyWith(
+                                color: Theme.of(context)
+                                    .colorScheme
+                                    .onSurfaceVariant,
+                              ),
+                              textAlign: TextAlign.center,
+                            ),
+                          ],
+                        ],
+                      ),
+                    ),
                   ),
                 ),
               ),
@@ -289,7 +340,6 @@ class _PaginationWidgetState extends State<PaginationWidget> {
               'Total: ${widget.totalPages.toString().replaceAllMapped(RegExp(r'(\d{1,3})(?=(\d{3})+(?!\d))'), (Match m) => '${m[1]},')} pages',
               style: TextStyleConst.overline.copyWith(
                 color: Theme.of(context).colorScheme.onSurfaceVariant,
-                fontSize: 11,
               ),
               textAlign: TextAlign.center,
             ),

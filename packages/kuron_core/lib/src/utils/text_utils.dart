@@ -16,3 +16,28 @@ String normalizeWhitespace(String value) {
 }
 
 final RegExp _whitespaceRegExp = RegExp(r'\s+');
+
+final RegExp _leadingDecorativeEmojiRegExp = RegExp(
+  '^[\\p{Extended_Pictographic}\\p{Regional_Indicator}\uFE0F\u200D]+',
+  unicode: true,
+);
+
+/// Strips leading decorative emoji (with following spaces and at most
+/// one separator) from scraped titles; a display-level safety net for
+/// cached rows, applied beside whitespace normalization. Returns the
+/// input unchanged when nothing would remain.
+String stripLeadingDecorativeEmoji(String value) {
+  var result = value;
+  while (true) {
+    final match = _leadingDecorativeEmojiRegExp.firstMatch(result);
+    if (match == null) break;
+    var rest = result.substring(match.end).trimLeft();
+    if (rest.isNotEmpty && '·•|:-–—'.contains(rest[0])) {
+      rest = rest.substring(1).trimLeft();
+    }
+    if (rest == result) break;
+    result = rest;
+  }
+  if (result.trim().isEmpty) return value;
+  return result;
+}

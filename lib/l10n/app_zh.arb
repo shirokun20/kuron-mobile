@@ -2909,6 +2909,24 @@
   "sortDirectionAZ": "A - Z",
   "sortDirectionZA": "Z - A",
   "sortNewest": "最新",
+  "combinedHomeFallbackInitial": "显示初始推荐",
+  "combinedHomeFallbackSource": "暂无历史记录 — 显示 {sourceId}",
+  "@combinedHomeFallbackSource": {
+    "placeholders": {
+      "sourceId": {
+        "type": "String"
+      }
+    }
+  },
+  "combinedHomeLoadFailed": "无法加载全部动态",
+  "combinedHomeRetry": "重试",
+  "combinedHomeEmpty": "全部动态中暂无内容",
+  "typeManga": "漫画",
+  "typeManhwa": "韩漫",
+  "typeManhua": "国漫",
+  "typeDoujinshi": "同人",
+  "typeArtistCg": "画师CG",
+  "typeGameCg": "游戏CG",
   "sortNewToOld": "从新到旧",
   "sortOldToNew": "从旧到新",
   "sortOldest": "最旧",

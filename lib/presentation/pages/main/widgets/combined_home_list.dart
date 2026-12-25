@@ -8,7 +8,8 @@ import 'package:nhasixapp/core/utils/responsive_grid_delegate.dart';
 import 'package:nhasixapp/presentation/cubits/combined_home/combined_home_cubit.dart';
 import 'package:nhasixapp/presentation/cubits/combined_home/combined_home_state.dart';
 import 'package:nhasixapp/presentation/cubits/settings/settings_cubit.dart';
-import 'package:nhasixapp/presentation/widgets/progressive_image_widget.dart';
+import 'package:nhasixapp/l10n/app_localizations.dart';
+import 'package:nhasixapp/presentation/widgets/ambient_cover_stage.dart';
 import 'package:nhasixapp/presentation/widgets/shimmer_loading_widgets.dart';
 
 // Home "Semua" combined grid: renders the [CombinedHomeCubit] feed
@@ -56,6 +57,17 @@ class CombinedHomeList extends StatelessWidget {
     }
   }
 
+  static Map<String, String>? _getImageHeaders(
+    String sourceId,
+    String imageUrl,
+  ) {
+    if (imageUrl.isEmpty) return null;
+    if (!getIt.isRegistered<ContentSourceRegistry>()) return null;
+    return getIt<ContentSourceRegistry>()
+        .getSource(sourceId)
+        ?.getImageDownloadHeaders(imageUrl: imageUrl);
+  }
+
   Widget _buildGrid(
     BuildContext context,
     CombinedHomeState state, {
@@ -71,26 +83,40 @@ class CombinedHomeList extends StatelessWidget {
             if (state.isFallback && !overlayLoading)
               SliverToBoxAdapter(child: _buildFallbackBanner(context, state)),
             SliverPadding(
-              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+              padding: const EdgeInsets.symmetric(
+                horizontal: DesignTokens.spaceMd,
+                vertical: DesignTokens.spaceSm,
+              ),
               sliver: SliverGrid(
                 delegate: SliverChildBuilderDelegate((context, index) {
                   final content = state.contents[index];
+                  final effectiveCoverUrl = content.coverUrl.isNotEmpty
+                      ? content.coverUrl
+                      : (content.imageUrls.isNotEmpty
+                            ? content.imageUrls.first
+                            : '');
                   return CombinedHomeGridCard(
                     content: content,
                     onTap: onContentTap == null
                         ? null
                         : () => onContentTap!(content),
+                    httpHeaders: _getImageHeaders(
+                      content.sourceId,
+                      effectiveCoverUrl,
+                    ),
                   );
                 }, childCount: state.contents.length),
                 gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
                   crossAxisCount: columns,
                   childAspectRatio: 0.68,
-                  crossAxisSpacing: 10,
-                  mainAxisSpacing: 10,
+                  crossAxisSpacing: DesignTokens.spaceSm,
+                  mainAxisSpacing: DesignTokens.spaceSm,
                 ),
               ),
             ),
-            const SliverToBoxAdapter(child: SizedBox(height: 16)),
+            const SliverToBoxAdapter(
+              child: SizedBox(height: DesignTokens.spaceLg),
+            ),
           ],
         ),
       ),
@@ -107,12 +133,21 @@ class CombinedHomeList extends StatelessWidget {
 
   Widget _buildFallbackBanner(BuildContext context, CombinedHomeState state) {
     final theme = Theme.of(context);
+    final l10n = AppLocalizations.of(context)!;
     final label = state.fallbackSourceId == null
-        ? 'Menampilkan rekomendasi awal'
-        : 'Belum ada riwayat — menampilkan ${state.fallbackSourceId}';
+        ? l10n.combinedHomeFallbackInitial
+        : l10n.combinedHomeFallbackSource(state.fallbackSourceId!);
     return Container(
-      margin: const EdgeInsets.fromLTRB(12, 12, 12, 4),
-      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+      margin: const EdgeInsets.fromLTRB(
+        DesignTokens.spaceMd,
+        DesignTokens.spaceMd,
+        DesignTokens.spaceMd,
+        DesignTokens.spaceXs,
+      ),
+      padding: const EdgeInsets.symmetric(
+        horizontal: DesignTokens.spaceMd,
+        vertical: DesignTokens.spaceSm + DesignTokens.spaceXs,
+      ),
       decoration: BoxDecoration(
         color: theme.colorScheme.primary.withValues(alpha: 0.08),
         borderRadius: BorderRadius.circular(DesignTokens.radiusLg),
@@ -124,14 +159,14 @@ class CombinedHomeList extends StatelessWidget {
         children: [
           Icon(
             Icons.auto_awesome_outlined,
-            size: 18,
+            size: DesignTokens.spaceLg + DesignTokens.spaceXs,
             color: theme.colorScheme.primary,
           ),
-          const SizedBox(width: 8),
+          const SizedBox(width: DesignTokens.spaceSm),
           Expanded(
             child: Text(
               label,
-              style: theme.textTheme.bodySmall?.copyWith(
+              style: TextStyleConst.bodySmall.copyWith(
                 color: theme.colorScheme.onSurfaceVariant,
               ),
             ),
@@ -143,27 +178,30 @@ class CombinedHomeList extends StatelessWidget {
 
   Widget _buildError(BuildContext context, CombinedHomeState state) {
     final theme = Theme.of(context);
+    final l10n = AppLocalizations.of(context)!;
     return Center(
       child: Padding(
-        padding: const EdgeInsets.all(24),
+        padding: const EdgeInsets.all(DesignTokens.spaceXl),
         child: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
             Icon(
               Icons.cloud_off_outlined,
-              size: 48,
+              size: DesignTokens.space3xl,
               color: theme.colorScheme.onSurfaceVariant,
             ),
-            const SizedBox(height: 12),
+            const SizedBox(height: DesignTokens.spaceMd),
             Text(
-              'Gagal memuat feed Semua',
-              style: theme.textTheme.titleMedium,
+              l10n.combinedHomeLoadFailed,
+              style: TextStyleConst.titleMedium.copyWith(
+                color: theme.colorScheme.onSurface,
+              ),
               textAlign: TextAlign.center,
             ),
-            const SizedBox(height: 16),
+            const SizedBox(height: DesignTokens.spaceLg),
             FilledButton(
               onPressed: () => context.read<CombinedHomeCubit>().refresh(),
-              child: const Text('Coba lagi'),
+              child: Text(l10n.combinedHomeRetry),
             ),
           ],
         ),
@@ -172,10 +210,15 @@ class CombinedHomeList extends StatelessWidget {
   }
 
   Widget _buildEmpty(BuildContext context) {
-    return const Center(
+    final cs = Theme.of(context).colorScheme;
+    return Center(
       child: Padding(
-        padding: EdgeInsets.all(24),
-        child: Text('Belum ada konten di feed Semua'),
+        padding: const EdgeInsets.all(DesignTokens.spaceXl),
+        child: Text(
+          AppLocalizations.of(context)!.combinedHomeEmpty,
+          style: TextStyleConst.bodyMedium.copyWith(color: cs.onSurfaceVariant),
+          textAlign: TextAlign.center,
+        ),
       ),
     );
   }
@@ -184,242 +227,223 @@ class CombinedHomeList extends StatelessWidget {
 /// Grid card for combined home feed: displays cover image, title,
 /// source ID badge, and content type badge.
 class CombinedHomeGridCard extends StatelessWidget {
-  const CombinedHomeGridCard({super.key, required this.content, this.onTap});
+  const CombinedHomeGridCard({
+    super.key,
+    required this.content,
+    this.onTap,
+    this.httpHeaders,
+  });
 
   final Content content;
   final VoidCallback? onTap;
+  final Map<String, String>? httpHeaders;
 
-  static Map<String, String>? _getImageHeaders(
-    String sourceId,
-    String imageUrl,
-  ) {
-    if (!getIt.isRegistered<ContentSourceRegistry>()) return null;
-    return getIt<ContentSourceRegistry>()
-        .getSource(sourceId)
-        ?.getImageDownloadHeaders(imageUrl: imageUrl);
+  static String _typeLabel(AppLocalizations l10n, Content content) {
+    String? byTag({required bool includeDoujin}) {
+      for (final tag in content.tags) {
+        final name = tag.name.toLowerCase();
+        if (name == 'manhwa') return l10n.typeManhwa;
+        if (name == 'manhua') return l10n.typeManhua;
+        if (name == 'manga') return l10n.typeManga;
+        if (includeDoujin && (name == 'doujinshi' || name == 'doujin')) {
+          return l10n.typeDoujinshi;
+        }
+      }
+      return null;
+    }
+
+    switch (content.contentType) {
+      case ContentType.manga:
+        return l10n.typeManga;
+      case ContentType.manhwa:
+        return l10n.typeManhwa;
+      case ContentType.manhua:
+        return l10n.typeManhua;
+      case ContentType.artistCG:
+        return l10n.typeArtistCg;
+      case ContentType.gameCG:
+        return l10n.typeGameCg;
+      case ContentType.doujinshi:
+        return byTag(includeDoujin: false) ?? l10n.typeDoujinshi;
+      case ContentType.unknown:
+        return byTag(includeDoujin: true) ?? l10n.typeManga;
+    }
   }
 
-  static String _resolveContentTypeLabel(Content content) {
-    if (content.contentType != ContentType.unknown) {
-      switch (content.contentType) {
-        case ContentType.manga:
-          return 'MANGA';
-        case ContentType.manhwa:
-          return 'MANHWA';
-        case ContentType.manhua:
-          return 'MANHUA';
-        case ContentType.doujinshi:
-          for (final tag in content.tags) {
-            final name = tag.name.toLowerCase();
-            if (name == 'manhwa') return 'MANHWA';
-            if (name == 'manhua') return 'MANHUA';
-            if (name == 'manga') return 'MANGA';
-          }
-          return 'DOUJIN';
-        case ContentType.artistCG:
-          return 'ARTIST CG';
-        case ContentType.gameCG:
-          return 'GAME CG';
-        case ContentType.unknown:
-          break;
-      }
-    }
-    for (final tag in content.tags) {
-      final name = tag.name.toLowerCase();
-      if (name == 'manhwa') return 'MANHWA';
-      if (name == 'manhua') return 'MANHUA';
-      if (name == 'manga') return 'MANGA';
-      if (name == 'doujinshi' || name == 'doujin') return 'DOUJIN';
-    }
-    return 'MANGA';
+  Widget _pill(
+    String label, {
+    required Color background,
+    required Color foreground,
+    bool bordered = false,
+  }) {
+    return DecoratedBox(
+      decoration: BoxDecoration(
+        color: background,
+        borderRadius: BorderRadius.circular(DesignTokens.radiusSm),
+        border: bordered
+            ? Border.all(color: Colors.white.withValues(alpha: 0.15))
+            : null,
+      ),
+      child: Padding(
+        padding: const EdgeInsets.symmetric(
+          horizontal: DesignTokens.spaceXs,
+          vertical: DesignTokens.spaceXs,
+        ),
+        child: Text(
+          label,
+          style: TextStyleConst.labelSmall.copyWith(color: foreground),
+          maxLines: 1,
+          overflow: TextOverflow.ellipsis,
+        ),
+      ),
+    );
   }
 
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
+    final cs = Theme.of(context).colorScheme;
+    final l10n = AppLocalizations.of(context)!;
     final coverUrl = content.coverUrl.isNotEmpty
         ? content.coverUrl
         : (content.imageUrls.isNotEmpty ? content.imageUrls.first : '');
-    final typeLabel = _resolveContentTypeLabel(content);
+    final typeLabel = _typeLabel(l10n, content);
+    final radius = BorderRadius.circular(DesignTokens.radiusXl);
 
-    return Material(
-      color: theme.colorScheme.surfaceContainerLow,
-      elevation: 0,
-      borderRadius: BorderRadius.circular(DesignTokens.radiusLg),
-      clipBehavior: Clip.antiAlias,
-      child: InkWell(
-        borderRadius: BorderRadius.circular(DesignTokens.radiusLg),
-        splashColor: theme.colorScheme.primary.withValues(alpha: 0.12),
-        highlightColor: theme.colorScheme.surfaceContainerHighest,
-        onTap: onTap,
-        child: Container(
-          decoration: BoxDecoration(
-            borderRadius: BorderRadius.circular(DesignTokens.radiusLg),
-            border: Border.all(
-              color: theme.colorScheme.outlineVariant.withValues(alpha: 0.35),
-              width: 1,
-            ),
-          ),
-          child: Stack(
-            fit: StackFit.expand,
-            children: [
-              // Cover Image
-              if (coverUrl.isNotEmpty)
-                ProgressiveImageWidget(
-                  networkUrl: coverUrl,
-                  httpHeaders: _getImageHeaders(content.sourceId, coverUrl),
-                  fit: BoxFit.cover,
-                  memCacheWidth: 400,
-                  memCacheHeight: 600,
-                  placeholder: _buildPlaceholder(theme),
-                  errorWidget: _buildErrorPlaceholder(theme),
-                )
-              else
-                _buildErrorPlaceholder(theme),
-
-              // Bottom Gradient Scrim
-              Positioned.fill(
-                child: DecoratedBox(
-                  decoration: BoxDecoration(
-                    gradient: LinearGradient(
-                      begin: Alignment.topCenter,
-                      end: Alignment.bottomCenter,
-                      colors: [
-                        Colors.transparent,
-                        Colors.black.withValues(alpha: 0.2),
-                        Colors.black.withValues(alpha: 0.85),
-                      ],
-                      stops: const [0.4, 0.7, 1.0],
-                    ),
-                  ),
-                ),
-              ),
-
-              // Badges at top-left: Source ID & Content Type
-              Positioned(
-                top: 8,
-                left: 8,
-                right: 8,
-                child: Wrap(
-                  spacing: 4,
-                  runSpacing: 4,
-                  children: [
-                    // Source ID badge
-                    Container(
-                      padding: const EdgeInsets.symmetric(
-                        horizontal: 6,
-                        vertical: 3,
-                      ),
-                      decoration: BoxDecoration(
-                        color: Colors.black.withValues(alpha: 0.72),
-                        borderRadius: BorderRadius.circular(
-                          DesignTokens.radiusSm,
-                        ),
-                        border: Border.all(
-                          color: Colors.white.withValues(alpha: 0.15),
-                          width: 0.5,
-                        ),
-                      ),
-                      child: Text(
-                        content.sourceId.toUpperCase(),
-                        style: TextStyleConst.overline.copyWith(
-                          color: Colors.white,
-                          fontSize: 9,
-                          fontWeight: FontWeight.w700,
-                          letterSpacing: 0.4,
-                        ),
-                      ),
-                    ),
-                    // Content Type badge
-                    Container(
-                      padding: const EdgeInsets.symmetric(
-                        horizontal: 6,
-                        vertical: 3,
-                      ),
-                      decoration: BoxDecoration(
-                        color: theme.colorScheme.primary.withValues(
-                          alpha: 0.88,
-                        ),
-                        borderRadius: BorderRadius.circular(
-                          DesignTokens.radiusSm,
-                        ),
-                      ),
-                      child: Text(
-                        typeLabel,
-                        style: TextStyleConst.overline.copyWith(
-                          color: theme.colorScheme.onPrimary,
-                          fontSize: 9,
-                          fontWeight: FontWeight.w700,
-                          letterSpacing: 0.4,
-                        ),
-                      ),
-                    ),
-                  ],
-                ),
-              ),
-
-              // Content info at bottom
-              Positioned(
-                left: 8,
-                right: 8,
-                bottom: 8,
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    Text(
-                      content.getDisplayTitle(),
-                      style: TextStyleConst.bodySmall.copyWith(
-                        color: Colors.white,
-                        fontWeight: FontWeight.w600,
-                      ),
-                      maxLines: 2,
-                      overflow: TextOverflow.ellipsis,
-                    ),
-                    if (content.subTitle != null &&
-                        content.subTitle!.isNotEmpty) ...[
-                      const SizedBox(height: 2),
-                      Text(
-                        content.subTitle!,
-                        style: TextStyleConst.overline.copyWith(
-                          color: Colors.white.withValues(alpha: 0.7),
-                          fontSize: 9,
-                        ),
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                      ),
-                    ],
-                  ],
-                ),
-              ),
-            ],
-          ),
-        ),
-      ),
-    );
-  }
-
-  Widget _buildPlaceholder(ThemeData theme) {
-    return Container(
-      color: theme.colorScheme.surfaceContainerHighest,
+    final placeholder = Container(
+      color: cs.surfaceContainerHighest,
       child: Center(
         child: Icon(
           Icons.image_outlined,
-          size: 32,
-          color: theme.colorScheme.onSurfaceVariant.withValues(alpha: 0.4),
+          size: DesignTokens.space2xl,
+          color: cs.onSurfaceVariant.withValues(alpha: 0.4),
         ),
       ),
     );
-  }
-
-  Widget _buildErrorPlaceholder(ThemeData theme) {
-    return Container(
-      color: theme.colorScheme.surfaceContainerHighest,
+    final errorWidget = Container(
+      color: cs.surfaceContainerHighest,
       child: Center(
         child: Icon(
           Icons.image_not_supported_outlined,
-          size: 32,
-          color: theme.colorScheme.onSurfaceVariant.withValues(alpha: 0.5),
+          size: DesignTokens.space2xl,
+          color: cs.onSurfaceVariant.withValues(alpha: 0.5),
+        ),
+      ),
+    );
+
+    return Container(
+      decoration: BoxDecoration(
+        borderRadius: radius,
+        border: Border.all(color: cs.outlineVariant),
+      ),
+      child: Material(
+        color: cs.surfaceContainer,
+        elevation: DesignTokens.elevationNone,
+        borderRadius: radius,
+        clipBehavior: Clip.antiAlias,
+        child: InkWell(
+          onTap: onTap,
+          borderRadius: radius,
+          splashColor: cs.primary.withValues(alpha: 0.1),
+          highlightColor: cs.surfaceContainerHighest,
+          child: AmbientCoverStage(
+            coverUrl: coverUrl,
+            httpHeaders: httpHeaders,
+            blurThumbnails: false,
+            placeholder: placeholder,
+            errorWidget: errorWidget,
+            builder: (context, ambient, foreground) => Stack(
+              fit: StackFit.expand,
+              children: [
+                Positioned.fill(child: ambient),
+                Column(
+                  children: [
+                    Expanded(
+                      key: const Key('combinedForegroundStage'),
+                      child: Padding(
+                        padding: const EdgeInsets.all(DesignTokens.spaceSm),
+                        child: Center(child: foreground),
+                      ),
+                    ),
+                    DecoratedBox(
+                      key: const Key('combinedFooter'),
+                      decoration: BoxDecoration(
+                        gradient: LinearGradient(
+                          begin: Alignment.topCenter,
+                          end: Alignment.bottomCenter,
+                          colors: [
+                            Colors.black.withValues(alpha: 0.65),
+                            Colors.black.withValues(alpha: 0.90),
+                            Colors.black.withValues(alpha: 0.97),
+                          ],
+                        ),
+                      ),
+                      child: Padding(
+                        padding: const EdgeInsets.fromLTRB(
+                          DesignTokens.spaceSm,
+                          DesignTokens.spaceSm,
+                          DesignTokens.spaceXs,
+                          DesignTokens.spaceXs,
+                        ),
+                        child: Column(
+                          mainAxisSize: MainAxisSize.min,
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(
+                              content.getDisplayTitle(),
+                              style: TextStyleConst.label.copyWith(
+                                color: Colors.white,
+                              ),
+                              maxLines: 2,
+                              overflow: TextOverflow.ellipsis,
+                            ),
+                            if (content.subTitle != null &&
+                                content.subTitle!.isNotEmpty) ...[
+                              const SizedBox(height: DesignTokens.spaceXs),
+                              Text(
+                                content.subTitle!,
+                                style: TextStyleConst.caption.copyWith(
+                                  color: Colors.white.withValues(alpha: 0.7),
+                                ),
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                              ),
+                            ],
+                            const SizedBox(height: DesignTokens.spaceXs),
+                            Wrap(
+                              spacing: DesignTokens.spaceXs,
+                              runSpacing: DesignTokens.spaceXs,
+                              children: [
+                                _pill(
+                                  content.sourceId,
+                                  background: Colors.black.withValues(
+                                    alpha: 0.85,
+                                  ),
+                                  foreground: Colors.white,
+                                  bordered: true,
+                                ),
+                                _pill(
+                                  typeLabel,
+                                  // Primary darkened toward black so
+                                  // white text clears AA over bright
+                                  // artwork in both themes (Favorites
+                                  // _sourcePill precedent).
+                                  background: Color.alphaBlend(
+                                    Colors.black.withValues(alpha: 0.55),
+                                    cs.primary,
+                                  ),
+                                  foreground: Colors.white,
+                                ),
+                              ],
+                            ),
+                          ],
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+              ],
+            ),
+          ),
         ),
       ),
     );

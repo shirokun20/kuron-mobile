@@ -34,6 +34,7 @@ import 'package:nhasixapp/presentation/downloads/state/download_bloc.dart';
 import 'package:nhasixapp/presentation/pages/main/widgets/main_grid_card.dart';
 import 'package:nhasixapp/presentation/pages/main/widgets/video_home_slivers.dart';
 import 'package:nhasixapp/presentation/widgets/app_drawer_content.dart';
+import 'package:nhasixapp/presentation/widgets/ambient_cover_stage.dart';
 import 'package:nhasixapp/presentation/widgets/app_scaffold_with_offline.dart';
 
 class _MockVideoHomeRailsCubit extends MockCubit<VideoHomeRailsState>
@@ -497,11 +498,20 @@ void main() {
             .toList();
         expect(gridTitles, containsAll(['b1', 'g1']));
         expect(gridTitles, isNot(contains('s1')));
-        // >= 768dp shows spotlight preview poster.
-        expect(
-          find.byKey(const ValueKey('spotlight-preview-poster')),
-          findsOneWidget,
-        );
+        // Unified L1 shelf at every width: ambient stage present,
+        // zero BackdropFilter / sigma 20/24 anywhere on the surface.
+        expect(find.byType(AmbientCoverStage), findsWidgets);
+        expect(find.byType(BackdropFilter), findsNothing);
+        for (final f in find.byType(ImageFiltered).evaluate()) {
+          expect(
+            (f.widget as ImageFiltered).imageFilter.toString(),
+            isNot(contains('20.0')),
+          );
+          expect(
+            (f.widget as ImageFiltered).imageFilter.toString(),
+            isNot(contains('24.0')),
+          );
+        }
 
         await tester.tap(find.text('Watch Now'));
         await tester.pump();
@@ -538,6 +548,122 @@ void main() {
       await tester.tap(find.text('Popular'));
       await tester.pump();
       expect(selectedSort, SortOption.popular);
+    });
+
+    testWidgets(
+      'newest sort with no quick-filter extras shows no Newest text',
+      (tester) async {
+        await tester.pumpWidget(
+          buildVideoHomeHarness(
+            tester: tester,
+            screenSize: const Size(400, 800),
+            layout: SourceVideoLayout.poster,
+            contents: [_videoItem('v1'), _videoItem('v2')],
+            hasSearchFilterSupport: false,
+          ),
+        );
+        await tester.pump();
+        expect(find.text('Newest'), findsNothing);
+        expect(find.byType(ChoiceChip), findsNothing);
+        expect(tester.takeException(), isNull);
+      },
+    );
+
+    testWidgets('spotlight is one unified shelf for poster, tube, wide', (
+      tester,
+    ) async {
+      for (final (layout, size) in <(SourceVideoLayout, Size)>[
+        (SourceVideoLayout.poster, const Size(360, 800)),
+        (SourceVideoLayout.tube, const Size(360, 800)),
+        (SourceVideoLayout.poster, const Size(1024, 900)),
+      ]) {
+        await tester.pumpWidget(
+          buildVideoHomeHarness(
+            tester: tester,
+            screenSize: size,
+            layout: layout,
+            contents: [
+              _videoItem('s1', title: '🎬 Some Video'),
+              _videoItem('g1'),
+            ],
+            hasSearchFilterSupport: false,
+          ),
+        );
+        await tester.pump();
+        expect(find.text('Some Video'), findsOneWidget);
+        expect(find.widgetWithText(FilledButton, 'Watch Now'), findsOneWidget);
+        expect(find.widgetWithText(TextButton, 'Details'), findsOneWidget);
+        expect(find.byType(BackdropFilter), findsNothing);
+        expect(tester.takeException(), isNull);
+      }
+    });
+
+    testWidgets('spotlight holds at 320dp and 1.5x text scale', (tester) async {
+      tester.platformDispatcher.textScaleFactorTestValue = 1.5;
+      addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+      await tester.pumpWidget(
+        buildVideoHomeHarness(
+          tester: tester,
+          screenSize: const Size(320, 800),
+          layout: SourceVideoLayout.poster,
+          contents: [
+            _videoItem('s1', title: 'Spotlight Hero'),
+            _videoItem('g1'),
+          ],
+          hasSearchFilterSupport: false,
+        ),
+      );
+      await tester.pump();
+      expect(find.text('Spotlight Hero'), findsWidgets);
+      expect(find.widgetWithText(FilledButton, 'Watch Now'), findsOneWidget);
+      expect(find.widgetWithText(TextButton, 'Details'), findsOneWidget);
+      expect(tester.takeException(), isNull);
+    });
+
+    testWidgets('newest featured rail shows no Newest or Popular title', (
+      tester,
+    ) async {
+      await tester.pumpWidget(
+        buildVideoHomeHarness(
+          tester: tester,
+          screenSize: const Size(800, 1200),
+          layout: SourceVideoLayout.poster,
+          contents: [for (var i = 0; i < 16; i++) _videoItem('v$i')],
+          hasSearchFilterSupport: false,
+        ),
+      );
+      await tester.pump();
+      // >=14 items force the featured rail; newest sort => title null.
+      expect(find.text('Newest'), findsNothing);
+      expect(find.text('Popular'), findsNothing);
+      expect(tester.takeException(), isNull);
+    });
+
+    testWidgets('all-blacklisted fallback still spotlights with blur', (
+      tester,
+    ) async {
+      await tester.pumpWidget(
+        buildVideoHomeHarness(
+          tester: tester,
+          screenSize: const Size(400, 800),
+          layout: SourceVideoLayout.poster,
+          contents: [_videoItem('b1', title: 'Only Item')],
+          blacklistedIds: {'b1'},
+          hasSearchFilterSupport: false,
+        ),
+      );
+      await tester.pump();
+      expect(find.widgetWithText(FilledButton, 'Watch Now'), findsOneWidget);
+      final filtered = find.byType(ImageFiltered);
+      expect(filtered, findsWidgets);
+      for (final f in filtered.evaluate()) {
+        expect(
+          (f.widget as ImageFiltered).imageFilter.toString(),
+          contains('10.0'),
+        );
+      }
+      expect(find.byType(BackdropFilter), findsNothing);
+      expect(tester.takeException(), isNull);
     });
 
     testWidgets(

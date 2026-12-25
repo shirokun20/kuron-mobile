@@ -7,6 +7,7 @@ import 'package:nhasixapp/core/services/video_download_coordinator.dart';
 import 'package:nhasixapp/core/utils/offline_content_manager.dart';
 import 'package:nhasixapp/core/utils/snackbar_utils.dart';
 
+import '../../core/constants/design_tokens.dart';
 import '../../core/constants/text_style_const.dart';
 import '../../core/routing/app_route.dart';
 import '../../core/routing/reader_route_extra.dart';
@@ -472,10 +473,37 @@ class _DownloadsScreenState extends State<DownloadsScreen>
             bottom: TabBar(
               controller: _tabController,
               onTap: _onTabTap,
-              labelColor: Theme.of(context).colorScheme.primary,
-              unselectedLabelColor: Theme.of(context).colorScheme.onSurface
-                  .withValues(alpha: 0.6),
+              isScrollable: true,
+              tabAlignment: TabAlignment.start,
+              padding: const EdgeInsets.symmetric(
+                horizontal: DesignTokens.spaceLg,
+              ),
               indicatorColor: Theme.of(context).colorScheme.primary,
+              indicatorWeight: 3,
+              // Primary on the light surface is 3.20:1; darken toward
+              // black in light mode so the selected label clears AA.
+              labelColor:
+                  Theme.of(context).colorScheme.brightness == Brightness.light
+                  ? Color.alphaBlend(
+                      Colors.black.withValues(alpha: 0.35),
+                      Theme.of(context).colorScheme.primary,
+                    )
+                  : Theme.of(context).colorScheme.primary,
+              labelStyle: TextStyleConst.labelMedium.copyWith(
+                color:
+                    Theme.of(context).colorScheme.brightness == Brightness.light
+                    ? Color.alphaBlend(
+                        Colors.black.withValues(alpha: 0.35),
+                        Theme.of(context).colorScheme.primary,
+                      )
+                    : Theme.of(context).colorScheme.primary,
+              ),
+              unselectedLabelColor: Theme.of(context).colorScheme.onSurface
+                  .withValues(alpha: 0.7),
+              unselectedLabelStyle: TextStyleConst.label.copyWith(
+                color: Theme.of(context).colorScheme.onSurface
+                    .withValues(alpha: 0.7),
+              ),
               tabs: [
                 Tab(key: _tabKeys[0], text: AppLocalizations.of(context)!.all),
                 Tab(
@@ -506,7 +534,14 @@ class _DownloadsScreenState extends State<DownloadsScreen>
     return Column(
       children: [
         // Download stats
-        DownloadStatsWidget(state: state),
+        DownloadStatsWidget(
+          state: state,
+          onShowFailed: () => _tabController.animateTo(
+            4,
+            duration: DesignTokens.durationNormal,
+            curve: DesignTokens.curveStandard,
+          ),
+        ),
 
         // Downloads list
         Expanded(

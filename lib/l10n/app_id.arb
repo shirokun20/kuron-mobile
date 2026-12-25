@@ -430,6 +430,24 @@
   "sortDirectionZA": "Z - A",
   "sortNewToOld": "Baru ke Lama",
   "sortNewest": "Terbaru",
+  "combinedHomeFallbackInitial": "Menampilkan rekomendasi awal",
+  "combinedHomeFallbackSource": "Belum ada riwayat — menampilkan {sourceId}",
+  "@combinedHomeFallbackSource": {
+    "placeholders": {
+      "sourceId": {
+        "type": "String"
+      }
+    }
+  },
+  "combinedHomeLoadFailed": "Gagal memuat feed Semua",
+  "combinedHomeRetry": "Coba lagi",
+  "combinedHomeEmpty": "Belum ada konten di feed Semua",
+  "typeManga": "Manga",
+  "typeManhwa": "Manhwa",
+  "typeManhua": "Manhua",
+  "typeDoujinshi": "Doujinshi",
+  "typeArtistCg": "Artist CG",
+  "typeGameCg": "Game CG",
   "sortOldToNew": "Lama ke Baru",
   "sortOldest": "Terlama",
   "sortOptions": "Opsi Urutan",

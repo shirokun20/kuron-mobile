@@ -288,6 +288,59 @@ void main() {
         final content = dirtyContent(title: '  Nhentai \n 12345 ');
         expect(content.getDisplayTitle(), 'Nhentai 12345');
       });
+
+      test('leading decorative emoji stripped from all branches', () {
+        expect(
+          dirtyContent(title: '🎬 One Piece').getDisplayTitle(),
+          'One Piece',
+        );
+        expect(
+          dirtyContent(title: '🎞️ One Piece').getDisplayTitle(),
+          'One Piece',
+        );
+        expect(
+          dirtyContent(title: '👨‍👩‍👧 Family').getDisplayTitle(),
+          'Family',
+        );
+        expect(dirtyContent(title: '🇮🇩 Komik').getDisplayTitle(), 'Komik');
+        expect(dirtyContent(title: '🎬🎬 Double').getDisplayTitle(), 'Double');
+        expect(dirtyContent(title: '🎬 - Dashed').getDisplayTitle(), 'Dashed');
+        expect(
+          dirtyContent(
+            title: 'Judul',
+            englishTitle: '🎬 English Title',
+          ).getDisplayTitle(),
+          'English Title',
+        );
+        expect(
+          dirtyContent(
+            title: 'Judul',
+            japaneseTitle: '🎬 JP Title',
+          ).getDisplayTitle(preferEnglish: false),
+          'JP Title',
+        );
+      });
+
+      test(
+        'non-leading or non-emoji prefixes preserved; emoji-only never blank',
+        () {
+          expect(
+            dirtyContent(title: '12345 Title').getDisplayTitle(),
+            '12345 Title',
+          );
+          expect(
+            dirtyContent(title: '#Tag Title').getDisplayTitle(),
+            '#Tag Title',
+          );
+          expect(dirtyContent(title: '【Title】').getDisplayTitle(), '【Title】');
+          expect(
+            dirtyContent(title: 'One Piece 🎬 Part 2').getDisplayTitle(),
+            'One Piece 🎬 Part 2',
+          );
+          expect(dirtyContent(title: '🎬').getDisplayTitle(), '🎬');
+          expect(dirtyContent(title: '🎬   ').getDisplayTitle(), '🎬');
+        },
+      );
     });
   });
 }

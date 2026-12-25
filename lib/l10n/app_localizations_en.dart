@@ -4038,6 +4038,41 @@ class AppLocalizationsEn extends AppLocalizations {
   String get sortNewest => 'Newest';
 
   @override
+  String get combinedHomeFallbackInitial => 'Showing initial recommendations';
+
+  @override
+  String combinedHomeFallbackSource(String sourceId) {
+    return 'No history yet — showing $sourceId';
+  }
+
+  @override
+  String get combinedHomeLoadFailed => 'Couldn\'t load the Semua feed';
+
+  @override
+  String get combinedHomeRetry => 'Try again';
+
+  @override
+  String get combinedHomeEmpty => 'No content in the Semua feed yet';
+
+  @override
+  String get typeManga => 'Manga';
+
+  @override
+  String get typeManhwa => 'Manhwa';
+
+  @override
+  String get typeManhua => 'Manhua';
+
+  @override
+  String get typeDoujinshi => 'Doujinshi';
+
+  @override
+  String get typeArtistCg => 'Artist CG';
+
+  @override
+  String get typeGameCg => 'Game CG';
+
+  @override
   String get sortOldToNew => 'Old to New';
 
   @override

@@ -3931,6 +3931,41 @@ class AppLocalizationsZh extends AppLocalizations {
   String get sortNewest => '最新';
 
   @override
+  String get combinedHomeFallbackInitial => '显示初始推荐';
+
+  @override
+  String combinedHomeFallbackSource(String sourceId) {
+    return '暂无历史记录 — 显示 $sourceId';
+  }
+
+  @override
+  String get combinedHomeLoadFailed => '无法加载全部动态';
+
+  @override
+  String get combinedHomeRetry => '重试';
+
+  @override
+  String get combinedHomeEmpty => '全部动态中暂无内容';
+
+  @override
+  String get typeManga => '漫画';
+
+  @override
+  String get typeManhwa => '韩漫';
+
+  @override
+  String get typeManhua => '国漫';
+
+  @override
+  String get typeDoujinshi => '同人';
+
+  @override
+  String get typeArtistCg => '画师CG';
+
+  @override
+  String get typeGameCg => '游戏CG';
+
+  @override
   String get sortOldToNew => '从旧到新';
 
   @override

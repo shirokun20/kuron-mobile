@@ -6,6 +6,7 @@ import 'package:kuron_generic/kuron_generic.dart'
 import 'package:logger/logger.dart';
 import 'package:nhasixapp/core/config/config_models.dart';
 import 'package:nhasixapp/core/constants/design_tokens.dart';
+import 'package:nhasixapp/core/constants/text_style_const.dart';
 import 'package:nhasixapp/domain/entities/search/dynamic_option.dart';
 import 'package:nhasixapp/domain/entities/search_filter.dart';
 import 'package:nhasixapp/l10n/app_localizations.dart';
@@ -580,18 +581,40 @@ class _DynamicFormSearchUIState extends State<DynamicFormSearchUI> {
                           ),
                         _buildQueryPreviewCard(state),
                         const SizedBox(height: DesignTokens.spaceXl),
-                        FilledButton.icon(
-                          onPressed: () => _onSearch(cubit, state),
-                          icon: const Icon(Icons.search),
-                          label: Text(AppLocalizations.of(context)!.search),
-                          style: FilledButton.styleFrom(
-                            padding: const EdgeInsets.symmetric(vertical: 14),
-                          ),
-                        ),
-                        const SizedBox(height: DesignTokens.spaceSm),
-                        OutlinedButton(
-                          onPressed: () => _onReset(cubit),
-                          child: Text(AppLocalizations.of(context)!.reset),
+                        Row(
+                          children: [
+                            Expanded(
+                              child: FilledButton.icon(
+                                key: const Key('searchFormSearchButton'),
+                                onPressed: () => _onSearch(cubit, state),
+                                icon: const Icon(Icons.search),
+                                label: Text(
+                                  AppLocalizations.of(context)!.search,
+                                ),
+                                style: FilledButton.styleFrom(
+                                  minimumSize: const Size(
+                                    0,
+                                    DesignTokens.space3xl,
+                                  ),
+                                ),
+                              ),
+                            ),
+                            const SizedBox(width: DesignTokens.spaceSm),
+                            TextButton(
+                              key: const Key('searchFormResetButton'),
+                              onPressed:
+                                  _collectEncodedQueryParts(state).isEmpty
+                                  ? null
+                                  : () => _onReset(cubit),
+                              style: TextButton.styleFrom(
+                                minimumSize: const Size(
+                                  0,
+                                  DesignTokens.space3xl,
+                                ),
+                              ),
+                              child: Text(AppLocalizations.of(context)!.reset),
+                            ),
+                          ],
                         ),
                       ],
                     ),
@@ -1541,82 +1564,53 @@ class _DynamicFormSearchUIState extends State<DynamicFormSearchUI> {
     final otherParams = parsed.entries.where((e) => e.key != 'q').toList();
 
     return Padding(
+      key: const Key('searchQueryPreview'),
       padding: const EdgeInsets.only(top: DesignTokens.spaceMd),
-      child: Container(
-        padding: const EdgeInsets.all(12),
-        decoration: BoxDecoration(
-          color: colorScheme.surfaceContainerHighest.withValues(alpha: 0.5),
-          borderRadius: BorderRadius.circular(DesignTokens.radiusLg),
-          border: Border.all(
-            color: colorScheme.outlineVariant.withValues(alpha: 0.5),
-          ),
-        ),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Row(
-              children: [
-                Icon(
-                  Icons.preview_rounded,
-                  size: 16,
-                  color: colorScheme.primary,
-                ),
-                const SizedBox(width: 6),
-                Text(
-                  AppLocalizations.of(context)!.activeFilterPreview,
-                  style: Theme.of(context).textTheme.labelSmall?.copyWith(
-                    color: colorScheme.primary,
-                    fontWeight: FontWeight.bold,
-                  ),
-                ),
-              ],
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(
+            AppLocalizations.of(context)!.activeFilterPreview,
+            style: TextStyleConst.caption.copyWith(
+              color: colorScheme.onSurfaceVariant,
             ),
-            if (qExpr.isNotEmpty) ...[
-              const SizedBox(height: 6),
-              Text(
-                qExpr,
-                style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                  fontWeight: FontWeight.w600,
-                  color: colorScheme.onSurface,
-                ),
-              ),
-            ],
-            if (otherParams.isNotEmpty) ...[
-              const SizedBox(height: 4),
-              Wrap(
-                spacing: 6,
-                runSpacing: 4,
-                children: otherParams.map((e) {
-                  return Container(
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: 6,
-                      vertical: 2,
-                    ),
-                    decoration: BoxDecoration(
-                      color: colorScheme.surfaceContainerHighest,
-                      borderRadius: BorderRadius.circular(
-                        DesignTokens.radiusSm,
-                      ),
-                    ),
-                    child: Text(
-                      '${e.key}: ${e.value.join(", ")}',
-                      style: Theme.of(context).textTheme.labelSmall
-                          ?.copyWith(color: colorScheme.onSurfaceVariant),
-                    ),
-                  );
-                }).toList(),
-              ),
-            ],
-            const SizedBox(height: 4),
+          ),
+          if (qExpr.isNotEmpty) ...[
+            const SizedBox(height: DesignTokens.spaceXs),
             Text(
-              rawQuery,
-              style: Theme.of(context).textTheme.labelSmall
-                  ?.copyWith(color: colorScheme.outline, fontSize: 10),
+              qExpr,
+              style: TextStyleConst.titleSmall.copyWith(
+                color: colorScheme.onSurface,
+              ),
               maxLines: 2,
               overflow: TextOverflow.ellipsis,
             ),
           ],
-        ),
+          if (otherParams.isNotEmpty) ...[
+            const SizedBox(height: DesignTokens.spaceXs),
+            Wrap(
+              spacing: DesignTokens.spaceSm,
+              runSpacing: DesignTokens.spaceXs,
+              children: otherParams
+                  .map(
+                    (e) => Text(
+                      '${e.key}: ${e.value.join(", ")}',
+                      style: TextStyleConst.caption.copyWith(
+                        color: colorScheme.onSurfaceVariant,
+                      ),
+                    ),
+                  )
+                  .toList(),
+            ),
+          ],
+          const SizedBox(height: DesignTokens.spaceXs),
+          Text(
+            rawQuery,
+            style: TextStyleConst.caption.copyWith(color: colorScheme.outline),
+            maxLines: 2,
+            overflow: TextOverflow.ellipsis,
+          ),
+        ],
       ),
     );
   }

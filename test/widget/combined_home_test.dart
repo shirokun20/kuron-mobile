@@ -1,3 +1,4 @@
+import 'package:bloc_test/bloc_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:cupertino_ui/cupertino_ui.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
@@ -20,10 +21,13 @@ import 'package:nhasixapp/presentation/cubits/combined_home/combined_home_state.
 import 'package:nhasixapp/presentation/cubits/source/source_cubit.dart';
 import 'package:nhasixapp/presentation/pages/main/widgets/combined_home_list.dart';
 import 'package:nhasixapp/presentation/widgets/common/source_selector.dart';
-import 'package:nhasixapp/presentation/widgets/progressive_image_widget.dart';
+import 'package:nhasixapp/presentation/widgets/ambient_cover_stage.dart';
 
 class _MockGetCombinedHomeUseCase extends Mock
     implements GetCombinedHomeUseCase {}
+
+class _MockCombinedHomeCubit extends MockCubit<CombinedHomeState>
+    implements CombinedHomeCubit {}
 
 class _MockLogger extends Mock implements Logger {}
 
@@ -218,10 +222,10 @@ void main() {
       expect(find.byType(CombinedHomeGridCard), findsNWidgets(2));
       expect(find.text('title-a1'), findsOneWidget);
       expect(find.text('title-b1'), findsOneWidget);
-      expect(find.text('A'), findsOneWidget);
-      expect(find.text('B'), findsOneWidget);
-      expect(find.text('DOUJIN'), findsNWidgets(2));
-      expect(find.byType(ProgressiveImageWidget), findsNWidgets(2));
+      expect(find.text('a'), findsOneWidget);
+      expect(find.text('b'), findsOneWidget);
+      expect(find.text('Doujinshi'), findsNWidgets(2));
+      expect(find.byType(AmbientCoverStage), findsNWidgets(2));
       expect(find.text('single:a'), findsNothing);
       // Picker header reflects the combined mode.
       expect(find.text('Semua'), findsWidgets);
@@ -307,6 +311,142 @@ void main() {
       await tester.tap(find.text('Source B'));
       await tester.pumpAndSettle();
       expect(sourceCubit.state.activeSource?.id, 'b');
+    });
+  });
+
+  group('Item #232 Task 6: localized Semua states + V1 card', () {
+    Future<void> pumpList(
+      WidgetTester tester,
+      CombinedHomeState state, {
+      Locale locale = const Locale('en'),
+    }) async {
+      final cubit = _MockCombinedHomeCubit();
+      whenListen(cubit, Stream.value(state), initialState: state);
+      addTearDown(cubit.close);
+      await tester.pumpWidget(
+        BlocProvider<CombinedHomeCubit>.value(
+          value: cubit,
+          child: MaterialApp(
+            locale: locale,
+            localizationsDelegates: const [
+              AppLocalizations.delegate,
+              GlobalMaterialLocalizations.delegate,
+              GlobalWidgetsLocalizations.delegate,
+              GlobalCupertinoLocalizations.delegate,
+            ],
+            supportedLocales: const [Locale('en'), Locale('id'), Locale('zh')],
+            home: const Scaffold(body: CombinedHomeList()),
+          ),
+        ),
+      );
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 50));
+    }
+
+    testWidgets('fallback banner localized en + id', (tester) async {
+      await pumpList(
+        tester,
+        CombinedHomeState(
+          status: CombinedHomeStatus.loaded,
+          contents: [_content('a', 'a1')],
+          isFallback: true,
+        ),
+      );
+      expect(find.text('Showing initial recommendations'), findsOneWidget);
+      expect(find.textContaining('Menampilkan'), findsNothing);
+
+      await pumpList(
+        tester,
+        CombinedHomeState(
+          status: CombinedHomeStatus.loaded,
+          contents: [_content('mangadex', 'm1')],
+          isFallback: true,
+          fallbackSourceId: 'mangadex',
+        ),
+        locale: const Locale('id'),
+      );
+      expect(
+        find.text('Belum ada riwayat — menampilkan mangadex'),
+        findsOneWidget,
+      );
+    });
+
+    testWidgets('fallback with source id localized (en)', (tester) async {
+      await pumpList(
+        tester,
+        CombinedHomeState(
+          status: CombinedHomeStatus.loaded,
+          contents: [_content('mangadex', 'm1')],
+          isFallback: true,
+          fallbackSourceId: 'mangadex',
+        ),
+      );
+      expect(find.text('No history yet — showing mangadex'), findsOneWidget);
+      expect(find.textContaining('Belum ada riwayat'), findsNothing);
+    });
+
+    testWidgets('error and empty states localized', (tester) async {
+      await pumpList(
+        tester,
+        const CombinedHomeState(status: CombinedHomeStatus.error),
+      );
+      expect(find.textContaining('load the Semua feed'), findsOneWidget);
+      expect(find.text('Try again'), findsOneWidget);
+      expect(find.text('Coba lagi'), findsNothing);
+
+      await pumpList(
+        tester,
+        const CombinedHomeState(status: CombinedHomeStatus.loaded),
+      );
+      expect(find.text('No content in the Semua feed yet'), findsOneWidget);
+    });
+
+    testWidgets('card is V1: footer below stage, verbatim source pill, '
+        'localized type pill at labelSmall', (tester) async {
+      var tapped = 0;
+      final content = _content(
+        'mangadex',
+        'm1',
+      ).copyWith(contentType: ContentType.manga);
+      await tester.pumpWidget(
+        MaterialApp(
+          localizationsDelegates: const [
+            AppLocalizations.delegate,
+            GlobalMaterialLocalizations.delegate,
+            GlobalWidgetsLocalizations.delegate,
+            GlobalCupertinoLocalizations.delegate,
+          ],
+          supportedLocales: const [Locale('en')],
+          home: Scaffold(
+            body: Center(
+              child: SizedBox(
+                width: 160,
+                height: 235,
+                child: CombinedHomeGridCard(
+                  content: content,
+                  onTap: () => tapped++,
+                ),
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.pump();
+      final stage = find.byKey(const Key('combinedForegroundStage'));
+      final footer = find.byKey(const Key('combinedFooter'));
+      expect(stage, findsOneWidget);
+      expect(footer, findsOneWidget);
+      expect(
+        tester.getRect(stage).bottom,
+        lessThanOrEqualTo(tester.getRect(footer).top),
+      );
+      expect(find.text('mangadex'), findsOneWidget);
+      final typePill = tester.widget<Text>(find.text('Manga'));
+      expect(typePill.style?.fontSize, 11);
+      await tester.tap(find.text('title-m1'));
+      await tester.pump();
+      expect(tapped, 1);
+      expect(tester.takeException(), isNull);
     });
   });
 }

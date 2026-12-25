@@ -1,5 +1,6 @@
 import 'package:material_ui/material_ui.dart';
 import 'package:nhasixapp/core/constants/design_tokens.dart';
+import 'package:nhasixapp/core/constants/text_style_const.dart';
 import 'package:nhasixapp/domain/entities/recommendation.dart';
 import 'package:nhasixapp/l10n/app_localizations.dart';
 import 'package:nhasixapp/presentation/widgets/recommendation_card.dart';
@@ -216,31 +217,47 @@ class RecommendationRow extends StatelessWidget {
         Padding(
           padding: EdgeInsets.symmetric(horizontal: horizontalPadding),
           child: Container(
+            key: const Key('recommendedColdStartBanner'),
             width: double.infinity,
-            padding: const EdgeInsets.all(16),
-            decoration: BoxDecoration(
-              color: theme.colorScheme.surfaceContainerHighest.withValues(
-                alpha: 0.4,
-              ),
-              borderRadius: BorderRadius.circular(DesignTokens.radiusLg),
+            // Vertical padding stays tight (spaceXs) so the 48dp
+            // Browse target fits inside the ≤64dp banner budget.
+            padding: const EdgeInsets.symmetric(
+              horizontal: DesignTokens.spaceLg,
+              vertical: DesignTokens.spaceXs,
             ),
-            child: Column(
+            decoration: BoxDecoration(
+              color: theme.colorScheme.surfaceContainerLow,
+              borderRadius: BorderRadius.circular(DesignTokens.radiusLg),
+              border: Border.all(color: theme.colorScheme.outlineVariant),
+            ),
+            child: Row(
               children: [
                 Icon(
                   Icons.auto_awesome_outlined,
-                  size: 32,
+                  size: DesignTokens.spaceLg + DesignTokens.spaceXs,
                   color: theme.colorScheme.primary,
                 ),
-                const SizedBox(height: 8),
-                Text(
-                  l10n.recommendedColdStart,
-                  textAlign: TextAlign.center,
-                  style: theme.textTheme.bodyMedium,
+                const SizedBox(width: DesignTokens.spaceSm),
+                Expanded(
+                  child: Text(
+                    l10n.recommendedColdStart,
+                    style: TextStyleConst.bodySmall.copyWith(
+                      color: theme.colorScheme.onSurface,
+                    ),
+                    maxLines: 2,
+                    overflow: TextOverflow.ellipsis,
+                  ),
                 ),
                 if (onBrowse != null) ...[
-                  const SizedBox(height: 8),
+                  const SizedBox(width: DesignTokens.spaceSm),
                   TextButton(
                     onPressed: onBrowse,
+                    style: TextButton.styleFrom(
+                      minimumSize: const Size(0, DesignTokens.space3xl),
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: DesignTokens.spaceSm,
+                      ),
+                    ),
                     child: Text(l10n.recommendedBrowse),
                   ),
                 ],

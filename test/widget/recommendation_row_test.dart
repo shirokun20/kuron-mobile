@@ -43,6 +43,8 @@ Recommendation _rec(String id, {String relation = 'read'}) {
   );
 }
 
+void _noop(Recommendation _) {}
+
 Widget _harness(Widget child) {
   return MaterialApp(
     localizationsDelegates: const [
@@ -122,6 +124,68 @@ void main() {
         findsOneWidget,
       );
       expect(find.text('Browse content'), findsOneWidget);
+    });
+
+    testWidgets('cold start is compact single-row banner ≤64dp', (
+      tester,
+    ) async {
+      tester.view.physicalSize = const Size(360, 640);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.reset);
+      await tester.pumpWidget(
+        _harness(
+          RecommendationRow(
+            title: 'Recommended for You',
+            items: const [],
+            isLoading: false,
+            isColdStart: true,
+            onTap: (_) {},
+            onBrowse: () {},
+          ),
+        ),
+      );
+      final banner = find.byKey(const Key('recommendedColdStartBanner'));
+      expect(banner, findsOneWidget);
+      expect(tester.getSize(banner).height, lessThanOrEqualTo(64));
+      expect(find.byType(TextButton), findsOneWidget);
+      expect(
+        tester.getSize(find.byType(TextButton)).height,
+        greaterThanOrEqualTo(48),
+      );
+      expect(tester.takeException(), isNull);
+    });
+
+    testWidgets('cold start without onBrowse hides action, no overflow 1.5x', (
+      tester,
+    ) async {
+      tester.view.physicalSize = const Size(320, 640);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.reset);
+      await tester.pumpWidget(
+        MaterialApp(
+          localizationsDelegates: const [
+            AppLocalizations.delegate,
+            GlobalMaterialLocalizations.delegate,
+            GlobalWidgetsLocalizations.delegate,
+            GlobalCupertinoLocalizations.delegate,
+          ],
+          supportedLocales: const [Locale('en')],
+          home: MediaQuery(
+            data: const MediaQueryData(textScaler: TextScaler.linear(1.5)),
+            child: const Scaffold(
+              body: RecommendationRow(
+                title: 'Recommended for You',
+                items: [],
+                isLoading: false,
+                isColdStart: true,
+                onTap: _noop,
+              ),
+            ),
+          ),
+        ),
+      );
+      expect(find.byType(TextButton), findsNothing);
+      expect(tester.takeException(), isNull);
     });
 
     testWidgets('populated shows cards with reason badges', (tester) async {

@@ -2926,6 +2926,24 @@
   "sortDirectionZA": "Z - A",
   "sortNewToOld": "New to Old",
   "sortNewest": "Newest",
+  "combinedHomeFallbackInitial": "Showing initial recommendations",
+  "combinedHomeFallbackSource": "No history yet — showing {sourceId}",
+  "@combinedHomeFallbackSource": {
+    "placeholders": {
+      "sourceId": {
+        "type": "String"
+      }
+    }
+  },
+  "combinedHomeLoadFailed": "Couldn't load the Semua feed",
+  "combinedHomeRetry": "Try again",
+  "combinedHomeEmpty": "No content in the Semua feed yet",
+  "typeManga": "Manga",
+  "typeManhwa": "Manhwa",
+  "typeManhua": "Manhua",
+  "typeDoujinshi": "Doujinshi",
+  "typeArtistCg": "Artist CG",
+  "typeGameCg": "Game CG",
   "sortOldToNew": "Old to New",
   "sortOldest": "Oldest",
   "sortOptions": "Sort Options",

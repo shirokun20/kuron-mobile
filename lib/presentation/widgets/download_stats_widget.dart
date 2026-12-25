@@ -6,231 +6,156 @@ import '../../core/constants/design_tokens.dart';
 import '../../l10n/app_localizations.dart';
 import '../downloads/state/download_bloc.dart';
 
-// Widget for displaying download statistics and overall progress
+// Conditional single-line summary strip (Item #232 Part B): renders
+// only what is actionable — active progress/speed, idle total size,
+// tappable failed count — and vanishes when there is nothing to say.
 class DownloadStatsWidget extends StatelessWidget {
-  const DownloadStatsWidget({super.key, required this.state});
+  const DownloadStatsWidget({
+    super.key,
+    required this.state,
+    this.onShowFailed,
+  });
 
   final DownloadLoaded state;
+  final VoidCallback? onShowFailed;
 
   @override
   Widget build(BuildContext context) {
+    final cs = Theme.of(context).colorScheme;
+    final l10n = AppLocalizations.of(context)!;
+
+    if (state.downloads.isEmpty && !state.isProcessing) {
+      return const SizedBox.shrink();
+    }
+
+    // onSurface (not onSurfaceVariant): variant is 4.26:1 on the
+    // light surface — below AA for this text size.
+    final segmentStyle = TextStyleConst.bodySmall.copyWith(color: cs.onSurface);
+    final aaError = cs.brightness == Brightness.light
+        ? Color.alphaBlend(Colors.black.withValues(alpha: 0.3), cs.error)
+        : Color.alphaBlend(Colors.white.withValues(alpha: 0.25), cs.error);
+
+    if (state.isProcessing) {
+      return Padding(
+        padding: const EdgeInsets.symmetric(
+          horizontal: DesignTokens.spaceLg,
+          vertical: DesignTokens.spaceSm,
+        ),
+        child: Row(
+          children: [
+            SizedBox(
+              width: DesignTokens.spaceLg,
+              height: DesignTokens.spaceLg,
+              child: CircularProgressIndicator(
+                strokeWidth: DesignTokens.spaceXs / 2,
+                valueColor: AlwaysStoppedAnimation<Color>(cs.primary),
+              ),
+            ),
+            const SizedBox(width: DesignTokens.spaceSm),
+            Flexible(
+              child: Text(
+                state is DownloadProcessing
+                    ? (state as DownloadProcessing).operation
+                    : l10n.processing,
+                style: segmentStyle,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+              ),
+            ),
+          ],
+        ),
+      );
+    }
+
     final activeDownloads = state.downloads
         .where((d) => d.state == DownloadState.downloading)
-        .toList();
-    final completedDownloads = state.downloads
-        .where((d) => d.state == DownloadState.completed)
-        .toList();
-    final queuedDownloads = state.downloads
-        .where((d) => d.state == DownloadState.queued)
         .toList();
     final failedDownloads = state.downloads
         .where((d) => d.state == DownloadState.failed)
         .toList();
-    final totalProgress = _calcTotalProgress(activeDownloads);
     final totalSpeed = activeDownloads.fold<double>(0, (s, d) => s + d.speed);
     final totalSize = state.downloads.fold<int>(0, (s, d) => s + d.fileSize);
 
-    return Container(
-      margin: const EdgeInsets.all(16),
-      padding: const EdgeInsets.all(16),
-      decoration: BoxDecoration(
-        color: Theme.of(context).colorScheme.surface,
-        borderRadius: BorderRadius.circular(DesignTokens.radiusLg),
-        border: Border.all(
-          color: Theme.of(context).colorScheme.outline.withValues(alpha: 0.3),
-          width: 1,
-        ),
+    // Labels flex+ellipsis; values are intrinsic (never ellipsized)
+    // so percent/speed stay readable in the mixed active+failed
+    // state at 360dp + 1.5x.
+    Widget label(String text) => Flexible(
+      child: Text(
+        text,
+        style: segmentStyle,
+        maxLines: 1,
+        overflow: TextOverflow.ellipsis,
       ),
-      child: Column(
-        children: [
-          if (activeDownloads.isNotEmpty) ...[
-            Row(
-              children: [
-                Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text(
-                        AppLocalizations.of(context)!.overallProgress,
-                        style: TextStyleConst.headingSmall.copyWith(
-                          color: Theme.of(context).colorScheme.onSurface,
-                        ),
-                      ),
-                      const SizedBox(height: 8),
-                      LinearProgressIndicator(
-                        value: totalProgress,
-                        backgroundColor: Theme.of(context).colorScheme.onSurface
-                            .withValues(alpha: 0.1),
-                        valueColor: AlwaysStoppedAnimation<Color>(
-                          Theme.of(context).colorScheme.primary,
-                        ),
-                        minHeight: 8,
-                      ),
-                    ],
+    );
+    Widget value(String text) =>
+        Text(text, style: segmentStyle, maxLines: 1, softWrap: false);
+    Widget sep() => Text(' · ', style: segmentStyle, maxLines: 1);
+
+    final children = <Widget>[];
+    if (activeDownloads.isNotEmpty) {
+      final pct = (_calcTotalProgress(activeDownloads) * 100).toInt();
+      children.add(label(l10n.overallProgress));
+      children.add(sep());
+      children.add(value('$pct%'));
+      children.add(sep());
+      children.add(label('${l10n.speed}:'));
+      // Always shown while active, even at 0 B/s (stall honesty).
+      children.add(value(_formatSpeed(totalSpeed)));
+    } else {
+      children.add(label('${l10n.download}:'));
+      children.add(value(_formatSize(totalSize)));
+    }
+
+    if (failedDownloads.isNotEmpty) {
+      final n = failedDownloads.length;
+      final failedText = l10n.downloadsFailed(n, n == 1 ? '' : 's');
+      final failedStyle = TextStyleConst.bodySmall.copyWith(color: aaError);
+      children.add(Text(' · ', style: segmentStyle, maxLines: 1));
+      if (onShowFailed != null) {
+        children.add(
+          Flexible(
+            child: Tooltip(
+              message: failedText,
+              child: InkWell(
+                onTap: onShowFailed,
+                borderRadius: BorderRadius.circular(DesignTokens.radiusSm),
+                child: ConstrainedBox(
+                  constraints: const BoxConstraints(
+                    minHeight: DesignTokens.space3xl,
+                  ),
+                  child: Center(
+                    child: Text(
+                      failedText,
+                      style: failedStyle,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                    ),
                   ),
                 ),
-                const SizedBox(width: 16),
-                Text(
-                  '${(totalProgress * 100).toInt()}%',
-                  style: TextStyleConst.headingLarge.copyWith(
-                    color: Theme.of(context).colorScheme.primary,
-                  ),
-                ),
-              ],
+              ),
             ),
-            const SizedBox(height: 16),
-          ],
-          Row(
-            children: [
-              Expanded(
-                child: _buildStatCard(
-                  context: context,
-                  icon: Icons.download,
-                  label: AppLocalizations.of(context)!.total,
-                  value: state.downloads.length.toString(),
-                  color: Theme.of(context).colorScheme.onSurface,
-                ),
-              ),
-              const SizedBox(width: 8),
-              Expanded(
-                child: _buildStatCard(
-                  context: context,
-                  icon: Icons.downloading,
-                  label: AppLocalizations.of(context)!.active,
-                  value: activeDownloads.length.toString(),
-                  color: Theme.of(context).colorScheme.primary,
-                ),
-              ),
-              const SizedBox(width: 8),
-              Expanded(
-                child: _buildStatCard(
-                  context: context,
-                  icon: Icons.schedule,
-                  label: AppLocalizations.of(context)!.queued,
-                  value: queuedDownloads.length.toString(),
-                  color: Theme.of(context).colorScheme.tertiary,
-                ),
-              ),
-              const SizedBox(width: 8),
-              Expanded(
-                child: _buildStatCard(
-                  context: context,
-                  icon: Icons.check_circle,
-                  label: AppLocalizations.of(context)!.done,
-                  value: completedDownloads.length.toString(),
-                  color: Theme.of(context).colorScheme.secondary,
-                ),
-              ),
-            ],
           ),
-          if (activeDownloads.isNotEmpty || totalSize > 0) ...[
-            const SizedBox(height: 16),
-            Row(
-              children: [
-                if (totalSpeed > 0) ...[
-                  Expanded(
-                    child: _buildInfoRow(
-                      context: context,
-                      icon: Icons.speed,
-                      label: AppLocalizations.of(context)!.speed,
-                      value: _formatSpeed(totalSpeed),
-                    ),
-                  ),
-                ],
-                if (totalSize > 0) ...[
-                  if (totalSpeed > 0) const SizedBox(width: 16),
-                  Expanded(
-                    child: _buildInfoRow(
-                      context: context,
-                      icon: Icons.storage,
-                      label: AppLocalizations.of(context)!.download,
-                      value: _formatSize(totalSize),
-                    ),
-                  ),
-                ],
-              ],
+        );
+      } else {
+        children.add(
+          Flexible(
+            child: Text(
+              failedText,
+              style: failedStyle,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
             ),
-          ],
-          if (failedDownloads.isNotEmpty) ...[
-            const SizedBox(height: 16),
-            Container(
-              padding: const EdgeInsets.all(12),
-              decoration: BoxDecoration(
-                color: Theme.of(context).colorScheme.error
-                    .withValues(alpha: 0.1),
-                borderRadius: BorderRadius.circular(DesignTokens.radiusMd),
-                border: Border.all(
-                  color: Theme.of(context).colorScheme.error
-                      .withValues(alpha: 0.3),
-                  width: 1,
-                ),
-              ),
-              child: Row(
-                children: [
-                  Icon(
-                    Icons.error_outline,
-                    color: Theme.of(context).colorScheme.error,
-                    size: 20,
-                  ),
-                  const SizedBox(width: 8),
-                  Expanded(
-                    child: Text(
-                      AppLocalizations.of(context)!.downloadsFailed(
-                        failedDownloads.length,
-                        failedDownloads.length == 1 ? '' : 's',
-                      ),
-                      style: TextStyleConst.bodyMedium.copyWith(
-                        color: Theme.of(context).colorScheme.error,
-                      ),
-                    ),
-                  ),
-                  TextButton(
-                    onPressed: () {},
-                    style: TextButton.styleFrom(
-                      foregroundColor: Theme.of(context).colorScheme.error,
-                      padding: const EdgeInsets.symmetric(horizontal: 8),
-                      minimumSize: const Size(0, 32),
-                    ),
-                    child: Text(
-                      AppLocalizations.of(context)!.view,
-                      style: TextStyleConst.labelLarge.copyWith(
-                        color: Theme.of(context).colorScheme.error,
-                      ),
-                    ),
-                  ),
-                ],
-              ),
-            ),
-          ],
-          if (state.isProcessing) ...[
-            const SizedBox(height: 16),
-            Row(
-              children: [
-                SizedBox(
-                  width: 16,
-                  height: 16,
-                  child: CircularProgressIndicator(
-                    strokeWidth: 2,
-                    valueColor: AlwaysStoppedAnimation<Color>(
-                      Theme.of(context).colorScheme.primary,
-                    ),
-                  ),
-                ),
-                const SizedBox(width: 8),
-                Text(
-                  state is DownloadProcessing
-                      ? (state as DownloadProcessing).operation
-                      : AppLocalizations.of(context)!.processing,
-                  style: TextStyleConst.bodySmall.copyWith(
-                    color: Theme.of(context).colorScheme.onSurface
-                        .withValues(alpha: 0.7),
-                  ),
-                ),
-              ],
-            ),
-          ],
-        ],
+          ),
+        );
+      }
+    }
+
+    return Padding(
+      padding: const EdgeInsets.symmetric(
+        horizontal: DesignTokens.spaceLg,
+        vertical: DesignTokens.spaceSm,
       ),
+      child: Row(children: children),
     );
   }
 
@@ -263,69 +188,5 @@ class DownloadStatsWidget extends StatelessWidget {
       i++;
     }
     return '${v.toStringAsFixed(1)} ${units[i]}';
-  }
-
-  Widget _buildStatCard({
-    required BuildContext context,
-    required IconData icon,
-    required String label,
-    required String value,
-    required Color color,
-  }) {
-    return Container(
-      padding: const EdgeInsets.all(12),
-      decoration: BoxDecoration(
-        color: color.withValues(alpha: 0.1),
-        borderRadius: BorderRadius.circular(DesignTokens.radiusMd),
-        border: Border.all(color: color.withValues(alpha: 0.2), width: 1),
-      ),
-      child: Column(
-        children: [
-          Icon(icon, color: color, size: 20),
-          const SizedBox(height: 4),
-          Text(
-            value,
-            style: TextStyleConst.headingMedium.copyWith(color: color),
-          ),
-          Text(
-            label,
-            style: TextStyleConst.bodySmall.copyWith(
-              color: color.withValues(alpha: 0.8),
-            ),
-          ),
-        ],
-      ),
-    );
-  }
-
-  Widget _buildInfoRow({
-    required BuildContext context,
-    required IconData icon,
-    required String label,
-    required String value,
-  }) {
-    return Row(
-      children: [
-        Icon(
-          icon,
-          size: 16,
-          color: Theme.of(context).colorScheme.onSurface.withValues(alpha: 0.6),
-        ),
-        const SizedBox(width: 8),
-        Text(
-          '$label: ',
-          style: TextStyleConst.bodySmall.copyWith(
-            color: Theme.of(context).colorScheme.onSurface
-                .withValues(alpha: 0.7),
-          ),
-        ),
-        Text(
-          value,
-          style: TextStyleConst.bodyMedium.copyWith(
-            color: Theme.of(context).colorScheme.onSurface,
-          ),
-        ),
-      ],
-    );
   }
 }
