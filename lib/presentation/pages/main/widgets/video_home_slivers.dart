@@ -214,8 +214,9 @@ class VideoHomeSlivers extends StatelessWidget {
     final isWide =
         MediaQuery.sizeOf(context).width >
         ResponsiveGridDelegate.wideBreakpoint;
+    // Tube: 8/7 cell = true 16:9 stage band + footer row (MainGridCard).
     final cardAspectRatio = videoLayout == SourceVideoLayout.tube
-        ? 16 / 9
+        ? 8 / 7
         : 2 / 3;
 
     return SliverMainAxisGroup(
@@ -478,7 +479,10 @@ class _WatchSpotlightCard extends StatelessWidget {
       ),
       child: LayoutBuilder(
         builder: (context, constraints) {
-          final stageWidth = constraints.maxWidth >= 600
+          final isNarrow = constraints.maxWidth < 420;
+          final stageWidth = videoLayout == SourceVideoLayout.tube
+              ? DesignTokens.space3xl * 2 + DesignTokens.spaceXl * 2
+              : constraints.maxWidth >= 600
               ? DesignTokens.space3xl * 2 + DesignTokens.spaceXl
               : DesignTokens.space3xl * 2;
           return Container(
@@ -524,128 +528,251 @@ class _WatchSpotlightCard extends StatelessWidget {
                         constraints: const BoxConstraints(
                           minHeight: DesignTokens.space3xl * 2,
                         ),
-                        child: IntrinsicHeight(
-                          child: Row(
-                            crossAxisAlignment: CrossAxisAlignment.stretch,
-                            children: [
-                              SizedBox(
-                                width: stageWidth,
-                                child: AspectRatio(
-                                  aspectRatio: 2 / 3,
-                                  child: Padding(
-                                    padding: const EdgeInsets.all(
-                                      DesignTokens.spaceSm,
+                        child: isNarrow
+                            ? Column(
+                                key: const Key('watchSpotlightNarrowBanner'),
+                                crossAxisAlignment: CrossAxisAlignment.stretch,
+                                children: [
+                                  AspectRatio(
+                                    aspectRatio:
+                                        videoLayout == SourceVideoLayout.tube
+                                        ? 16 / 9
+                                        : 16 / 10,
+                                    child: Padding(
+                                      key: const Key(
+                                        'watchSpotlightForegroundStage',
+                                      ),
+                                      padding: const EdgeInsets.all(
+                                        DesignTokens.spaceSm,
+                                      ),
+                                      child: Center(child: foreground),
                                     ),
-                                    child: Center(child: foreground),
                                   ),
-                                ),
-                              ),
-                              Expanded(
-                                child: Padding(
-                                  padding: const EdgeInsets.all(
-                                    DesignTokens.spaceMd,
-                                  ),
-                                  child: Column(
-                                    mainAxisSize: MainAxisSize.min,
-                                    crossAxisAlignment:
-                                        CrossAxisAlignment.start,
-                                    children: [
-                                      DecoratedBox(
-                                        decoration: BoxDecoration(
-                                          // Black pill: white text clears
-                                          // AA over any artwork/scrim mix.
-                                          color: Colors.black.withValues(
-                                            alpha: 0.72,
+                                  Padding(
+                                    padding: const EdgeInsets.all(
+                                      DesignTokens.spaceMd,
+                                    ),
+                                    child: Column(
+                                      mainAxisSize: MainAxisSize.min,
+                                      crossAxisAlignment:
+                                          CrossAxisAlignment.start,
+                                      children: [
+                                        DecoratedBox(
+                                          decoration: BoxDecoration(
+                                            color: Colors.black.withValues(
+                                              alpha: 0.72,
+                                            ),
+                                            borderRadius: BorderRadius.circular(
+                                              DesignTokens.radiusFull,
+                                            ),
                                           ),
-                                          borderRadius: BorderRadius.circular(
-                                            DesignTokens.radiusFull,
+                                          child: Padding(
+                                            padding: const EdgeInsets.symmetric(
+                                              horizontal: DesignTokens.spaceSm,
+                                              vertical: DesignTokens.spaceXs,
+                                            ),
+                                            child: Text(
+                                              sourceLabel,
+                                              style: TextStyleConst.labelSmall
+                                                  .copyWith(
+                                                    color: Colors.white,
+                                                  ),
+                                              maxLines: 1,
+                                              overflow: TextOverflow.ellipsis,
+                                            ),
                                           ),
                                         ),
-                                        child: Padding(
-                                          padding: const EdgeInsets.symmetric(
-                                            horizontal: DesignTokens.spaceSm,
-                                            vertical: DesignTokens.spaceXs,
-                                          ),
-                                          child: Text(
-                                            sourceLabel,
-                                            style: TextStyleConst.labelSmall
-                                                .copyWith(color: Colors.white),
-                                            maxLines: 1,
-                                            overflow: TextOverflow.ellipsis,
-                                          ),
-                                        ),
-                                      ),
-                                      const SizedBox(
-                                        height: DesignTokens.spaceSm,
-                                      ),
-                                      Text(
-                                        content.getDisplayTitle(),
-                                        style: TextStyleConst.titleMedium
-                                            .copyWith(color: Colors.white),
-                                        maxLines: 2,
-                                        overflow: TextOverflow.ellipsis,
-                                      ),
-                                      if (content.subTitle != null &&
-                                          content.subTitle!
-                                              .trim()
-                                              .isNotEmpty) ...[
                                         const SizedBox(
-                                          height: DesignTokens.spaceXs,
+                                          height: DesignTokens.spaceSm,
                                         ),
                                         Text(
-                                          content.subTitle!,
-                                          style: TextStyleConst.bodySmall
-                                              .copyWith(
-                                                color: Colors.white.withValues(
-                                                  alpha: 0.7,
-                                                ),
-                                              ),
-                                          maxLines: 1,
+                                          content.getDisplayTitle(),
+                                          style: TextStyleConst.titleMedium
+                                              .copyWith(color: Colors.white),
+                                          maxLines: 2,
                                           overflow: TextOverflow.ellipsis,
                                         ),
-                                      ],
-                                      const SizedBox(
-                                        height: DesignTokens.spaceSm,
-                                      ),
-                                      Row(
-                                        children: [
-                                          Expanded(
-                                            child: FilledButton.icon(
-                                              onPressed: onWatchNowTap,
-                                              style: FilledButton.styleFrom(
+                                        const SizedBox(
+                                          height: DesignTokens.spaceSm,
+                                        ),
+                                        Row(
+                                          children: [
+                                            Expanded(
+                                              child: FilledButton.icon(
+                                                onPressed: onWatchNowTap,
+                                                style: FilledButton.styleFrom(
+                                                  minimumSize: const Size(
+                                                    0,
+                                                    DesignTokens.space3xl,
+                                                  ),
+                                                ),
+                                                icon: const Icon(
+                                                  Icons.play_arrow_rounded,
+                                                ),
+                                                label: Text(l10n.watchNow),
+                                              ),
+                                            ),
+                                            const SizedBox(
+                                              width: DesignTokens.spaceSm,
+                                            ),
+                                            TextButton(
+                                              onPressed: onDetailsTap,
+                                              style: TextButton.styleFrom(
                                                 minimumSize: const Size(
                                                   0,
                                                   DesignTokens.space3xl,
                                                 ),
                                               ),
-                                              icon: const Icon(
-                                                Icons.play_arrow_rounded,
-                                              ),
-                                              label: Text(l10n.watchNow),
+                                              child: Text(l10n.details),
                                             ),
-                                          ),
-                                          const SizedBox(
-                                            width: DesignTokens.spaceSm,
-                                          ),
-                                          TextButton(
-                                            onPressed: onDetailsTap,
-                                            style: TextButton.styleFrom(
-                                              minimumSize: const Size(
-                                                0,
-                                                DesignTokens.space3xl,
-                                              ),
-                                            ),
-                                            child: Text(l10n.details),
-                                          ),
-                                        ],
-                                      ),
-                                    ],
+                                          ],
+                                        ),
+                                      ],
+                                    ),
                                   ),
+                                ],
+                              )
+                            : IntrinsicHeight(
+                                child: Row(
+                                  crossAxisAlignment:
+                                      CrossAxisAlignment.stretch,
+                                  children: [
+                                    SizedBox(
+                                      width: stageWidth,
+                                      child: AspectRatio(
+                                        aspectRatio:
+                                            videoLayout ==
+                                                SourceVideoLayout.tube
+                                            ? 16 / 9
+                                            : 2 / 3,
+                                        child: Padding(
+                                          padding: const EdgeInsets.all(
+                                            DesignTokens.spaceSm,
+                                          ),
+                                          child: Center(child: foreground),
+                                        ),
+                                      ),
+                                    ),
+                                    Expanded(
+                                      child: Padding(
+                                        padding: const EdgeInsets.all(
+                                          DesignTokens.spaceMd,
+                                        ),
+                                        child: Column(
+                                          mainAxisSize: MainAxisSize.min,
+                                          crossAxisAlignment:
+                                              CrossAxisAlignment.start,
+                                          children: [
+                                            DecoratedBox(
+                                              decoration: BoxDecoration(
+                                                // Black pill: white text clears
+                                                // AA over any artwork/scrim mix.
+                                                color: Colors.black.withValues(
+                                                  alpha: 0.72,
+                                                ),
+                                                borderRadius:
+                                                    BorderRadius.circular(
+                                                      DesignTokens.radiusFull,
+                                                    ),
+                                              ),
+                                              child: Padding(
+                                                padding:
+                                                    const EdgeInsets.symmetric(
+                                                      horizontal:
+                                                          DesignTokens.spaceSm,
+                                                      vertical:
+                                                          DesignTokens.spaceXs,
+                                                    ),
+                                                child: Text(
+                                                  sourceLabel,
+                                                  style: TextStyleConst
+                                                      .labelSmall
+                                                      .copyWith(
+                                                        color: Colors.white,
+                                                      ),
+                                                  maxLines: 1,
+                                                  overflow:
+                                                      TextOverflow.ellipsis,
+                                                ),
+                                              ),
+                                            ),
+                                            const SizedBox(
+                                              height: DesignTokens.spaceSm,
+                                            ),
+                                            Text(
+                                              content.getDisplayTitle(),
+                                              style: TextStyleConst.titleMedium
+                                                  .copyWith(
+                                                    color: Colors.white,
+                                                  ),
+                                              maxLines: 2,
+                                              overflow: TextOverflow.ellipsis,
+                                            ),
+                                            if (content.subTitle != null &&
+                                                content.subTitle!
+                                                    .trim()
+                                                    .isNotEmpty) ...[
+                                              const SizedBox(
+                                                height: DesignTokens.spaceXs,
+                                              ),
+                                              Text(
+                                                content.subTitle!,
+                                                style: TextStyleConst.bodySmall
+                                                    .copyWith(
+                                                      color: Colors.white
+                                                          .withValues(
+                                                            alpha: 0.7,
+                                                          ),
+                                                    ),
+                                                maxLines: 1,
+                                                overflow: TextOverflow.ellipsis,
+                                              ),
+                                            ],
+                                            const SizedBox(
+                                              height: DesignTokens.spaceSm,
+                                            ),
+                                            Row(
+                                              children: [
+                                                Expanded(
+                                                  child: FilledButton.icon(
+                                                    onPressed: onWatchNowTap,
+                                                    style:
+                                                        FilledButton.styleFrom(
+                                                          minimumSize:
+                                                              const Size(
+                                                                0,
+                                                                DesignTokens
+                                                                    .space3xl,
+                                                              ),
+                                                        ),
+                                                    icon: const Icon(
+                                                      Icons.play_arrow_rounded,
+                                                    ),
+                                                    label: Text(l10n.watchNow),
+                                                  ),
+                                                ),
+                                                const SizedBox(
+                                                  width: DesignTokens.spaceSm,
+                                                ),
+                                                TextButton(
+                                                  onPressed: onDetailsTap,
+                                                  style: TextButton.styleFrom(
+                                                    minimumSize: const Size(
+                                                      0,
+                                                      DesignTokens.space3xl,
+                                                    ),
+                                                  ),
+                                                  child: Text(l10n.details),
+                                                ),
+                                              ],
+                                            ),
+                                          ],
+                                        ),
+                                      ),
+                                    ),
+                                  ],
                                 ),
                               ),
-                            ],
-                          ),
-                        ),
                       ),
                     ],
                   ),

@@ -62,6 +62,7 @@ void main() {
     bool isBlacklisted = false,
     SourceVideoLayout videoLayout = SourceVideoLayout.none,
     double textScale = 1.0,
+    double width = 168,
   }) async {
     tester.view.physicalSize = const Size(360, 640);
     tester.view.devicePixelRatio = 1.0;
@@ -82,7 +83,7 @@ void main() {
             child: Scaffold(
               body: Center(
                 child: SizedBox(
-                  width: 168,
+                  width: width,
                   child: MainGridCard(
                     content: content ?? _content(),
                     onTap: () {},
@@ -170,11 +171,50 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
-  testWidgets('tube layout keeps 16/9 and renders', (tester) async {
+  testWidgets('tube layout keeps 8/7 cell (16:9 stage + footer)', (
+    tester,
+  ) async {
     await pumpCard(tester, videoLayout: SourceVideoLayout.tube);
     expect(tester.takeException(), isNull);
     final size = tester.getSize(find.byType(MainGridCard));
     expect(size.width, closeTo(168, 1));
-    expect(size.height, closeTo(168 * 9 / 16, 2));
+    // 8/7 overall cell: true 16:9 stage band + footer row below it.
+    expect(size.height, closeTo(168 * 7 / 8, 2));
   });
+
+  // Reviewer pin: long language name at minimum grid width + 1.5x
+  // must not overflow the tube footer row/stage.
+  testWidgets('tube footer: long language at 120dp + 1.5x no overflow', (
+    tester,
+  ) async {
+    await pumpCard(
+      tester,
+      videoLayout: SourceVideoLayout.tube,
+      textScale: 1.5,
+      width: 120,
+      content: _content().copyWith(language: 'indonesian'),
+    );
+    expect(find.byKey(const Key('mainGridFooter')), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
+
+  // Postage-stamp regression pin (real-device defect): the tube
+  // foreground stage must be a generous 16:9 band, never the ~3.5:1
+  // sliver left by a 16/9-overall cell minus its footer.
+  for (final scale in [1.0, 1.5]) {
+    testWidgets('tube stage height >= 50% width at ${scale}x', (tester) async {
+      await pumpCard(
+        tester,
+        videoLayout: SourceVideoLayout.tube,
+        textScale: scale,
+      );
+      final stage = tester.getRect(
+        find.byKey(const Key('mainGridForegroundStage')),
+      );
+      final footer = tester.getRect(find.byKey(const Key('mainGridFooter')));
+      expect(stage.height, greaterThanOrEqualTo(stage.width * 0.50));
+      expect(stage.bottom, lessThanOrEqualTo(footer.top));
+      expect(tester.takeException(), isNull);
+    });
+  }
 }

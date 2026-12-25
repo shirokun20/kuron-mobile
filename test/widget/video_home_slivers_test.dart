@@ -461,7 +461,8 @@ void main() {
       }
       expect(tubeRects[4].top, greaterThan(tubeRects[0].top));
       final tubeRatio = tubeRects[0].width / tubeRects[0].height;
-      expect(tubeRatio, closeTo(16 / 9, 0.02));
+      // 8/7 cell: 16:9 stage band + footer row (postage-stamp fix).
+      expect(tubeRatio, closeTo(8 / 7, 0.02));
     });
   });
 
@@ -858,7 +859,7 @@ void main() {
         await tester.pumpWidget(
           buildVideoHomeHarness(
             tester: tester,
-            screenSize: const Size(400, 900),
+            screenSize: const Size(400, 1600),
             layout: SourceVideoLayout.poster,
             contents: [_videoItem('v1'), _videoItem('v2')],
             railsCubit: railsCubit,
@@ -892,7 +893,7 @@ void main() {
         await tester.pumpWidget(
           buildVideoHomeHarness(
             tester: tester,
-            screenSize: const Size(400, 900),
+            screenSize: const Size(400, 1600),
             layout: SourceVideoLayout.poster,
             contents: [_videoItem('v1'), _videoItem('v2')],
             railsCubit: railsCubit,
@@ -925,7 +926,7 @@ void main() {
         await tester.pumpWidget(
           buildVideoHomeHarness(
             tester: tester,
-            screenSize: const Size(400, 900),
+            screenSize: const Size(400, 1600),
             layout: SourceVideoLayout.poster,
             contents: [_videoItem('v1'), _videoItem('v2')],
             railsCubit: railsCubit,

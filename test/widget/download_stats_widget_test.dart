@@ -140,6 +140,30 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
+  // Real-device defect: idle strip rendered "Download:289.1 MB" with
+  // the value glued to the label. Pin a visible gap between them.
+  testWidgets('idle strip: space between "Download:" and size value', (
+    tester,
+  ) async {
+    await pumpStrip(
+      tester,
+      _loaded([
+        _status(
+          DownloadState.completed,
+          fileSize: (289.1 * 1024 * 1024).round(),
+          total: 20,
+        ),
+      ]),
+    );
+    final label = find.textContaining('Download:');
+    expect(label, findsOneWidget);
+    final value = find.textContaining('289');
+    expect(value, findsOneWidget);
+    final gap = tester.getRect(value).left - tester.getRect(label).right;
+    expect(gap, greaterThan(0));
+    expect(tester.takeException(), isNull);
+  });
+
   testWidgets('completed-only shows total size without speed or 0%', (
     tester,
   ) async {

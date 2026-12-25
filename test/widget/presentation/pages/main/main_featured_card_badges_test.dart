@@ -134,11 +134,11 @@ void main() {
     final offlineRect = tester.getRect(offline);
     final readRect = tester.getRect(read);
     final titleRect = tester.getRect(find.text('Both Title'));
-    // Stacked vertically, capped inside the 96dp stage, and clear
+    // Stacked vertically, capped inside the 128dp stage, and clear
     // of the info-column title even at 2x text scale.
     expect(offlineRect.bottom, lessThanOrEqualTo(readRect.top));
-    expect(offlineRect.right, lessThanOrEqualTo(96));
-    expect(readRect.right, lessThanOrEqualTo(96));
+    expect(offlineRect.right, lessThanOrEqualTo(128));
+    expect(readRect.right, lessThanOrEqualTo(128));
     expect(offlineRect.right, lessThanOrEqualTo(titleRect.left));
     expect(readRect.right, lessThanOrEqualTo(titleRect.left));
     expect(tester.takeException(), isNull);

@@ -139,9 +139,12 @@ class DownloadItemWidget extends StatelessWidget {
         isSelected: isSelected,
         onTap: onTap,
         child: Padding(
-          padding: const EdgeInsets.all(DesignTokens.spaceMd),
+          padding: const EdgeInsets.symmetric(
+            horizontal: DesignTokens.spaceMd,
+            vertical: DesignTokens.spaceSm,
+          ),
           child: Row(
-            crossAxisAlignment: CrossAxisAlignment.start,
+            crossAxisAlignment: CrossAxisAlignment.center,
             children: [
               if (isSelectionMode) ...[
                 KuronCheckbox(
@@ -154,14 +157,27 @@ class DownloadItemWidget extends StatelessWidget {
               ClipRRect(
                 borderRadius: BorderRadius.circular(DesignTokens.radiusMd),
                 child: SizedBox(
-                  width: DesignTokens.space3xl + DesignTokens.spaceLg,
-                  height: DesignTokens.space3xl * 2,
+                  // Landscape video thumb 96x54 (16:9); portrait cover
+                  // 64x84. Cover-fit fills the box (no floating contain
+                  // stamp in a tall void) and the shorter box keeps
+                  // completed cards compact.
+                  width: isVideoItem
+                      ? DesignTokens.space3xl * 2
+                      : DesignTokens.space3xl + DesignTokens.spaceLg,
+                  height: isVideoItem
+                      ? DesignTokens.space3xl * 2 * 9 / 16
+                      : DesignTokens.space3xl * 2 - DesignTokens.spaceMd,
                   child: hasCover
                       ? ProgressiveImageWidget(
                           networkUrl: coverUrl,
-                          width: DesignTokens.space3xl + DesignTokens.spaceLg,
-                          height: DesignTokens.space3xl * 2,
-                          fit: BoxFit.contain,
+                          width: isVideoItem
+                              ? DesignTokens.space3xl * 2
+                              : DesignTokens.space3xl + DesignTokens.spaceLg,
+                          height: isVideoItem
+                              ? DesignTokens.space3xl * 2 * 9 / 16
+                              : DesignTokens.space3xl * 2 -
+                                    DesignTokens.spaceMd,
+                          fit: BoxFit.cover,
                           borderRadius: BorderRadius.circular(
                             DesignTokens.radiusMd,
                           ),

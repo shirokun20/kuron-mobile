@@ -78,6 +78,8 @@ void main() {
     WidgetTester tester,
     DownloadStatus dl, {
     ThemeData? theme,
+    bool isVideoItem = false,
+    double textScale = 1.5,
   }) async {
     final actions = <String>[];
     tester.view.physicalSize = const Size(360, 640);
@@ -95,9 +97,13 @@ void main() {
         ],
         supportedLocales: const [Locale('en')],
         home: MediaQuery(
-          data: const MediaQueryData(textScaler: TextScaler.linear(1.5)),
+          data: MediaQueryData(textScaler: TextScaler.linear(textScale)),
           child: Scaffold(
-            body: DownloadItemWidget(download: dl, onAction: actions.add),
+            body: DownloadItemWidget(
+              download: dl,
+              onAction: actions.add,
+              isVideoItem: isVideoItem,
+            ),
           ),
         ),
       ),
@@ -106,7 +112,7 @@ void main() {
     return actions;
   }
 
-  testWidgets('downloading: contain thumb, bar+percent, pause 48dp, speed', (
+  testWidgets('downloading: cover thumb, bar+percent, pause 48dp, speed', (
     tester,
   ) async {
     final actions = await pumpItem(
@@ -116,7 +122,11 @@ void main() {
     final img = tester.widget<ProgressiveImageWidget>(
       find.byType(ProgressiveImageWidget),
     );
-    expect(img.fit, BoxFit.contain);
+    // Cover-fit fills the thumb box (no floating contain stamp);
+    // portrait downloads get the 64x84 box.
+    expect(img.fit, BoxFit.cover);
+    expect(img.width, 64);
+    expect(img.height, 84);
     expect(img.networkUrl, 'https://example.invalid/cover.jpg');
     expect(find.byType(LinearProgressIndicator), findsOneWidget);
     expect(find.text('50%'), findsOneWidget);
@@ -153,6 +163,38 @@ void main() {
     expect(find.byIcon(Icons.pause), findsNothing);
     expect(find.byIcon(Icons.play_arrow), findsNothing);
     expect(find.text('Queued'), findsWidgets);
+  });
+
+  testWidgets('completed portrait card is compact (height < 110dp)', (
+    tester,
+  ) async {
+    await pumpItem(
+      tester,
+      _dl(DownloadState.completed, downloaded: 20),
+      textScale: 1.0,
+    );
+    final size = tester.getSize(find.byType(DownloadItemWidget));
+    // 84 thumb + 16 vertical padding + 8 bottom margin + 2 border.
+    expect(size.height, lessThanOrEqualTo(110));
+    expect(find.byType(LinearProgressIndicator), findsNothing);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('video item thumb is 96x54 landscape', (tester) async {
+    await pumpItem(
+      tester,
+      _dl(DownloadState.completed, downloaded: 20),
+      isVideoItem: true,
+      textScale: 1.0,
+    );
+    final img = tester.widget<ProgressiveImageWidget>(
+      find.byType(ProgressiveImageWidget),
+    );
+    expect(img.width, 96);
+    expect(img.height, 54);
+    final size = tester.getSize(find.byType(DownloadItemWidget));
+    expect(size.height, lessThan(110));
+    expect(tester.takeException(), isNull);
   });
 
   testWidgets('completed: no bar, no check_circle, no action button', (

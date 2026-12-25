@@ -144,6 +144,145 @@ class _MainGridCardState extends State<MainGridCard> {
     );
   }
 
+  /// Footer band under the stage. Tube cards use a single compact row
+  /// (title + language + time): the 8/7 cell minus the 16:9 stage
+  /// leaves ~50dp at grid width, too little for the two-row poster
+  /// footer at 1.5x text scale (a two-row footer there was the
+  /// original postage-stamp cause).
+  Widget _footer({
+    required bool isTube,
+    required bool isVideo,
+    required String? timeLabel,
+  }) {
+    final metaStyle = TextStyleConst.caption.copyWith(
+      color: Colors.white.withValues(alpha: 0.7),
+    );
+    final metaIcon = Colors.white.withValues(alpha: 0.7);
+    Widget metaRow() => Row(
+      children: [
+        if (!isVideo && content.pageCount > 1) ...[
+          Icon(Icons.menu_book, size: DesignTokens.spaceMd, color: metaIcon),
+          const SizedBox(width: DesignTokens.spaceXs),
+          Text('${content.pageCount}', style: metaStyle),
+          const SizedBox(width: DesignTokens.spaceSm),
+        ],
+        if (content.language.isNotEmpty)
+          _LanguageFlag(language: content.language, service: _languageService),
+        if (timeLabel != null) ...[
+          const SizedBox(width: DesignTokens.spaceSm),
+          Icon(Icons.schedule, size: DesignTokens.spaceMd, color: metaIcon),
+          const SizedBox(width: DesignTokens.spaceXs),
+          Flexible(
+            child: Text(
+              timeLabel,
+              style: metaStyle,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+            ),
+          ),
+        ],
+      ],
+    );
+    return DecoratedBox(
+      key: const Key('mainGridFooter'),
+      decoration: BoxDecoration(
+        gradient: LinearGradient(
+          begin: Alignment.topCenter,
+          end: Alignment.bottomCenter,
+          colors: [
+            Colors.black.withValues(alpha: 0.65),
+            Colors.black.withValues(alpha: 0.90),
+            Colors.black.withValues(alpha: 0.97),
+          ],
+        ),
+      ),
+      child: Padding(
+        padding: const EdgeInsets.fromLTRB(
+          DesignTokens.spaceSm,
+          DesignTokens.spaceSm,
+          DesignTokens.spaceXs,
+          DesignTokens.spaceXs,
+        ),
+        child: isTube
+            ? LayoutBuilder(
+                builder: (context, constraints) {
+                  // Rail-width cells carry title+flag+time; grid-width
+                  // cells drop the time label instead of overflowing
+                  // (flag pill alone is ~110dp at test fonts).
+                  final showTime =
+                      constraints.maxWidth >= 220 && timeLabel != null;
+                  return Row(
+                    children: [
+                      Expanded(
+                        child: Text(
+                          content.getDisplayTitle(),
+                          style: TextStyleConst.label.copyWith(
+                            color: Colors.white,
+                          ),
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                        ),
+                      ),
+                      if (content.language.isNotEmpty) ...[
+                        const SizedBox(width: DesignTokens.spaceSm),
+                        Flexible(
+                          child: _LanguageFlag(
+                            language: content.language,
+                            service: _languageService,
+                          ),
+                        ),
+                      ],
+                      if (showTime) ...[
+                        const SizedBox(width: DesignTokens.spaceSm),
+                        Icon(
+                          Icons.schedule,
+                          size: DesignTokens.spaceMd,
+                          color: metaIcon,
+                        ),
+                        const SizedBox(width: DesignTokens.spaceXs),
+                        Flexible(
+                          child: Text(
+                            timeLabel,
+                            style: metaStyle,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                          ),
+                        ),
+                      ],
+                    ],
+                  );
+                },
+              )
+            : Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    content.getDisplayTitle(),
+                    style: TextStyleConst.label.copyWith(color: Colors.white),
+                    maxLines: 2,
+                    overflow: TextOverflow.ellipsis,
+                  ),
+                  if (content.subTitle != null &&
+                      content.subTitle!.isNotEmpty) ...[
+                    const SizedBox(height: DesignTokens.spaceXs),
+                    Text(
+                      content.subTitle!,
+                      style: TextStyleConst.caption.copyWith(
+                        color: Colors.white.withValues(alpha: 0.7),
+                      ),
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                    ),
+                  ],
+                  const SizedBox(height: DesignTokens.spaceXs),
+                  metaRow(),
+                ],
+              ),
+      ),
+    );
+  }
+
   Widget _blacklistedOverlay(BuildContext context) {
     final cs = Theme.of(context).colorScheme;
     return Positioned.fill(
@@ -208,7 +347,11 @@ class _MainGridCardState extends State<MainGridCard> {
             final isVideo = widget.videoLayout.isVideo;
             final cardAspectRatio = switch (widget.videoLayout) {
               SourceVideoLayout.poster => 2 / 3,
-              SourceVideoLayout.tube => 16 / 9,
+              // Tube: stage is a true 16:9 band (see builder) + footer
+              // below it inside the cell. 16/9 overall left only a
+              // ~3.5:1 sliver once the footer took its share, so the
+              // contained thumbnail collapsed to a postage stamp.
+              SourceVideoLayout.tube => 8 / 7,
               SourceVideoLayout.none => 0.7,
             };
             final isDownloaded =
@@ -269,184 +412,87 @@ class _MainGridCardState extends State<MainGridCard> {
                       blurThumbnails:
                           widget.blurThumbnails || widget.isBlacklisted,
                       heroTag: 'content-cover-${content.id}',
-                      builder: (context, ambient, foreground) => Stack(
-                        fit: StackFit.expand,
-                        children: [
-                          Positioned.fill(child: ambient),
-                          Column(
-                            children: [
-                              Expanded(
-                                key: const Key('mainGridForegroundStage'),
-                                child: Padding(
-                                  padding: const EdgeInsets.all(
-                                    DesignTokens.spaceSm,
-                                  ),
-                                  child: Center(child: foreground),
-                                ),
-                              ),
-                              DecoratedBox(
-                                key: const Key('mainGridFooter'),
-                                decoration: BoxDecoration(
-                                  gradient: LinearGradient(
-                                    begin: Alignment.topCenter,
-                                    end: Alignment.bottomCenter,
-                                    colors: [
-                                      Colors.black.withValues(alpha: 0.65),
-                                      Colors.black.withValues(alpha: 0.90),
-                                      Colors.black.withValues(alpha: 0.97),
-                                    ],
-                                  ),
-                                ),
-                                child: Padding(
-                                  padding: const EdgeInsets.fromLTRB(
-                                    DesignTokens.spaceSm,
-                                    DesignTokens.spaceSm,
-                                    DesignTokens.spaceXs,
-                                    DesignTokens.spaceXs,
-                                  ),
-                                  child: Column(
-                                    mainAxisSize: MainAxisSize.min,
-                                    crossAxisAlignment:
-                                        CrossAxisAlignment.start,
-                                    children: [
-                                      Text(
-                                        content.getDisplayTitle(),
-                                        style: TextStyleConst.label.copyWith(
-                                          color: Colors.white,
+                      builder: (context, ambient, foreground) {
+                        final isTube =
+                            widget.videoLayout == SourceVideoLayout.tube;
+                        final footer = _footer(
+                          isTube: isTube,
+                          isVideo: isVideo,
+                          timeLabel: timeLabel,
+                        );
+                        return Stack(
+                          fit: StackFit.expand,
+                          children: [
+                            Positioned.fill(child: ambient),
+                            Column(
+                              children: [
+                                if (isTube)
+                                  // Flexible (not Expanded-footer): the
+                                  // 16:9 stage yields height to the
+                                  // intrinsic footer at narrow widths /
+                                  // 1.5x instead of starving it, while
+                                  // staying full-width at normal sizes.
+                                  Flexible(
+                                    child: AspectRatio(
+                                      aspectRatio: 16 / 9,
+                                      child: Padding(
+                                        key: const Key(
+                                          'mainGridForegroundStage',
                                         ),
-                                        // Tube (16/9) cells are short:
-                                        // one title line keeps the footer
-                                        // inside the cell at 1.5x scale.
-                                        maxLines:
-                                            widget.videoLayout ==
-                                                SourceVideoLayout.tube
-                                            ? 1
-                                            : 2,
-                                        overflow: TextOverflow.ellipsis,
-                                      ),
-                                      if (widget.videoLayout !=
-                                              SourceVideoLayout.tube &&
-                                          content.subTitle != null &&
-                                          content.subTitle!.isNotEmpty) ...[
-                                        const SizedBox(
-                                          height: DesignTokens.spaceXs,
+                                        padding: const EdgeInsets.all(
+                                          DesignTokens.spaceSm,
                                         ),
-                                        Text(
-                                          content.subTitle!,
-                                          style: TextStyleConst.caption
-                                              .copyWith(
-                                                color: Colors.white.withValues(
-                                                  alpha: 0.7,
-                                                ),
-                                              ),
-                                          maxLines: 1,
-                                          overflow: TextOverflow.ellipsis,
-                                        ),
-                                      ],
-                                      const SizedBox(
-                                        height: DesignTokens.spaceXs,
+                                        child: Center(child: foreground),
                                       ),
-                                      Row(
-                                        children: [
-                                          if (!isVideo &&
-                                              content.pageCount > 1) ...[
-                                            Icon(
-                                              Icons.menu_book,
-                                              size: DesignTokens.spaceMd,
-                                              color: Colors.white.withValues(
-                                                alpha: 0.7,
-                                              ),
-                                            ),
-                                            const SizedBox(
-                                              width: DesignTokens.spaceXs,
-                                            ),
-                                            Text(
-                                              '${content.pageCount}',
-                                              style: TextStyleConst.caption
-                                                  .copyWith(
-                                                    color: Colors.white
-                                                        .withValues(alpha: 0.7),
-                                                  ),
-                                            ),
-                                            const SizedBox(
-                                              width: DesignTokens.spaceSm,
-                                            ),
-                                          ],
-                                          if (content.language.isNotEmpty)
-                                            _LanguageFlag(
-                                              language: content.language,
-                                              service: _languageService,
-                                            ),
-                                          if (timeLabel != null) ...[
-                                            const SizedBox(
-                                              width: DesignTokens.spaceSm,
-                                            ),
-                                            Icon(
-                                              Icons.schedule,
-                                              size: DesignTokens.spaceMd,
-                                              color: Colors.white.withValues(
-                                                alpha: 0.7,
-                                              ),
-                                            ),
-                                            const SizedBox(
-                                              width: DesignTokens.spaceXs,
-                                            ),
-                                            Flexible(
-                                              child: Text(
-                                                timeLabel,
-                                                style: TextStyleConst.caption
-                                                    .copyWith(
-                                                      color: Colors.white
-                                                          .withValues(
-                                                            alpha: 0.7,
-                                                          ),
-                                                    ),
-                                                maxLines: 1,
-                                                overflow: TextOverflow.ellipsis,
-                                              ),
-                                            ),
-                                          ],
-                                        ],
+                                    ),
+                                  )
+                                else
+                                  Expanded(
+                                    key: const Key('mainGridForegroundStage'),
+                                    child: Padding(
+                                      padding: const EdgeInsets.all(
+                                        DesignTokens.spaceSm,
                                       ),
-                                    ],
+                                      child: Center(child: foreground),
+                                    ),
                                   ),
-                                ),
-                              ),
-                            ],
-                          ),
-                          if (widget.isBlacklisted)
-                            _blacklistedOverlay(context),
-                          if (isRead)
-                            Positioned(
-                              top: DesignTokens.spaceSm,
-                              right: DesignTokens.spaceSm,
-                              child: _badge(
-                                context: context,
-                                icon: Icons.menu_book_rounded,
-                                label: 'READ',
-                                background: readGoldColor.withValues(
-                                  alpha: 0.88,
-                                ),
-                                foreground: Colors.black,
-                              ),
+                                footer,
+                              ],
                             ),
-                          if (isDownloaded)
-                            Positioned(
-                              top: DesignTokens.spaceSm,
-                              left: DesignTokens.spaceSm,
-                              child: _badge(
-                                context: context,
-                                icon: Icons.offline_bolt,
-                                label: 'OFFLINE',
-                                background: Color.alphaBlend(
-                                  Colors.black.withValues(alpha: 0.35),
-                                  cs.tertiary,
+                            if (widget.isBlacklisted)
+                              _blacklistedOverlay(context),
+                            if (isRead)
+                              Positioned(
+                                top: DesignTokens.spaceSm,
+                                right: DesignTokens.spaceSm,
+                                child: _badge(
+                                  context: context,
+                                  icon: Icons.menu_book_rounded,
+                                  label: 'READ',
+                                  background: readGoldColor.withValues(
+                                    alpha: 0.88,
+                                  ),
+                                  foreground: Colors.black,
                                 ),
-                                foreground: Colors.white,
                               ),
-                            ),
-                        ],
-                      ),
+                            if (isDownloaded)
+                              Positioned(
+                                top: DesignTokens.spaceSm,
+                                left: DesignTokens.spaceSm,
+                                child: _badge(
+                                  context: context,
+                                  icon: Icons.offline_bolt,
+                                  label: 'OFFLINE',
+                                  background: Color.alphaBlend(
+                                    Colors.black.withValues(alpha: 0.35),
+                                    cs.tertiary,
+                                  ),
+                                  foreground: Colors.white,
+                                ),
+                              ),
+                          ],
+                        );
+                      },
                     ),
                   ),
                 ),

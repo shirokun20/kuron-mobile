@@ -187,7 +187,10 @@ class _MainFeaturedCardState extends State<MainFeaturedCard> {
                   content.uploadDate,
                   context,
                 );
-                const stageWidth = DesignTokens.space3xl * 2;
+                // 128dp stage (was 96): the contained portrait cover
+                // reads at hero size instead of a postage stamp.
+                const stageWidth =
+                    DesignTokens.space3xl * 2 + DesignTokens.space2xl;
                 final lang = content.language.toLowerCase().trim();
                 final hasLang = lang.isNotEmpty && lang != 'unknown';
                 final emoji = hasLang

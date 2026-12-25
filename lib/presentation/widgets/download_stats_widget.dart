@@ -99,10 +99,12 @@ class DownloadStatsWidget extends StatelessWidget {
       children.add(value('$pct%'));
       children.add(sep());
       children.add(label('${l10n.speed}:'));
+      children.add(sep());
       // Always shown while active, even at 0 B/s (stall honesty).
       children.add(value(_formatSpeed(totalSpeed)));
     } else {
       children.add(label('${l10n.download}:'));
+      children.add(sep());
       children.add(value(_formatSize(totalSize)));
     }
 
