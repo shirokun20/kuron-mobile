@@ -65,6 +65,7 @@ void main() {
 
   setUpAll(() {
     registerFallbackValue(_fallbackContent);
+    registerFallbackValue(OfflineMediaScope.all);
   });
 
   setUp(() {
@@ -210,5 +211,134 @@ void main() {
     // Verify loadMoreContent was called at least once
     verify(() => mockOfflineSearchCubit.loadMoreContent())
         .called(greaterThan(0));
+  });
+
+  ContentGroup videoGroup() => ContentGroup(
+    baseTitle: 'Iwara Clip',
+    items: [
+      Content(
+        id: 'video_1',
+        title: 'Iwara Clip',
+        coverUrl: 'https://img.example/iwara.jpg',
+        sourceId: 'iwaraai',
+        tags: [],
+        artists: [],
+        characters: [],
+        parodies: [],
+        groups: [],
+        language: 'en',
+        pageCount: 1,
+        imageUrls: const ['/dl/iwara/clip.mp4'],
+        uploadDate: DateTime.now(),
+        favorites: 0,
+      ),
+    ],
+    totalSize: 5000,
+    readProgress: 0.0,
+    isRead: false,
+    isReading: false,
+  );
+
+  void stubLoaded(OfflineSearchLoaded state) {
+    when(() => mockOfflineSearchCubit.state).thenReturn(state);
+    when(() => mockOfflineSearchCubit.mediaScope).thenReturn(state.mediaScope);
+    when(() => mockOfflineSearchCubit.setMediaScope(any()))
+        .thenAnswer((_) async {});
+    when(() => mockOfflineSearchCubit.loadMoreContent())
+        .thenAnswer((_) async {});
+  }
+
+  testWidgets('scope bar renders All/Comics/Videos and Videos tap scopes', (
+    tester,
+  ) async {
+    stubLoaded(
+      const OfflineSearchLoaded(query: '', results: [], totalResults: 0),
+    );
+    await tester.pumpWidget(createWidgetUnderTest());
+    await tester.pump();
+
+    expect(find.text('All'), findsWidgets);
+    expect(find.text('Comics'), findsOneWidget);
+    expect(find.text('Videos'), findsOneWidget);
+    expect(find.byTooltip('Videos'), findsOneWidget);
+    expect(find.byTooltip('Comics'), findsOneWidget);
+    expect(find.byType(SegmentedButton<OfflineMediaScope>), findsOneWidget);
+
+    await tester.tap(find.text('Videos'));
+    await tester.pump();
+    verify(() => mockOfflineSearchCubit.setMediaScope(OfflineMediaScope.videos))
+        .called(1);
+  });
+
+  testWidgets('video source stat card uses videos label, not offline doujin', (
+    tester,
+  ) async {
+    stubLoaded(
+      const OfflineSearchLoaded(
+        query: '',
+        results: [],
+        totalResults: 1,
+        availableSourceIds: ['iwaraai'],
+        sourceCounts: {'iwaraai': 2},
+        videoSourceIds: {'iwaraai'},
+        videoCount: 1,
+      ),
+    );
+    await tester.pumpWidget(createWidgetUnderTest());
+    await tester.pump();
+
+    expect(find.text('videos'), findsOneWidget);
+    expect(find.text('offline doujin'), findsNothing);
+  });
+
+  testWidgets('empty results with hasMore offer a load-more continuation', (
+    tester,
+  ) async {
+    stubLoaded(
+      const OfflineSearchLoaded(
+        query: '',
+        results: [],
+        totalResults: 0,
+        hasMore: true,
+      ),
+    );
+    await tester.pumpWidget(createWidgetUnderTest());
+    await tester.pump();
+
+    expect(find.text('Load more'), findsOneWidget);
+    await tester.tap(find.text('Load more'));
+    await tester.pump();
+    verify(() => mockOfflineSearchCubit.loadMoreContent()).called(1);
+  });
+
+  testWidgets('tapping a downloaded video routes to playback seam', (
+    tester,
+  ) async {
+    final played = <String>[];
+    OfflineContentBody.videoPlaybackOverride = (uri, title) async {
+      played.add(uri);
+      return true;
+    };
+    addTearDown(() => OfflineContentBody.videoPlaybackOverride = null);
+    stubLoaded(
+      OfflineSearchLoaded(
+        query: '',
+        results: [videoGroup()],
+        totalResults: 1,
+        availableSourceIds: const ['iwaraai'],
+        sourceCounts: const {'iwaraai': 1},
+        videoSourceIds: const {'iwaraai'},
+        videoCount: 1,
+      ),
+    );
+    await tester.pumpWidget(createWidgetUnderTest());
+    await tester.pump();
+
+    await tester.ensureVisible(find.text('Iwara Clip'));
+    await tester.pump();
+    await tester.tap(find.text('Iwara Clip'));
+    await tester.pump();
+
+    expect(played, ['/dl/iwara/clip.mp4']);
   });
 }

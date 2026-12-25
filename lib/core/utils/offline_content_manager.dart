@@ -1028,6 +1028,10 @@ class OfflineContentManager {
       final contentPath =
           downloadPath ?? await getOfflineContentPath(contentId);
       if (contentPath == null) return null;
+      // A video file has no manga first page: fail fast instead of
+      // probing `<file>/images/...` and paying for a directory scan
+      // fallback. Callers fall back to the video thumbnail chain.
+      if (isVideoDownloadPath(contentPath)) return null;
 
       // Try images subdirectory first (new structure)
       final imagesDir = path.join(contentPath, 'images');
@@ -1593,6 +1597,103 @@ class OfflineContentManager {
     return '';
   }
 
+  /// True when [rawPath] points at a playable offline video file/URI
+  /// (extension match after stripping query/fragment, or `content://`).
+  /// Single source for the video-row signal shared by download history,
+  /// structured-folder scans, and the offline list classification.
+  static bool isVideoDownloadPath(String? rawPath) {
+    final raw = rawPath?.trim() ?? '';
+    if (raw.isEmpty) return false;
+    final lower = raw.toLowerCase();
+    if (lower.startsWith('content://')) return true;
+    final clean = lower.split('?').first.split('#').first;
+    return const ['.mp4', '.webm', '.mov', '.m4v', '.mkv'].any(clean.endsWith);
+  }
+
+  /// Bounded local thumbnail probe for a downloaded video. Candidates, in
+  /// order: sibling `<stem>.jpg/.png/.webp` next to the video file,
+  /// `cover|thumbnail|thumb.*` beside the file (or in the entity dir when
+  /// [downloadPath] is a structured `<entity>/video/` container), then the
+  /// same cover names in `<entity>/images/`. Async existence checks only;
+  /// at most 24 probes, no directory scans beyond the structured `video/`
+  /// leaf already implied by a directory path.
+  Future<String?> getOfflineVideoThumbnailPath(
+    String contentId, {
+    String? downloadPath,
+  }) async {
+    try {
+      final contentPath =
+          downloadPath ?? await getOfflineContentPath(contentId);
+      if (contentPath == null || contentPath.trim().isEmpty) return null;
+      final lower = contentPath.toLowerCase();
+      if (lower.startsWith('content://')) return null;
+
+      final candidates = <String>[];
+      void addCandidates(String dir, String? stem) {
+        if (stem != null && stem.isNotEmpty) {
+          for (final ext in const ['.jpg', '.jpeg', '.png', '.webp']) {
+            candidates.add(path.join(dir, '$stem$ext'));
+          }
+        }
+        for (final name in const [
+          'cover.jpg',
+          'cover.jpeg',
+          'cover.png',
+          'cover.webp',
+          'thumbnail.jpg',
+          'thumbnail.jpeg',
+          'thumbnail.png',
+          'thumbnail.webp',
+          'thumb.jpg',
+          'thumb.png',
+          'thumb.webp',
+        ]) {
+          candidates.add(path.join(dir, name));
+        }
+      }
+
+      if (isVideoDownloadPath(contentPath)) {
+        final clean = contentPath.split('?').first.split('#').first;
+        final dir = path.dirname(clean);
+        addCandidates(dir, path.basenameWithoutExtension(clean));
+      } else {
+        addCandidates(contentPath, null);
+        addCandidates(path.join(contentPath, 'images'), null);
+        addCandidates(path.join(contentPath, 'video'), null);
+      }
+
+      // Canonical containment: the entity root (file's parent dir for a
+      // flat video, the entity dir otherwise) is symlink-resolved once,
+      // and a candidate is accepted only when its resolved path stays
+      // inside it — a symlinked `images/` pointing outside the entity
+      // cannot smuggle in foreign covers, while a symlinked root that
+      // resolves to the real entity still works.
+      final rootDir = isVideoDownloadPath(contentPath)
+          ? path.dirname(contentPath.split('?').first.split('#').first)
+          : contentPath;
+      final String canonicalRoot;
+      try {
+        canonicalRoot = await Directory(rootDir).resolveSymbolicLinks();
+      } catch (_) {
+        return null;
+      }
+
+      for (final candidate in candidates) {
+        if (!await _isValidOfflineCoverCandidate(candidate)) continue;
+        try {
+          final resolved = await File(candidate).resolveSymbolicLinks();
+          if (path.isWithin(canonicalRoot, resolved)) return candidate;
+        } catch (_) {
+          continue;
+        }
+      }
+      return null;
+    } catch (e) {
+      _logger.w('Error resolving video thumbnail for $contentId: $e');
+      return null;
+    }
+  }
+
   Future<bool> _isValidOfflineCoverCandidate(String filePath) async {
     try {
       final file = File(filePath);
@@ -2098,14 +2199,8 @@ class OfflineContentManager {
   /// rather than a manga content directory (video rows store the playable
   /// file, manga rows store the folder). Local mirror of the extension set
   /// in `isVideoDownloadEntry` (kept here so utils stay service-free).
-  bool _isVideoFileDownloadPath(String? downloadPath) {
-    final raw = downloadPath?.trim() ?? '';
-    if (raw.isEmpty) return false;
-    final lower = raw.toLowerCase();
-    if (lower.startsWith('content://')) return true;
-    final clean = lower.split('?').first.split('#').first;
-    return ['.mp4', '.webm', '.mov', '.m4v', '.mkv'].any(clean.endsWith);
-  }
+  bool _isVideoFileDownloadPath(String? downloadPath) =>
+      isVideoDownloadPath(downloadPath);
 
   /// Parses a structured video content dir:
   /// `<entity>/video/<file>.(mp4|webm|…)` + `<entity>/metadata.json` with

@@ -9,7 +9,9 @@ import 'package:nhasixapp/domain/entities/entities.dart';
 import 'package:go_router/go_router.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:nhasixapp/core/routing/app_router.dart';
+import 'package:nhasixapp/core/services/video_download_coordinator.dart';
 import 'package:nhasixapp/core/utils/offline_content_manager.dart';
+import 'package:nhasixapp/core/utils/snackbar_utils.dart';
 import 'package:nhasixapp/core/utils/compact_count.dart';
 import 'package:nhasixapp/core/constants/text_style_const.dart';
 import 'package:nhasixapp/core/constants/design_tokens.dart';
@@ -36,6 +38,10 @@ import 'offline_content_shimmer.dart';
 // Used by OfflineContentScreen and OfflineMode in MainScreen
 class OfflineContentBody extends StatefulWidget {
   const OfflineContentBody({super.key});
+
+  /// Test seam: replaces the native local-video opener so widget tests
+  /// can assert tap routing without a device player.
+  static Future<bool> Function(String uri, String title)? videoPlaybackOverride;
 
   @override
   State<OfflineContentBody> createState() => _OfflineContentBodyState();
@@ -68,7 +74,50 @@ class _OfflineContentBodyState extends State<OfflineContentBody>
     // to handle hide-on-scroll and show-on-idle logic.
   }
 
+  /// First playable local video URI carried by [item], if any. Video
+  /// rows keep their file/URI in `imageUrls[0]` (see OfflineSearchCubit).
+  String? _playableVideoUri(Content item) {
+    for (final url in item.imageUrls) {
+      if (OfflineContentManager.isVideoDownloadPath(url)) return url;
+    }
+    return null;
+  }
+
+  bool _isVideoGroup(ContentGroup group) =>
+      group.uniqueItems.any((item) => _playableVideoUri(item) != null);
+
+  Future<void> _playVideoUri(String uri, String title) async {
+    final override = OfflineContentBody.videoPlaybackOverride;
+    bool opened;
+    try {
+      opened = override != null
+          ? await override(uri, title)
+          : await openLocalVideoUri(
+              uri,
+              title: title,
+              orientationMode: await activeLocalVideoOrientationMode(),
+            );
+    } catch (_) {
+      opened = false;
+    }
+    if (!opened && mounted) {
+      CoreSnackbar.showError(
+        context,
+        AppLocalizations.of(context)!.offlineVideoFileMissing,
+      );
+    }
+  }
+
   Future<void> _openSeriesDetail(ContentGroup contentGroup) async {
+    // Single downloaded video: tap plays it in the existing offline
+    // player. Multi-episode groups keep the series-detail route below.
+    if (contentGroup.uniqueItems.length == 1) {
+      final uri = _playableVideoUri(contentGroup.representativeContent);
+      if (uri != null) {
+        await _playVideoUri(uri, contentGroup.representativeContent.title);
+        return;
+      }
+    }
     final changed = await AppRouter.goToOfflineSeriesDetail(
       context,
       contentGroup,
@@ -106,6 +155,7 @@ class _OfflineContentBodyState extends State<OfflineContentBody>
       body: Column(
         children: [
           _buildSearchBar(),
+          _buildMediaScopeBar(),
           _buildSourceCards(),
           Expanded(
             child: BlocListener<DownloadBloc, DownloadBlocState>(
@@ -487,6 +537,69 @@ class _OfflineContentBodyState extends State<OfflineContentBody>
     );
   }
 
+  /// Full-width All | Comics | Videos scope switch (Favorites Option A):
+  /// recessed `surfaceContainer` band, segments expand evenly. Filtering,
+  /// counts, and persistence live in the cubit (`setMediaScope`).
+  Widget _buildMediaScopeBar() {
+    return BlocBuilder<OfflineSearchCubit, OfflineSearchState>(
+      bloc: _offlineSearchCubit,
+      builder: (context, state) {
+        final l10n = AppLocalizations.of(context)!;
+        final cs = Theme.of(context).colorScheme;
+        final scope = state is OfflineSearchLoaded
+            ? state.mediaScope
+            : _offlineSearchCubit.mediaScope;
+        return Container(
+          width: double.infinity,
+          color: cs.surfaceContainer,
+          padding: const EdgeInsets.fromLTRB(
+            DesignTokens.spaceLg,
+            0,
+            DesignTokens.spaceLg,
+            DesignTokens.spaceSm,
+          ),
+          child: SegmentedButton<OfflineMediaScope>(
+            segments: [
+              ButtonSegment(
+                value: OfflineMediaScope.all,
+                label: Text(l10n.offlineScopeAll),
+                icon: const Icon(Icons.apps),
+                tooltip: l10n.offlineScopeAll,
+              ),
+              ButtonSegment(
+                value: OfflineMediaScope.comics,
+                label: Text(l10n.offlineScopeComics),
+                icon: const Icon(Icons.menu_book_outlined),
+                tooltip: l10n.offlineScopeComics,
+              ),
+              ButtonSegment(
+                value: OfflineMediaScope.videos,
+                label: Text(l10n.offlineScopeVideos),
+                icon: const Icon(Icons.play_circle_outline),
+                tooltip: l10n.offlineScopeVideos,
+              ),
+            ],
+            selected: {scope},
+            onSelectionChanged: (selected) =>
+                _offlineSearchCubit.setMediaScope(selected.first),
+            showSelectedIcon: false,
+            style: ButtonStyle(
+              // Default (padded) tap target: every segment stays >=48dp.
+              backgroundColor: WidgetStateProperty.resolveWith<Color>(
+                (states) => states.contains(WidgetState.selected)
+                    ? cs.primaryContainer
+                    : cs.surface,
+              ),
+              side: WidgetStatePropertyAll<BorderSide>(
+                BorderSide(color: cs.outlineVariant),
+              ),
+            ),
+          ),
+        );
+      },
+    );
+  }
+
   /// Horizontal row of per-source stat cards (variant A): the four sources
   /// with the most completed downloads, then a "view all" tile that opens a
   /// picker sheet. Each card shows the download count and its share of the
@@ -558,9 +671,23 @@ class _OfflineContentBodyState extends State<OfflineContentBody>
                 );
               }
               final sourceId = visible[index];
+              final loadedState = state is OfflineSearchLoaded ? state : null;
+              final isVideoOnly =
+                  loadedState != null &&
+                  loadedState.videoSourceIds.contains(sourceId) &&
+                  !loadedState.comicSourceIds.contains(sourceId);
+              final isComicOnly =
+                  loadedState != null &&
+                  loadedState.comicSourceIds.contains(sourceId) &&
+                  !loadedState.videoSourceIds.contains(sourceId);
               return _buildStatCard(
                 context,
                 sourceId: sourceId,
+                itemLabel: isVideoOnly
+                    ? l10n.offlineItemVideosLabel(counts[sourceId] ?? 0)
+                    : isComicOnly
+                    ? l10n.offlineItemComicsLabel(counts[sourceId] ?? 0)
+                    : l10n.offlineItemsLabel(counts[sourceId] ?? 0),
                 label: _sourceLabel(l10n, sourceConfigs, sourceId),
                 color:
                     _sourceColor(sourceConfigs, sourceId) ??
@@ -638,6 +765,7 @@ class _OfflineContentBodyState extends State<OfflineContentBody>
     BuildContext context, {
     required String sourceId,
     required String label,
+    required String itemLabel,
     required Color color,
     required String? iconPath,
     required int count,
@@ -715,7 +843,7 @@ class _OfflineContentBodyState extends State<OfflineContentBody>
                     ),
                   ),
                   Text(
-                    AppLocalizations.of(context)!.offlineDoujinLabel,
+                    itemLabel,
                     style: TextStyleConst.bodySmall.copyWith(
                       fontSize: 10.5,
                       color: colorScheme.onSurfaceVariant,
@@ -1016,94 +1144,126 @@ class _OfflineContentBodyState extends State<OfflineContentBody>
               ],
             ),
           ),
-          Expanded(
-            child: BlocBuilder<SettingsCubit, SettingsState>(
-              builder: (context, settingsState) {
-                // Wrap GridView with NotificationListener for infinite scroll
-                return NotificationListener<ScrollNotification>(
-                  onNotification: (scrollInfo) {
-                    // Hide FAB when scrolling, show when idle
-                    if (scrollInfo is ScrollUpdateNotification) {
-                      if (_isFabVisible.value) _isFabVisible.value = false;
-                    } else if (scrollInfo is ScrollEndNotification) {
-                      if (!_isFabVisible.value) _isFabVisible.value = true;
-                    }
-
-                    // Trigger load more when user scrolls to 80% of content
-                    if (scrollInfo.metrics.pixels >=
-                        scrollInfo.metrics.maxScrollExtent * 0.8) {
-                      if (state.hasMore && !state.isLoadingMore) {
-                        _offlineSearchCubit.loadMoreContent();
-                      }
-                    }
-                    return false;
-                  },
-                  child: GridView.builder(
-                    controller: _scrollController,
-                    padding: const EdgeInsets.fromLTRB(16, 0, 16, 112),
-                    gridDelegate: state.isListMode
-                        ? const SliverGridDelegateWithFixedCrossAxisCount(
-                            crossAxisCount: 1,
-                            mainAxisSpacing: 16,
-                            mainAxisExtent: 132, // Height for list mode items
-                          )
-                        : ResponsiveGridDelegate.createStandardGridDelegate(
-                            context,
-                            context.read<SettingsCubit>(),
-                            crossAxisSpacing: 16,
-                            mainAxisSpacing: 16,
-                          ),
-                    // Add 1 for loading indicator if loading more
-                    itemCount:
-                        state.results.length + (state.isLoadingMore ? 1 : 0),
-                    itemBuilder: (context, index) {
-                      // Show loading indicator at bottom if loading more
-                      if (index == state.results.length) {
-                        return Center(
-                          child: Padding(
-                            padding: const EdgeInsets.symmetric(vertical: 24),
-                            child: Column(
-                              mainAxisSize: MainAxisSize.min,
-                              children: [
-                                const KuroMascot(
-                                  mood: KuroMood.waiting,
-                                  size: 64,
-                                ),
-                                const SizedBox(height: 8),
-                                Text(
-                                  AppLocalizations.of(context)!.loadingMore,
-                                  style: TextStyleConst.bodySmall.copyWith(
-                                    color: Theme.of(context)
-                                        .colorScheme
-                                        .onSurfaceVariant,
-                                  ),
-                                ),
-                              ],
-                            ),
-                          ),
-                        );
-                      }
-
-                      final contentGroup = _dedupedGroup(state.results[index]);
-                      return ContentGroupCardWidget(
-                        key: ValueKey(
-                          '${contentGroup.representativeContent.sourceId}_${contentGroup.baseTitle}',
+          if (state.results.isEmpty && !state.isLoadingMore)
+            Expanded(
+              child: Center(
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Text(
+                      AppLocalizations.of(context)!.offlineScopeEmpty,
+                      style: TextStyleConst.bodyMedium.copyWith(
+                        color: colorScheme.onSurfaceVariant,
+                      ),
+                    ),
+                    // Scan-cap continuation: unscanned rows remain, so
+                    // the empty state must offer the next page instead
+                    // of stranding the cursor.
+                    if (state.hasMore) ...[
+                      const SizedBox(height: DesignTokens.spaceMd),
+                      FilledButton(
+                        onPressed: () => _offlineSearchCubit.loadMoreContent(),
+                        child: Text(
+                          AppLocalizations.of(context)!.offlineLoadMore,
                         ),
-                        contentGroup: contentGroup,
-                        isListMode: state.isListMode,
-                        hideOfflineIndicator:
-                            true, // Everything here is offline
-                        onTap: () => _openSeriesDetail(contentGroup),
-                        onLongPress: () {
-                          _showGroupContentActions(context, contentGroup);
-                        },
-                      );
+                      ),
+                    ],
+                  ],
+                ),
+              ),
+            )
+          else
+            Expanded(
+              child: BlocBuilder<SettingsCubit, SettingsState>(
+                builder: (context, settingsState) {
+                  // Wrap GridView with NotificationListener for infinite scroll
+                  return NotificationListener<ScrollNotification>(
+                    onNotification: (scrollInfo) {
+                      // Hide FAB when scrolling, show when idle
+                      if (scrollInfo is ScrollUpdateNotification) {
+                        if (_isFabVisible.value) _isFabVisible.value = false;
+                      } else if (scrollInfo is ScrollEndNotification) {
+                        if (!_isFabVisible.value) _isFabVisible.value = true;
+                      }
+
+                      // Trigger load more when user scrolls to 80% of content
+                      if (scrollInfo.metrics.pixels >=
+                          scrollInfo.metrics.maxScrollExtent * 0.8) {
+                        if (state.hasMore && !state.isLoadingMore) {
+                          _offlineSearchCubit.loadMoreContent();
+                        }
+                      }
+                      return false;
                     },
-                  ),
-                );
-              },
+                    child: GridView.builder(
+                      controller: _scrollController,
+                      padding: const EdgeInsets.fromLTRB(16, 0, 16, 112),
+                      gridDelegate: state.isListMode
+                          ? const SliverGridDelegateWithFixedCrossAxisCount(
+                              crossAxisCount: 1,
+                              mainAxisSpacing: 16,
+                              mainAxisExtent: 132, // Height for list mode items
+                            )
+                          : ResponsiveGridDelegate.createStandardGridDelegate(
+                              context,
+                              context.read<SettingsCubit>(),
+                              crossAxisSpacing: 16,
+                              mainAxisSpacing: 16,
+                            ),
+                      // Add 1 for loading indicator if loading more
+                      itemCount:
+                          state.results.length + (state.isLoadingMore ? 1 : 0),
+                      itemBuilder: (context, index) {
+                        // Show loading indicator at bottom if loading more
+                        if (index == state.results.length) {
+                          return Center(
+                            child: Padding(
+                              padding: const EdgeInsets.symmetric(vertical: 24),
+                              child: Column(
+                                mainAxisSize: MainAxisSize.min,
+                                children: [
+                                  const KuroMascot(
+                                    mood: KuroMood.waiting,
+                                    size: 64,
+                                  ),
+                                  const SizedBox(height: 8),
+                                  Text(
+                                    AppLocalizations.of(context)!.loadingMore,
+                                    style: TextStyleConst.bodySmall.copyWith(
+                                      color: Theme.of(context)
+                                          .colorScheme
+                                          .onSurfaceVariant,
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            ),
+                          );
+                        }
+
+                        final contentGroup = _dedupedGroup(
+                          state.results[index],
+                        );
+                        return ContentGroupCardWidget(
+                          key: ValueKey(
+                            '${contentGroup.representativeContent.sourceId}_${contentGroup.baseTitle}',
+                          ),
+                          contentGroup: contentGroup,
+                          isVideo: _isVideoGroup(contentGroup),
+                          isListMode: state.isListMode,
+                          hideOfflineIndicator:
+                              true, // Everything here is offline
+                          onTap: () => _openSeriesDetail(contentGroup),
+                          onLongPress: () {
+                            _showGroupContentActions(context, contentGroup);
+                          },
+                        );
+                      },
+                    ),
+                  );
+                },
+              ),
             ),
-          ),
         ],
       );
     }
@@ -1116,10 +1276,7 @@ class _OfflineContentBodyState extends State<OfflineContentBody>
     return ContentGroup(
       baseTitle: group.baseTitle,
       items: items,
-      totalSize: items.fold(
-        0,
-        (sum, item) => sum + group.sizeForContent(item.id),
-      ),
+      totalSize: items.fold(0, (sum, item) => sum + group.sizeForContent(item)),
       itemSizes: group.itemSizes,
       readProgress: group.readProgress,
       isRead: group.isRead,

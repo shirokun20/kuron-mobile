@@ -266,5 +266,128 @@ void main() {
 
       expect(baseUrl, 'https://api.iwara.tv');
     });
+
+    // Item 233: web base ending in a locale segment (`.../en`) joined with a
+    // template that also starts with that segment must not duplicate it.
+    group('localized base/template join', () {
+      String build({
+        required String? webBase,
+        required String template,
+        String contentId = 'some-slug',
+        bool preferChapterPattern = false,
+        String? apiUrl,
+      }) {
+        when(() => remoteConfigService.getRawConfig('fixture')).thenReturn({
+          'source': 'fixture',
+          'api': {'url': apiUrl ?? 'https://example.com'},
+          if (webBase != null) 'ui': {'openInBrowserUrl': webBase},
+          'scraper': {
+            'urlPatterns': {
+              if (preferChapterPattern)
+                'chapter': template
+              else
+                'detail': template,
+            },
+          },
+        });
+        return SourceUrlResolver.buildContentUrl(
+          remoteConfigService: remoteConfigService,
+          sourceId: 'fixture',
+          contentId: contentId,
+          preferChapterPattern: preferChapterPattern,
+        );
+      }
+
+      test('localized ui base + localized detail template appears once', () {
+        expect(
+          build(webBase: 'https://example.com/en', template: '/en/{id}'),
+          'https://example.com/en/some-slug',
+        );
+      });
+
+      test('localized fallback base (api.url path) + detail template', () {
+        expect(
+          build(
+            webBase: null,
+            apiUrl: 'https://example.com/en',
+            template: '/en/{id}',
+          ),
+          'https://example.com/en/some-slug',
+        );
+      });
+
+      test('origin ui base + localized detail template kept verbatim', () {
+        expect(
+          build(webBase: 'https://example.com', template: '/en/{id}'),
+          'https://example.com/en/some-slug',
+        );
+      });
+
+      test('placeholder-first template is never stripped', () {
+        expect(
+          build(
+            webBase: 'https://example.com/en',
+            template: '/{id}',
+            contentId: 'en',
+          ),
+          'https://example.com/en/en',
+        );
+      });
+
+      test('no-overlap template kept verbatim under localized base', () {
+        expect(
+          build(webBase: 'https://example.com/en', template: '/video/{id}'),
+          'https://example.com/en/video/some-slug',
+        );
+      });
+
+      test('base subpath and query/fragment suffix preserved', () {
+        expect(
+          build(
+            webBase: 'https://example.com/mirror/en',
+            template: '/en/{id}?ref=home#top',
+          ),
+          'https://example.com/mirror/en/some-slug?ref=home#top',
+        );
+      });
+
+      test('multi-segment overlap stripped once', () {
+        expect(
+          build(
+            webBase: 'https://example.com/mirror/en',
+            template: '/mirror/en/{id}',
+          ),
+          'https://example.com/mirror/en/some-slug',
+        );
+      });
+
+      test('intentional repeated segment beyond overlap preserved', () {
+        expect(
+          build(webBase: 'https://example.com/en', template: '/en/en/{id}'),
+          'https://example.com/en/en/some-slug',
+        );
+      });
+
+      test('absolute template override bypasses base join', () {
+        expect(
+          build(
+            webBase: 'https://example.com/en',
+            template: 'https://static.example.net/en/{id}',
+          ),
+          'https://static.example.net/en/some-slug',
+        );
+      });
+
+      test('chapter pattern joins localized base once', () {
+        expect(
+          build(
+            webBase: 'https://example.com/en',
+            template: '/en/{id}/chapter-1',
+            preferChapterPattern: true,
+          ),
+          'https://example.com/en/some-slug/chapter-1',
+        );
+      });
+    });
   });
 }

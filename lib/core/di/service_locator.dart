@@ -2076,6 +2076,7 @@ void _setupCubits() {
       userDataRepository: getIt<UserDataRepository>(),
       prefs: getIt<SharedPreferences>(),
       logger: getIt<Logger>(),
+      isVideoSource: getIt<SourceVideoProfileResolver>().isVideoSource,
     ),
   );
 

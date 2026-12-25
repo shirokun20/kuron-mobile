@@ -3749,7 +3749,30 @@
   "nSourcesInstalled": "{count} source(s) installed",
   "viewAll": "View all",
   "allSources": "All Sources",
-  "offlineDoujinLabel": "offline doujin",
+  "offlineScopeAll": "All",
+  "offlineScopeComics": "Comics",
+  "offlineScopeVideos": "Videos",
+  "offlineItemComicsLabel": "{count, plural, =1{comic} other{comics}}",
+  "@offlineItemComicsLabel": {
+    "placeholders": {
+      "count": {"type": "int"}
+    }
+  },
+  "offlineItemVideosLabel": "{count, plural, =1{video} other{videos}}",
+  "@offlineItemVideosLabel": {
+    "placeholders": {
+      "count": {"type": "int"}
+    }
+  },
+  "offlineItemsLabel": "{count, plural, =1{offline item} other{offline items}}",
+  "@offlineItemsLabel": {
+    "placeholders": {
+      "count": {"type": "int"}
+    }
+  },
+  "offlineVideoFileMissing": "Video file not found",
+  "offlineScopeEmpty": "Nothing here yet",
+  "offlineLoadMore": "Load more",
   "rankBadge": "#{rank}",
   "@rankBadge": {
     "placeholders": {

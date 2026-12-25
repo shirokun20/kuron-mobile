@@ -18,6 +18,7 @@ class ContentGroupCardWidget extends StatelessWidget {
     this.aspectRatio = 0.7,
     this.isListMode = false,
     this.hideOfflineIndicator = false,
+    this.isVideo = false,
   });
 
   final ContentGroup contentGroup;
@@ -26,6 +27,21 @@ class ContentGroupCardWidget extends StatelessWidget {
   final double aspectRatio;
   final bool isListMode;
   final bool hideOfflineIndicator;
+
+  /// Downloaded-video affordance: play badge on the thumbnail. Callers
+  /// pass true only for offline video groups (tap plays the file).
+  final bool isVideo;
+
+  Widget _videoBadge() {
+    return Container(
+      padding: const EdgeInsets.all(DesignTokens.spaceXs),
+      decoration: BoxDecoration(
+        color: Colors.black.withValues(alpha: 0.55),
+        shape: BoxShape.circle,
+      ),
+      child: const Icon(Icons.play_arrow_rounded, color: Colors.white),
+    );
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -105,6 +121,12 @@ class ContentGroupCardWidget extends StatelessWidget {
                     color: offlineColor.withValues(alpha: 0.9),
                     textColor: Colors.white,
                   ),
+                ),
+              if (isVideo && !hasReadProgress)
+                Positioned(
+                  top: DesignTokens.spaceSm,
+                  right: DesignTokens.spaceSm,
+                  child: _videoBadge(),
                 ),
               if (hasReadProgress)
                 Positioned(
@@ -264,6 +286,8 @@ class ContentGroupCardWidget extends StatelessWidget {
                         textColor: Colors.white,
                       ),
                     ),
+                  if (isVideo)
+                    Positioned.fill(child: Center(child: _videoBadge())),
                   if (hasReadProgress)
                     Positioned(
                       top: 38,

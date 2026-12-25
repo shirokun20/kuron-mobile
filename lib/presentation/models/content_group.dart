@@ -46,5 +46,9 @@ class ContentGroup {
   // Total chapters in this group
   int get chapterCount => uniqueItems.length;
 
-  int sizeForContent(String contentId) => itemSizes[contentId] ?? 0;
+  /// Byte size for [item], keyed by source-aware row identity
+  /// (`sourceId::contentId`) so duplicate ids across sources in one
+  /// group never alias each other's sizes.
+  int sizeForContent(Content item) =>
+      itemSizes['${item.sourceId}::${item.id}'] ?? 0;
 }

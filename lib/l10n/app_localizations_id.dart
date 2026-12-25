@@ -5083,7 +5083,52 @@ class AppLocalizationsId extends AppLocalizations {
   String get allSources => 'Semua Sumber';
 
   @override
-  String get offlineDoujinLabel => 'doujin offline';
+  String get offlineScopeAll => 'Semua';
+
+  @override
+  String get offlineScopeComics => 'Komik';
+
+  @override
+  String get offlineScopeVideos => 'Video';
+
+  @override
+  String offlineItemComicsLabel(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: 'komik',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String offlineItemVideosLabel(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: 'video',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String offlineItemsLabel(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: 'item offline',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String get offlineVideoFileMissing => 'File video tidak ditemukan';
+
+  @override
+  String get offlineScopeEmpty => 'Belum ada apa-apa di sini';
+
+  @override
+  String get offlineLoadMore => 'Muat lebih banyak';
 
   @override
   String rankBadge(int rank) {

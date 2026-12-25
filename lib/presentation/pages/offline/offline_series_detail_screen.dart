@@ -1,6 +1,7 @@
 import 'package:material_ui/material_ui.dart';
 import 'package:go_router/go_router.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
+import 'package:nhasixapp/core/services/video_download_coordinator.dart';
 import 'package:nhasixapp/core/utils/offline_content_manager.dart';
 import 'package:kuron_core/kuron_core.dart';
 import 'package:nhasixapp/core/constants/design_tokens.dart';
@@ -65,8 +66,7 @@ class _OfflineSeriesDetailScreenState extends State<OfflineSeriesDetailScreen> {
   bool _isSelectionMode = false;
   final Set<String> _selectedContentIds = {};
 
-  int _sizeFor(Content content) =>
-      _contentGroup?.sizeForContent(content.id) ?? 0;
+  int _sizeFor(Content content) => _contentGroup?.sizeForContent(content) ?? 0;
 
   @override
   void initState() {
@@ -156,7 +156,9 @@ class _OfflineSeriesDetailScreenState extends State<OfflineSeriesDetailScreen> {
       items.add(content);
       final contentPath = await _service.getOfflineContentPath(id);
       if (contentPath != null) {
-        itemSizes[id] = await _service.calculateDirectorySize(contentPath);
+        // Row-keyed to match ContentGroup.sizeForContent identity.
+        itemSizes['${content.sourceId}::${content.id}'] = await _service
+            .calculateDirectorySize(contentPath);
       }
 
       try {
@@ -181,7 +183,7 @@ class _OfflineSeriesDetailScreenState extends State<OfflineSeriesDetailScreen> {
       items: uniqueItems,
       totalSize: uniqueItems.fold(
         0,
-        (sum, item) => sum + (itemSizes[item.id] ?? 0),
+        (sum, item) => sum + (itemSizes['${item.sourceId}::${item.id}'] ?? 0),
       ),
       itemSizes: itemSizes,
       readProgress: maxProgress,
@@ -245,6 +247,32 @@ class _OfflineSeriesDetailScreenState extends State<OfflineSeriesDetailScreen> {
   }
 
   Future<void> _openReader(Content content) async {
+    // Downloaded video episode: play the local file instead of routing
+    // its video path into the image reader.
+    for (final url in content.imageUrls) {
+      if (OfflineContentManager.isVideoDownloadPath(url)) {
+        var opened = false;
+        try {
+          opened = await openLocalVideoUri(
+            url,
+            title: content.title,
+            orientationMode: await activeLocalVideoOrientationMode(),
+          );
+        } catch (_) {
+          opened = false;
+        }
+        if (!opened && mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(
+              content: Text(
+                AppLocalizations.of(context)!.offlineVideoFileMissing,
+              ),
+            ),
+          );
+        }
+        return;
+      }
+    }
     final pdfPath = await _service.findPdfPath(content.id);
     if (!mounted) return;
 

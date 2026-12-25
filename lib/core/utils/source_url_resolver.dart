@@ -50,7 +50,10 @@ class SourceUrlResolver {
     if (preferChapterPattern) {
       final chapterTemplate = _patternUrl(urlPatterns['chapter']);
       if (chapterTemplate != null && chapterTemplate.isNotEmpty) {
-        return urlBuilder.buildPagesUrl(chapterTemplate, contentId);
+        return urlBuilder.buildPagesUrl(
+          _stripBaseOverlap(webBaseUrl, chapterTemplate),
+          contentId,
+        );
       }
     }
 
@@ -59,7 +62,10 @@ class SourceUrlResolver {
         _patternUrl(apiEndpoints['contentUrl']) ??
         _patternUrl(apiEndpoints['detail']);
     if (detailTemplate != null && detailTemplate.isNotEmpty) {
-      return urlBuilder.buildDetailUrl(detailTemplate, contentId);
+      return urlBuilder.buildDetailUrl(
+        _stripBaseOverlap(webBaseUrl, detailTemplate),
+        contentId,
+      );
     }
 
     return '';
@@ -95,6 +101,82 @@ class SourceUrlResolver {
       return uri.replace(host: host.substring('api.'.length)).toString();
     }
     return baseUrl;
+  }
+
+  /// Drops the template prefix already ending the web-base path, so a base
+  /// like `https://host/en` joined with `/en/{id}` yields one `en`, not two.
+  /// Only the longest exact suffix-of-base / prefix-of-template-literal
+  /// segment overlap is removed (bounded by both segment counts); the
+  /// template is returned verbatim when there is no overlap, when it is
+  /// absolute, or when its first segment is a placeholder (the content id
+  /// is never consulted). No case folding, decoding, or other
+  /// normalization; query/fragment suffixes pass through untouched.
+  static String _stripBaseOverlap(String webBaseUrl, String template) {
+    final lowerTemplate = template.toLowerCase();
+    if (lowerTemplate.startsWith('http://') ||
+        lowerTemplate.startsWith('https://')) {
+      return template;
+    }
+
+    var suffixStart = template.length;
+    for (final separator in const ['?', '#']) {
+      final index = template.indexOf(separator);
+      if (index >= 0 && index < suffixStart) {
+        suffixStart = index;
+      }
+    }
+    final path = template.substring(0, suffixStart);
+    final suffix = template.substring(suffixStart);
+    if (path.isEmpty) {
+      return template;
+    }
+
+    final basePath = Uri.tryParse(webBaseUrl)?.path ?? '';
+    final baseSegments = basePath
+        .split('/')
+        .where((segment) => segment.isNotEmpty)
+        .toList(growable: false);
+    if (baseSegments.isEmpty) {
+      return template;
+    }
+
+    final segments = path.split('/');
+    final start = path.startsWith('/') ? 1 : 0;
+    var literalCount = 0;
+    while (start + literalCount < segments.length &&
+        !segments[start + literalCount].contains('{')) {
+      literalCount++;
+    }
+    if (literalCount == 0) {
+      return template;
+    }
+
+    var overlap = 0;
+    final maxOverlap = literalCount < baseSegments.length
+        ? literalCount
+        : baseSegments.length;
+    for (var k = maxOverlap; k >= 1 && overlap == 0; k--) {
+      var matches = true;
+      for (var i = 0; i < k; i++) {
+        if (baseSegments[baseSegments.length - k + i] != segments[start + i]) {
+          matches = false;
+          break;
+        }
+      }
+      if (matches) {
+        overlap = k;
+      }
+    }
+    if (overlap == 0) {
+      return template;
+    }
+
+    final kept = <String>[
+      if (start == 0) '',
+      ...segments.sublist(0, start),
+      ...segments.sublist(start + overlap),
+    ];
+    return '${kept.join('/')}$suffix';
   }
 
   static String _resolveBaseUrl(Map<String, dynamic> rawConfig) {

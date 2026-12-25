@@ -8643,11 +8643,59 @@ abstract class AppLocalizations {
   /// **'All Sources'**
   String get allSources;
 
-  /// No description provided for @offlineDoujinLabel.
+  /// No description provided for @offlineScopeAll.
   ///
   /// In en, this message translates to:
-  /// **'offline doujin'**
-  String get offlineDoujinLabel;
+  /// **'All'**
+  String get offlineScopeAll;
+
+  /// No description provided for @offlineScopeComics.
+  ///
+  /// In en, this message translates to:
+  /// **'Comics'**
+  String get offlineScopeComics;
+
+  /// No description provided for @offlineScopeVideos.
+  ///
+  /// In en, this message translates to:
+  /// **'Videos'**
+  String get offlineScopeVideos;
+
+  /// No description provided for @offlineItemComicsLabel.
+  ///
+  /// In en, this message translates to:
+  /// **'{count, plural, =1{comic} other{comics}}'**
+  String offlineItemComicsLabel(int count);
+
+  /// No description provided for @offlineItemVideosLabel.
+  ///
+  /// In en, this message translates to:
+  /// **'{count, plural, =1{video} other{videos}}'**
+  String offlineItemVideosLabel(int count);
+
+  /// No description provided for @offlineItemsLabel.
+  ///
+  /// In en, this message translates to:
+  /// **'{count, plural, =1{offline item} other{offline items}}'**
+  String offlineItemsLabel(int count);
+
+  /// No description provided for @offlineVideoFileMissing.
+  ///
+  /// In en, this message translates to:
+  /// **'Video file not found'**
+  String get offlineVideoFileMissing;
+
+  /// No description provided for @offlineScopeEmpty.
+  ///
+  /// In en, this message translates to:
+  /// **'Nothing here yet'**
+  String get offlineScopeEmpty;
+
+  /// No description provided for @offlineLoadMore.
+  ///
+  /// In en, this message translates to:
+  /// **'Load more'**
+  String get offlineLoadMore;
 
   /// No description provided for @rankBadge.
   ///

@@ -4929,7 +4929,52 @@ class AppLocalizationsZh extends AppLocalizations {
   String get allSources => '全部来源';
 
   @override
-  String get offlineDoujinLabel => '离线同人';
+  String get offlineScopeAll => '全部';
+
+  @override
+  String get offlineScopeComics => '漫画';
+
+  @override
+  String get offlineScopeVideos => '视频';
+
+  @override
+  String offlineItemComicsLabel(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '漫画',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String offlineItemVideosLabel(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '视频',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String offlineItemsLabel(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '离线内容',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String get offlineVideoFileMissing => '找不到视频文件';
+
+  @override
+  String get offlineScopeEmpty => '这里还没有内容';
+
+  @override
+  String get offlineLoadMore => '加载更多';
 
   @override
   String rankBadge(int rank) {

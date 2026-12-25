@@ -1,5 +1,9 @@
 part of 'offline_search_cubit.dart';
 
+/// Offline list scope: everything, comics only, or videos only.
+/// Mirrors the Favorites Bookmarks/Watchlist media split.
+enum OfflineMediaScope { all, comics, videos }
+
 // Base state for offline search
 abstract class OfflineSearchState extends BaseCubitState {
   const OfflineSearchState();
@@ -42,6 +46,11 @@ class OfflineSearchLoaded extends OfflineSearchState {
     this.orderBy = 'created_at',
     this.descending = true,
     this.isListMode = false,
+    this.mediaScope = OfflineMediaScope.all,
+    this.comicCount = 0,
+    this.videoCount = 0,
+    this.videoSourceIds = const {},
+    this.comicSourceIds = const {},
   });
 
   final String query;
@@ -68,6 +77,19 @@ class OfflineSearchLoaded extends OfflineSearchState {
   /// keyed by source id. Drives the per-source mini-card counts.
   final Map<String, int> sourceCounts;
 
+  /// Active media scope (All / Comics / Videos). Persisted by the cubit.
+  final OfflineMediaScope mediaScope;
+
+  /// Group counts in the current cache per media kind (unscoped totals,
+  /// so switching scope never loses the other kind's count).
+  final int comicCount;
+  final int videoCount;
+
+  /// Sources with at least one video / comic item in the current cache.
+  /// Drives the per-source stat-card kind label.
+  final Set<String> videoSourceIds;
+  final Set<String> comicSourceIds;
+
   /// True while a fresh (non-paginated) reload is in flight on top of a
   /// previously loaded state. Lets the UI show a loading indicator without
   /// discarding the source buckets/counts it already had.
@@ -82,24 +104,29 @@ class OfflineSearchLoaded extends OfflineSearchState {
 
   @override
   List<Object?> get props => [
-        query,
-        results,
-        totalResults,
-        offlineSizes,
-        storageUsage,
-        formattedStorageUsage,
-        currentPage,
-        totalPages,
-        hasMore,
-        isLoadingMore,
-        selectedSourceId,
-        availableSourceIds,
-        sourceCounts,
-        isRefreshing,
-        orderBy,
-        descending,
-        isListMode,
-      ];
+    query,
+    results,
+    totalResults,
+    offlineSizes,
+    storageUsage,
+    formattedStorageUsage,
+    currentPage,
+    totalPages,
+    hasMore,
+    isLoadingMore,
+    selectedSourceId,
+    availableSourceIds,
+    sourceCounts,
+    isRefreshing,
+    orderBy,
+    descending,
+    isListMode,
+    mediaScope,
+    comicCount,
+    videoCount,
+    videoSourceIds,
+    comicSourceIds,
+  ];
 
   // Check if this is a search result or all content
   bool get isSearchResult => query.isNotEmpty;
@@ -149,6 +176,11 @@ class OfflineSearchLoaded extends OfflineSearchState {
     String? orderBy,
     bool? descending,
     bool? isListMode,
+    OfflineMediaScope? mediaScope,
+    int? comicCount,
+    int? videoCount,
+    Set<String>? videoSourceIds,
+    Set<String>? comicSourceIds,
     bool clearSourceId = false,
   }) {
     return OfflineSearchLoaded(
@@ -163,23 +195,27 @@ class OfflineSearchLoaded extends OfflineSearchState {
       totalPages: totalPages ?? this.totalPages,
       hasMore: hasMore ?? this.hasMore,
       isLoadingMore: isLoadingMore ?? this.isLoadingMore,
-      selectedSourceId:
-          clearSourceId ? null : (selectedSourceId ?? this.selectedSourceId),
+      selectedSourceId: clearSourceId
+          ? null
+          : (selectedSourceId ?? this.selectedSourceId),
       availableSourceIds: availableSourceIds ?? this.availableSourceIds,
       sourceCounts: sourceCounts ?? this.sourceCounts,
       isRefreshing: isRefreshing ?? this.isRefreshing,
       orderBy: orderBy ?? this.orderBy,
       descending: descending ?? this.descending,
       isListMode: isListMode ?? this.isListMode,
+      mediaScope: mediaScope ?? this.mediaScope,
+      comicCount: comicCount ?? this.comicCount,
+      videoCount: videoCount ?? this.videoCount,
+      videoSourceIds: videoSourceIds ?? this.videoSourceIds,
+      comicSourceIds: comicSourceIds ?? this.comicSourceIds,
     );
   }
 }
 
 // State when no offline content found
 class OfflineSearchEmpty extends OfflineSearchState {
-  const OfflineSearchEmpty({
-    required this.query,
-  });
+  const OfflineSearchEmpty({required this.query});
 
   final String query;
 
@@ -198,10 +234,7 @@ class OfflineSearchEmpty extends OfflineSearchState {
 
 // State when there's an error with offline search
 class OfflineSearchError extends OfflineSearchState {
-  const OfflineSearchError({
-    required this.message,
-    required this.query,
-  });
+  const OfflineSearchError({required this.message, required this.query});
 
   final String message;
   final String query;
