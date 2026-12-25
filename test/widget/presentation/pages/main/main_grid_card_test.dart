@@ -171,15 +171,47 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
-  testWidgets('tube layout keeps 8/7 cell (16:9 stage + footer)', (
+  testWidgets('tube layout keeps 0.85 cell (Expanded stage + footer)', (
     tester,
   ) async {
     await pumpCard(tester, videoLayout: SourceVideoLayout.tube);
     expect(tester.takeException(), isNull);
     final size = tester.getSize(find.byType(MainGridCard));
     expect(size.width, closeTo(168, 1));
-    // 8/7 overall cell: true 16:9 stage band + footer row below it.
-    expect(size.height, closeTo(168 * 7 / 8, 2));
+    // 0.85 overall cell: Expanded stage + 2-row footer below it.
+    expect(size.height, closeTo(168 / 0.85, 2));
+  });
+
+  // Real-device defect (53bacd7e): loose Flexible stage left ambient
+  // blur dangling below the footer; title+language shared 1 line.
+  for (final scale in [1.0, 1.5]) {
+    testWidgets('tube footer flush at card bottom at ${scale}x', (
+      tester,
+    ) async {
+      await pumpCard(
+        tester,
+        videoLayout: SourceVideoLayout.tube,
+        textScale: scale,
+      );
+      final card = tester.getRect(find.byType(MainGridCard));
+      final footer = tester.getRect(find.byKey(const Key('mainGridFooter')));
+      expect(footer.bottom, closeTo(card.bottom, 1));
+      expect(tester.takeException(), isNull);
+    });
+  }
+
+  testWidgets('tube title is 2 lines across full footer width', (tester) async {
+    await pumpCard(tester, videoLayout: SourceVideoLayout.tube);
+    final title = find.byWidgetPredicate(
+      (w) => w is Text && w.data == 'A Very Long Grid Title That Wraps',
+    );
+    expect(title, findsWidgets);
+    expect(tester.widget<Text>(title.first).maxLines, 2);
+    final footer = tester.getRect(find.byKey(const Key('mainGridFooter')));
+    final titleRect = tester.getRect(title.first);
+    // Not crammed beside the language pill: spans the footer width.
+    expect(titleRect.width, greaterThan(footer.width * 0.8));
+    expect(tester.takeException(), isNull);
   });
 
   // Reviewer pin: long language name at minimum grid width + 1.5x
@@ -207,6 +239,8 @@ void main() {
         tester,
         videoLayout: SourceVideoLayout.tube,
         textScale: scale,
+        // 360dp 2-col grid cell width (360-32 padding-12 gap)/2.
+        width: 158,
       );
       final stage = tester.getRect(
         find.byKey(const Key('mainGridForegroundStage')),
@@ -214,6 +248,8 @@ void main() {
       final footer = tester.getRect(find.byKey(const Key('mainGridFooter')));
       expect(stage.height, greaterThanOrEqualTo(stage.width * 0.50));
       expect(stage.bottom, lessThanOrEqualTo(footer.top));
+      final card = tester.getRect(find.byType(MainGridCard));
+      expect(footer.bottom, closeTo(card.bottom, 1));
       expect(tester.takeException(), isNull);
     });
   }

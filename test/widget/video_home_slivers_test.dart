@@ -461,8 +461,16 @@ void main() {
       }
       expect(tubeRects[4].top, greaterThan(tubeRects[0].top));
       final tubeRatio = tubeRects[0].width / tubeRects[0].height;
-      // 8/7 cell: 16:9 stage band + footer row (postage-stamp fix).
-      expect(tubeRatio, closeTo(8 / 7, 0.02));
+      // 0.85 cell: Expanded stage + 2-row footer (dangling-blur fix).
+      expect(tubeRatio, closeTo(0.85, 0.02));
+      final firstCard = find.byType(MainGridCard).first;
+      final footerRect = tester.getRect(
+        find.descendant(
+          of: firstCard,
+          matching: find.byKey(const Key('mainGridFooter')),
+        ),
+      );
+      expect(footerRect.bottom, closeTo(tubeRects[0].bottom, 1));
     });
   });
 

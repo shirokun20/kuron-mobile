@@ -103,8 +103,10 @@ class DownloadStatsWidget extends StatelessWidget {
       // Always shown while active, even at 0 B/s (stall honesty).
       children.add(value(_formatSpeed(totalSpeed)));
     } else {
+      // No separator after the colon: "Download: · 289.1 MB" was a
+      // real-device typo. A plain gap only.
       children.add(label('${l10n.download}:'));
-      children.add(sep());
+      children.add(const SizedBox(width: DesignTokens.spaceXs));
       children.add(value(_formatSize(totalSize)));
     }
 

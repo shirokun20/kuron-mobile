@@ -161,6 +161,9 @@ void main() {
     expect(value, findsOneWidget);
     final gap = tester.getRect(value).left - tester.getRect(label).right;
     expect(gap, greaterThan(0));
+    // Real-device typo "Download: · 289.1 MB": no stray dot widget.
+    expect(find.textContaining(': ·'), findsNothing);
+    expect(find.text(' · '), findsNothing);
     expect(tester.takeException(), isNull);
   });
 

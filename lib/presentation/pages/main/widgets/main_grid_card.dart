@@ -144,11 +144,9 @@ class _MainGridCardState extends State<MainGridCard> {
     );
   }
 
-  /// Footer band under the stage. Tube cards use a single compact row
-  /// (title + language + time): the 8/7 cell minus the 16:9 stage
-  /// leaves ~50dp at grid width, too little for the two-row poster
-  /// footer at 1.5x text scale (a two-row footer there was the
-  /// original postage-stamp cause).
+  /// Footer band under the stage. Tube cards use two rows (2-line
+  /// title, then language pill) like the Favorites watchlist card;
+  /// the 0.85 cell leaves room for both rows at 1.5x text scale.
   Widget _footer({
     required bool isTube,
     required bool isVideo,
@@ -206,47 +204,52 @@ class _MainGridCardState extends State<MainGridCard> {
         child: isTube
             ? LayoutBuilder(
                 builder: (context, constraints) {
-                  // Rail-width cells carry title+flag+time; grid-width
-                  // cells drop the time label instead of overflowing
-                  // (flag pill alone is ~110dp at test fonts).
+                  // Row 2 keeps the time label only on rail-width
+                  // cells; grid-width cells drop it instead of
+                  // overflowing beside the flag pill.
                   final showTime =
                       constraints.maxWidth >= 220 && timeLabel != null;
-                  return Row(
+                  return Column(
+                    mainAxisSize: MainAxisSize.min,
+                    crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
-                      Expanded(
-                        child: Text(
-                          content.getDisplayTitle(),
-                          style: TextStyleConst.label.copyWith(
-                            color: Colors.white,
-                          ),
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
+                      Text(
+                        content.getDisplayTitle(),
+                        style: TextStyleConst.label.copyWith(
+                          color: Colors.white,
                         ),
+                        maxLines: 2,
+                        overflow: TextOverflow.ellipsis,
                       ),
-                      if (content.language.isNotEmpty) ...[
-                        const SizedBox(width: DesignTokens.spaceSm),
-                        Flexible(
-                          child: _LanguageFlag(
-                            language: content.language,
-                            service: _languageService,
-                          ),
-                        ),
-                      ],
-                      if (showTime) ...[
-                        const SizedBox(width: DesignTokens.spaceSm),
-                        Icon(
-                          Icons.schedule,
-                          size: DesignTokens.spaceMd,
-                          color: metaIcon,
-                        ),
-                        const SizedBox(width: DesignTokens.spaceXs),
-                        Flexible(
-                          child: Text(
-                            timeLabel,
-                            style: metaStyle,
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                          ),
+                      if (content.language.isNotEmpty || showTime) ...[
+                        const SizedBox(height: DesignTokens.spaceXs),
+                        Row(
+                          children: [
+                            if (content.language.isNotEmpty)
+                              Flexible(
+                                child: _LanguageFlag(
+                                  language: content.language,
+                                  service: _languageService,
+                                ),
+                              ),
+                            if (showTime) ...[
+                              const SizedBox(width: DesignTokens.spaceSm),
+                              Icon(
+                                Icons.schedule,
+                                size: DesignTokens.spaceMd,
+                                color: metaIcon,
+                              ),
+                              const SizedBox(width: DesignTokens.spaceXs),
+                              Flexible(
+                                child: Text(
+                                  timeLabel,
+                                  style: metaStyle,
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                ),
+                              ),
+                            ],
+                          ],
                         ),
                       ],
                     ],
@@ -347,11 +350,13 @@ class _MainGridCardState extends State<MainGridCard> {
             final isVideo = widget.videoLayout.isVideo;
             final cardAspectRatio = switch (widget.videoLayout) {
               SourceVideoLayout.poster => 2 / 3,
-              // Tube: stage is a true 16:9 band (see builder) + footer
-              // below it inside the cell. 16/9 overall left only a
-              // ~3.5:1 sliver once the footer took its share, so the
-              // contained thumbnail collapsed to a postage stamp.
-              SourceVideoLayout.tube => 8 / 7,
+              // Tube: Expanded stage + 2-row footer inside the cell.
+              // 0.85 keeps stage.height >= 0.50 * width at 1.0x/1.5x
+              // even at 360dp 2-col grid width (~158dp, footer ~104dp
+              // at 1.5x: H >= 0.5*158+104 => ratio <= 0.86). 8/7
+              // starved it and left the loose stage short, dangling
+              // ambient blur below the footer.
+              SourceVideoLayout.tube => 0.85,
               SourceVideoLayout.none => 0.7,
             };
             final isDownloaded =
@@ -426,36 +431,21 @@ class _MainGridCardState extends State<MainGridCard> {
                             Positioned.fill(child: ambient),
                             Column(
                               children: [
-                                if (isTube)
-                                  // Flexible (not Expanded-footer): the
-                                  // 16:9 stage yields height to the
-                                  // intrinsic footer at narrow widths /
-                                  // 1.5x instead of starving it, while
-                                  // staying full-width at normal sizes.
-                                  Flexible(
-                                    child: AspectRatio(
-                                      aspectRatio: 16 / 9,
-                                      child: Padding(
-                                        key: const Key(
-                                          'mainGridForegroundStage',
-                                        ),
-                                        padding: const EdgeInsets.all(
-                                          DesignTokens.spaceSm,
-                                        ),
-                                        child: Center(child: foreground),
-                                      ),
+                                // Expanded (never loose Flexible):
+                                // the stage always absorbs the cell
+                                // remainder so the intrinsic footer
+                                // sits flush at the card's bottom
+                                // edge — no ambient strip dangling
+                                // below it at any text scale.
+                                Expanded(
+                                  key: const Key('mainGridForegroundStage'),
+                                  child: Padding(
+                                    padding: const EdgeInsets.all(
+                                      DesignTokens.spaceSm,
                                     ),
-                                  )
-                                else
-                                  Expanded(
-                                    key: const Key('mainGridForegroundStage'),
-                                    child: Padding(
-                                      padding: const EdgeInsets.all(
-                                        DesignTokens.spaceSm,
-                                      ),
-                                      child: Center(child: foreground),
-                                    ),
+                                    child: Center(child: foreground),
                                   ),
+                                ),
                                 footer,
                               ],
                             ),

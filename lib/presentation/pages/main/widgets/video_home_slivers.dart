@@ -214,9 +214,10 @@ class VideoHomeSlivers extends StatelessWidget {
     final isWide =
         MediaQuery.sizeOf(context).width >
         ResponsiveGridDelegate.wideBreakpoint;
-    // Tube: 8/7 cell = true 16:9 stage band + footer row (MainGridCard).
+    // Tube: 0.85 cell = Expanded stage + 2-row footer (MainGridCard);
+    // keeps stage.height >= 0.50 * width at 1.0x/1.5x (see card).
     final cardAspectRatio = videoLayout == SourceVideoLayout.tube
-        ? 8 / 7
+        ? 0.85
         : 2 / 3;
 
     return SliverMainAxisGroup(
