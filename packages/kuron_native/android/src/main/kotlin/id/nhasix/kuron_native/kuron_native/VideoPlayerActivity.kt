@@ -511,6 +511,115 @@ class VideoPlayerActivity : AppCompatActivity() {
             }
         }
 
+        // Single transient handoff source id (Item #246 review): at most
+        // one such entry may exist in `sources` at any time.
+        internal const val HANDOFF_SOURCE_ID_PREFIX = "native-handoff"
+
+        // Path tokens that mark a URL as an ad/probe/tracking request even
+        // when its host is allow-listed (AdBlocker bypasses its /vast check
+        // for allowed hosts, so the handoff filter must reject these itself).
+        private val HANDOFF_REJECT_TOKENS = setOf(
+            "ad", "ads", "vast", "vpaid", "popunder", "pop", "probe",
+            "ping", "beacon", "pixel", "tracking", "analytics",
+        )
+
+        /**
+         * Item #246 — native kind for a handoff candidate URL (`hls` for
+         * `.m3u8`, `progressive` for `.mp4`, optional trailing `/` before
+         * the query), or null for anything else (segments `.ts`/`.m4s`,
+         * thumbnails, manifests of other types). Pure — unit-testable.
+         */
+        internal fun nativeHandoffStreamKind(url: String?): String? {
+            if (url.isNullOrBlank() || url.length > 8192) return null
+            val path = runCatching { java.net.URI(url.trim()) }.getOrNull()
+                ?.path?.lowercase() ?: return null
+            var trimmed = path
+            while (trimmed.length > 1 && trimmed.endsWith('/')) {
+                trimmed = trimmed.dropLast(1)
+            }
+            return when {
+                trimmed.endsWith(".m3u8") -> "hls"
+                trimmed.endsWith(".mp4") -> "progressive"
+                else -> null
+            }
+        }
+
+        /**
+         * Item #246 — strict gate for a Web Page stream URL to become an
+         * offered "Play in Native" candidate: http(s) only, no userinfo,
+         * `.m3u8`/`.mp4` path (never segments/thumbnails), host allowed by
+         * [allowedHosts] (exact/subdomain; empty allow-list fails closed),
+         * NOT an ad per [AdBlocker.isStreamAd] (extra ad hosts win), and no
+         * ad/probe/tracking path token. Pure apart from the AdBlocker call.
+         */
+        internal fun isNativeHandoffCandidate(
+            url: String?,
+            allowedHosts: Set<String>,
+            extraAdHosts: Set<String> = emptySet(),
+        ): Boolean {
+            if (url.isNullOrBlank() || url.length > 8192) return false
+            if (nativeHandoffStreamKind(url) == null) return false
+            val uri = runCatching { java.net.URI(url.trim()) }.getOrNull()
+                ?: return false
+            val scheme = uri.scheme?.lowercase()
+            if (scheme != "http" && scheme != "https") return false
+            if (uri.userInfo != null || uri.rawAuthority?.contains('@') == true) return false
+            if (!isHostAllowed(uri.host, allowedHosts)) return false
+            if (AdBlocker.isStreamAd(url, allowedHosts, extraAdHosts)) return false
+            val tokens = uri.path?.lowercase().orEmpty()
+                .split(Regex("[^a-z0-9]+"))
+                .filter { it.isNotEmpty() }
+                .toSet()
+            if (tokens.any { it in HANDOFF_REJECT_TOKENS }) return false
+            return true
+        }
+
+        /**
+         * Item #246 round 2 — publish decision for a sniffed candidate:
+         * the callback's captured scope must STILL be the active scope
+         * AND its generation must not have been bumped by a navigation
+         * since capture. Evaluated under `handoffLock` by the caller so
+         * the check and the store add are atomic vs scope transitions.
+         * Pure — unit-testable (interleaving: capture gen, bump, publish
+         * must be false; capture, replace active, publish must be false).
+         */
+        internal fun shouldPublishHandoff(
+            activeScope: NativeHandoffScope?,
+            callbackScope: NativeHandoffScope,
+            capturedGeneration: Long,
+        ): Boolean =
+            activeScope === callbackScope &&
+                callbackScope.generation() == capturedGeneration
+
+        /**
+         * Item #246 — credential scope check for transient handoff
+         * streams: cookie/credential default headers on OkHttpDataSource
+         * may only ride requests matching [entryUrl]'s origin policy
+         * (same origin or allowed family). Pure — unit-testable.
+         */
+        internal fun shouldKeepHandoffCredential(
+            entryUrl: String,
+            requestUrl: String,
+        ): Boolean {
+            val entryOrigin = RangeChunkedDataSource.originOf(entryUrl) ?: return false
+            val requestOrigin = RangeChunkedDataSource.originOf(requestUrl) ?: return false
+            return RangeChunkedDataSource.originsAllowCredentials(entryOrigin, requestOrigin)
+        }
+
+        /**
+         * Item #246 — the "Play in Native" pill shows only with a live
+         * candidate while a web page (not native, not fullscreen custom
+         * view) and its toolbar chrome are up, so it never floats over a
+         * hidden-chrome video or blocks the page's own controls. Pure.
+         */
+        internal fun shouldShowNativeHandoffPill(
+            hasCandidate: Boolean,
+            webPageActive: Boolean,
+            customViewActive: Boolean,
+            toolbarVisible: Boolean,
+        ): Boolean =
+            hasCandidate && webPageActive && !customViewActive && toolbarVisible
+
         /**
          * True when [url] must stream through the bounded parallel range
          * transport instead of plain OkHttp streaming. STRICTLY Iwara-only:
@@ -1009,6 +1118,91 @@ class VideoPlayerActivity : AppCompatActivity() {
         }
     }
 
+    /**
+     * Item #246 — identity+generation scope binding ONE Web Page client
+     * session. The WebViewClient created per `openWebFallback` captures
+     * its scope; a background intercept can publish only while that exact
+     * scope is still the active one and its generation has not been
+     * bumped by a main-frame navigation/teardown (both synchronized on
+     * the scope, so check-and-add is atomic against invalidation). An
+     * in-flight callback from a superseded client therefore can never
+     * publish into the new page, even if it is scheduled late. Pure JVM.
+     */
+    internal class NativeHandoffScope {
+        private var generationValue = 0L
+        private var scheduledUiGeneration = -1L
+
+        @Synchronized
+        fun generation(): Long = generationValue
+
+        /** Invalidate every candidate captured at the current generation. */
+        @Synchronized
+        fun bump() {
+            generationValue++
+        }
+
+        /**
+         * Coalesce UI posts per (scope, generation) so a superseded
+         * scope or pre-navigation generation cannot suppress a new one.
+         */
+        @Synchronized
+        fun tryScheduleUiPost(generation: Long): Boolean {
+            if (scheduledUiGeneration == generation) return false
+            scheduledUiGeneration = generation
+            return true
+        }
+
+        @Synchronized
+        fun clearUiPost(generation: Long) {
+            if (scheduledUiGeneration == generation) {
+                scheduledUiGeneration = -1L
+            }
+        }
+    }
+
+    /**
+     * Item #246 — bounded, thread-safe store for Web Page stream
+     * candidates offered as "Play in Native". Insertion-ordered and
+     * deduped (re-adding moves a candidate to the latest slot), capped
+     * at [capacity] with eldest eviction; [clear] runs on every
+     * main-frame navigation so a stale URL from a previous video can
+     * never be played. Pure JVM — unit-testable. Class-level (not
+     * companion) so tests address it as
+     * `VideoPlayerActivity.NativeHandoffCandidates`, mirroring
+     * `ProxyWebViewHandler.SniffSessionCoordinator`.
+     */
+    internal class NativeHandoffCandidates(
+        private val capacity: Int = 16,
+    ) {
+        private val cap = capacity.coerceIn(1, 16)
+
+        // URL -> request Referer captured at intercept time (nullable).
+        private val entries = LinkedHashMap<String, String?>()
+
+        @Synchronized
+        fun add(url: String, referer: String?): Boolean {
+            entries.remove(url)
+            entries[url] = referer
+            while (entries.size > cap) {
+                entries.remove(entries.keys.first())
+            }
+            return true
+        }
+
+        /** Most recently noted candidate, or null when empty. */
+        @Synchronized
+        fun latest(): Pair<String, String?>? =
+            entries.entries.lastOrNull()?.let { it.key to it.value }
+
+        @Synchronized
+        fun clear() {
+            entries.clear()
+        }
+
+        @Synchronized
+        fun size(): Int = entries.size
+    }
+
     private lateinit var root: FrameLayout
     private lateinit var toolbar: Toolbar
     private var playerView: PlayerView? = null
@@ -1025,6 +1219,28 @@ class VideoPlayerActivity : AppCompatActivity() {
     // Item 154 — last native Media3 controller state, mirrored into the Sources
     // chip rule so a hidden header never leaves a sticky floating pill behind.
     private var nativeControllerVisible = true
+
+    // Item #246 — Web Page "Play in Native" handoff: bounded candidate
+    // store (cleared on main-frame navigation/teardown) + lazily created
+    // pill view. Both die with this Activity instance — no static refs.
+    private val nativeHandoffCandidates = NativeHandoffCandidates()
+    private var nativeHandoffPill: TextView? = null
+
+    // Item #246 — scope of the currently installed Web Page client
+    // (null outside Web Page mode). Volatile: written on the UI thread,
+    // read on the intercept binder thread; identity compared under the
+    // scope lock in noteNativeHandoffCandidate.
+    @Volatile
+    private var activeHandoffScope: NativeHandoffScope? = null
+
+    // Item #246 round 2 — ONE lock making every scope transition
+    // (replace/invalidate/detach: bump + store clear + active swap) and
+    // every publish (identity+generation recheck + store add) atomic
+    // against each other. Without it, an old client's callback could
+    // slip between a bare clear and the scope replacement and leave a
+    // stale candidate in the NEW page's store. Lock order: handoffLock
+    // -> scope/store monitors, never reversed.
+    private val handoffLock = Any()
 
     private val barPadding = intArrayOf(0, 0, 0, 0)
 
@@ -1200,6 +1416,7 @@ class VideoPlayerActivity : AppCompatActivity() {
         ) {
             setToolbarVisible(visible = false, animate = false)
             sourcesChip?.visibility = View.GONE
+            updateNativeHandoffPillVisibility()
         }
     }
 
@@ -1278,6 +1495,213 @@ class VideoPlayerActivity : AppCompatActivity() {
     private fun hasSelectableSources(): Boolean =
         sources.size > 1 || webSources.isNotEmpty() || !fallbackPageUrl.isNullOrBlank()
 
+    /**
+     * Item #246 — create the "Play in Native" pill on first candidate.
+     * Warm theme surface + onSurface text/stroke (contrast-safe in light
+     * and dark themes), solid fill (no BackdropFilter/blur), minHeight
+     * 48dp so the touch target meets the >=48dp rule. Lives in [root]
+     * above the bottom system-bar inset; visibility is governed solely
+     * by [updateNativeHandoffPillVisibility].
+     */
+    private fun ensureNativeHandoffPill(): TextView {
+        nativeHandoffPill?.let { return it }
+        val density = resources.displayMetrics.density
+        val pill = TextView(this).apply {
+            text = "Play in Native"
+            visibility = View.GONE
+            minimumHeight = (48 * density).toInt()
+            gravity = Gravity.CENTER
+            setTextColor(tc("onSurface"))
+            textSize = 14f
+            setPadding(
+                (18 * density).toInt(), 0,
+                (18 * density).toInt(), 0,
+            )
+            background = GradientDrawable().apply {
+                setColor(tc("surface"))
+                cornerRadius = 24f * density
+                setStroke(
+                    (1 * density).toInt(),
+                    withAlpha(tc("onSurface"), 120),
+                )
+            }
+            isClickable = true
+            isFocusable = true
+            setOnClickListener { playNativeHandoff() }
+        }
+        val lp = FrameLayout.LayoutParams(
+            ViewGroup.LayoutParams.WRAP_CONTENT,
+            ViewGroup.LayoutParams.WRAP_CONTENT,
+            Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL,
+        ).apply {
+            bottomMargin = barPadding[3] + (64 * density).toInt()
+        }
+        root.addView(pill, lp)
+        nativeHandoffPill = pill
+        return pill
+    }
+
+    /** Item #246 — single writer for the pill's visibility/margin. */
+    private fun updateNativeHandoffPillVisibility() {
+        val pill = nativeHandoffPill ?: return
+        if (!::toolbar.isInitialized) return
+        val show = shouldShowNativeHandoffPill(
+            hasCandidate = nativeHandoffCandidates.latest() != null,
+            webPageActive = activeWebPageUrl != null,
+            customViewActive = customView != null,
+            toolbarVisible = toolbar.visibility == View.VISIBLE,
+        )
+        if (!show) {
+            pill.visibility = View.GONE
+            return
+        }
+        (pill.layoutParams as? FrameLayout.LayoutParams)?.let { lp ->
+            val margin = barPadding[3] +
+                (64 * resources.displayMetrics.density).toInt()
+            if (lp.bottomMargin != margin) {
+                lp.bottomMargin = margin
+                pill.layoutParams = lp
+            }
+        }
+        pill.visibility = View.VISIBLE
+        pill.bringToFront()
+    }
+
+    /**
+     * Item #246 — note a sniffed Web Page stream candidate. Called from
+     * `shouldInterceptRequest` on the WebView binder thread: the pure
+     * gate + bounded store run there, only the pill creation/show is
+     * posted to the UI thread. No I/O, no blocking.
+     */
+    private fun noteNativeHandoffCandidate(
+        scope: NativeHandoffScope,
+        url: String,
+        referer: String?,
+        allowedHosts: Set<String>,
+    ) {
+        // Scope-bound capture + publish, both under handoffLock: [scope]
+        // is the identity captured by THIS WebViewClient at creation.
+        // Generation capture and the publish recheck are each atomic
+        // against scope transitions (replace/invalidate/detach take the
+        // same lock), so a callback cannot sample a NEW generation for
+        // an OLD page, nor publish after a transition it missed.
+        val generation = synchronized(handoffLock) {
+            if (activeHandoffScope !== scope) return
+            scope.generation()
+        }
+        if (!isNativeHandoffCandidate(url, allowedHosts, extraAdHosts)) return
+        synchronized(handoffLock) {
+            if (!shouldPublishHandoff(activeHandoffScope, scope, generation)) return
+            nativeHandoffCandidates.add(url, referer)
+        }
+        // Coalesce per (scope, generation): a superseded scope or old
+        // generation cannot suppress the new scope's/generation's update.
+        if (!scope.tryScheduleUiPost(generation)) return
+        runOnUiThread {
+            scope.clearUiPost(generation)
+            if (!synchronized(handoffLock) {
+                    shouldPublishHandoff(activeHandoffScope, scope, generation)
+                } ||
+                activeWebPageUrl == null ||
+                isFinishing ||
+                isDestroyed
+            ) {
+                return@runOnUiThread
+            }
+            ensureNativeHandoffPill()
+            updateNativeHandoffPillVisibility()
+        }
+    }
+
+    /**
+     * Item #246 round 2 — atomic scope transitions. Each runs bump +
+     * store clear + active swap inside ONE `handoffLock` section, the
+     * same lock as the publish recheck in [noteNativeHandoffCandidate],
+     * so no in-flight callback can interleave between invalidation and
+     * replacement/detach. Main-thread callers only (pill hide).
+     */
+    /** Install [newScope] as active, fencing the previous scope. */
+    private fun replaceHandoffScope(newScope: NativeHandoffScope) {
+        synchronized(handoffLock) {
+            activeHandoffScope?.bump()
+            activeHandoffScope = newScope
+            nativeHandoffCandidates.clear()
+        }
+        nativeHandoffPill?.visibility = View.GONE
+    }
+
+    /** Invalidate ONLY [scope]'s own generation (its client's nav). */
+    private fun invalidateHandoffScope(scope: NativeHandoffScope) {
+        synchronized(handoffLock) {
+            if (activeHandoffScope !== scope) return
+            scope.bump()
+            nativeHandoffCandidates.clear()
+        }
+        nativeHandoffPill?.visibility = View.GONE
+    }
+
+    /** Detach whatever scope is active (teardown/destroy/tap-consume). */
+    private fun detachHandoffScope() {
+        synchronized(handoffLock) {
+            activeHandoffScope?.bump()
+            activeHandoffScope = null
+            nativeHandoffCandidates.clear()
+        }
+        nativeHandoffPill?.visibility = View.GONE
+    }
+
+    /**
+     * Item #246 round 2 — retire the transient handoff source fully:
+     * remove it from [sources] (single-entry bound), drop it as the
+     * rollback target so error handling can never reload its expired
+     * URL, and clear its retry strikes so the NEXT handoff (same fixed
+     * id) starts with a fresh error budget.
+     */
+    private fun retireTransientHandoff() {
+        sources = sources.filterNot { it.id == HANDOFF_SOURCE_ID_PREFIX }
+        if (confirmedSource?.id == HANDOFF_SOURCE_ID_PREFIX) {
+            confirmedSource = null
+            pendingRollback = false
+        }
+        nativeErrorStrikes.remove(HANDOFF_SOURCE_ID_PREFIX)
+    }
+
+    /**
+     * Item #246 — hand the latest candidate to the existing native
+     * pipeline: the entry rides [sources] so error/rollback handling
+     * treats it like any other source, and [playNativeSource] (via
+     * [switchToSource]) builds Referer/Origin/Cookie headers and the
+     * Media3 source — no duplicated playback setup. The WebView is torn
+     * down by that same path.
+     */
+    private fun playNativeHandoff() {
+        if (synchronized(handoffLock) { activeHandoffScope } == null) return
+        val (url, capturedReferer) = nativeHandoffCandidates.latest() ?: return
+        val kind = nativeHandoffStreamKind(url) ?: return
+        val entry = VideoStreamEntry(
+            id = HANDOFF_SOURCE_ID_PREFIX,
+            label = "Play in Native",
+            url = url,
+            kind = kind,
+            referer = capturedReferer?.takeIf { it.isNotBlank() }
+                ?: fallbackReferer
+                ?: activeWebPageUrl,
+        )
+        // Single transient handoff entry: replace any previous handoff
+        // in [sources] instead of accumulating expired stream URLs in
+        // the Sources menu on every tap (the candidate store cap must
+        // bound the handoff surface end-to-end). Rollback/error handling
+        // still finds this entry by id while it is the live source.
+        retireTransientHandoff()
+        sources = sources + entry
+        detachHandoffScope()
+        switchToSource(entry)
+        // Opening Web Page mode pauses the existing player, so the
+        // switch above inherits playWhenReady=false; a user tap on
+        // "Play in Native" is an explicit play request.
+        exoPlayer?.play()
+    }
+
     /** Enforce the single-Sources-control rule on the floating chip. */
     private fun updateSourcesChipVisibility() {
         val chip = sourcesChip ?: return
@@ -1345,6 +1769,7 @@ class VideoPlayerActivity : AppCompatActivity() {
         setToolbarVisible(visible = true, animate = false)
         toolbar.bringToFront()
         sourcesChip?.visibility = View.GONE
+        updateNativeHandoffPillVisibility()
         cancelWebToolbarAutoHide()
         toolbarHandler.postDelayed(hideWebToolbarRunnable, WEB_TOOLBAR_AUTO_HIDE_MS)
     }
@@ -1634,6 +2059,7 @@ class VideoPlayerActivity : AppCompatActivity() {
                 // status bar / toolbar. Persistent across toolbar auto-hide
                 // (no relayout thrash); native mode is untouched full-bleed.
                 applyWebPageTopInset()
+                updateNativeHandoffPillVisibility()
             }
             WindowInsetsCompat.CONSUMED
         }
@@ -2089,7 +2515,36 @@ class VideoPlayerActivity : AppCompatActivity() {
                             CacheDataSource.FLAG_IGNORE_CACHE_ON_ERROR,
                     )
             } else {
-                OkHttpDataSource.Factory(okHttpClientFor(entry.url)).apply {
+                val baseClient = okHttpClientFor(entry.url)
+                val client = if (
+                    entry.id == HANDOFF_SOURCE_ID_PREFIX &&
+                    headers.keys.any { RangeChunkedDataSource.isCredentialHeader(it) }
+                ) {
+                    // Item #246 — OkHttpDataSource applies defaultRequestProperties
+                    // (including the stream Cookie) to every HLS child request;
+                    // CredentialScopeTaggingInterceptor tags each independent
+                    // request with its own origin, so strip credentials whenever
+                    // the destination does not match entry.url's origin policy.
+                    baseClient.newBuilder()
+                        .addNetworkInterceptor { chain ->
+                            val req = chain.request()
+                            if (shouldKeepHandoffCredential(entry.url, req.url.toString()) ||
+                                req.headers.names().none { RangeChunkedDataSource.isCredentialHeader(it) }
+                            ) {
+                                chain.proceed(req)
+                            } else {
+                                val stripped = req.newBuilder()
+                                req.headers.names()
+                                    .filter { RangeChunkedDataSource.isCredentialHeader(it) }
+                                    .forEach { stripped.removeHeader(it) }
+                                chain.proceed(stripped.build())
+                            }
+                        }
+                        .build()
+                } else {
+                    baseClient
+                }
+                OkHttpDataSource.Factory(client).apply {
                     if (headers.isNotEmpty()) {
                         setDefaultRequestProperties(headers)
                     }
@@ -2328,6 +2783,17 @@ class VideoPlayerActivity : AppCompatActivity() {
         ref: String?,
         headers: Map<String, String> = emptyMap(),
     ) {
+        // Item #246 — a new Web Page hop starts with an empty candidate
+        // set and a FRESH scope installed atomically at the top (before
+        // any load): stale streams from the previous page/video never
+        // carry over, and no in-flight callback from the old client can
+        // publish between invalidation and replacement. The transient
+        // handoff source from an earlier tap is retired too (sources,
+        // rollback target, retry strikes), so expired stream URLs never
+        // linger in the Sources menu.
+        val handoffScope = NativeHandoffScope()
+        replaceHandoffScope(handoffScope)
+        retireTransientHandoff()
         // Only http(s) pages may load in the WebView fallback — never
         // javascript:/file:/content: or other schemes from a source list.
         if (!isHttpUrl(url)) {
@@ -2481,6 +2947,7 @@ class VideoPlayerActivity : AppCompatActivity() {
                     cancelWebToolbarAutoHide()
                     setToolbarVisible(visible = false, animate = false)
                     sourcesChip?.visibility = View.GONE
+                    updateNativeHandoffPillVisibility()
                 } else {
                     revealWebToolbar()
                 }
@@ -2514,9 +2981,18 @@ class VideoPlayerActivity : AppCompatActivity() {
         // back to themselves with a token, without checking whether the token
         // is already present. Each WebView page gets a fresh guard.
         val redirectGuard = WebViewRedirectLoopGuard()
+        // Item #246 — this client captures [handoffScope] (installed
+        // atomically at the top of openWebFallback, before any load):
+        // in-flight callbacks from a superseded client are rejected by
+        // identity, not just by generation.
         wv.webViewClient = object : WebViewClient() {
             override fun onPageStarted(view: WebView?, pageUrl: String?, favicon: android.graphics.Bitmap?) {
                 super.onPageStarted(view, pageUrl, favicon)
+                // Item #246 — main-frame navigation invalidates every
+                // previously sniffed candidate OF THIS CLIENT (onPageStarted
+                // fires for the main frame only); a superseded client's
+                // late onPageStarted must not clear the new scope's store.
+                invalidateHandoffScope(handoffScope)
                 webProgressBar?.visibility = View.VISIBLE
                 emitDiagnostic("page-started") {
                     mapOf("host" to VideoDiagnosticSanitizer.hostOf(pageUrl))
@@ -2604,6 +3080,22 @@ class VideoPlayerActivity : AppCompatActivity() {
                 if (AdBlocker.isStreamAd(request?.url?.toString(), allowedHosts, extraAdHosts)) {
                     noteAdBlocked()
                     return AdBlocker.createEmptyResponse()
+                }
+                // Item #246 — sniff a handoff candidate WITHOUT consuming
+                // the request (super below lets the page keep playing):
+                // the strict pure gate inside noteNativeHandoffCandidate
+                // (allow-listed host, not an ad, .m3u8/.mp4 only) decides,
+                // and the pill then offers the flagged stream natively.
+                val candidateUrl = request?.url?.toString()
+                if (candidateUrl != null &&
+                    nativeHandoffStreamKind(candidateUrl) != null
+                ) {
+                    val referer = request.requestHeaders?.entries
+                        ?.firstOrNull { it.key.equals("Referer", ignoreCase = true) }
+                        ?.value
+                    noteNativeHandoffCandidate(
+                        handoffScope, candidateUrl, referer, allowedHosts,
+                    )
                 }
                 return super.shouldInterceptRequest(view, request)
             }
@@ -2707,6 +3199,7 @@ class VideoPlayerActivity : AppCompatActivity() {
                 customViewCallback = callback
                 wv.visibility = View.GONE
                 setToolbarVisible(visible = false, animate = false)
+                updateNativeHandoffPillVisibility()
                 applyOrientationPreference()
                 if (view != null) {
                     root.addView(
@@ -2744,6 +3237,7 @@ class VideoPlayerActivity : AppCompatActivity() {
                 // Item #243 Part 2 — fullscreen consumed the insets path;
                 // restore the Web Page top inset for the returned page.
                 applyWebPageTopInset()
+                updateNativeHandoffPillVisibility()
                 applyOrientationPreference()
             }
         }
@@ -3100,12 +3594,14 @@ class VideoPlayerActivity : AppCompatActivity() {
             setToolbarVisible(visible = false, animate = false)
             applyImmersiveChrome()
             updateSourcesChipVisibility()
+            updateNativeHandoffPillVisibility()
         } else if (!isNativeFullscreen) {
             if (activeWebPageUrl == null) nativeControllerVisible = true
             setToolbarVisible(visible = true, animate = false)
             if (activeWebPageUrl != null) revealWebToolbar()
             applyVisibleChrome()
             updateSourcesChipVisibility()
+            updateNativeHandoffPillVisibility()
         }
     }
 
@@ -3552,6 +4048,11 @@ class VideoPlayerActivity : AppCompatActivity() {
     }
 
     private fun teardownWebView() {
+        // Item #246 — leaving the WebView surface: no candidate (or pill)
+        // may outlive it into native playback or the next hop, and the
+        // client scope is detached (atomically) so its callbacks can
+        // never publish.
+        detachHandoffScope()
         cancelPendingSourceScans()
         webProgressBar?.let {
             root.removeView(it)
@@ -3766,6 +4267,12 @@ class VideoPlayerActivity : AppCompatActivity() {
         }
         cancelWebToolbarAutoHide()
         cancelPendingSourceScans()
+        detachHandoffScope()
+        nativeHandoffPill?.let {
+            it.setOnClickListener(null)
+            root.removeView(it)
+        }
+        nativeHandoffPill = null
         teardownWebView()
         // Detach the listener before release so a released player can never
         // call back into a dead activity (anti-leak); the spinner dies with

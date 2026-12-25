@@ -13,6 +13,7 @@ import android.webkit.CookieManager
 import android.webkit.SslErrorHandler
 import android.webkit.WebResourceRequest
 import android.webkit.WebResourceResponse
+import android.webkit.WebSettings
 import android.webkit.WebView
 import android.webkit.WebViewClient
 import android.widget.FrameLayout
@@ -59,11 +60,18 @@ data class SniffQueryStripRule(
  * - destroys the WebView exactly once on completion (no reuse)
  *
  * The WebView gets a real 1080x1920 viewport and — when an Activity is
- * available — is attached off-screen and invisible to the Activity window.
- * A 0x0 detached WebView reports `window.innerWidth/innerHeight === 0`,
- * so Chromium's IntersectionObserver never fires and lazy content (reader
+ * available — is attached to the Activity window at (0,0), alpha 0 and
+ * behind the window content. A 0x0 detached WebView reports
+ * `window.innerWidth/innerHeight === 0`, so Chromium's
+ * IntersectionObserver never fires and lazy content (reader
  * `.rpage-page` images) never materializes. Attachment makes lazy loading
- * behave like a real viewport.
+ * behave like a real viewport. Item #246: the previous
+ * `translationX = -99999` placement put the rect fully outside the window,
+ * so embedded players/iframes were treated as never intersecting (and the
+ * page as occluded) and never auto-initialized a stream even though the
+ * same page played in ~2.5s in a real browser viewport; alpha 0 at (0,0)
+ * keeps the geometry on-screen (IntersectionObserver fires) while staying
+ * invisible behind the opaque Flutter surface.
  */
 class ProxyWebViewHandler(
     private val context: Context,
@@ -678,6 +686,11 @@ class ProxyWebViewHandler(
                 mediaPlaybackRequiresUserGesture = false
                 setSupportMultipleWindows(false)
                 javaScriptCanOpenWindowsAutomatically = false
+                // Parity with VideoPlayerActivity Web Page mode: embeds
+                // commonly mix HTTPS pages with HTTP subresources/iframes;
+                // COMPATIBILITY lets passive mixed content load instead of
+                // silently never mounting the embed (Item #246).
+                mixedContentMode = WebSettings.MIXED_CONTENT_COMPATIBILITY_MODE
                 if (headerUserAgent.isNotEmpty()) {
                     userAgentString = headerUserAgent
                 }
@@ -1162,16 +1175,32 @@ class ProxyWebViewHandler(
                 if (webView.parent == null && decor != null) {
                     val params = FrameLayout.LayoutParams(1080, 1920)
                     webView.layoutParams = params
+                    // Item #246: stay geometrically ON-screen at (0,0)
+                    // (alpha 0 + inserted behind the window content at
+                    // index 0) instead of translating fully off-window:
+                    // off-window rects never intersect, so players/iframes
+                    // gated on IntersectionObserver or page visibility
+                    // never initialize. Alpha does not affect Chromium
+                    // page-visibility, so alpha 0f keeps us invisible
+                    // without tripping that throttle.
                     webView.alpha = 0f
-                    webView.translationX = -99999f
+                    webView.visibility = View.VISIBLE
                     webView.isFocusable = false
                     webView.isClickable = false
                     webView.importantForAccessibility =
                         View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS
-                    decor.addView(webView)
+                    decor.addView(webView, 0, params)
                 }
             }
         }
+        // Item #246 lifecycle: a freshly created WebView whose host never
+        // forwarded onResume (sniff runs while the Flutter activity is
+        // merely resumed, and destroyWebView pairs onPause) can sit with
+        // timers/JS throttled. Resume explicitly before load so embed
+        // players animate/autoplay like a foreground WebView. resumeTimers
+        // is global and only ever un-pauses, so this cannot stall siblings.
+        runCatching { webView.onResume() }
+        runCatching { webView.resumeTimers() }
     }
 
     private fun injectBootstrap(html: String, bootstrap: String): String {

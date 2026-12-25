@@ -267,6 +267,152 @@ class ServerTabExtractor {
     return out;
   }
 
+  /// Item #246 — derives one embed URL from a string-reversed opaque token
+  /// (SupJav `.btn-server[data-link]`: the attribute stores the token
+  /// reversed, and the page's JumpChain builds the lk1 wrapper URL from the
+  /// un-reversed value). [template] must contain the `{token}` placeholder
+  /// exactly where the encoded token belongs; the token is reversed and
+  /// then query-component encoded (the crawler form is
+  /// Python `quote(reversed, safe='')`, i.e. no reserved char survives).
+  ///
+  /// The app deliberately does NOT hardcode the wrapper host or query
+  /// parameter: #245 evidence shows two distinct live forms
+  /// (`supjav.php?c=<token>` from the public crawler vs `supjav.php?l=<token>`
+  /// observed in-browser) without establishing which the server selects, so
+  /// the resolved parameter is a config decision (`template`), verified
+  /// against the live site before an extensions config enables this mode.
+  /// The placeholder must occur EXACTLY once, as a whole query value:
+  /// immediately after a query `=` (`...?c={token}` or `...?c={token}&x=1`),
+  /// never in scheme/host/path/fragment and never repeated — interpolation
+  /// into a host or path position would let a token forge the authority.
+  /// [baseUrl] (optional chapter URL) resolves a RELATIVE template AFTER
+  /// substitution, so the encoded token can never alter resolution.
+  /// Returns null for blank/oversized tokens, an invalid placeholder, a
+  /// non-http(s)/hostless result, or a malformed URL. Pure.
+  static String? deriveReversedDataLinkEmbedUrl({
+    required String token,
+    required String template,
+    String? baseUrl,
+  }) {
+    final rawToken = token.trim();
+    if (rawToken.isEmpty || rawToken.length > 4096) return null;
+    final tpl = template.trim();
+    if (tpl.length > 4096) return null;
+    final at = tpl.indexOf('{token}');
+    if (at < 0 || tpl.indexOf('{token}', at + 1) >= 0) return null;
+    final before = tpl.substring(0, at);
+    final after = tpl.substring(at + '{token}'.length);
+    // The placeholder must be the ENTIRE value of the CURRENT query
+    // parameter: strictly one '?' query delimiter before '{token}', and
+    // the segment after the last '&' (or '?') ends with its FIRST '=' —
+    // `?a=prefix?c={token}` and `?c=prefix={token}` must both be rejected.
+    final qAt = before.indexOf('?');
+    final segStart = before.lastIndexOf(RegExp('[?&]'));
+    final segment = segStart >= 0 ? before.substring(segStart + 1) : before;
+    final eqAt = segment.indexOf('=');
+    if (qAt < 0 ||
+        qAt != before.lastIndexOf('?') ||
+        before.contains('#') ||
+        eqAt <= 0 ||
+        eqAt != segment.lastIndexOf('=') ||
+        !segment.endsWith('=') ||
+        !(after.isEmpty || after.startsWith('&') || after.startsWith('#'))) {
+      return null;
+    }
+    final reversed = rawToken.split('').reversed.join();
+    final encoded = Uri.encodeComponent(reversed);
+    final built = tpl.replaceRange(at, at + '{token}'.length, encoded);
+    if (built.length > 4096) return null;
+    var uri = Uri.tryParse(built);
+    if (uri == null) return null;
+    if (!uri.isAbsolute) {
+      final base = baseUrl == null ? null : Uri.tryParse(baseUrl.trim());
+      if (base == null || !base.isAbsolute) return null;
+      uri = base.resolveUri(uri);
+    }
+    if (uri.host.isEmpty) return null;
+    if (uri.scheme != 'http' && uri.scheme != 'https') return null;
+    final result = uri.toString();
+    if (result.length > 4096) return null;
+    return result;
+  }
+
+  /// Item #246 — reversed-`data-link` embed candidates (see
+  /// [deriveReversedDataLinkEmbedUrl]). Config schema (under
+  /// `reader.video.reversedDataLinkOptions`, or the same key inside a
+  /// `serverTabs` block):
+  /// `selector` (required, e.g. `.btn-server[data-link]`),
+  /// `attribute` (optional, default `data-link`),
+  /// `template` (required, must contain `{token}`),
+  /// `maxOptions` (optional, clamped 1..64, default 24), plus the shared
+  /// `excludeEmbedPatterns`. Bounded and deduped; inert HTML parsing only.
+  static List<ServerEmbedCandidate> extractReversedDataLinkEmbeds({
+    required String html,
+    required String chapterUrl,
+    required Map<String, dynamic> config,
+  }) {
+    final selector = (config['selector'] as String?)?.trim() ?? '';
+    if (selector.isEmpty) return const [];
+    final template = (config['template'] as String?)?.trim() ?? '';
+    if (template.isEmpty || !template.contains('{token}')) return const [];
+    final attribute =
+        (config['attribute'] as String?)?.trim().isNotEmpty == true
+        ? (config['attribute'] as String).trim()
+        : 'data-link';
+    final maxOptions = ((config['maxOptions'] as num?)?.toInt() ?? 24).clamp(
+      1,
+      64,
+    );
+    final excludes = <RegExp>[];
+    final rawExcludes = config['excludeEmbedPatterns'];
+    if (rawExcludes is List) {
+      for (final item in rawExcludes) {
+        final value = item.toString().trim();
+        if (value.isNotEmpty) {
+          excludes.add(RegExp(value, caseSensitive: false));
+        }
+      }
+    }
+
+    final chapterUri = Uri.tryParse(chapterUrl);
+    final doc = html_parser.parse(html);
+    final out = <ServerEmbedCandidate>[];
+    final seen = <String>{};
+    for (final element in doc.querySelectorAll(selector)) {
+      if (out.length >= maxOptions) break;
+      final rawToken = element.attributes[attribute]?.trim() ?? '';
+      if (rawToken.isEmpty) continue;
+      // Resolution of a relative template happens inside the derivation,
+      // AFTER substitution (see deriveReversedDataLinkEmbedUrl); an
+      // absolute template (the lk1 wrapper form) parses as-is and the
+      // base is ignored.
+      final derived = deriveReversedDataLinkEmbedUrl(
+        token: rawToken,
+        template: template,
+        baseUrl: chapterUri?.toString(),
+      );
+      if (derived == null) continue;
+      if (excludes.any((re) => re.hasMatch(derived))) continue;
+      if (!seen.add(derived)) continue;
+      final hostLabel = _friendlyHostLabel(derived);
+      final cleanLabel = _extractCleanLabel(element);
+      final idx = out.length;
+      out.add(
+        ServerEmbedCandidate(
+          tabId: 'datalink-$idx',
+          label: cleanLabel.isNotEmpty
+              ? cleanLabel
+              : hostLabel == null
+              ? 'Server ${idx + 1}'
+              : 'Server ${idx + 1} - $hostLabel',
+          embedUrl: derived,
+          ordinal: idx,
+        ),
+      );
+    }
+    return out;
+  }
+
   /// Decodes base64-encoded HTML fragments carried by option-like attributes
   /// (Anisail `#pembed[data-default]`, `select.mirror option[data-em]` /
   /// `option[value]`, Anichin `.moe` mirrors). Plaintext `http(s)://` and

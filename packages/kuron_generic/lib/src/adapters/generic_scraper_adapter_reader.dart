@@ -1398,6 +1398,28 @@ extension _GenericScraperReader on GenericScraperAdapter {
         }
       }
 
+      // Item #246 — reversed `data-link` token embeds (SupJav): the raw
+      // attribute is an opaque reversed token, not a URL, so it can never
+      // become a candidate via inlineEmbedPattern. The derivation (reverse
+      // + encoded wrapper template) is config-driven; see
+      // ServerTabExtractor.extractReversedDataLinkEmbeds for the schema.
+      // Derived candidates flow into the same Phase 1/2 resolution and the
+      // `embedHosts`-gated unresolved-page keep below as any other tab.
+      final reversedDataLinkDef =
+          (serverTabsCfg is Map
+              ? serverTabsCfg.cast<String, dynamic>()['reversedDataLinkOptions']
+              : null) ??
+          videoMap['reversedDataLinkOptions'];
+      if (reversedDataLinkDef is Map) {
+        rawEmbedCandidates.addAll(
+          ServerTabExtractor.extractReversedDataLinkEmbeds(
+            html: workingHtmlContent,
+            chapterUrl: workingUrl,
+            config: reversedDataLinkDef.cast<String, dynamic>(),
+          ),
+        );
+      }
+
       // Fallback page for the player's "Web Page" entry. A raw iframe URL
       // self-refers and drops tab context, so with several server tabs prefer
       // a non-abyss candidate page; when every tab is a raw abyss embed keep
