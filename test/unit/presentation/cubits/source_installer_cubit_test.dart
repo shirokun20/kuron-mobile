@@ -78,6 +78,39 @@ void main() {
         await cubit.close();
       },
     );
+
+    test(
+      'blocks saved selection and switchSource for disabled sources',
+      () async {
+        SharedPreferences.setMockInitialValues(<String, Object>{
+          'selected_source_id': 'manhwanex',
+        });
+        final prefs = await SharedPreferences.getInstance();
+        final registry = ContentSourceRegistry();
+
+        final disabledSrc = _MockContentSource();
+        when(() => disabledSrc.id).thenReturn('manhwanex');
+        when(() => disabledSrc.displayName).thenReturn('Manhwanex');
+        final enabledSrc = _MockContentSource();
+        when(() => enabledSrc.id).thenReturn('komikcast');
+        when(() => enabledSrc.displayName).thenReturn('Komikcast');
+        registry
+          ..register(enabledSrc)
+          ..register(disabledSrc);
+
+        final cubit = SourceCubit(
+          registry: registry,
+          prefs: prefs,
+          logger: Logger(level: Level.off),
+          isSourceDisabled: (id) => id == 'manhwanex',
+        );
+        addTearDown(cubit.close);
+
+        expect(cubit.state.activeSource?.id, 'komikcast');
+        cubit.switchSource('manhwanex');
+        expect(cubit.state.activeSource?.id, 'komikcast');
+      },
+    );
   });
 
   group('SourceInstallerCubit filtering, sorting & updates', () {
@@ -394,5 +427,100 @@ void main() {
       expect(cubit.state.installedVersions['anichin'], '1.5.0');
       expect(cubit.state.compatibleUpdates, isEmpty);
     });
+
+    test(
+      'disabled entries are excluded from updatesOnly and compatibleUpdates',
+      () {
+        final disabledEntry = GlobalManifestEntry(
+          id: 'manhwanex',
+          version: '2.0.0',
+          url: 'config/en/manhwanex-config.json',
+          checksumSha256: null,
+          displayName: 'Manhwanex',
+          description: null,
+          iconUrl: null,
+          enabled: false,
+        );
+        final enabledEntry = GlobalManifestEntry(
+          id: 'komikcast',
+          version: '2.0.0',
+          url: 'config/id/komikcast-config.json',
+          checksumSha256: null,
+          displayName: 'Komikcast',
+          description: null,
+          iconUrl: null,
+          enabled: true,
+        );
+        final plan = SourceInstallSelectionPlan(
+          baseLink: 'https://cdn.example.com/manifest.json',
+          manifestUrl: 'https://cdn.example.com/manifest.json',
+          entries: [disabledEntry, enabledEntry],
+        );
+        cubit
+          ..openManifestPlan(plan, showNsfwContent: true)
+          ..emit(
+            cubit.state.copyWith(
+              installedVersions: {'manhwanex': '1.0.0', 'komikcast': '1.0.0'},
+              disabledSourceIds: {'manhwanex'},
+              availableUpdates: {
+                'manhwanex': SourceUpdateCandidate(
+                  entry: disabledEntry,
+                  installedVersion: '1.0.0',
+                  isCompatible: true,
+                  manifestUrl: 'https://cdn.example.com/manifest.json',
+                  baseLink: 'https://cdn.example.com/manifest.json',
+                ),
+                'komikcast': SourceUpdateCandidate(
+                  entry: enabledEntry,
+                  installedVersion: '1.0.0',
+                  isCompatible: true,
+                  manifestUrl: 'https://cdn.example.com/manifest.json',
+                  baseLink: 'https://cdn.example.com/manifest.json',
+                ),
+              },
+            ),
+          );
+
+        cubit.toggleUpdatesOnly();
+        expect(cubit.state.filteredEntries.map((e) => e.id).toList(), [
+          'komikcast',
+        ]);
+        expect(cubit.state.compatibleUpdates.map((u) => u.entry.id).toList(), [
+          'komikcast',
+        ]);
+
+        // Even an enabled entry from another manifest is excluded if its ID is
+        // already in disabledSourceIds.
+        final mirrorEntry = GlobalManifestEntry(
+          id: 'manhwanex',
+          version: '3.0.0',
+          url: 'config/en/manhwanex-config.json',
+          checksumSha256: null,
+          displayName: 'Manhwanex',
+          description: null,
+          iconUrl: null,
+          enabled: true,
+        );
+        cubit.openManifestPlan(
+          SourceInstallSelectionPlan(
+            baseLink: 'https://mirror.example.com/manifest.json',
+            manifestUrl: 'https://mirror.example.com/manifest.json',
+            entries: [mirrorEntry, enabledEntry],
+          ),
+          showNsfwContent: true,
+        );
+        cubit.emit(
+          cubit.state.copyWith(
+            installedVersions: {'manhwanex': '1.0.0', 'komikcast': '1.0.0'},
+          ),
+        );
+        cubit.toggleUpdatesOnly();
+        expect(cubit.state.filteredEntries.map((e) => e.id).toList(), [
+          'komikcast',
+        ]);
+        cubit.toggleEntrySelection('manhwanex');
+        expect(cubit.state.selectedIds, isEmpty);
+      },
+    );
   });
 }

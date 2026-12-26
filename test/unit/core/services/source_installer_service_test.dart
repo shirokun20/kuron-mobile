@@ -10,7 +10,9 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:kuron_core/kuron_core.dart';
 import 'package:kuron_generic/kuron_generic.dart';
 import 'package:logger/logger.dart';
+import 'package:nhasixapp/core/config/config_models.dart';
 import 'package:nhasixapp/core/config/remote_config_service.dart';
+import 'package:nhasixapp/core/config/source_loader.dart';
 import 'package:nhasixapp/core/config/source_install_metadata.dart';
 import 'package:nhasixapp/core/di/webview_session_registry.dart';
 import 'package:nhasixapp/core/services/source_installer_service.dart';
@@ -647,6 +649,164 @@ void main() {
         expect(updateResult.isAllSuccess, isTrue);
         expect(remoteConfig.getInstalledVersion('src0'), '2.0.0');
       });
+
+      test(
+        'GlobalManifestEntry parses enabled flag and toJson round-trips',
+        () {
+          final omitted = GlobalManifestEntry.fromMap(entryFor('komikcast'));
+          expect(omitted.enabled, isTrue);
+          expect(omitted.toJson()['enabled'], isTrue);
+
+          final explicitTrue = GlobalManifestEntry.fromMap(
+            entryFor('komikcast', extraRoot: {'enabled': true}),
+          );
+          expect(explicitTrue.enabled, isTrue);
+
+          final rootFalse = GlobalManifestEntry.fromMap(
+            entryFor('manhwanex', extraRoot: {'enabled': false}),
+          );
+          expect(rootFalse.enabled, isFalse);
+          expect(rootFalse.toJson()['enabled'], isFalse);
+
+          final metaFalse = GlobalManifestEntry.fromMap(
+            entryFor('manhwanex', extraMeta: {'enabled': false}),
+          );
+          expect(metaFalse.enabled, isFalse);
+          expect(metaFalse.toJson()['enabled'], isFalse);
+        },
+      );
+
+      test('checkUpdatesFromSavedManifests flags disabled installed sources even when version is unchanged', () async {
+        SharedPreferences.setMockInitialValues(<String, Object>{
+          'saved_manifest_urls': ['https://cdn.example.com/manifest.json'],
+        });
+
+        final dio = Dio();
+        dio.httpClientAdapter = _FakeHttpAdapter((options) async {
+          final url = options.uri.toString();
+          if (url == 'https://cdn.example.com/manifest.json') {
+            return ResponseBody.fromString(
+              jsonEncode({
+                'schemaVersion': 2,
+                'manifestUrl': 'https://cdn.example.com/manifest.json',
+                'rawBaseUrl': 'https://cdn.example.com/raw',
+                'installableSources': [
+                  {
+                    'id': 'manhwanex',
+                    'version': '1.0.5',
+                    'url': 'config/en/manhwanex-config.json',
+                    'enabled': false,
+                  },
+                  {
+                    'id': 's2readcom',
+                    'version': '2.0.0',
+                    'url': 'config/en/s2readcom-config.json',
+                    'enabled': false,
+                  },
+                  {
+                    'id': 'komikcast',
+                    'version': '1.2.0',
+                    'url': 'config/id/komikcast-config.json',
+                  },
+                ],
+              }),
+              200,
+              headers: {
+                Headers.contentTypeHeader: ['application/json'],
+              },
+            );
+          }
+          return ResponseBody.fromString('', 404);
+        });
+
+        final remoteConfig = RemoteConfigService(dio: dio, logger: logger);
+        final registry = ContentSourceRegistry();
+        final installer = buildService(
+          dio: dio,
+          remoteConfig: remoteConfig,
+          registry: registry,
+          appVersion: '0.11.0',
+        );
+
+        await installer.installCandidates([
+          SourceInstallCandidate(
+            sourceId: 'manhwanex',
+            version: '1.0.5',
+            displayName: 'Manhwanex',
+            description: null,
+            rawJson: sampleConfigJson('manhwanex', '1.0.5'),
+            isVerified: true,
+          ),
+          SourceInstallCandidate(
+            sourceId: 's2readcom',
+            version: '1.0.0',
+            displayName: 'S2Read',
+            description: null,
+            rawJson: sampleConfigJson('s2readcom', '1.0.0'),
+            isVerified: true,
+          ),
+          SourceInstallCandidate(
+            sourceId: 'komikcast',
+            version: '1.0.0',
+            displayName: 'Komikcast',
+            description: null,
+            rawJson: sampleConfigJson('komikcast', '1.0.0'),
+            isVerified: true,
+          ),
+        ], sourceLabel: 'test');
+
+        final outcome = await installer.checkUpdatesFromSavedManifests();
+        expect(outcome.disabledIds, {'manhwanex', 's2readcom'});
+        expect(outcome.updates.keys, ['komikcast']);
+      });
+
+      test('SourceLoader.applyManifest keeps disabled source registered and tracks it', () {
+        final dio = Dio();
+        final remoteConfig = _FixedManifestRemoteConfig(
+          dio: dio,
+          logger: logger,
+          fixedManifest: SourceManifest(
+            schemaVersion: 2,
+            lastUpdated: '2026-12-26T00:00:00Z',
+            installableSources: [
+              SourceManifestEntry(
+                id: 'manhwanex',
+                version: '1.0.6',
+                url: 'config/en/manhwanex-config.json',
+                enabled: false,
+              ),
+            ],
+          ),
+        );
+        final registry = ContentSourceRegistry();
+        final genericFactory = GenericSourceFactory(dio: dio, logger: logger);
+        final configMap = jsonDecode(
+          sampleConfigJson('manhwanex', '1.0.6'),
+        ) as Map<String, dynamic>;
+        registry.register(genericFactory.create(configMap));
+
+        final loader = SourceLoader(
+          configService: remoteConfig,
+          logger: logger,
+        );
+        loader.applyManifest(registry);
+
+        expect(registry.hasSource('manhwanex'), isTrue);
+        expect(loader.isDisabled('manhwanex'), isTrue);
+      });
     },
   );
+}
+
+class _FixedManifestRemoteConfig extends RemoteConfigService {
+  _FixedManifestRemoteConfig({
+    required super.dio,
+    required super.logger,
+    required this.fixedManifest,
+  });
+
+  final SourceManifest fixedManifest;
+
+  @override
+  SourceManifest? get manifest => fixedManifest;
 }

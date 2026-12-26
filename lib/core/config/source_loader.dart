@@ -9,8 +9,10 @@ import 'remote_config_service.dart';
 // ### Responsibilities
 // - After [RemoteConfigService.smartInitialize] completes, call
 //   [applyManifest] to reconcile the registry against manifest data.
-// - Sources flagged `enabled: false` in the manifest are **unregistered**
-//   so they never appear in any UI list.
+// - Sources flagged `enabled: false` in the manifest remain registered so
+//   Installed Sources can display their Disabled badge and allow uninstalling,
+//   while their IDs are tracked in [disabledSourceIds] and scoped HTTP clients
+//   are disposed.
 // - Sources flagged `maintenance.active: true` (but still enabled) remain registered
 //   but are tracked in [maintenanceSourceIds] so the UI can show a banner.
 ///
@@ -25,6 +27,9 @@ class SourceLoader {
 
   // Source IDs currently under maintenance (enabled but unavailable).
   final Set<String> _maintenanceSourceIds = {};
+
+  // Source IDs currently flagged disabled in the manifest.
+  final Set<String> _disabledSourceIds = {};
 
   SourceLoader({required this._configService, required this._logger});
 
@@ -43,17 +48,16 @@ class SourceLoader {
     }
 
     _maintenanceSourceIds.clear();
+    _disabledSourceIds.clear();
 
     for (final entry in manifest.installableSources) {
       final sourceId = entry.id;
 
       if (!entry.enabled) {
-        // Remove from registry entirely — source disabled remotely.
-        if (registry.hasSource(sourceId)) {
-          registry.unregister(sourceId);
-          HttpClientManager.disposeScopedClient(sourceId);
-          _logger.i('SourceLoader: unregistered disabled source "$sourceId"');
-        }
+        // Keep registered so Installed Sources can display & uninstall it.
+        _disabledSourceIds.add(sourceId);
+        HttpClientManager.disposeScopedClient(sourceId);
+        _logger.i('SourceLoader: marked disabled source "$sourceId"');
         continue;
       }
 
@@ -73,6 +77,9 @@ class SourceLoader {
   // Returns `true` if the given source is currently under maintenance.
   bool isUnderMaintenance(String sourceId) =>
       _maintenanceSourceIds.contains(sourceId);
+
+  // Returns `true` if the given source is flagged disabled in the manifest.
+  bool isDisabled(String sourceId) => _disabledSourceIds.contains(sourceId);
 
   // Returns the maintenance message for a source, if any.
   ///
@@ -94,4 +101,7 @@ class SourceLoader {
   // All source IDs currently flagged as under maintenance.
   Set<String> get maintenanceSourceIds =>
       Set.unmodifiable(_maintenanceSourceIds);
+
+  // All source IDs currently flagged as disabled in the manifest.
+  Set<String> get disabledSourceIds => Set.unmodifiable(_disabledSourceIds);
 }

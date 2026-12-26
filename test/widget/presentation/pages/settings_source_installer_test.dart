@@ -959,4 +959,93 @@ void main() {
       );
     },
   );
+
+  testWidgets(
+    'installed source flagged disabled shows Disabled badge and keeps Uninstall enabled',
+    (tester) async {
+      tester.view.physicalSize = const Size(1080, 1920);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+
+      final disabledConfig = jsonEncode({
+        'source': 'komikcast',
+        'version': '1.0.0',
+        'enabled': false,
+        'baseUrl': 'https://example.com/komikcast',
+        'scraper': {
+          'enabled': true,
+          'urlPatterns': {'home': '/'},
+          'selectors': <String, dynamic>{},
+        },
+        'ui': {'displayName': 'komikcast', 'iconPath': 'images/komikcast.png'},
+      });
+
+      await tester.runAsync(
+        () => installerService.installCandidates([
+          SourceInstallCandidate(
+            sourceId: 'komikcast',
+            version: '1.0.0',
+            displayName: 'Komikcast',
+            description: null,
+            rawJson: disabledConfig,
+            isVerified: true,
+          ),
+        ], sourceLabel: 'test'),
+      );
+      sourceCubit.refreshSources();
+
+      await tester.pumpWidget(
+        wrap(
+          SourceManagerScreen(
+            healthMonitor: healthMonitor,
+            installerService: installerService,
+            installerCubit: installerCubit,
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      final row = find.byKey(const ValueKey('installed-source-komikcast'));
+      expect(row, findsOneWidget);
+      expect(
+        find.descendant(of: row, matching: find.text('Disabled')),
+        findsOneWidget,
+      );
+
+      final deleteButton = find.descendant(
+        of: row,
+        matching: find.byIcon(Icons.delete_outline),
+      );
+      expect(deleteButton, findsOneWidget);
+      await tester.tap(deleteButton);
+      await tester.pumpAndSettle();
+      expect(find.byType(AlertDialog), findsOneWidget);
+    },
+  );
+
+  test('SourceInstallerCubit refuses to select disabled manifest entries', () {
+    final plan = SourceInstallSelectionPlan(
+      baseLink: 'https://cdn.example.com/manifest.json',
+      manifestUrl: 'https://cdn.example.com/manifest.json',
+      entries: [
+        GlobalManifestEntry(
+          id: 'manhwanex',
+          version: '1.0.6',
+          url: 'config/en/manhwanex-config.json',
+          checksumSha256: null,
+          displayName: 'Manhwanex',
+          description: null,
+          iconUrl: null,
+          enabled: false,
+        ),
+      ],
+    );
+    installerCubit.openManifestPlan(plan, showNsfwContent: true);
+    expect(installerCubit.state.filteredEntries.single.enabled, isFalse);
+    installerCubit.toggleEntrySelection('manhwanex');
+    expect(installerCubit.state.selectedIds, isEmpty);
+    installerCubit.toggleSelectAllFiltered();
+    expect(installerCubit.state.selectedIds, isEmpty);
+  });
 }

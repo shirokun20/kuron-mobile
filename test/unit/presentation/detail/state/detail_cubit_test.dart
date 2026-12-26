@@ -977,5 +977,39 @@ void main() {
         expect(cubit.state, isA<DetailReaderReady>());
       },
     );
+
+    test('disabled source keeps cached detail readable and skips inline and follow-up related/comments', () async {
+      final disabledCubit = DetailCubit(
+        getContentDetailUseCase: getContentDetailUseCase,
+        getRelatedContentUseCase: getRelatedContentUseCase,
+        getContentChaptersUseCase: getContentChaptersUseCase,
+        addToFavoritesUseCase: addToFavoritesUseCase,
+        removeFromFavoritesUseCase: removeFromFavoritesUseCase,
+        userDataRepository: userDataRepository,
+        imageMetadataService: imageMetadataService,
+        contentSourceRegistry: registry,
+        offlineContentManager: offlineContentManager,
+        sourceVideoProfileResolver: profileResolver,
+        getWatchEpisodesUseCase: getWatchEpisodesUseCase,
+        getChapterImagesUseCase: getChapterImagesUseCase,
+        isSourceDisabled: (id) => id == 'otakudesu',
+        logger: Logger(level: Level.off),
+      );
+      addTearDown(disabledCubit.close);
+
+      final cached = content(sourceId: 'otakudesu')
+          .copyWith(id: 'cached-1', relatedContent: const []);
+      when(() => getContentDetailUseCase(any()))
+          .thenAnswer((_) async => cached);
+      when(() => videoSource.supportsRelated).thenReturn(true);
+
+      await disabledCubit.loadContentDetail('cached-1', sourceId: 'otakudesu');
+      await disabledCubit.loadRelatedContent();
+
+      expect(disabledCubit.state, isA<DetailLoaded>());
+      verifyNever(() => videoSource.getRelated(any()));
+      verifyNever(() => videoSource.getComments(any()));
+      verifyZeroInteractions(getRelatedContentUseCase);
+    });
   });
 }

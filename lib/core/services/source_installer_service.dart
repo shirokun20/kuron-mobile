@@ -171,6 +171,7 @@ class GlobalManifestEntry {
     this.schemaVersion,
     this.minAppVersion,
     this.updatedAt,
+    this.enabled = true,
   });
 
   final String id;
@@ -221,6 +222,11 @@ class GlobalManifestEntry {
 
   /// ISO-8601 updated timestamp (`entry.updatedAt`).
   final String? updatedAt;
+
+  /// Whether this source is enabled in the manifest (`entry.enabled` and
+  /// `meta.enabled`). Defaults to `true` when omitted for backwards
+  /// compatibility with older manifests.
+  final bool enabled;
 
   /// Effective normalized language list (`languages`, falling back to `[language]`).
   List<String> get effectiveLanguages => languages.isNotEmpty
@@ -323,6 +329,8 @@ class GlobalManifestEntry {
 
     final minAppVersion = (map['minAppVersion'] as String?)?.trim();
     final updatedAt = (map['updatedAt'] as String?)?.trim();
+    final metaMap = meta is Map<String, dynamic> ? meta : null;
+    final enabled = map['enabled'] != false && metaMap?['enabled'] != false;
 
     return GlobalManifestEntry(
       id: _validateSourceId(readRequired('id')),
@@ -347,7 +355,40 @@ class GlobalManifestEntry {
           ? minAppVersion
           : null,
       updatedAt: (updatedAt != null && updatedAt.isNotEmpty) ? updatedAt : null,
+      enabled: enabled,
     );
+  }
+
+  /// Serializes this manifest entry to a JSON-compatible map.
+  Map<String, dynamic> toJson() {
+    final meta = <String, dynamic>{
+      if (displayName != null) 'displayName': displayName,
+      if (description != null) 'description': description,
+      if (iconUrl != null) 'iconUrl': iconUrl,
+      if (bypassStatus != null) 'bypassStatus': bypassStatus,
+      if (requiresBypass) 'requiresBypass': requiresBypass,
+      if (videoLayout != null) 'videoLayout': videoLayout!.name,
+      if (watchRole != null) 'watchRole': watchRole!.name,
+      if (exposure != null) 'exposure': exposure!.name,
+      if (contentType != null) 'contentType': contentType,
+      if (contentMode != null) 'contentMode': contentMode,
+      if (language != null) 'language': language,
+      if (languages.isNotEmpty) 'languages': languages,
+      if (requiredPrimitives.isNotEmpty)
+        'requiredPrimitives': requiredPrimitives,
+      if (schemaVersion != null) 'schemaVersion': schemaVersion,
+    };
+
+    return <String, dynamic>{
+      'id': id,
+      'version': version,
+      'url': url,
+      if (checksumSha256 != null) 'checksum': checksumSha256,
+      if (minAppVersion != null) 'minAppVersion': minAppVersion,
+      if (updatedAt != null) 'updatedAt': updatedAt,
+      'enabled': enabled,
+      if (meta.isNotEmpty) 'meta': meta,
+    };
   }
 }
 
@@ -983,6 +1024,7 @@ class SourceInstallerService {
       languages: entry.effectiveLanguages,
       language: entry.language,
       exposure: entry.exposure,
+      enabled: entry.enabled,
     );
     await _cacheIconForLinkCandidate(
       sourceId: entry.id,
@@ -1072,6 +1114,7 @@ class SourceInstallerService {
         languages: selectedEntry.effectiveLanguages,
         language: selectedEntry.language,
         exposure: selectedEntry.exposure,
+        enabled: selectedEntry.enabled,
       );
       await _cacheIconForZipCandidate(
         sourceId: selectedEntry.id,
@@ -1187,6 +1230,7 @@ class SourceInstallerService {
   Future<
     ({
       Map<String, SourceUpdateCandidate> updates,
+      Set<String> disabledIds,
       List<String> errors,
       int checkedManifestCount,
     })
@@ -1204,6 +1248,7 @@ class SourceInstallerService {
     if (urls.isEmpty) {
       return (
         updates: <String, SourceUpdateCandidate>{},
+        disabledIds: const <String>{},
         errors: const <String>[],
         checkedManifestCount: 0,
       );
@@ -1225,6 +1270,7 @@ class SourceInstallerService {
     );
 
     final updates = <String, SourceUpdateCandidate>{};
+    final disabledIds = <String>{};
     for (final plan in plans) {
       if (plan is! SourceInstallSelectionPlan) continue;
       rememberCandidateVersions(
@@ -1234,11 +1280,17 @@ class SourceInstallerService {
       for (final entry in plan.entries) {
         final installed = _remoteConfig.getInstalledVersion(entry.id);
         if (installed == null) continue;
+        if (!entry.enabled) {
+          disabledIds.add(entry.id);
+          updates.remove(entry.id);
+          continue;
+        }
         final status = resolveSourceVersionStatus(
           installedVersion: installed,
           candidateVersion: entry.version,
         );
         if (status != SourceVersionStatus.updateAvailable) continue;
+        if (disabledIds.contains(entry.id)) continue;
 
         final existing = updates[entry.id];
         final recordedOrigin = _normalizeOriginUrl(
@@ -1267,6 +1319,7 @@ class SourceInstallerService {
 
     return (
       updates: updates,
+      disabledIds: disabledIds,
       errors: errors,
       checkedManifestCount: urls.length,
     );
@@ -1637,7 +1690,11 @@ class SourceInstallerService {
     List<String> languages = const <String>[],
     String? language,
     WatchExposure? exposure,
+    bool enabled = true,
   }) {
+    if (!enabled) {
+      configMap['enabled'] = false;
+    }
     final meta =
         (configMap['meta'] as Map?)?.cast<String, dynamic>() ??
         <String, dynamic>{};

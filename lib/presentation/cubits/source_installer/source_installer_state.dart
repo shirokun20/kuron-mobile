@@ -33,6 +33,7 @@ abstract class SourceInstallerState
     @Default(false) bool isCheckingUpdates,
     @Default(<String, SourceUpdateCandidate>{})
     Map<String, SourceUpdateCandidate> availableUpdates,
+    @Default(<String>{}) Set<String> disabledSourceIds,
     @Default(<String, SourceInstallMetadata>{})
     Map<String, SourceInstallMetadata> installMetadata,
     @Default(0) int checkedManifestCount,
@@ -59,6 +60,7 @@ abstract class SourceInstallerState
     isBatchOperating,
     isCheckingUpdates,
     availableUpdates,
+    disabledSourceIds,
     installMetadata,
     checkedManifestCount,
     lastUpdateCheckError,
@@ -152,7 +154,9 @@ abstract class SourceInstallerState
         }
       }
       if (updatesOnly &&
-          versionStatusFor(entry) != SourceVersionStatus.updateAvailable) {
+          (!entry.enabled ||
+              disabledSourceIds.contains(entry.id) ||
+              versionStatusFor(entry) != SourceVersionStatus.updateAvailable)) {
         return false;
       }
       return true;
@@ -201,6 +205,8 @@ abstract class SourceInstallerState
     return availableUpdates.values
         .where(
           (candidate) =>
+              candidate.entry.enabled &&
+              !disabledSourceIds.contains(candidate.entry.id) &&
               candidate.isCompatible &&
               resolveSourceVersionStatus(
                     installedVersion:

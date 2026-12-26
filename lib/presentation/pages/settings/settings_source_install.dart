@@ -125,6 +125,7 @@ class _InstalledRowsMemo {
   Object? sourcesKey;
   Object? updatesKey;
   Object? installedVersionsKey;
+  Object? disabledSourceIdsKey;
   int? refreshRevisionKey;
   int? candidateRevisionKey;
   DateTime? lastCheckedKey;
@@ -166,6 +167,10 @@ Widget _buildInstalledSliverList(
                 rowsMemo.installedVersionsKey,
                 installerState.installedVersions,
               ) &&
+              identical(
+                rowsMemo.disabledSourceIdsKey,
+                installerState.disabledSourceIds,
+              ) &&
               rowsMemo.refreshRevisionKey == srcState.refreshRevision &&
               rowsMemo.candidateRevisionKey ==
                   installer.candidateVersionRevision &&
@@ -190,6 +195,7 @@ Widget _buildInstalledSliverList(
             ..sourcesKey = srcState.availableSources
             ..updatesKey = installerState.availableUpdates
             ..installedVersionsKey = installerState.installedVersions
+            ..disabledSourceIdsKey = installerState.disabledSourceIds
             ..refreshRevisionKey = srcState.refreshRevision
             ..candidateRevisionKey = installer.candidateVersionRevision
             ..lastCheckedKey = installerState.lastCheckedAt
@@ -205,7 +211,9 @@ Widget _buildInstalledSliverList(
                   healthStatuses[r.source.id] == SourceHealthStatus.reachable,
             )
             .length;
-        final compatibleUpdates = installerState.compatibleUpdates;
+        final compatibleUpdates = installerState.compatibleUpdates
+            .where((c) => installer.resolveDisplayInfo(c.entry.id).isEnabled)
+            .toList(growable: false);
 
         Widget buildHeaderCard() {
           return buildSettingsCard([
@@ -355,6 +363,9 @@ Widget _buildInstalledSliverList(
           final health =
               healthStatuses[source.id] ?? SourceHealthStatus.unknown;
           final sourceInfo = installer.resolveDisplayInfo(source.id);
+          final isDisabled =
+              !sourceInfo.isEnabled ||
+              installerState.disabledSourceIds.contains(source.id);
           final updateCandidate = installerState.availableUpdates[source.id];
           final installedVersion =
               installerState.installedVersions[source.id] ?? sourceInfo.version;
@@ -407,7 +418,9 @@ Widget _buildInstalledSliverList(
                   source.displayName,
                   style: TextStyleConst.bodyMedium.copyWith(
                     fontWeight: FontWeight.w600,
-                    color: theme.colorScheme.onSurface,
+                    color: isDisabled
+                        ? theme.colorScheme.onSurfaceVariant
+                        : theme.colorScheme.onSurface,
                   ),
                 ),
                 subtitle: Column(
@@ -423,8 +436,16 @@ Widget _buildInstalledSliverList(
                       ),
                     ),
                     const SizedBox(height: DesignTokens.spaceXs),
-                    _shelfBadgeRow(context, category: category, safety: safety),
-                    if (hasUpdate && updateCandidate != null && cubit != null)
+                    _shelfBadgeRow(
+                      context,
+                      category: category,
+                      safety: safety,
+                      isDisabled: isDisabled,
+                    ),
+                    if (!isDisabled &&
+                        hasUpdate &&
+                        updateCandidate != null &&
+                        cubit != null)
                       Padding(
                         padding: const EdgeInsets.only(
                           top: DesignTokens.spaceSm,
@@ -527,6 +548,7 @@ Widget _buildInstalledSliverList(
       bloc: cubit,
       buildWhen: (previous, current) =>
           !identical(previous.availableUpdates, current.availableUpdates) ||
+          !identical(previous.disabledSourceIds, current.disabledSourceIds) ||
           !identical(previous.installedVersions, current.installedVersions) ||
           !identical(previous.activeItemIds, current.activeItemIds) ||
           previous.isCheckingUpdates != current.isCheckingUpdates ||
@@ -685,10 +707,17 @@ Future<void> _handleCheckUpdates(
   }
   if (st.availableUpdates.isEmpty) {
     messenger.hideCurrentSnackBar();
+    final disabledCount = st.disabledSourceIds.length;
     messenger.showSnackBar(
       SnackBar(
-        content: Text(l10n.sourceUpToDateAll),
-        backgroundColor: AppColors.success,
+        content: Text(
+          disabledCount > 0
+              ? '${l10n.sourceUpToDateAll} ($disabledCount disabled)'
+              : l10n.sourceUpToDateAll,
+        ),
+        backgroundColor: disabledCount > 0
+            ? AppColors.warning
+            : AppColors.success,
       ),
     );
   }
@@ -1330,6 +1359,7 @@ Widget _shelfBadgeRow(
   BuildContext context, {
   required SourceShelfCategory category,
   required SourceSafety safety,
+  bool isDisabled = false,
 }) {
   final theme = Theme.of(context);
   final l10n = AppLocalizations.of(context)!;
@@ -1338,6 +1368,38 @@ Widget _shelfBadgeRow(
     spacing: 6,
     runSpacing: DesignTokens.spaceXs,
     children: [
+      if (isDisabled)
+        Container(
+          padding: const EdgeInsets.symmetric(
+            horizontal: DesignTokens.spaceSm,
+            vertical: DesignTokens.spaceXs,
+          ),
+          decoration: BoxDecoration(
+            color: theme.colorScheme.error.withValues(alpha: 0.14),
+            borderRadius: BorderRadius.circular(DesignTokens.radiusFull),
+            border: Border.all(
+              color: theme.colorScheme.error.withValues(alpha: 0.35),
+            ),
+          ),
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Icon(
+                Icons.block_rounded,
+                size: 12,
+                color: theme.colorScheme.error,
+              ),
+              const SizedBox(width: DesignTokens.spaceXs),
+              Text(
+                'Disabled',
+                style: TextStyleConst.labelSmall.copyWith(
+                  color: theme.colorScheme.error,
+                  fontWeight: FontWeight.w700,
+                ),
+              ),
+            ],
+          ),
+        ),
       Container(
         padding: const EdgeInsets.symmetric(
           horizontal: DesignTokens.spaceSm,
@@ -1630,12 +1692,16 @@ class _ManifestBrowserSheetContent extends StatelessWidget {
           previous.isBatchOperating != current.isBatchOperating ||
           previous.isCheckingUpdates != current.isCheckingUpdates ||
           !identical(previous.availableUpdates, current.availableUpdates) ||
+          !identical(previous.disabledSourceIds, current.disabledSourceIds) ||
           !identical(previous.installMetadata, current.installMetadata),
       builder: (ctx, state) {
         final filtered = state.filteredEntries;
+        final selectable = filtered
+            .where((e) => e.enabled && !state.disabledSourceIds.contains(e.id))
+            .toList();
         final visibleAllSelected =
-            filtered.isNotEmpty &&
-            filtered.every((e) => state.selectedIds.contains(e.id));
+            selectable.isNotEmpty &&
+            selectable.every((e) => state.selectedIds.contains(e.id));
         final languages = state.availableLanguages;
 
         return SafeArea(
@@ -1647,7 +1713,7 @@ class _ManifestBrowserSheetContent extends StatelessWidget {
                   title: Text(l10n.selectSourceFromManifest),
                   subtitle: Text(l10n.chooseMultipleSources),
                   trailing: TextButton(
-                    onPressed: filtered.isEmpty
+                    onPressed: selectable.isEmpty
                         ? null
                         : cubit.toggleSelectAllFiltered,
                     child: Text(
@@ -1921,9 +1987,12 @@ class _ManifestBrowserSheetContent extends StatelessWidget {
                           separatorBuilder: (_, _) => const Divider(height: 1),
                           itemBuilder: (_, index) {
                             final entry = filtered[index];
-                            final isSelected = state.selectedIds.contains(
-                              entry.id,
-                            );
+                            final isDisabled =
+                                !entry.enabled ||
+                                state.disabledSourceIds.contains(entry.id);
+                            final isSelected =
+                                !isDisabled &&
+                                state.selectedIds.contains(entry.id);
                             final installed = state.installedVersions[entry.id];
                             final status = state.versionStatusFor(entry);
                             final category = state.categoryFor(entry);
@@ -1939,7 +2008,9 @@ class _ManifestBrowserSheetContent extends StatelessWidget {
                             );
 
                             return InkWell(
-                              onTap: () => cubit.toggleEntrySelection(entry.id),
+                              onTap: isDisabled
+                                  ? null
+                                  : () => cubit.toggleEntrySelection(entry.id),
                               splashColor: theme.colorScheme.primary.withValues(
                                 alpha: 0.1,
                               ),
@@ -1989,13 +2060,16 @@ class _ManifestBrowserSheetContent extends StatelessWidget {
                                                       maxLines: 2,
                                                       overflow:
                                                           TextOverflow.ellipsis,
-                                                      style:
-                                                          TextStyleConst.styleSemiBold()
-                                                              .copyWith(
-                                                                color: theme
-                                                                    .colorScheme
-                                                                    .onSurface,
-                                                              ),
+                                                      style: TextStyleConst.styleSemiBold()
+                                                          .copyWith(
+                                                            color: isDisabled
+                                                                ? theme
+                                                                      .colorScheme
+                                                                      .onSurfaceVariant
+                                                                : theme
+                                                                      .colorScheme
+                                                                      .onSurface,
+                                                          ),
                                                     ),
                                                     Text(
                                                       _manifestEntryMetaLine(
@@ -2021,12 +2095,20 @@ class _ManifestBrowserSheetContent extends StatelessWidget {
                                               const SizedBox(
                                                 width: DesignTokens.spaceSm,
                                               ),
-                                              KuronCheckbox(
-                                                value: isSelected,
-                                                onChanged: (_) =>
-                                                    cubit.toggleEntrySelection(
-                                                      entry.id,
-                                                    ),
+                                              IgnorePointer(
+                                                ignoring: isDisabled,
+                                                child: Opacity(
+                                                  opacity: isDisabled
+                                                      ? 0.45
+                                                      : 1.0,
+                                                  child: KuronCheckbox(
+                                                    value: isSelected,
+                                                    onChanged: (_) => cubit
+                                                        .toggleEntrySelection(
+                                                          entry.id,
+                                                        ),
+                                                  ),
+                                                ),
                                               ),
                                             ],
                                           ),
@@ -2074,6 +2156,7 @@ class _ManifestBrowserSheetContent extends StatelessWidget {
                                                     ctx,
                                                     category: category,
                                                     safety: safety,
+                                                    isDisabled: isDisabled,
                                                   ),
                                                   _buildInlineRowAction(
                                                     context: ctx,
@@ -2083,6 +2166,7 @@ class _ManifestBrowserSheetContent extends StatelessWidget {
                                                     status: status,
                                                     isCompatible: isCompatible,
                                                     isBusy: isBusy,
+                                                    isDisabled: isDisabled,
                                                     onAction: () =>
                                                         _handleInlineAction(
                                                           ctx,
@@ -2170,6 +2254,7 @@ class _ManifestBrowserSheetContent extends StatelessWidget {
     required SourceVersionStatus status,
     required bool isCompatible,
     required bool isBusy,
+    bool isDisabled = false,
     required VoidCallback onAction,
   }) {
     const compactButtonPadding = EdgeInsets.symmetric(
@@ -2181,6 +2266,16 @@ class _ManifestBrowserSheetContent extends StatelessWidget {
         width: 20,
         height: 20,
         child: CircularProgressIndicator(strokeWidth: 2),
+      );
+    }
+    if (!entry.enabled || isDisabled) {
+      return OutlinedButton(
+        onPressed: null,
+        style: OutlinedButton.styleFrom(
+          visualDensity: VisualDensity.compact,
+          padding: compactButtonPadding,
+        ),
+        child: const Text('Disabled'),
       );
     }
     if (!isCompatible) {

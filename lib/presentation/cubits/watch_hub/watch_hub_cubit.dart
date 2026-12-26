@@ -39,6 +39,7 @@ class WatchHubCubit extends BaseCubit<WatchHubState> {
     Logger? logger,
     Future<bool> Function()? biometricAuth,
     void Function()? onEnterSingleRole,
+    this._isSourceDisabled,
   }) : _preferencesService = preferencesService,
        _appLockRepository = appLockRepository,
        _profileResolver = profileResolver,
@@ -53,6 +54,7 @@ class WatchHubCubit extends BaseCubit<WatchHubState> {
   final ContentSourceRegistry _registry;
   final Future<bool> Function()? _biometricAuth;
   final void Function()? _onEnterSingleRole;
+  final bool Function(String sourceId)? _isSourceDisabled;
   CombinedHomeCubit? _boundCombinedHome;
 
   /// Binds the Home screen's [CombinedHomeCubit] so entering a single
@@ -266,6 +268,7 @@ class WatchHubCubit extends BaseCubit<WatchHubState> {
 
   String? _firstSfwWatchSource() {
     for (final source in _registry.allSources) {
+      if (_isSourceDisabled?.call(source.id) ?? false) continue;
       if (!_profileResolver.isPureWatchingSource(source.id)) continue;
       if (_profileResolver.exposureFor(source.id) == WatchExposure.sfw) {
         return source.id;
@@ -276,6 +279,7 @@ class WatchHubCubit extends BaseCubit<WatchHubState> {
 
   String? _firstReadingSourceId() {
     for (final source in _registry.allSources) {
+      if (_isSourceDisabled?.call(source.id) ?? false) continue;
       if (!_profileResolver.isPureWatchingSource(source.id)) {
         return source.id;
       }

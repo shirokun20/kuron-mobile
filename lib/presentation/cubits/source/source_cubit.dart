@@ -9,6 +9,7 @@ class SourceCubit extends BaseCubit<SourceState> {
     required ContentSourceRegistry registry,
     required this._prefs,
     required super.logger,
+    this._isSourceDisabled,
   }) : _registry = registry,
        super(
          initialState: SourceState(
@@ -21,11 +22,14 @@ class SourceCubit extends BaseCubit<SourceState> {
 
   final ContentSourceRegistry _registry;
   final SharedPreferences _prefs;
+  final bool Function(String sourceId)? _isSourceDisabled;
   static const String _keySelectedSource = 'selected_source_id';
 
   void _loadSavedSource() {
     final savedId = _prefs.getString(_keySelectedSource);
-    if (savedId != null && _registry.hasSource(savedId)) {
+    if (savedId != null &&
+        _registry.hasSource(savedId) &&
+        !(_isSourceDisabled?.call(savedId) ?? false)) {
       if (_registry.switchSource(savedId)) {
         emit(state.copyWith(activeSource: _registry.currentSource));
       }
@@ -37,6 +41,14 @@ class SourceCubit extends BaseCubit<SourceState> {
 
     // No-op if user selects the same source again.
     if (currentId == sourceId) {
+      if (state.isSwitching) {
+        emit(state.copyWith(isSwitching: false));
+      }
+      return;
+    }
+
+    if (_isSourceDisabled?.call(sourceId) ?? false) {
+      logWarning('Blocked switch to disabled source $sourceId');
       if (state.isSwitching) {
         emit(state.copyWith(isSwitching: false));
       }

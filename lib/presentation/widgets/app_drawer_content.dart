@@ -55,6 +55,7 @@ class _AppDrawerContentState extends State<AppDrawerContent>
   ReaderBadge? _badge;
   SourceLoader? _sourceLoader;
   WatchHubCubit? _watchHubCubit;
+  RemoteConfigService? _remoteConfigService;
   late AnimationController _pulseController;
   late Animation<double> _pulseAnimation;
   KuronConnectivityListener<List<ConnectivityResult>>? _connectivityListener;
@@ -79,6 +80,13 @@ class _AppDrawerContentState extends State<AppDrawerContent>
           : null;
     } catch (_) {
       _watchHubCubit = null;
+    }
+    try {
+      _remoteConfigService = getIt.isRegistered<RemoteConfigService>()
+          ? getIt<RemoteConfigService>()
+          : null;
+    } catch (_) {
+      _remoteConfigService = null;
     }
     // Setup pulse animation for logo
     _pulseController = AnimationController(
@@ -207,6 +215,7 @@ class _AppDrawerContentState extends State<AppDrawerContent>
                   SourceSelector(
                     sourceLoader: _sourceLoader,
                     watchHubCubit: _watchHubCubit,
+                    remoteConfigService: _remoteConfigService,
                   ),
                   SizedBox(height: DesignTokens.spaceSm),
 

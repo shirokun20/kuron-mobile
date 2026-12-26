@@ -12,6 +12,7 @@ import 'package:nhasixapp/l10n/app_localizations.dart';
 import 'package:nhasixapp/presentation/cubits/source/source_cubit.dart';
 import 'package:nhasixapp/presentation/cubits/source/source_state.dart';
 import 'package:nhasixapp/presentation/cubits/combined_home/combined_home_cubit.dart';
+import 'package:nhasixapp/presentation/cubits/source_installer/source_installer_cubit.dart';
 
 import 'package:nhasixapp/presentation/cubits/watch_hub/watch_hub_cubit.dart';
 import 'package:nhasixapp/presentation/cubits/watch_hub/watch_hub_state.dart';
@@ -29,10 +30,16 @@ import 'package:nhasixapp/presentation/cubits/watch_hub/watch_hub_state.dart';
 /// [WatchHubCubit] is provided the picker degrades to unfiltered
 /// single-source switching.
 class SourceSelector extends StatelessWidget {
-  const SourceSelector({super.key, this.sourceLoader, this.watchHubCubit});
+  const SourceSelector({
+    super.key,
+    this.sourceLoader,
+    this.watchHubCubit,
+    this.remoteConfigService,
+  });
 
   final SourceLoader? sourceLoader;
   final WatchHubCubit? watchHubCubit;
+  final RemoteConfigService? remoteConfigService;
 
   @override
   Widget build(BuildContext context) {
@@ -61,6 +68,14 @@ class SourceSelector extends StatelessWidget {
         } on ProviderNotFoundException {
           combinedCubit = null;
         }
+        SourceInstallerCubit? installerCubit;
+        try {
+          installerCubit = context.watch<SourceInstallerCubit>();
+        } on ProviderNotFoundException {
+          installerCubit = null;
+        }
+        final disabledFromManifestCheck =
+            installerCubit?.state.disabledSourceIds ?? const <String>{};
         final isCombinedSelected =
             combinedCubit?.state.isCombinedSelected ?? false;
         final activeId = state.activeSource?.id;
@@ -69,6 +84,16 @@ class SourceSelector extends StatelessWidget {
             !isCombinedSelected &&
             activeId != null &&
             (sourceLoader?.isUnderMaintenance(activeId) ?? false);
+        final isActiveDisabled =
+            !isCombinedSelected &&
+            activeId != null &&
+            (disabledFromManifestCheck.contains(activeId) ||
+                (sourceLoader?.isDisabled(activeId) ?? false) ||
+                (remoteConfigService != null &&
+                    !resolveSourceConfigDisplayInfo(
+                      remoteConfigService: remoteConfigService!,
+                      sourceId: activeId,
+                    ).isEnabled));
 
         // Hide if only one source available (uncomment for production)
         // if (state.availableSources.length <= 1) {
@@ -88,6 +113,7 @@ class SourceSelector extends StatelessWidget {
                 colorScheme,
                 combinedCubit: combinedCubit,
                 watchHub: hub,
+                disabledSourceIds: disabledFromManifestCheck,
               ),
               child: AnimatedContainer(
                 duration: DesignTokens.durationPageTurn,
@@ -150,6 +176,17 @@ class SourceSelector extends StatelessWidget {
                                   fontWeight: FontWeight.w600,
                                 ),
                               ),
+                            )
+                          else if (isActiveDisabled)
+                            Padding(
+                              padding: const EdgeInsets.only(top: 2),
+                              child: Text(
+                                'Disabled',
+                                style: TextStyleConst.bodySmall.copyWith(
+                                  color: colorScheme.error,
+                                  fontWeight: FontWeight.w600,
+                                ),
+                              ),
                             ),
                         ],
                       ),
@@ -159,6 +196,17 @@ class SourceSelector extends StatelessWidget {
                         padding: const EdgeInsets.only(right: 8),
                         child: Icon(
                           Icons.warning_amber_rounded,
+                          size: 18,
+                          color: colorScheme.error,
+                        ),
+                      )
+                    else if (isActiveDisabled)
+                      Padding(
+                        padding: const EdgeInsets.only(
+                          right: DesignTokens.spaceSm,
+                        ),
+                        child: Icon(
+                          Icons.block_rounded,
                           size: 18,
                           color: colorScheme.error,
                         ),
@@ -192,6 +240,7 @@ class SourceSelector extends StatelessWidget {
     ColorScheme colorScheme, {
     required CombinedHomeCubit? combinedCubit,
     required WatchHubCubit? watchHub,
+    Set<String> disabledSourceIds = const <String>{},
   }) {
     final isCombinedSelected = combinedCubit?.state.isCombinedSelected ?? false;
     final l10n = AppLocalizations.of(context)!;
@@ -200,7 +249,7 @@ class SourceSelector extends StatelessWidget {
     final loader =
         sourceLoader ??
         (getIt.isRegistered<SourceLoader>() ? getIt<SourceLoader>() : null);
-    final remoteConfig = getIt<RemoteConfigService>();
+    final remoteConfig = remoteConfigService ?? getIt<RemoteConfigService>();
     String searchQuery = '';
     final activeRole = watchHub?.state.activeRole;
 
@@ -221,6 +270,11 @@ class SourceSelector extends StatelessWidget {
                 remoteConfigService: remoteConfig,
                 sourceId: activeSource.id,
               );
+        final isActiveSourceDisabled =
+            activeSource != null &&
+            (disabledSourceIds.contains(activeSource.id) ||
+                (loader?.isDisabled(activeSource.id) ?? false) ||
+                (activeSourceInfo != null && !activeSourceInfo.isEnabled));
 
         return StatefulBuilder(
           builder: (statefulContext, setSheetState) {
@@ -359,13 +413,15 @@ class SourceSelector extends StatelessWidget {
                                               ? 'List kombinasi semua source'
                                               : (activeSourceInfo == null
                                                     ? l10n.sourceSelectorActiveSource
-                                                    : '${activeSourceInfo.idWithVersion} • ${l10n.sourceSelectorActiveSource}'),
+                                                    : '${activeSourceInfo.idWithVersion} • ${l10n.sourceSelectorActiveSource}${isActiveSourceDisabled ? ' • Disabled' : ''}'),
                                           maxLines: 1,
                                           overflow: TextOverflow.ellipsis,
                                           style: TextStyleConst.bodySmall
                                               .copyWith(
-                                                color: colorScheme
-                                                    .onSurfaceVariant,
+                                                color: isActiveSourceDisabled
+                                                    ? colorScheme.error
+                                                    : colorScheme
+                                                          .onSurfaceVariant,
                                               ),
                                         ),
                                       ],
@@ -468,6 +524,10 @@ class SourceSelector extends StatelessWidget {
                                         remoteConfigService: remoteConfig,
                                         sourceId: source.id,
                                       );
+                                  final isDisabled =
+                                      !sourceInfo.isEnabled ||
+                                      disabledSourceIds.contains(source.id) ||
+                                      (loader?.isDisabled(source.id) ?? false);
 
                                   return _buildSourceSheetItem(
                                     context: sheetContext,
@@ -476,13 +536,14 @@ class SourceSelector extends StatelessWidget {
                                     sourceInfo: sourceInfo,
                                     isActive: isActive,
                                     isUnderMaintenance: isUnderMaintenance,
+                                    isDisabled: isDisabled,
                                     underMaintenanceLabel:
                                         l10n.sourceSelectorUnderMaintenance,
                                     currentlySelectedLabel:
                                         l10n.sourceSelectorCurrentlySelected,
                                     tapToSwitchLabel:
                                         l10n.sourceSelectorTapToSwitch,
-                                    onTap: isUnderMaintenance
+                                    onTap: (isUnderMaintenance || isDisabled)
                                         ? null
                                         : () =>
                                               Navigator.of(sheetContext)
@@ -619,12 +680,15 @@ class SourceSelector extends StatelessWidget {
     required SourceConfigDisplayInfo sourceInfo,
     required bool isActive,
     required bool isUnderMaintenance,
+    bool isDisabled = false,
+    String disabledLabel = 'Disabled',
     required String underMaintenanceLabel,
     required String currentlySelectedLabel,
     required String tapToSwitchLabel,
     required VoidCallback? onTap,
   }) {
-    final titleColor = isUnderMaintenance
+    final isBlocked = isUnderMaintenance || isDisabled;
+    final titleColor = isBlocked
         ? colorScheme.error
         : (isActive ? colorScheme.primary : colorScheme.onSurface);
 
@@ -698,6 +762,14 @@ class SourceSelector extends StatelessWidget {
                             fontWeight: FontWeight.w600,
                           ),
                         ),
+                      ] else if (isDisabled) ...[
+                        Text(
+                          disabledLabel,
+                          style: TextStyleConst.bodySmall.copyWith(
+                            color: colorScheme.error,
+                            fontWeight: FontWeight.w600,
+                          ),
+                        ),
                       ] else ...[
                         Text(
                           isActive ? currentlySelectedLabel : tapToSwitchLabel,
@@ -715,6 +787,8 @@ class SourceSelector extends StatelessWidget {
                     size: 20,
                     color: colorScheme.error,
                   )
+                else if (isDisabled)
+                  Icon(Icons.block_rounded, size: 20, color: colorScheme.error)
                 else if (isActive)
                   Icon(
                     Icons.check_circle_rounded,

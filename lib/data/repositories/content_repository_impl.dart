@@ -34,6 +34,7 @@ class ContentRepositoryImpl implements ContentRepository {
     Logger? logger,
     AnomalyStore? anomalyStore,
     SourceHealthTracker? healthTracker,
+    this._isSourceDisabled,
   }) : _logger = logger ?? Logger(),
        _anomalyStore = anomalyStore ?? AnomalyStore.instance,
        _healthTracker = healthTracker ?? SourceHealthTracker.instance;
@@ -48,6 +49,7 @@ class ContentRepositoryImpl implements ContentRepository {
   final Logger _logger;
   final AnomalyStore _anomalyStore;
   final SourceHealthTracker _healthTracker;
+  final bool Function(String sourceId)? _isSourceDisabled;
 
   static const Duration cacheExpiration = Duration(hours: 6);
   static const int defaultPageSize = 20;
@@ -277,6 +279,9 @@ class ContentRepositoryImpl implements ContentRepository {
           }
 
           _logger.d('Cache MISS for content detail: ${contentId.value}');
+          if (_isSourceDisabled?.call(requestedSource.id) ?? false) {
+            throw Exception('Source is disabled: ${requestedSource.id}');
+          }
           try {
             final coreContent = await _guardCancel(
               () => requestedSource.getDetail(

@@ -14,12 +14,8 @@ void main() {
   });
 
   test('resolves version from typed config and description from raw meta', () {
-    when(() => remoteConfigService.getConfig('ehentai')).thenReturn(
-      SourceConfig(
-        source: 'ehentai',
-        version: '1.4.2',
-      ),
-    );
+    when(() => remoteConfigService.getConfig('ehentai'))
+        .thenReturn(SourceConfig(source: 'ehentai', version: '1.4.2'));
     when(() => remoteConfigService.getRawConfig('ehentai')).thenReturn({
       'meta': {'description': 'Mirror with gallery-page resolver'},
     });
@@ -48,5 +44,64 @@ void main() {
     expect(info.version, isNull);
     expect(info.description, 'Bundled webtoon source');
     expect(info.idWithVersion, 'komiktap');
+    expect(info.isEnabled, isTrue);
+  });
+
+  test('marks isEnabled false when typed config has enabled false', () {
+    when(() => remoteConfigService.getConfig('manhwanex')).thenReturn(
+      SourceConfig(source: 'manhwanex', version: '1.0.6', enabled: false),
+    );
+    when(() => remoteConfigService.getRawConfig('manhwanex')).thenReturn(null);
+    when(() => remoteConfigService.manifest).thenReturn(null);
+
+    final info = resolveSourceConfigDisplayInfo(
+      remoteConfigService: remoteConfigService,
+      sourceId: 'manhwanex',
+    );
+
+    expect(info.isEnabled, isFalse);
+  });
+
+  test('marks isEnabled false when raw config has enabled false', () {
+    when(() => remoteConfigService.getConfig('s2readcom')).thenReturn(null);
+    when(() => remoteConfigService.getRawConfig('s2readcom'))
+        .thenReturn({'source': 's2readcom', 'enabled': false});
+    when(() => remoteConfigService.manifest).thenReturn(null);
+
+    final info = resolveSourceConfigDisplayInfo(
+      remoteConfigService: remoteConfigService,
+      sourceId: 's2readcom',
+    );
+
+    expect(info.isEnabled, isFalse);
+  });
+
+  test('marks isEnabled false when saved manifest entry has enabled false', () {
+    when(() => remoteConfigService.getConfig('hdoujin')).thenReturn(
+      SourceConfig(source: 'hdoujin', version: '1.0.4', enabled: true),
+    );
+    when(() => remoteConfigService.getRawConfig('hdoujin'))
+        .thenReturn({'source': 'hdoujin', 'enabled': true});
+    when(() => remoteConfigService.manifest).thenReturn(
+      SourceManifest(
+        schemaVersion: 2,
+        lastUpdated: '2026-12-26T00:00:00Z',
+        installableSources: [
+          SourceManifestEntry(
+            id: 'hdoujin',
+            version: '1.0.4',
+            url: 'config/global/hdoujin-config.json',
+            enabled: false,
+          ),
+        ],
+      ),
+    );
+
+    final info = resolveSourceConfigDisplayInfo(
+      remoteConfigService: remoteConfigService,
+      sourceId: 'hdoujin',
+    );
+
+    expect(info.isEnabled, isFalse);
   });
 }

@@ -20,14 +20,16 @@ class CombinedHomeRepositoryImpl implements CombinedHomeRepository {
     required ContentSourceRegistry contentSourceRegistry,
     required this._logger,
     DateTime Function()? clock,
-  })  : _userData = userDataRepository,
-        _registry = contentSourceRegistry,
-        _clock = clock ?? DateTime.now;
+    this._isSourceDisabled,
+  }) : _userData = userDataRepository,
+       _registry = contentSourceRegistry,
+       _clock = clock ?? DateTime.now;
 
   final UserDataRepository _userData;
   final ContentSourceRegistry _registry;
   final Logger _logger;
   final DateTime Function() _clock;
+  final bool Function(String sourceId)? _isSourceDisabled;
 
   /// Per-source fetch budget: one slow source must not stall the feed.
   static const fetchTimeout = Duration(seconds: 20);
@@ -61,15 +63,20 @@ class CombinedHomeRepositoryImpl implements CombinedHomeRepository {
   }
 
   Future<CombinedHomeFeed> _buildFeed(DateTime now) async {
-    final installed = _registry.sourceIds.toSet();
+    final installed = _registry.sourceIds
+        .where((id) => !(_isSourceDisabled?.call(id) ?? false))
+        .toSet();
     final reads = await _counts(_userData.getReadCountsBySource, 'reads');
-    final downloads =
-        await _counts(_userData.getDownloadCountsBySource, 'downloads');
+    final downloads = await _counts(
+      _userData.getDownloadCountsBySource,
+      'downloads',
+    );
 
     final scores = <String, int>{};
     for (final entry in {...reads, ...downloads}.keys) {
       if (!installed.contains(entry)) continue; // disabled source: no rank
-      final score = (reads[entry] ?? 0) +
+      final score =
+          (reads[entry] ?? 0) +
           CombinedHomeRepository.downloadWeight * (downloads[entry] ?? 0);
       if (score > 0) scores[entry] = score;
     }
@@ -79,8 +86,9 @@ class CombinedHomeRepositoryImpl implements CombinedHomeRepository {
         final byScore = b.value.compareTo(a.value);
         return byScore != 0 ? byScore : a.key.compareTo(b.key);
       });
-    final topIds =
-        ranked.take(CombinedHomeRepository.maxSources).map((e) => e.key);
+    final topIds = ranked
+        .take(CombinedHomeRepository.maxSources)
+        .map((e) => e.key);
 
     if (topIds.isEmpty) return _coldStartFeed();
 
@@ -103,23 +111,32 @@ class CombinedHomeRepositoryImpl implements CombinedHomeRepository {
       orderedIds.map((id) => perSource[id]!).toList(),
       CombinedHomeRepository.defaultLimit,
     );
-    _logger.i('CombinedHome: ranked=$ranked '
-        'contributors=$orderedIds items=${contents.length}');
+    _logger.i(
+      'CombinedHome: ranked=$ranked '
+      'contributors=$orderedIds items=${contents.length}',
+    );
     return CombinedHomeFeed(contents: contents, sourceIds: orderedIds);
   }
 
   /// Cold start: no usage signals — page 1 of the default (current, else
   /// first registered) source, flagged so the UI can hint accordingly.
   Future<CombinedHomeFeed> _coldStartFeed() async {
+    final currentId = _registry.currentSource?.id;
     final defaultId =
-        _registry.currentSource?.id ?? _registry.sourceIds.firstOrNull;
+        (currentId != null && !(_isSourceDisabled?.call(currentId) ?? false))
+        ? currentId
+        : _registry.sourceIds
+              .where((id) => !(_isSourceDisabled?.call(id) ?? false))
+              .firstOrNull;
     if (defaultId == null) {
       _logger.i('CombinedHome: cold start with no registered source');
       return CombinedHomeFeed.empty();
     }
     final items = await _fetchPage(defaultId);
-    _logger.i('CombinedHome: cold start fallback to $defaultId '
-        '(${items.length} items)');
+    _logger.i(
+      'CombinedHome: cold start fallback to $defaultId '
+      '(${items.length} items)',
+    );
     return CombinedHomeFeed(
       contents: items
           .take(CombinedHomeRepository.defaultLimit)
@@ -145,11 +162,11 @@ class CombinedHomeRepositoryImpl implements CombinedHomeRepository {
   }
 
   Future<List<Content>> _fetchPage(String sourceId) async {
+    if (_isSourceDisabled?.call(sourceId) ?? false) return const [];
     final source = _registry.getSource(sourceId);
     if (source == null) return const []; // unregistered mid-flight
     try {
-      final result =
-          await source.getList(page: 1).timeout(fetchTimeout);
+      final result = await source.getList(page: 1).timeout(fetchTimeout);
       return result.contents;
     } catch (e) {
       // Skip failing sources; the remaining mix still renders.
@@ -160,10 +177,7 @@ class CombinedHomeRepositoryImpl implements CombinedHomeRepository {
 
   /// Round-robin across per-source page-1 lists in rank order (one item per
   /// source per turn), dropping duplicate content ids (first wins).
-  static List<Content> _interleave(
-    List<List<Content>> perSource,
-    int cap,
-  ) {
+  static List<Content> _interleave(List<List<Content>> perSource, int cap) {
     final out = <Content>[];
     final seenIds = <String>{};
     var index = 0;

@@ -171,6 +171,7 @@ class DetailCubit extends BaseCubit<DetailState> {
     this._notificationService,
     this.hlsDownloads = const HlsDownloadService(),
     this._visibleReaderLauncher = _openVisibleReader,
+    this._isSourceDisabled,
     required super.logger,
   }) : super(initialState: const DetailInitial());
 
@@ -193,6 +194,7 @@ class DetailCubit extends BaseCubit<DetailState> {
   final NotificationService? _notificationService;
   final HlsDownloadService hlsDownloads;
   final VisibleReaderLauncher _visibleReaderLauncher;
+  final bool Function(String sourceId)? _isSourceDisabled;
 
   String? _lastSourceId;
   int _loadGeneration = 0;
@@ -538,7 +540,10 @@ class DetailCubit extends BaseCubit<DetailState> {
 
       try {
         // Get the content source to call getRelated and getComments
-        final source = _contentSourceRegistry.getSource(content.sourceId);
+        final isDisabled = _isSourceDisabled?.call(content.sourceId) ?? false;
+        final source = isDisabled
+            ? null
+            : _contentSourceRegistry.getSource(content.sourceId);
         if (source != null) {
           Future<List<Content>>? relatedFuture;
           if (shouldReuseEmbeddedRelated(content)) {
@@ -720,6 +725,13 @@ class DetailCubit extends BaseCubit<DetailState> {
         ((currentState.relatedContent ?? const <Content>[]).isNotEmpty)) {
       logInfo(
         'Related content already available for: ${currentState.content.id}',
+      );
+      return;
+    }
+
+    if (_isSourceDisabled?.call(currentState.content.sourceId) ?? false) {
+      logInfo(
+        'Skipping related content for disabled source: ${currentState.content.sourceId}',
       );
       return;
     }

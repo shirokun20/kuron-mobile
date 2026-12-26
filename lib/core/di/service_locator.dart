@@ -1412,6 +1412,14 @@ void _setupDataSources() {
 }
 
 // Setup repository implementations
+bool _isRuntimeSourceDisabled(String sourceId) =>
+    (getIt.isRegistered<SourceLoader>() &&
+        getIt<SourceLoader>().isDisabled(sourceId)) ||
+    (getIt.isRegistered<SourceInstallerCubit>() &&
+        getIt<SourceInstallerCubit>().state.disabledSourceIds.contains(
+          sourceId,
+        ));
+
 void _setupRepositories() {
   // Content Repository with multi-layer cache integration
   getIt.registerLazySingleton<ContentRepository>(
@@ -1426,6 +1434,7 @@ void _setupRepositories() {
       tagCacheManager: getIt<multi_cache.CacheManager<List<Tag>>>(),
       // localDataSource: getIt<LocalDataSource>(),
       logger: getIt<Logger>(),
+      isSourceDisabled: _isRuntimeSourceDisabled,
     ),
   );
 
@@ -1465,6 +1474,7 @@ void _setupRepositories() {
       userDataRepository: getIt<UserDataRepository>(),
       contentSourceRegistry: getIt<ContentSourceRegistry>(),
       logger: getIt<Logger>(),
+      isSourceDisabled: _isRuntimeSourceDisabled,
     ),
   );
 
@@ -1937,6 +1947,7 @@ void _setupCubits() {
       registry: getIt<ContentSourceRegistry>(),
       prefs: getIt<SharedPreferences>(),
       logger: getIt<Logger>(),
+      isSourceDisabled: _isRuntimeSourceDisabled,
     ),
   );
 
@@ -2027,6 +2038,7 @@ void _setupCubits() {
       getChapterImagesUseCase: getIt<GetChapterImagesUseCase>(),
       notificationService: getIt<NotificationService>(),
       hlsDownloads: getIt<HlsDownloadService>(),
+      isSourceDisabled: _isRuntimeSourceDisabled,
       logger: getIt<Logger>(),
     ),
   );
@@ -2229,6 +2241,7 @@ void _setupCubits() {
       appLockRepository: getIt<AppLockRepository>(),
       profileResolver: getIt<SourceVideoProfileResolver>(),
       registry: getIt<ContentSourceRegistry>(),
+      isSourceDisabled: _isRuntimeSourceDisabled,
       logger: getIt<Logger>(),
     ),
   );

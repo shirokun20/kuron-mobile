@@ -14,6 +14,7 @@ class SourceConfigDisplayInfo {
     this.contentType,
     this.contentMode,
     this.languages = const <String>[],
+    this.isEnabled = true,
   });
 
   final String sourceId;
@@ -38,6 +39,9 @@ class SourceConfigDisplayInfo {
   /// Normalized language codes from `meta.languages` / `meta.language`.
   final List<String> languages;
 
+  /// Whether this source is enabled across the installed config and manifest.
+  final bool isEnabled;
+
   String get idWithVersion =>
       version == null || version!.isEmpty ? sourceId : '$sourceId • v$version';
 }
@@ -55,6 +59,7 @@ SourceConfigDisplayInfo resolveSourceConfigDisplayInfo({
   String? manifestContentMode;
   WatchExposure? manifestExposure;
   List<String> manifestLanguages = const <String>[];
+  var manifestEnabled = true;
   try {
     final normalizedId = sourceId.trim().toLowerCase();
     final sources = remoteConfigService.manifest?.installableSources;
@@ -64,6 +69,7 @@ SourceConfigDisplayInfo resolveSourceConfigDisplayInfo({
           manifestContentType = entry.meta?.contentType;
           manifestContentMode = entry.meta?.contentMode;
           manifestExposure = entry.meta?.exposure;
+          manifestEnabled = entry.enabled;
           manifestLanguages = normalizeSourceLanguages(
             entry.meta?.languages,
             fallbackLanguage: entry.meta?.language,
@@ -81,6 +87,10 @@ SourceConfigDisplayInfo resolveSourceConfigDisplayInfo({
     rawLanguages is List ? rawLanguages.whereType<String>() : null,
     fallbackLanguage: meta?['language'] as String?,
   );
+  final isEnabled =
+      (typedConfig?.enabled ?? true) &&
+      rawConfig?['enabled'] != false &&
+      manifestEnabled;
 
   return SourceConfigDisplayInfo(
     sourceId: sourceId,
@@ -103,6 +113,7 @@ SourceConfigDisplayInfo resolveSourceConfigDisplayInfo({
         _normalizeDisplayValue(meta?['contentMode'] as String?) ??
         manifestContentMode,
     languages: metaLanguages.isNotEmpty ? metaLanguages : manifestLanguages,
+    isEnabled: isEnabled,
   );
 }
 

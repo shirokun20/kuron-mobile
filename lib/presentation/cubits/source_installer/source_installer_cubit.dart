@@ -89,6 +89,11 @@ class SourceInstallerCubit extends BaseCubit<SourceInstallerState> {
   }
 
   void toggleEntrySelection(String entryId) {
+    final matching = state.manifestEntries.where((e) => e.id == entryId);
+    if (state.disabledSourceIds.contains(entryId) ||
+        (matching.isNotEmpty && !matching.first.enabled)) {
+      return;
+    }
     final next = Set<String>.from(state.selectedIds);
     if (!next.add(entryId)) {
       next.remove(entryId);
@@ -97,7 +102,10 @@ class SourceInstallerCubit extends BaseCubit<SourceInstallerState> {
   }
 
   void toggleSelectAllFiltered() {
-    final visibleIds = state.filteredEntries.map((e) => e.id).toSet();
+    final visibleIds = state.filteredEntries
+        .where((e) => e.enabled && !state.disabledSourceIds.contains(e.id))
+        .map((e) => e.id)
+        .toSet();
     if (visibleIds.isEmpty) return;
     final allSelected = visibleIds.every(state.selectedIds.contains);
     final next = Set<String>.from(state.selectedIds);
@@ -208,6 +216,7 @@ class SourceInstallerCubit extends BaseCubit<SourceInstallerState> {
           state.copyWith(
             isCheckingUpdates: false,
             availableUpdates: outcome.updates,
+            disabledSourceIds: outcome.disabledIds,
             installMetadata: metadata,
             installedVersions: {...state.installedVersions, ...versions},
             checkedManifestCount: outcome.checkedManifestCount,
