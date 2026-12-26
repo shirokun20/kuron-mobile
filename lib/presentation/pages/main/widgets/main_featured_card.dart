@@ -14,6 +14,7 @@ import 'package:nhasixapp/presentation/widgets/ambient_cover_stage.dart';
 import 'package:nhasixapp/presentation/widgets/animated_status_border_frame.dart';
 import 'package:nhasixapp/presentation/widgets/content_list_widget.dart'
     show ContentDownloadCache, ContentReadCache;
+import 'package:nhasixapp/presentation/widgets/kuron_card_tap_fx.dart';
 
 // L1 Ambient Hero Shelf (Item #232): contained foreground stage on
 // the left over a downscaled ambient backdrop + horizontal scrim,
@@ -214,11 +215,9 @@ class _MainFeaturedCardState extends State<MainFeaturedCard> {
                     color: cs.surfaceContainer,
                     borderRadius: radius,
                     clipBehavior: Clip.antiAlias,
-                    child: InkWell(
+                    child: KuronCardTapFx(
                       onTap: widget.onTap,
                       borderRadius: radius,
-                      splashColor: cs.primary.withValues(alpha: 0.1),
-                      highlightColor: cs.surfaceContainerHighest,
                       child: AmbientCoverStage(
                         coverUrl: _effectiveCoverUrl,
                         httpHeaders: _imageHeaders,

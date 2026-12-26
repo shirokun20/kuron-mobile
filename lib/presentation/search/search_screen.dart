@@ -3,6 +3,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:nhasixapp/core/config/remote_config_service.dart';
 import 'package:nhasixapp/core/constants/design_tokens.dart';
+import 'package:nhasixapp/core/constants/text_style_const.dart';
 import 'package:nhasixapp/core/di/service_locator.dart';
 import 'package:nhasixapp/core/routing/app_route.dart';
 import 'package:nhasixapp/l10n/app_localizations.dart';
@@ -11,12 +12,23 @@ import 'package:nhasixapp/presentation/cubits/source/source_state.dart';
 import 'package:nhasixapp/presentation/search/dynamic_form_search_ui.dart';
 import 'package:nhasixapp/presentation/search/search_form_contract_adapter.dart';
 import 'package:nhasixapp/presentation/widgets/app_scaffold_with_offline.dart';
+import 'package:nhasixapp/presentation/widgets/kuron_segmented_toggle.dart';
+
+enum _SearchScope { local, global }
 
 class SearchScreen extends StatefulWidget {
   final String? query;
   final bool returnToHomeOnApply;
 
-  const SearchScreen({super.key, this.query, this.returnToHomeOnApply = false});
+  /// Optional injected service (avoids `getIt` lookup during widget tests).
+  final RemoteConfigService? remoteConfigService;
+
+  const SearchScreen({
+    super.key,
+    this.query,
+    this.returnToHomeOnApply = false,
+    this.remoteConfigService,
+  });
 
   @override
   State<SearchScreen> createState() => _SearchScreenState();
@@ -24,6 +36,20 @@ class SearchScreen extends StatefulWidget {
 
 class _SearchScreenState extends State<SearchScreen> {
   int _configReloadNonce = 0;
+  int _querySeedNonce = 0;
+  late String _currentQuery;
+  RemoteConfigService? _remoteConfigService;
+
+  @override
+  void initState() {
+    super.initState();
+    _currentQuery = widget.query?.trim() ?? '';
+    _remoteConfigService =
+        widget.remoteConfigService ??
+        (getIt.isRegistered<RemoteConfigService>()
+            ? getIt<RemoteConfigService>()
+            : null);
+  }
 
   Key _searchUiKey(String sourceId) => ValueKey('search-ui-$sourceId');
 
@@ -39,100 +65,175 @@ class _SearchScreenState extends State<SearchScreen> {
         .showSnackBar(SnackBar(content: Text(l10n.reloadingSearchFilters)));
   }
 
+  Future<void> _openGlobalSearch() async {
+    final trimmed = _currentQuery.trim();
+    final location = trimmed.isEmpty
+        ? '${AppRoute.globalSearch}?from=local'
+        : '${AppRoute.globalSearch}?from=local&q=${Uri.encodeComponent(trimmed)}';
+    final result = await context.push<Object?>(location);
+    if (!mounted) return;
+    if (result is String) {
+      setState(() {
+        _currentQuery = result;
+        _querySeedNonce++;
+      });
+    } else if (result == true) {
+      context.pop(true);
+    }
+  }
+
+  Widget _buildGlobalHelperLink(BuildContext context) {
+    final l10n = AppLocalizations.of(context)!;
+    final cs = Theme.of(context).colorScheme;
+    return Padding(
+      padding: const EdgeInsets.only(top: DesignTokens.spaceMd),
+      child: Center(
+        child: Wrap(
+          alignment: WrapAlignment.center,
+          crossAxisAlignment: WrapCrossAlignment.center,
+          spacing: 4,
+          children: [
+            Text(
+              l10n.searchNotFoundHere,
+              style: TextStyleConst.caption.copyWith(
+                color: cs.onSurfaceVariant,
+              ),
+            ),
+            TextButton(
+              key: const Key('searchHelperGlobalLink'),
+              onPressed: _openGlobalSearch,
+              style: TextButton.styleFrom(
+                foregroundColor: cs.primary,
+                visualDensity: VisualDensity.compact,
+                minimumSize: Size.zero,
+                padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 2),
+                tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+              ),
+              child: Text(
+                '${l10n.globalSearchAllSourcesAction} →',
+                style: TextStyleConst.caption.copyWith(
+                  color: cs.primary,
+                  fontWeight: FontWeight.w700,
+                ),
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
+    final l10n = AppLocalizations.of(context)!;
+
     return AppScaffoldWithOffline(
-      title: AppLocalizations.of(context)?.searchTitle ?? 'Search',
+      title: l10n.searchTitle,
       actions: [
         IconButton(
-          tooltip: AppLocalizations.of(context)!.reloadSearchUI,
+          tooltip: l10n.reloadSearchUI,
           onPressed: () => _reloadSearchUi(
             context.read<SourceCubit>().state.activeSource?.id ?? 'nhentai',
           ),
           icon: const Icon(Icons.refresh),
         ),
       ],
-      body: Column(
-        children: [
-          Padding(
-            padding: const EdgeInsets.fromLTRB(
-              DesignTokens.spaceMd,
-              DesignTokens.spaceSm,
-              DesignTokens.spaceMd,
-              0,
-            ),
-            child: Align(
-              alignment: Alignment.centerLeft,
-              child: ActionChip(
-                key: const Key('searchAllSourcesChip'),
-                avatar: const Icon(Icons.manage_search_rounded, size: 18),
-                label: Text(
-                  AppLocalizations.of(context)!.globalSearchAllSourcesAction,
+      body: BlocBuilder<SourceCubit, SourceState>(
+        builder: (context, sourceState) {
+          final activeSource = sourceState.activeSource;
+          final sourceId = activeSource?.id ?? 'nhentai';
+          final sourceLabel = activeSource?.displayName.isNotEmpty == true
+              ? activeSource!.displayName
+              : sourceId;
+          final remoteConfig = _remoteConfigService;
+          final canonicalSearchForm = remoteConfig?.getCanonicalSearchForm(
+            sourceId,
+          );
+          final searchForm = remoteConfig?.getSearchFormConfig(sourceId);
+
+          return Column(
+            children: [
+              KuronSegmentedToggle<_SearchScope>(
+                key: const Key('searchScopeToggle'),
+                margin: const EdgeInsets.fromLTRB(
+                  DesignTokens.spaceMd,
+                  DesignTokens.spaceSm,
+                  DesignTokens.spaceMd,
+                  DesignTokens.spaceXs,
                 ),
-                onPressed: () async {
-                  final initial = widget.query?.trim() ?? '';
-                  final location = initial.isEmpty
-                      ? AppRoute.globalSearch
-                      : '${AppRoute.globalSearch}?q=${Uri.encodeComponent(initial)}';
-                  final applied = await context.push<bool>(location);
-                  if (applied == true && context.mounted) {
-                    context.pop(true);
+                items: [
+                  KuronSegmentItem(
+                    key: const Key('searchScopeLocalTab'),
+                    value: _SearchScope.local,
+                    label: sourceLabel,
+                  ),
+                  KuronSegmentItem(
+                    key: const Key('searchScopeGlobalTab'),
+                    value: _SearchScope.global,
+                    label: l10n.allSources,
+                  ),
+                ],
+                selected: _SearchScope.local,
+                onSelected: (scope) {
+                  if (scope == _SearchScope.global) {
+                    _openGlobalSearch();
                   }
                 },
               ),
-            ),
-          ),
-          Expanded(
-            child: BlocBuilder<SourceCubit, SourceState>(
-              builder: (context, sourceState) {
-                final sourceId = sourceState.activeSource?.id ?? 'nhentai';
-                final remoteConfig = getIt<RemoteConfigService>();
-                final canonicalSearchForm = remoteConfig.getCanonicalSearchForm(
-                  sourceId,
-                );
-                final searchForm = remoteConfig.getSearchFormConfig(sourceId);
+              Expanded(
+                child: Builder(
+                  builder: (context) {
+                    final helperLink = _buildGlobalHelperLink(context);
 
-                //  all sources migrated to searchForm. Priority:
-                // 1) Canonical package-side contract → DynamicFormSearchUI
-                // 2) Legacy searchForm → DynamicFormSearchUI
-                // 3) Fallback
-                if (canonicalSearchForm != null) {
-                  return DynamicFormSearchUI(
-                    key: _searchUiKey(sourceId),
-                    config: SearchFormContractAdapter.toSearchFormConfig(
-                      canonicalSearchForm,
-                    ),
-                    sourceId: sourceId,
-                    canonicalContract: canonicalSearchForm,
-                    reloadSignal: _configReloadNonce,
-                    initialQuery: widget.query,
-                  );
-                }
+                    // Priority:
+                    // 1) Canonical package-side contract -> DynamicFormSearchUI
+                    // 2) Legacy searchForm -> DynamicFormSearchUI
+                    // 3) Fallback
+                    if (canonicalSearchForm != null) {
+                      return DynamicFormSearchUI(
+                        key: _searchUiKey(sourceId),
+                        config: SearchFormContractAdapter.toSearchFormConfig(
+                          canonicalSearchForm,
+                        ),
+                        sourceId: sourceId,
+                        canonicalContract: canonicalSearchForm,
+                        reloadSignal: _configReloadNonce,
+                        initialQuery: _currentQuery,
+                        externalQueryVersion: _querySeedNonce,
+                        onQueryChanged: (value) => _currentQuery = value,
+                        footer: helperLink,
+                      );
+                    }
 
-                if (searchForm != null) {
-                  return DynamicFormSearchUI(
-                    key: _searchUiKey(sourceId),
-                    config: searchForm,
-                    sourceId: sourceId,
-                    reloadSignal: _configReloadNonce,
-                    initialQuery: widget.query,
-                  );
-                }
+                    if (searchForm != null) {
+                      return DynamicFormSearchUI(
+                        key: _searchUiKey(sourceId),
+                        config: searchForm,
+                        sourceId: sourceId,
+                        reloadSignal: _configReloadNonce,
+                        initialQuery: _currentQuery,
+                        externalQueryVersion: _querySeedNonce,
+                        onQueryChanged: (value) => _currentQuery = value,
+                        footer: helperLink,
+                      );
+                    }
 
-                return _buildFallbackUI(sourceId);
-              },
-            ),
-          ),
-        ],
+                    return _buildFallbackUI(sourceId, helperLink);
+                  },
+                ),
+              ),
+            ],
+          );
+        },
       ),
     );
   }
 
-  Widget _buildFallbackUI(String sourceId) {
+  Widget _buildFallbackUI(String sourceId, Widget helperLink) {
     final l10n = AppLocalizations.of(context)!;
 
     return Center(
-      child: Padding(
+      child: SingleChildScrollView(
         padding: const EdgeInsets.all(16.0),
         child: Column(
           mainAxisAlignment: MainAxisAlignment.center,
@@ -156,6 +257,7 @@ class _SearchScreenState extends State<SearchScreen> {
               icon: const Icon(Icons.refresh),
               label: Text(l10n.retrySearch),
             ),
+            helperLink,
           ],
         ),
       ),

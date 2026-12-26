@@ -475,6 +475,9 @@ class _MainScreenScrollableState extends State<MainScreenScrollable>
         : AppRoute.search;
     final result = await context.push(route);
     if (result == true && context.mounted) {
+      if (_combinedHomeCubit.state.isCombinedSelected) {
+        _combinedHomeCubit.exitCombined();
+      }
       await _reloadSearchFilter();
     }
   }

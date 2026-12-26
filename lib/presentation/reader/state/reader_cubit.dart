@@ -219,6 +219,7 @@ class ReaderCubit extends BaseCubit<ReaderState> {
 
   Future<void> loadContent(
     String contentId, {
+    String? sourceId,
     int initialPage = 1,
     bool forceStartFromBeginning = false,
     Content? preloadedContent,
@@ -272,6 +273,7 @@ class ReaderCubit extends BaseCubit<ReaderState> {
 
       final isConnected = networkCubit.isConnected;
       final sourceHint = _resolveSourceHint(
+        explicitSourceId: sourceId,
         preloadedContent: preloadedContent,
         parentContent: parentContent,
       );
@@ -404,15 +406,23 @@ class ReaderCubit extends BaseCubit<ReaderState> {
         _logger.i(
           '💾 Strategy B: Loading content from offline storage: $contentId',
         );
-        content = await offlineContentManager.createOfflineContent(contentId);
-        isOfflineMode = true;
+        final candidate = await offlineContentManager.createOfflineContent(
+          contentId,
+        );
+        if (_offlineMatchesSource(candidate, sourceId)) {
+          content = candidate;
+          isOfflineMode = true;
 
-        if (isConnected && !isCrotpediaChapter) {
-          await _fetchOnlineDetailsInBackground(contentId);
+          if (isConnected && !isCrotpediaChapter) {
+            await _fetchOnlineDetailsInBackground(
+              contentId,
+              sourceId: sourceHint,
+            );
+          }
         }
       }
       // Strategy C: Online Content
-      else if (content == null && isConnected && !isCrotpediaChapter) {
+      if (content == null && isConnected && !isCrotpediaChapter) {
         _logger.i('🌐 Strategy C: Fetching online content: $contentId');
         try {
           content = await getContentDetailUseCase(
@@ -446,10 +456,13 @@ class ReaderCubit extends BaseCubit<ReaderState> {
           isOfflineMode = !isConnected;
         } else {
           try {
-            content = await offlineContentManager.createOfflineContent(
+            final candidate = await offlineContentManager.createOfflineContent(
               contentId,
             );
-            if (content != null) isOfflineMode = true;
+            if (_offlineMatchesSource(candidate, sourceId)) {
+              content = candidate;
+              isOfflineMode = true;
+            }
           } catch (_) {
             _logger.w('Offline content creation fallback failed');
           }
@@ -706,14 +719,17 @@ class ReaderCubit extends BaseCubit<ReaderState> {
     } catch (_) {}
   }
 
-  Future<void> _fetchOnlineDetailsInBackground(String contentId) async {
+  Future<void> _fetchOnlineDetailsInBackground(
+    String contentId, {
+    String? sourceId,
+  }) async {
     try {
       // For composite chapter IDs (e.g. "doctors-rebirth/234"), extract only
       // the parent slug for the series detail request. Using the full composite
       // ID would build an invalid URL like /series/doctors-rebirth/234 → 404.
       final parentId = _extractParentContentId(contentId);
       await getContentDetailUseCase(
-        GetContentDetailParams.fromString(parentId),
+        GetContentDetailParams.fromString(parentId, sourceId: sourceId),
       );
       // Results are cached by repository, so next load handles it.
       // We don't update current UI to avoid jarring changes while reading.
@@ -1003,10 +1019,29 @@ class ReaderCubit extends BaseCubit<ReaderState> {
     );
   }
 
+  /// Returns true when [candidate] is non-null and matches [explicitSource]
+  /// (or when no explicit source was requested).
+  static bool _offlineMatchesSource(
+    Content? candidate,
+    String? explicitSource,
+  ) {
+    if (candidate == null) return false;
+    final wanted = explicitSource?.trim();
+    if (wanted == null || wanted.isEmpty) return true;
+    final actual = candidate.sourceId.trim();
+    return actual.isEmpty || actual == wanted;
+  }
+
   String? _resolveSourceHint({
+    String? explicitSourceId,
     Content? preloadedContent,
     Content? parentContent,
   }) {
+    final explicit = explicitSourceId?.trim();
+    if (explicit != null && explicit.isNotEmpty) {
+      return explicit;
+    }
+
     final preloadedSource = preloadedContent?.sourceId.trim();
     if (preloadedSource != null && preloadedSource.isNotEmpty) {
       return preloadedSource;

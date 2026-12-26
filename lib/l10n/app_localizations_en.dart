@@ -7210,6 +7210,27 @@ class AppLocalizationsEn extends AppLocalizations {
   }
 
   @override
+  String get searchNotFoundHere => 'Not found here?';
+
+  @override
+  String get historyDone => 'Done';
+
+  @override
+  String secondsAgoShort(int seconds) {
+    return '${seconds}s ago';
+  }
+
+  @override
+  String minutesAgoShort(int minutes) {
+    return '${minutes}m ago';
+  }
+
+  @override
+  String hoursAgoShort(int hours) {
+    return '${hours}h ago';
+  }
+
+  @override
   String get globalSearchEmptyPrompt =>
       'Type a query to search across your installed sources.';
 

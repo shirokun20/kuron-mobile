@@ -77,6 +77,7 @@ class ReaderScreen extends StatefulWidget {
   const ReaderScreen({
     super.key,
     required this.contentId,
+    this.sourceId,
     this.initialPage = 1,
     this.forceStartFromBeginning = false,
     this.preloadedContent,
@@ -90,6 +91,7 @@ class ReaderScreen extends StatefulWidget {
   });
 
   final String contentId;
+  final String? sourceId;
   final int initialPage;
   final bool forceStartFromBeginning;
   final Content? preloadedContent;
@@ -1436,6 +1438,7 @@ class _ReaderScreenState extends State<ReaderScreen>
               _preloadedCurrentChapter ?? widget.currentChapter;
           return _readerCubit..loadContent(
             widget.contentId,
+            sourceId: widget.sourceId,
             initialPage: widget.initialPage,
             forceStartFromBeginning: widget.forceStartFromBeginning,
             preloadedContent: effectivePreloadedContent,
@@ -1723,6 +1726,7 @@ class _ReaderScreenState extends State<ReaderScreen>
           message: state.message ?? '',
           onRetry: () => _readerCubit.loadContent(
             widget.contentId,
+            sourceId: widget.sourceId,
             initialPage: widget.initialPage,
             forceStartFromBeginning: widget.forceStartFromBeginning,
             preloadedContent: widget.preloadedContent,

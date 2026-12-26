@@ -12277,6 +12277,36 @@ abstract class AppLocalizations {
   /// **'Empty / Errors ({count})'**
   String globalSearchEmptyFooter(int count);
 
+  /// No description provided for @searchNotFoundHere.
+  ///
+  /// In en, this message translates to:
+  /// **'Not found here?'**
+  String get searchNotFoundHere;
+
+  /// No description provided for @historyDone.
+  ///
+  /// In en, this message translates to:
+  /// **'Done'**
+  String get historyDone;
+
+  /// No description provided for @secondsAgoShort.
+  ///
+  /// In en, this message translates to:
+  /// **'{seconds}s ago'**
+  String secondsAgoShort(int seconds);
+
+  /// No description provided for @minutesAgoShort.
+  ///
+  /// In en, this message translates to:
+  /// **'{minutes}m ago'**
+  String minutesAgoShort(int minutes);
+
+  /// No description provided for @hoursAgoShort.
+  ///
+  /// In en, this message translates to:
+  /// **'{hours}h ago'**
+  String hoursAgoShort(int hours);
+
   /// No description provided for @globalSearchEmptyPrompt.
   ///
   /// In en, this message translates to:

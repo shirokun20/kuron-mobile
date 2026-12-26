@@ -7007,6 +7007,27 @@ class AppLocalizationsZh extends AppLocalizations {
   }
 
   @override
+  String get searchNotFoundHere => '这里没找到？';
+
+  @override
+  String get historyDone => '已完成';
+
+  @override
+  String secondsAgoShort(int seconds) {
+    return '$seconds秒前';
+  }
+
+  @override
+  String minutesAgoShort(int minutes) {
+    return '$minutes分钟前';
+  }
+
+  @override
+  String hoursAgoShort(int hours) {
+    return '$hours小时前';
+  }
+
+  @override
   String get globalSearchEmptyPrompt => '输入关键词以在已安装的源中搜索。';
 
   @override

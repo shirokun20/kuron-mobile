@@ -41,7 +41,10 @@ class DynamicFormSearchUI extends StatefulWidget {
   final DynamicFormSearchCubit Function()? cubitFactory;
   final Logger? logger;
   final String? initialQuery;
+  final int externalQueryVersion;
   final VoidCallback? onApplied;
+  final ValueChanged<String>? onQueryChanged;
+  final Widget? footer;
 
   const DynamicFormSearchUI({
     super.key,
@@ -53,7 +56,10 @@ class DynamicFormSearchUI extends StatefulWidget {
     this.cubitFactory,
     this.logger,
     this.initialQuery,
+    this.externalQueryVersion = 0,
     this.onApplied,
+    this.onQueryChanged,
+    this.footer,
   });
 
   /// A field participates in the built query only when it declares a
@@ -110,6 +116,7 @@ class _DynamicFormSearchUIState extends State<DynamicFormSearchUI> {
 
   // Keyed by field logical name (e.g. "query", "status", "order", "genre")
   final Map<String, TextEditingController> _textControllers = {};
+  String? _primaryQueryField;
   String? _seededInitialQueryField;
   final Map<String, String?> _selectValues = {};
   final Map<String, List<DynamicOption>> _multiSelectValues = {};
@@ -167,6 +174,19 @@ class _DynamicFormSearchUIState extends State<DynamicFormSearchUI> {
   @override
   void didUpdateWidget(covariant DynamicFormSearchUI oldWidget) {
     super.didUpdateWidget(oldWidget);
+    if (widget.externalQueryVersion != oldWidget.externalQueryVersion &&
+        _primaryQueryField != null) {
+      final controller = _textControllers[_primaryQueryField!];
+      if (controller != null) {
+        final next = widget.initialQuery ?? '';
+        if (controller.text != next) {
+          controller.value = TextEditingValue(
+            text: next,
+            selection: TextSelection.collapsed(offset: next.length),
+          );
+        }
+      }
+    }
     if (widget.reloadSignal != oldWidget.reloadSignal &&
         widget.reloadSignal != _lastReloadSignal) {
       _lastReloadSignal = widget.reloadSignal;
@@ -201,21 +221,26 @@ class _DynamicFormSearchUIState extends State<DynamicFormSearchUI> {
           break; // 'page' and unknown types are ignored in the UI
       }
     }
-    final seed = widget.initialQuery?.trim() ?? '';
-    if (seed.isNotEmpty) {
-      final queryController = _textControllers['query'];
-      if (queryController != null) {
-        queryController.text = seed;
-        _seededInitialQueryField = 'query';
-      } else {
-        for (final entry in widget.config.params.entries) {
-          if (entry.value.type == 'text') {
-            _textControllers[entry.key]?.text = seed;
-            _seededInitialQueryField = entry.key;
-            break;
-          }
+    // Determine the primary query field deterministically even when
+    // initialQuery is empty, so unseeded fields like `q` or `keyword`
+    // still propagate edits to scope-toggle navigation.
+    if (_textControllers.containsKey('query')) {
+      _primaryQueryField = 'query';
+    } else if (_textControllers.containsKey('search')) {
+      _primaryQueryField = 'search';
+    } else {
+      for (final entry in widget.config.params.entries) {
+        if (entry.value.type == 'text') {
+          _primaryQueryField = entry.key;
+          break;
         }
       }
+    }
+
+    final seed = widget.initialQuery?.trim() ?? '';
+    if (seed.isNotEmpty && _primaryQueryField != null) {
+      _textControllers[_primaryQueryField!]?.text = seed;
+      _seededInitialQueryField = _primaryQueryField;
     }
   }
 
@@ -291,6 +316,10 @@ class _DynamicFormSearchUIState extends State<DynamicFormSearchUI> {
       }
 
       _applyPendingMultiRestore(cubitState);
+      if (_primaryQueryField != null) {
+        final restoredText = _textControllers[_primaryQueryField!]?.text ?? '';
+        widget.onQueryChanged?.call(restoredText);
+      }
     } catch (e) {
       _logger.w('DynamicFormSearchUI: failed to restore filter: $e');
     }
@@ -447,6 +476,7 @@ class _DynamicFormSearchUIState extends State<DynamicFormSearchUI> {
     for (final c in _textControllers.values) {
       c.clear();
     }
+    widget.onQueryChanged?.call('');
     setState(() {
       for (final key in _selectValues.keys) {
         _selectValues[key] = null;
@@ -466,6 +496,7 @@ class _DynamicFormSearchUIState extends State<DynamicFormSearchUI> {
 
   bool _isAdvancedField(String name, SearchFormFieldConfig field) {
     if (field.type == 'sort') return false;
+    if (name == _primaryQueryField) return false;
     final lowerName = name.toLowerCase();
     if (lowerName == 'query' || lowerName == 'search') return false;
     return true;
@@ -644,6 +675,7 @@ class _DynamicFormSearchUIState extends State<DynamicFormSearchUI> {
                             ),
                           ],
                         ),
+                        if (widget.footer != null) widget.footer!,
                       ],
                     ),
                   ),
@@ -817,7 +849,12 @@ class _DynamicFormSearchUIState extends State<DynamicFormSearchUI> {
         filled: true,
       ),
       textInputAction: TextInputAction.search,
-      onChanged: (_) => setState(() {}),
+      onChanged: (value) {
+        setState(() {});
+        if (_primaryQueryField == name) {
+          widget.onQueryChanged?.call(value);
+        }
+      },
       onFieldSubmitted: (_) => _onSearch(cubit, cubitState),
     );
   }

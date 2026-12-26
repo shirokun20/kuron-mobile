@@ -186,11 +186,13 @@ class AppRouter {
         name: AppRoute.globalSearchName,
         pageBuilder: (context, state) {
           final query = state.uri.queryParameters['q'];
+          final openedFromLocal = state.uri.queryParameters['from'] == 'local';
           final watchHub = getIt.isRegistered<WatchHubCubit>()
               ? getIt<WatchHubCubit>()
               : null;
           final child = GlobalSearchScreen(
             initialQuery: query,
+            openedFromLocal: openedFromLocal,
             remoteConfigService: getIt<RemoteConfigService>(),
             sourceRegistry: getIt<ContentSourceRegistry>(),
             canAccessSourceOverride: watchHub?.canAccessSource,
@@ -306,6 +308,7 @@ class AppRouter {
               int.tryParse(state.uri.queryParameters['page'] ?? '1') ?? 1;
           final forceStartFromBeginning =
               state.uri.queryParameters['forceStartFromBeginning'] == 'true';
+          final sourceId = state.uri.queryParameters['sourceId'];
           final extra = asReaderRouteExtra(state.extra);
 
           // Extract content, imageMetadata, and chapterData from extra
@@ -315,6 +318,18 @@ class AppRouter {
           );
           final chapterData = readReaderChapterData(extra?['chapterData']);
           final parentContent = readReaderContent(extra?['parentContent']);
+          // Central gate: locked sources render the lock notice instead of
+          // opening the reader (deep links & history resume included).
+          if (!isSourceAccessible(
+            sourceId ?? content?.sourceId ?? parentContent?.sourceId,
+          )) {
+            return AppAnimations.animatedPageBuilder(
+              context,
+              state,
+              const _LockedSourceScreen(),
+              kind: RouteKind.forward,
+            );
+          }
           final allChapters = readReaderChapters(extra?['allChapters']);
           final currentChapter = readReaderChapter(extra?['currentChapter']);
           final activeChapterLanguage = readReaderActiveChapterLanguage(
@@ -331,6 +346,7 @@ class AppRouter {
               create: (_) => getIt<ReaderCubit>(),
               child: ReaderScreen(
                 contentId: contentId,
+                sourceId: sourceId,
                 initialPage: page,
                 forceStartFromBeginning: forceStartFromBeginning,
                 preloadedContent: content,
@@ -883,6 +899,7 @@ class AppRouter {
   static Future<void> goToReader(
     BuildContext context,
     String contentId, {
+    String? sourceId,
     int page = 1,
     bool forceStartFromBeginning = false,
     Content? content,
@@ -897,8 +914,11 @@ class AppRouter {
     // Current chapter being read
     final encodedContentId = Uri.encodeComponent(contentId);
     final offlineParam = fromOffline ? '&fromOffline=true' : '';
+    final sourceParam = (sourceId != null && sourceId.trim().isNotEmpty)
+        ? '&sourceId=${Uri.encodeComponent(sourceId.trim())}'
+        : '';
     return context.push(
-      '/reader/$encodedContentId?page=$page&forceStartFromBeginning=$forceStartFromBeginning$offlineParam',
+      '/reader/$encodedContentId?page=$page&forceStartFromBeginning=$forceStartFromBeginning$offlineParam$sourceParam',
       extra: buildReaderRouteExtra(
         content: content,
         imageMetadata: imageMetadata,

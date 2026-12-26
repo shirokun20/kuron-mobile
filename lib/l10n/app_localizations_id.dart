@@ -7236,6 +7236,27 @@ class AppLocalizationsId extends AppLocalizations {
   }
 
   @override
+  String get searchNotFoundHere => 'Tidak ketemu di sini?';
+
+  @override
+  String get historyDone => 'Selesai';
+
+  @override
+  String secondsAgoShort(int seconds) {
+    return '${seconds}d lalu';
+  }
+
+  @override
+  String minutesAgoShort(int minutes) {
+    return '${minutes}m lalu';
+  }
+
+  @override
+  String hoursAgoShort(int hours) {
+    return '${hours}j lalu';
+  }
+
+  @override
   String get globalSearchEmptyPrompt =>
       'Ketik kata kunci untuk mencari di semua source terpasang.';
 

@@ -10,6 +10,7 @@ import '../../widgets/shimmer_loading_widgets.dart';
 import 'package:go_router/go_router.dart';
 
 import '../../../core/di/service_locator.dart';
+import '../../../core/routing/app_router.dart';
 import '../../../l10n/app_localizations.dart';
 import '../../../core/services/analytics_service.dart';
 import '../../cubits/history/history_cubit.dart';
@@ -23,10 +24,12 @@ import '../../cubits/watch_playback/watch_playback_cubit.dart';
 import '../../cubits/settings/settings_cubit.dart';
 import '../../widgets/widgets.dart';
 import '../../../domain/entities/watch_progress.dart';
+import '../history/widgets/history_card_shell.dart';
 import '../history/widgets/history_item_widget.dart';
 import '../history/widgets/watch_history_item_widget.dart';
 import '../history/widgets/history_empty_widget.dart';
 import '../history/widgets/history_cleanup_info_widget.dart';
+import '../../widgets/kuron_segmented_toggle.dart';
 
 import 'package:nhasixapp/presentation/widgets/app_scaffold_with_offline.dart';
 
@@ -59,6 +62,7 @@ class _HistoryScreenState extends State<HistoryScreen> {
   late final ScrollController _scrollController;
   late final AnalyticsService _analyticsService;
   late final TagBlacklistService _tagBlacklistService;
+  ContentSourceRegistry? _sourceRegistry;
   WatchHubCubit? _watchHubCubit;
   late HistoryTab _tab;
   String? _sourceFilterId;
@@ -69,6 +73,9 @@ class _HistoryScreenState extends State<HistoryScreen> {
     _analyticsService = getIt<AnalyticsService>();
     _tagBlacklistService = getIt<TagBlacklistService>()
       ..addListener(_handleBlacklistChanged);
+    _sourceRegistry = getIt.isRegistered<ContentSourceRegistry>()
+        ? getIt<ContentSourceRegistry>()
+        : null;
     _historyCubit = HistoryCubitFactory.create();
     _watchHistoryCubit = getIt<WatchHistoryCubit>();
     _watchPlaybackCubit = getIt<WatchPlaybackCubit>();
@@ -209,30 +216,38 @@ class _HistoryScreenState extends State<HistoryScreen> {
 
   Widget _buildTabSwitch(BuildContext context) {
     final loc = AppLocalizations.of(context)!;
-    return Padding(
-      padding: const EdgeInsets.fromLTRB(16, 12, 16, 4),
-      child: SegmentedButton<HistoryTab>(
-        segments: [
-          ButtonSegment(
-            value: HistoryTab.reading,
-            label: Text(loc.readingTab),
-            icon: const Icon(Icons.menu_book_outlined),
-          ),
-          ButtonSegment(
-            value: HistoryTab.watching,
-            label: Text(loc.watchingTab),
-            icon: const Icon(Icons.play_circle_outline),
-          ),
-        ],
-        selected: {_tab},
-        onSelectionChanged: (selected) => _switchTab(selected.first),
-        showSelectedIcon: false,
-        style: ButtonStyle(
-          visualDensity: VisualDensity.compact,
-          tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+    return KuronSegmentedToggle<HistoryTab>(
+      key: const Key('historyTabToggle'),
+      margin: const EdgeInsets.fromLTRB(16, 12, 16, 4),
+      items: [
+        KuronSegmentItem(
+          key: const Key('historyReadingTab'),
+          value: HistoryTab.reading,
+          label: loc.readingTab,
+          icon: Icons.menu_book_outlined,
         ),
-      ),
+        KuronSegmentItem(
+          key: const Key('historyWatchingTab'),
+          value: HistoryTab.watching,
+          label: loc.watchingTab,
+          icon: Icons.play_circle_outline,
+        ),
+      ],
+      selected: _tab,
+      onSelected: _switchTab,
     );
+  }
+
+  Map<String, String>? _headersFor(String sourceId, String? coverUrl) {
+    if (coverUrl == null || coverUrl.trim().isEmpty) return null;
+    return _sourceRegistry
+        ?.getSource(sourceId)
+        ?.getImageDownloadHeaders(imageUrl: coverUrl);
+  }
+
+  String _sourceLabelFor(String sourceId) {
+    final name = _sourceRegistry?.getSource(sourceId)?.displayName;
+    return (name != null && name.trim().isNotEmpty) ? name.trim() : sourceId;
   }
 
   PreferredSizeWidget _buildAppBar(BuildContext context) {
@@ -342,53 +357,56 @@ class _HistoryScreenState extends State<HistoryScreen> {
         ? settingsState.preferences.blacklistedTags
         : const <String>[];
 
-    return Column(
-      children: [
-        // History count info
-        Container(
-          width: double.infinity,
-          padding: const EdgeInsets.all(16),
-          child: Text(
-            AppLocalizations.of(context)!.nItemsInHistory(state.history.length),
-            style: Theme.of(context).textTheme.bodySmall?.copyWith(
-              color: Theme.of(context).colorScheme.onSurfaceVariant
-                  .withValues(alpha: 0.5),
-            ),
-            textAlign: TextAlign.center,
-          ),
-        ),
+    final groups = groupHistoryByDate<History>(
+      context,
+      state.history,
+      (item) => item.lastViewed,
+    );
+    final entries = <({String? headerLabel, int headerCount, History? item})>[];
+    for (final group in groups) {
+      entries.add((
+        headerLabel: group.label,
+        headerCount: group.items.length,
+        item: null,
+      ));
+      for (final historyItem in group.items) {
+        entries.add((headerLabel: null, headerCount: 0, item: historyItem));
+      }
+    }
 
-        // History list
-        Expanded(
-          child: ListView.builder(
-            controller: _scrollController,
-            padding: const EdgeInsets.all(16),
-            itemCount: state.history.length + (state.isLoadingMore ? 1 : 0),
-            itemBuilder: (context, index) {
-              // Loading indicator for pagination
-              if (index >= state.history.length) {
-                return const Padding(
-                  padding: EdgeInsets.symmetric(vertical: 8),
-                  child: ListShimmer(itemCount: 2),
-                );
-              }
-
-              final historyItem = state.history[index];
-              return HistoryItemWidget(
-                history: historyItem,
-                onTap: () => _navigateToContent(context, historyItem),
-                onRemove: () =>
-                    _removeHistoryItem(context, historyItem.contentId),
-                blurThumbnails: blurThumbnails,
-                isBlurred: _isHistoryItemBlacklisted(
-                  historyItem,
-                  localEntries: localBlacklistEntries,
-                ),
-              );
-            },
+    return ListView.builder(
+      controller: _scrollController,
+      padding: const EdgeInsets.fromLTRB(16, 4, 16, 16),
+      itemCount: entries.length + (state.isLoadingMore ? 1 : 0),
+      itemBuilder: (context, index) {
+        if (index >= entries.length) {
+          return const Padding(
+            padding: EdgeInsets.symmetric(vertical: 8),
+            child: ListShimmer(itemCount: 2),
+          );
+        }
+        final entry = entries[index];
+        if (entry.headerLabel != null) {
+          return HistoryDateGroupHeader(
+            label: entry.headerLabel!,
+            count: entry.headerCount,
+          );
+        }
+        final historyItem = entry.item!;
+        return HistoryItemWidget(
+          history: historyItem,
+          sourceLabel: _sourceLabelFor(historyItem.sourceId),
+          httpHeaders: _headersFor(historyItem.sourceId, historyItem.coverUrl),
+          onTap: () => _resumeReading(context, historyItem),
+          onOpenDetail: () => _navigateToContent(context, historyItem),
+          onRemove: () => _removeHistoryItem(context, historyItem.contentId),
+          blurThumbnails: blurThumbnails,
+          isBlurred: _isHistoryItemBlacklisted(
+            historyItem,
+            localEntries: localBlacklistEntries,
           ),
-        ),
-      ],
+        );
+      },
     );
   }
 
@@ -482,34 +500,85 @@ class _HistoryScreenState extends State<HistoryScreen> {
             ),
           ),
         Expanded(
-          child: ListView.builder(
-            controller: _scrollController,
-            padding: const EdgeInsets.all(16),
-            itemCount: visibleItems.length + (state.isLoadingMore ? 1 : 0),
-            itemBuilder: (context, index) {
-              if (index >= visibleItems.length) {
-                return const Padding(
-                  padding: EdgeInsets.symmetric(vertical: 8),
-                  child: ListShimmer(itemCount: 2),
-                );
+          child: Builder(
+            builder: (context) {
+              final groups = groupHistoryByDate<WatchProgress>(
+                context,
+                visibleItems,
+                (item) => item.lastViewed,
+              );
+              final entries =
+                  <
+                    ({
+                      String? headerLabel,
+                      int headerCount,
+                      WatchProgress? item,
+                    })
+                  >[];
+              for (final group in groups) {
+                entries.add((
+                  headerLabel: group.label,
+                  headerCount: group.items.length,
+                  item: null,
+                ));
+                for (final item in group.items) {
+                  entries.add((headerLabel: null, headerCount: 0, item: item));
+                }
               }
-              final item = visibleItems[index];
-              return WatchHistoryItemWidget(
-                progress: item,
-                onTap: () => _resumeWatch(item),
-                onRemove: () =>
-                    _removeWatchHistoryItem(item.sourceId, item.contentId),
-                blurThumbnails: blurThumbnails,
-                isBlurred: _isWatchItemBlacklisted(
-                  item,
-                  localEntries: localBlacklistEntries,
-                ),
+              return ListView.builder(
+                controller: _scrollController,
+                padding: const EdgeInsets.fromLTRB(16, 4, 16, 16),
+                itemCount: entries.length + (state.isLoadingMore ? 1 : 0),
+                itemBuilder: (context, index) {
+                  if (index >= entries.length) {
+                    return const Padding(
+                      padding: EdgeInsets.symmetric(vertical: 8),
+                      child: ListShimmer(itemCount: 2),
+                    );
+                  }
+                  final entry = entries[index];
+                  if (entry.headerLabel != null) {
+                    return HistoryDateGroupHeader(
+                      label: entry.headerLabel!,
+                      count: entry.headerCount,
+                    );
+                  }
+                  final item = entry.item!;
+                  return WatchHistoryItemWidget(
+                    progress: item,
+                    sourceLabel: _sourceLabelFor(item.sourceId),
+                    httpHeaders: _headersFor(item.sourceId, item.coverUrl),
+                    onTap: () => _resumeWatch(item),
+                    onOpenDetail: () => _openWatchDetail(context, item),
+                    onRemove: () =>
+                        _removeWatchHistoryItem(item.sourceId, item.contentId),
+                    blurThumbnails: blurThumbnails,
+                    isBlurred: _isWatchItemBlacklisted(
+                      item,
+                      localEntries: localBlacklistEntries,
+                    ),
+                  );
+                },
               );
             },
           ),
         ),
       ],
     );
+  }
+
+  void _openWatchDetail(BuildContext context, WatchProgress item) {
+    if (!(_watchHubCubit?.canAccessSource(item.sourceId) ?? true)) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(AppLocalizations.of(context)!.contentLockedMessage),
+        ),
+      );
+      return;
+    }
+    final encodedContentId = Uri.encodeComponent(item.contentId);
+    final query = 'sourceId=${Uri.encodeComponent(item.sourceId)}';
+    context.push('/content/$encodedContentId?$query');
   }
 
   Future<void> _resumeWatch(WatchProgress item) async {
@@ -720,6 +789,37 @@ class _HistoryScreenState extends State<HistoryScreen> {
       isScrollControlled: true,
       builder: (context) =>
           HistoryCleanupInfoWidget(historyCubit: _historyCubit),
+    );
+  }
+
+  void _resumeReading(BuildContext context, History historyItem) {
+    if (!(_watchHubCubit?.canAccessSource(historyItem.sourceId) ?? true)) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(AppLocalizations.of(context)!.contentLockedMessage),
+        ),
+      );
+      return;
+    }
+    // Chapter mode requires chapterData resolved from the series detail page,
+    // so open the detail screen with chapterId highlighted instead.
+    if (historyItem.isChapterMode) {
+      _navigateToContent(context, historyItem);
+      return;
+    }
+    final completed =
+        historyItem.isCompleted ||
+        (historyItem.totalPages > 0 &&
+            historyItem.lastPage >= historyItem.totalPages);
+    final resumePage = completed
+        ? 1
+        : (historyItem.lastPage > 0 ? historyItem.lastPage : 1);
+    AppRouter.goToReader(
+      context,
+      historyItem.contentId,
+      sourceId: historyItem.sourceId,
+      page: resumePage,
+      forceStartFromBeginning: completed,
     );
   }
 

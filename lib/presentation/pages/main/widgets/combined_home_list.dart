@@ -13,6 +13,7 @@ import 'package:nhasixapp/presentation/cubits/combined_home/combined_home_state.
 import 'package:nhasixapp/presentation/cubits/settings/settings_cubit.dart';
 import 'package:nhasixapp/l10n/app_localizations.dart';
 import 'package:nhasixapp/presentation/widgets/ambient_cover_stage.dart';
+import 'package:nhasixapp/presentation/widgets/kuron_card_tap_fx.dart';
 import 'package:nhasixapp/presentation/widgets/shimmer_loading_widgets.dart';
 
 // Home "Semua" combined grid: renders the [CombinedHomeCubit] feed
@@ -412,11 +413,9 @@ class CombinedHomeGridCard extends StatelessWidget {
         elevation: DesignTokens.elevationNone,
         borderRadius: radius,
         clipBehavior: Clip.antiAlias,
-        child: InkWell(
+        child: KuronCardTapFx(
           onTap: onTap,
           borderRadius: radius,
-          splashColor: cs.primary.withValues(alpha: 0.1),
-          highlightColor: cs.surfaceContainerHighest,
           child: AmbientCoverStage(
             coverUrl: coverUrl,
             httpHeaders: httpHeaders,

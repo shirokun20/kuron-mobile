@@ -17,8 +17,11 @@ import '../cubits/source/source_cubit.dart';
 import '../cubits/watch_hub/watch_hub_cubit.dart';
 import '../pages/main/widgets/combined_home_list.dart';
 import '../widgets/kuron_components.dart';
+import '../widgets/kuron_segmented_toggle.dart';
 import 'state/global_search/global_search_cubit.dart';
 import 'state/global_search/global_search_state.dart';
+
+enum _GlobalSearchScope { local, global }
 
 /// Multi-source global search screen displaying progressive horizontal rails
 /// per source with wave loading (`Search N more sources`) and an honest
@@ -27,6 +30,7 @@ class GlobalSearchScreen extends StatefulWidget {
   const GlobalSearchScreen({
     super.key,
     this.initialQuery,
+    this.openedFromLocal = false,
     this.remoteConfigService,
     this.sourceRegistry,
     this.isAdultUnlockedOverride,
@@ -36,6 +40,7 @@ class GlobalSearchScreen extends StatefulWidget {
   });
 
   final String? initialQuery;
+  final bool openedFromLocal;
   final RemoteConfigService? remoteConfigService;
   final ContentSourceRegistry? sourceRegistry;
   final bool? isAdultUnlockedOverride;
@@ -175,11 +180,49 @@ class _GlobalSearchScreenState extends State<GlobalSearchScreen> {
         ?.getImageDownloadHeaders(imageUrl: imageUrl);
   }
 
+  String? _resolveActiveSourceLabel(BuildContext context) {
+    try {
+      final active = context.watch<SourceCubit>().state.activeSource;
+      if (active == null) return null;
+      return active.displayName.isNotEmpty ? active.displayName : active.id;
+    } catch (_) {
+      return null;
+    }
+  }
+
+  Future<void> _handleSwitchToLocal(BuildContext context) async {
+    final trimmed = _queryController.text.trim();
+    if (widget.openedFromLocal && context.canPop()) {
+      // Return edited query to the existing SearchScreen (no stacked forms).
+      context.pop<String>(trimmed);
+      return;
+    }
+    final location = trimmed.isEmpty
+        ? AppRoute.search
+        : '${AppRoute.search}?q=${Uri.encodeComponent(trimmed)}';
+    if (!context.canPop()) {
+      context.go(location);
+      return;
+    }
+    // Entered from Combined Home: await local SearchScreen's bool result so
+    // MainScreenScrollable's original route completer receives `true`.
+    final applied = await context.push<bool>(location);
+    if (applied == true && context.mounted) {
+      try {
+        context.read<WatchHubCubit>().exitCombinedHome();
+      } catch (_) {
+        // Optional provider in standalone tests/routes.
+      }
+      context.pop(true);
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     final l10n = AppLocalizations.of(context)!;
     final cs = Theme.of(context).colorScheme;
     final isAdultUnlocked = _resolveAdultUnlocked(context);
+    final localSourceLabel = _resolveActiveSourceLabel(context);
 
     return Scaffold(
       appBar: AppBar(title: Text(l10n.globalSearchTitle), centerTitle: false),
@@ -196,6 +239,34 @@ class _GlobalSearchScreenState extends State<GlobalSearchScreen> {
 
             return Column(
               children: [
+                if (localSourceLabel != null)
+                  KuronSegmentedToggle<_GlobalSearchScope>(
+                    key: const Key('globalSearchScopeToggle'),
+                    margin: const EdgeInsets.fromLTRB(
+                      DesignTokens.spaceMd,
+                      DesignTokens.spaceSm,
+                      DesignTokens.spaceMd,
+                      DesignTokens.spaceXs,
+                    ),
+                    items: [
+                      KuronSegmentItem(
+                        key: const Key('globalSearchScopeLocalTab'),
+                        value: _GlobalSearchScope.local,
+                        label: localSourceLabel,
+                      ),
+                      KuronSegmentItem(
+                        key: const Key('globalSearchScopeAllTab'),
+                        value: _GlobalSearchScope.global,
+                        label: l10n.allSources,
+                      ),
+                    ],
+                    selected: _GlobalSearchScope.global,
+                    onSelected: (scope) {
+                      if (scope == _GlobalSearchScope.local) {
+                        _handleSwitchToLocal(context);
+                      }
+                    },
+                  ),
                 Padding(
                   padding: const EdgeInsets.fromLTRB(
                     DesignTokens.spaceMd,

@@ -425,7 +425,9 @@ void main() {
         watching: [watchItem('s1')],
       );
 
-      await tester.tap(find.byTooltip('Remove').first);
+      await tester.tap(find.byKey(const Key('historyMoreButton')).first);
+      await pumpFrames(tester);
+      await tester.tap(find.text('Remove'));
       await pumpFrames(tester);
       expect(
         find.text('Remove this title from watch history?'),
@@ -439,6 +441,90 @@ void main() {
             mockWatchHistoryCubit.removeItem(sourceId: 'lk21', contentId: 's1'),
       ).called(1);
     });
+
+    testWidgets(
+      'reading resume passes sourceId to reader and Details opens content',
+      (tester) async {
+        String? lastRoute;
+        tester.view.physicalSize = const Size(1400, 900);
+        tester.view.devicePixelRatio = 1.0;
+        addTearDown(() {
+          tester.view.resetPhysicalSize();
+          tester.view.resetDevicePixelRatio();
+        });
+        mockConnectivityChannels(tester);
+
+        const watchState = WatchHistoryState();
+        when(() => mockWatchHistoryCubit.state).thenReturn(watchState);
+        whenListen<WatchHistoryState>(
+          mockWatchHistoryCubit,
+          Stream<WatchHistoryState>.value(watchState),
+          initialState: watchState,
+        );
+
+        final router = GoRouter(
+          initialLocation: '/',
+          routes: [
+            GoRoute(
+              path: '/',
+              builder: (context, state) => const HistoryScreen(),
+            ),
+            GoRoute(
+              path: '/reader/:id',
+              builder: (context, state) {
+                lastRoute = state.uri.toString();
+                return const Scaffold(body: Text('Reader Stub'));
+              },
+            ),
+            GoRoute(
+              path: '/content/:id',
+              builder: (context, state) {
+                lastRoute = state.uri.toString();
+                return const Scaffold(body: Text('Detail Stub'));
+              },
+            ),
+          ],
+        );
+        addTearDown(router.dispose);
+
+        await tester.pumpWidget(
+          MultiBlocProvider(
+            providers: [
+              BlocProvider<SettingsCubit>.value(value: mockSettingsCubit),
+              BlocProvider<SourceCubit>.value(value: mockSourceCubit),
+              BlocProvider<NetworkCubit>.value(value: mockNetworkCubit),
+              BlocProvider<DownloadBloc>.value(value: mockDownloadBloc),
+            ],
+            child: MaterialApp.router(
+              localizationsDelegates: const [
+                AppLocalizations.delegate,
+                GlobalMaterialLocalizations.delegate,
+                GlobalWidgetsLocalizations.delegate,
+                GlobalCupertinoLocalizations.delegate,
+              ],
+              supportedLocales: const [Locale('en')],
+              routerConfig: router,
+            ),
+          ),
+        );
+        await pumpFrames(tester);
+
+        await tester.tap(find.byKey(const Key('historyResumeButton')).first);
+        await pumpFrames(tester);
+        expect(
+          lastRoute,
+          '/reader/g123?page=5&forceStartFromBeginning=false&sourceId=nhentai',
+        );
+        router.pop();
+        await pumpFrames(tester);
+
+        await tester.tap(find.byKey(const Key('historyMoreButton')).first);
+        await pumpFrames(tester);
+        await tester.tap(find.text('Details'));
+        await pumpFrames(tester);
+        expect(lastRoute, '/content/g123?sourceId=nhentai');
+      },
+    );
 
     testWidgets('watching empty shows empty message', (tester) async {
       await pumpScreen(tester, initialTab: HistoryTab.watching);
