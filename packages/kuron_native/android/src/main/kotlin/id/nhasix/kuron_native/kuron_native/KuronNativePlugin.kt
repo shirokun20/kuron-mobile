@@ -2874,6 +2874,15 @@ class KuronNativePlugin :
                     ArrayList(it),
                 )
             }
+        call.argument<List<String>>("excludeMediaPatterns")
+            ?.let { StreamCandidateScorer.sanitizeExcludePatterns(it) }
+            ?.takeIf { it.isNotEmpty() }
+            ?.let {
+                intent.putStringArrayListExtra(
+                    VideoPlayerActivity.EXTRA_EXCLUDE_MEDIA_PATTERNS,
+                    ArrayList(it),
+                )
+            }
         call.argument<String>("webBaseHost")?.trim()?.lowercase()
             ?.takeIf { it.isNotEmpty() }
             ?.let {

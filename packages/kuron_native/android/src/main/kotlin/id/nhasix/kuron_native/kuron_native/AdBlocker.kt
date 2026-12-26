@@ -123,6 +123,7 @@ object AdBlocker {
         url: String?,
         allowedHosts: Set<String> = emptySet(),
         extraAdHosts: Set<String> = emptySet(),
+        excludeMediaPatterns: Collection<String> = emptyList(),
     ): Boolean {
         if (url.isNullOrBlank()) return false
 
@@ -146,26 +147,26 @@ object AdBlocker {
             return true
         }
 
+        // Path-based ad / judol pre-roll checks run BEFORE allowedHosts so
+        // same-origin pre-rolls (e.g. /assets/kw-mid-ag-v1.mp4, /kw-pr*,
+        // /preroll, /vast) are never bypassed by an allowed host. Media-only
+        // patterns (/promo/, /banner/, /ads/) run on media-like paths so
+        // unrelated HTML navigation pages are not false-blocked.
+        if (StreamCandidateScorer.isBlockedPath(
+                rawPath = uri.path,
+                excludeMediaPatterns = excludeMediaPatterns,
+                includeMediaOnlyPatterns = false,
+            )
+        ) {
+            return true
+        }
+
         // Honor allowedHosts bypass so the source's own domain/CDN is never blocked.
         val isAllowed = allowedHosts.any { raw ->
             val domain = raw.trim().lowercase().removePrefix(".")
             domain.isNotEmpty() && (host == domain || host.endsWith(".$domain"))
         }
         if (isAllowed) return false
-
-        val path = uri.path?.lowercase().orEmpty()
-        if (
-            path.contains("/vast") ||
-            path.contains("vast.xml") ||
-            path.contains("/vpaid") ||
-            path.contains("/popunder") ||
-            path == "ads.js" ||
-            path.endsWith("/ads.js") ||
-            path == "pop.js" ||
-            path.endsWith("/pop.js")
-        ) {
-            return true
-        }
 
         return false
     }

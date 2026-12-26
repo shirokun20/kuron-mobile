@@ -13,14 +13,16 @@ internal class NativeHandoffCandidateTest {
     // android.jar stubs Uri.parse in unit tests; AdBlocker (called by the
     // handoff gate) parses through it, so answer with a mock mirroring
     // java.net.URI (same pattern as StreamAdFilterTest).
-    private fun withParsedUri(block: () -> Unit) {
-        Mockito.mockStatic(Uri::class.java).use { staticUri ->
+    private fun <T> withParsedUri(block: () -> T): T {
+        return Mockito.mockStatic(Uri::class.java).use { staticUri ->
             staticUri.`when`<Uri> { Uri.parse(Mockito.anyString()) }
                 .thenAnswer { invocation ->
                     val raw = invocation.getArgument<String>(0)
                     val parsed = java.net.URI(raw)
                     Mockito.mock(Uri::class.java).also { uri ->
                         Mockito.`when`(uri.toString()).thenReturn(raw)
+                        Mockito.`when`(uri.scheme).thenReturn(parsed.scheme)
+                        Mockito.`when`(uri.authority).thenReturn(parsed.authority)
                         Mockito.`when`(uri.host).thenReturn(parsed.host)
                         Mockito.`when`(uri.path).thenReturn(parsed.path)
                     }
@@ -132,17 +134,36 @@ internal class NativeHandoffCandidateTest {
                     setOf("cdn.example.com"),
                 ),
             )
-            // Ad/probe path tokens are rejected on allowed hosts.
+            // Ad/probe/judol path patterns are rejected on allowed hosts.
             for (url in listOf(
                 "https://cdn.example.com/vast/master.m3u8",
                 "https://cdn.example.com/ads/clip.mp4",
                 "https://cdn.example.com/probe/ping.m3u8",
+                "https://cdn.example.com/assets/kw-mid-ag-v1.mp4",
+                "https://cdn.example.com/kw-pr123.mp4",
+                "https://cdn.example.com/preroll/spot.webm",
             )) {
                 assertFalse(
                     VideoPlayerActivity.isNativeHandoffCandidate(url, allowed),
                     url,
                 )
             }
+            // Universal mode allows clean unknown CDN hosts while still
+            // blocking ad hosts and pre-roll paths.
+            assertTrue(
+                VideoPlayerActivity.isNativeHandoffCandidate(
+                    "https://edge.unknown-cdn.net/stream/master.m3u8",
+                    allowed,
+                    requireAllowedHost = false,
+                ),
+            )
+            assertFalse(
+                VideoPlayerActivity.isNativeHandoffCandidate(
+                    "https://edge.unknown-cdn.net/assets/kw-mid-ag-v1.mp4",
+                    allowed,
+                    requireAllowedHost = false,
+                ),
+            )
         }
     }
 
@@ -153,14 +174,72 @@ internal class NativeHandoffCandidateTest {
             VideoPlayerActivity.nativeHandoffStreamKind("https://h/master.m3u8"),
         )
         assertEquals(
+            "dash",
+            VideoPlayerActivity.nativeHandoffStreamKind("https://h/manifest.mpd?t=1"),
+        )
+        assertEquals(
             "progressive",
             VideoPlayerActivity.nativeHandoffStreamKind("https://h/4294.mp4/?t=1"),
+        )
+        assertEquals(
+            "progressive",
+            VideoPlayerActivity.nativeHandoffStreamKind("https://h/clip.webm"),
         )
         assertNull(
             VideoPlayerActivity.nativeHandoffStreamKind("https://h/seg.ts"),
         )
+        assertNull(
+            VideoPlayerActivity.nativeHandoffStreamKind("https://h/clip.mp4.html"),
+        )
         assertNull(VideoPlayerActivity.nativeHandoffStreamKind(null))
         assertNull(VideoPlayerActivity.nativeHandoffStreamKind("  "))
+    }
+
+    @Test
+    fun `handoff headers preserve WebView UA and skip synthetic Origin on same-origin`() {
+        val webViewUa = "Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 Chrome/128.0.0.0 Mobile Safari/537.36"
+        val sameOriginHeaders = VideoPlayerActivity.buildHandoffHeaders(
+            streamUrl = "https://nekopoirn.com/media/episode.mp4",
+            referer = "https://nekopoirn.com/watch/1",
+            userAgent = webViewUa,
+            cookie = "sid=abc",
+        )
+        assertEquals(webViewUa, sameOriginHeaders["User-Agent"])
+        assertEquals("https://nekopoirn.com/watch/1", sameOriginHeaders["Referer"])
+        assertEquals("sid=abc", sameOriginHeaders["Cookie"])
+        assertFalse(sameOriginHeaders.containsKey("Origin"))
+
+        val crossOriginHeaders = withParsedUri {
+            VideoPlayerActivity.buildHandoffHeaders(
+                streamUrl = "https://cdn.example.net/hls/master.m3u8",
+                referer = "https://nekopoirn.com/watch/1",
+                userAgent = webViewUa,
+            )
+        }
+        assertEquals(webViewUa, crossOriginHeaders["User-Agent"])
+        assertEquals("https://nekopoirn.com", crossOriginHeaders["Origin"])
+    }
+
+    @Test
+    fun `pill visibility allows brief flash window when toolbar is hidden`() {
+        assertTrue(
+            VideoPlayerActivity.shouldShowNativeHandoffPill(
+                hasCandidate = true,
+                webPageActive = true,
+                customViewActive = false,
+                toolbarVisible = false,
+                flashVisible = true,
+            ),
+        )
+        assertFalse(
+            VideoPlayerActivity.shouldShowNativeHandoffPill(
+                hasCandidate = true,
+                webPageActive = true,
+                customViewActive = true,
+                toolbarVisible = false,
+                flashVisible = true,
+            ),
+        )
     }
 
     @Test
@@ -228,6 +307,153 @@ internal class NativeHandoffCandidateTest {
                 null, freshScope, freshScope.generation(),
             ),
         )
+    }
+
+    @Test
+    fun `scope probe registration enforces generation detach and cap`() {
+        val scope = VideoPlayerActivity.NativeHandoffScope(maxActiveProbes = 2)
+        val gen = scope.generation()
+        val c1 = Mockito.mock(okhttp3.Call::class.java)
+        val c2 = Mockito.mock(okhttp3.Call::class.java)
+        val c3 = Mockito.mock(okhttp3.Call::class.java)
+
+        assertTrue(scope.tryRegisterProbeCall(gen, c1))
+        assertTrue(scope.tryRegisterProbeCall(gen, c2))
+        // Cap of 2 enforced.
+        assertFalse(scope.tryRegisterProbeCall(gen, c3))
+        assertEquals(2, scope.activeProbeCount())
+
+        // Stale generation cannot register.
+        scope.bump()
+        assertFalse(scope.tryRegisterProbeCall(gen, c3))
+
+        // Unregister frees a slot for the new generation.
+        scope.unregisterProbeCall(c1)
+        assertEquals(1, scope.activeProbeCount())
+        assertTrue(scope.tryRegisterProbeCall(scope.generation(), c3))
+
+        // Detach rejects further registrations and cancels active calls.
+        scope.detach()
+        assertFalse(scope.tryRegisterProbeCall(scope.generation(), c1))
+        scope.cancelAllProbes()
+        // Reservations are retained until callbacks invoke unregisterProbeCall.
+        assertEquals(2, scope.activeProbeCount())
+        Mockito.verify(c2).cancel()
+        Mockito.verify(c3).cancel()
+        scope.unregisterProbeCall(c2)
+        scope.unregisterProbeCall(c3)
+        assertEquals(0, scope.activeProbeCount())
+    }
+
+    @Test
+    fun `updateProbe ignores stale sequence after candidate re-add`() {
+        val store = VideoPlayerActivity.NativeHandoffCandidates(capacity = 16)
+        val url = "https://cdn.example.com/movie.mp4"
+        val first = store.addCandidate(
+            StreamCandidateScorer.StreamCandidate(
+                url = url,
+                referer = "https://example.com/",
+                kind = "progressive",
+                capturedAtMs = 0L,
+                inAllowedHosts = true,
+            ),
+        )
+        val second = store.addCandidate(
+            StreamCandidateScorer.StreamCandidate(
+                url = url,
+                referer = "https://example.com/new",
+                kind = "progressive",
+                capturedAtMs = 0L,
+                inAllowedHosts = true,
+            ),
+        )
+        // Old probe completion for `first` must NOT clobber `second`.
+        assertFalse(
+            store.updateProbe(url, first.capturedAtMs) {
+                it.copy(probed = true, rejectedReason = "stale-error")
+            },
+        )
+        // Unprobed entry is not surfaced yet; stale rejection must not apply.
+        assertNull(store.top())
+        // Match candidate identity on updateProbe AND removeIfSequenceMatches.
+        assertTrue(
+            store.updateProbe(url, second.capturedAtMs) {
+                it.copy(probed = true, contentLengthBytes = 10_000_000L)
+            },
+        )
+        assertEquals(10_000_000L, store.top()?.contentLengthBytes)
+        assertFalse(store.removeIfSequenceMatches(url, first.capturedAtMs))
+        assertEquals(1, store.size())
+        assertTrue(store.removeIfSequenceMatches(url, second.capturedAtMs))
+        assertEquals(0, store.size())
+    }
+
+    @Test
+    fun `snapshotCallsBefore cancels only older generation and retains reservation`() {
+        val scope = VideoPlayerActivity.NativeHandoffScope(maxActiveProbes = 2)
+        val gen0 = scope.generation()
+        val oldCall = Mockito.mock(okhttp3.Call::class.java)
+        val newCall = Mockito.mock(okhttp3.Call::class.java)
+
+        assertTrue(scope.tryRegisterProbeCall(gen0, oldCall))
+        scope.bump()
+        val gen1 = scope.generation()
+        assertTrue(scope.tryRegisterProbeCall(gen1, newCall))
+
+        val toCancel = scope.snapshotCallsBefore(gen1)
+        assertEquals(listOf(oldCall), toCancel)
+        scope.cancelCalls(toCancel)
+        Mockito.verify(oldCall).cancel()
+        Mockito.verify(newCall, Mockito.never()).cancel()
+        // Reservation is retained until unregisterProbeCall runs in callback finally.
+        assertEquals(2, scope.activeProbeCount())
+        scope.unregisterProbeCall(oldCall)
+        assertEquals(1, scope.activeProbeCount())
+        scope.unregisterProbeCall(newCall)
+        assertEquals(0, scope.activeProbeCount())
+    }
+
+    @Test
+    fun `ranked waits for probed candidates even on allowlisted hosts`() {
+        val store = VideoPlayerActivity.NativeHandoffCandidates(capacity = 16)
+        val url = "https://cdn.example.com/movie.mp4"
+        val added = store.addCandidate(
+            StreamCandidateScorer.StreamCandidate(
+                url = url,
+                referer = "https://example.com/",
+                kind = "progressive",
+                capturedAtMs = 0L,
+                probed = false,
+                inAllowedHosts = true,
+            ),
+        )
+        assertEquals(0, store.ranked().size)
+        store.updateProbe(url, added.capturedAtMs) {
+            it.copy(probed = true, contentLengthBytes = 15_000_000L)
+        }
+        assertEquals(1, store.ranked().size)
+    }
+
+    @Test
+    fun `shared probe budget enforces activity-wide cap across replaced scopes`() {
+        val shared = java.util.concurrent.atomic.AtomicInteger(0)
+        val scope1 = VideoPlayerActivity.NativeHandoffScope(maxActiveProbes = 2, sharedActiveProbes = shared)
+        val scope2 = VideoPlayerActivity.NativeHandoffScope(maxActiveProbes = 2, sharedActiveProbes = shared)
+        val c1 = Mockito.mock(okhttp3.Call::class.java)
+        val c2 = Mockito.mock(okhttp3.Call::class.java)
+        val c3 = Mockito.mock(okhttp3.Call::class.java)
+
+        assertTrue(scope1.tryRegisterProbeCall(scope1.generation(), c1))
+        assertTrue(scope1.tryRegisterProbeCall(scope1.generation(), c2))
+        // Replacing with a fresh scope must NOT bypass the shared cap while callbacks still finish.
+        scope1.detach()
+        assertFalse(scope2.tryRegisterProbeCall(scope2.generation(), c3))
+        // Releasing one finishing callback frees a slot for the new scope.
+        scope1.unregisterProbeCall(c1)
+        assertTrue(scope2.tryRegisterProbeCall(scope2.generation(), c3))
+        scope1.unregisterProbeCall(c2)
+        scope2.unregisterProbeCall(c3)
+        assertEquals(0, shared.get())
     }
 
     @Test
