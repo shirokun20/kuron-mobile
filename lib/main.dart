@@ -21,6 +21,7 @@ import 'package:nhasixapp/presentation/widgets/platform_not_supported_dialog.dar
 import 'package:nhasixapp/presentation/widgets/lifecycle_watcher.dart';
 import 'package:nhasixapp/core/services/analytics_service.dart';
 import 'package:nhasixapp/core/services/history_cleanup_service.dart';
+import 'package:nhasixapp/core/services/image_cache_service.dart';
 import 'package:nhasixapp/core/services/source_installer_service.dart';
 import 'package:nhasixapp/core/network/source_health_monitor.dart';
 import 'package:nhasixapp/data/repositories/translation_cache_repository_impl.dart';
@@ -308,6 +309,9 @@ class MyApp extends StatelessWidget {
         ),
         RepositoryProvider<SourceHealthMonitor>(
           create: (_) => getIt<SourceHealthMonitor>(),
+        ),
+        RepositoryProvider<ImageCacheService>(
+          create: (_) => getIt<ImageCacheService>(),
         ),
       ],
       child: MultiBlocProvider(

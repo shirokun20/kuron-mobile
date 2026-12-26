@@ -4,8 +4,10 @@ import 'dart:ui';
 
 import 'package:extended_image_library/extended_image_library.dart';
 import 'package:flutter/foundation.dart' show mapEquals;
+import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../../core/services/image_cache_service.dart';
 import 'progressive_image_widget.dart';
 
 /// Builds a card body from one cover: a downscaled ambient backdrop
@@ -75,10 +77,83 @@ class _AmbientCoverStageState extends State<AmbientCoverStage> {
   /// (or evict/rekey the newer cover).
   int _statGeneration = 0;
 
+  /// Generation of the latest decryption request: stale completions from
+  /// recycled or unmounted cards must never overwrite a newer cover.
+  int _decryptGeneration = 0;
+  bool _didResolveInitial = false;
+  File? _decryptedFile;
+  bool _isDecrypting = false;
+  bool _decryptFailed = false;
+
   @override
   void initState() {
     super.initState();
     _refreshLocalSig();
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    if (!_didResolveInitial) {
+      _didResolveInitial = true;
+      unawaited(_startDecryptionIfNeeded());
+    }
+  }
+
+  ImageCacheService? _resolveImageCacheService() {
+    try {
+      return context.read<ImageCacheService>();
+    } on ProviderNotFoundException {
+      return null;
+    }
+  }
+
+  void _evictBothWidths(ImageProvider provider) {
+    unawaited(
+      _foregroundResize(provider)
+          .evict(configuration: ImageConfiguration.empty),
+    );
+    unawaited(
+      _ambientResize(provider).evict(configuration: ImageConfiguration.empty),
+    );
+  }
+
+  Future<void> _startDecryptionIfNeeded() async {
+    final generation = ++_decryptGeneration;
+    _decryptedFile = null;
+    _isDecrypting = false;
+    _decryptFailed = false;
+
+    if (widget.localFile != null) return;
+    final url = widget.coverUrl;
+    if (url.trim().isEmpty) return;
+
+    final service = _resolveImageCacheService();
+    if (service == null || !service.requiresDecryption(url)) return;
+
+    final headers = widget.httpHeaders;
+    _isDecrypting = true;
+    File? file;
+    try {
+      file = await service.getOrProcessStaticImage(url, headers: headers);
+    } catch (_) {
+      file = null;
+    }
+
+    if (!mounted || generation != _decryptGeneration) return;
+    if (widget.localFile != null ||
+        widget.coverUrl != url ||
+        !mapEquals(widget.httpHeaders, headers)) {
+      return;
+    }
+
+    setState(() {
+      _isDecrypting = false;
+      _decryptedFile = file;
+      _decryptFailed = file == null;
+      _identityToken++;
+      _foregroundReady = false;
+    });
   }
 
   Future<void> _refreshLocalSig() async {
@@ -98,13 +173,7 @@ class _AmbientCoverStageState extends State<AmbientCoverStage> {
     final previous = _localSig;
     _localSig = sig;
     if (previous == null || previous == sig) return;
-    final old = FileImage(file);
-    unawaited(
-      _foregroundResize(old).evict(configuration: ImageConfiguration.empty),
-    );
-    unawaited(
-      _ambientResize(old).evict(configuration: ImageConfiguration.empty),
-    );
+    _evictBothWidths(FileImage(file));
     setState(() {
       _identityToken++;
       _foregroundReady = false;
@@ -134,40 +203,33 @@ class _AmbientCoverStageState extends State<AmbientCoverStage> {
     if (widget.localFile != null) _refreshLocalSig();
     if (oldIdentity != _identity ||
         !mapEquals(oldWidget.httpHeaders, widget.httpHeaders)) {
+      final previousDecrypted = _decryptedFile;
+      final oldWasEncrypted =
+          _isDecrypting || _decryptFailed || previousDecrypted != null;
       _identityToken++;
       _foregroundReady = false;
       _localSig = null;
       // Evict both widths of the previous identity so a recycled
       // card never flashes the prior cover or reuses its error.
       if (oldWidget.localFile != null) {
-        final oldFile = FileImage(oldWidget.localFile!);
-        unawaited(
-          _foregroundResize(oldFile)
-              .evict(configuration: ImageConfiguration.empty),
-        );
-        unawaited(
-          _ambientResize(oldFile)
-              .evict(configuration: ImageConfiguration.empty),
-        );
-      } else if (oldWidget.coverUrl.isNotEmpty) {
-        final oldNet = ExtendedNetworkImageProvider(
-          oldWidget.coverUrl,
-          headers: oldWidget.httpHeaders,
-          cache: true,
-          cacheKey: ProgressiveImageWidget.buildSafeDiskCacheKey(
+        _evictBothWidths(FileImage(oldWidget.localFile!));
+      } else if (previousDecrypted != null) {
+        _evictBothWidths(FileImage(previousDecrypted));
+      } else if (oldWidget.coverUrl.isNotEmpty && !oldWasEncrypted) {
+        _evictBothWidths(
+          ExtendedNetworkImageProvider(
             oldWidget.coverUrl,
             headers: oldWidget.httpHeaders,
+            cache: true,
+            cacheKey: ProgressiveImageWidget.buildSafeDiskCacheKey(
+              oldWidget.coverUrl,
+              headers: oldWidget.httpHeaders,
+            ),
+            cacheMaxAge: const Duration(days: 14),
           ),
-          cacheMaxAge: const Duration(days: 14),
-        );
-        unawaited(
-          _foregroundResize(oldNet)
-              .evict(configuration: ImageConfiguration.empty),
-        );
-        unawaited(
-          _ambientResize(oldNet).evict(configuration: ImageConfiguration.empty),
         );
       }
+      unawaited(_startDecryptionIfNeeded());
     }
   }
 
@@ -203,7 +265,34 @@ class _AmbientCoverStageState extends State<AmbientCoverStage> {
           foreground;
     }
 
-    final provider = _providerFor(identity, widget.localFile, widget.coverUrl);
+    if (_isDecrypting) {
+      final foreground = _maybeBlur(
+        widget.placeholder ?? const SizedBox.shrink(),
+      );
+      return widget.builder?.call(
+            context,
+            const SizedBox.shrink(),
+            foreground,
+          ) ??
+          foreground;
+    }
+
+    if (_decryptFailed) {
+      final foreground = _maybeBlur(fallback);
+      return widget.builder?.call(
+            context,
+            const SizedBox.shrink(),
+            foreground,
+          ) ??
+          foreground;
+    }
+
+    final effectiveLocalFile = widget.localFile ?? _decryptedFile;
+    final provider = _providerFor(
+      identity,
+      effectiveLocalFile,
+      widget.coverUrl,
+    );
     final token = _identityToken;
 
     final ambientLayer = Image(

@@ -1,9 +1,12 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
 import 'package:extended_image_library/extended_image_library.dart';
+import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:nhasixapp/core/services/image_cache_service.dart';
 import 'package:nhasixapp/presentation/widgets/ambient_cover_stage.dart';
 import 'package:nhasixapp/presentation/widgets/progressive_image_widget.dart';
 
@@ -26,27 +29,31 @@ void main() {
     String? heroTag,
     bool withBuilder = true,
     Widget? placeholder,
+    Widget? errorWidget,
+    ImageCacheService? imageCacheService,
   }) async {
+    Widget stage = AmbientCoverStage(
+      coverUrl: coverUrl,
+      httpHeaders: headers,
+      localFile: localFile,
+      blurThumbnails: blur,
+      heroTag: heroTag,
+      placeholder: placeholder,
+      errorWidget: errorWidget,
+      builder: withBuilder
+          ? (context, ambient, foreground) =>
+                Stack(children: [ambient, foreground])
+          : null,
+    );
+    if (imageCacheService != null) {
+      stage = RepositoryProvider<ImageCacheService>.value(
+        value: imageCacheService,
+        child: stage,
+      );
+    }
     await tester.pumpWidget(
       MaterialApp(
-        home: Scaffold(
-          body: SizedBox(
-            width: 200,
-            height: 200,
-            child: AmbientCoverStage(
-              coverUrl: coverUrl,
-              httpHeaders: headers,
-              localFile: localFile,
-              blurThumbnails: blur,
-              heroTag: heroTag,
-              placeholder: placeholder,
-              builder: withBuilder
-                  ? (context, ambient, foreground) =>
-                        Stack(children: [ambient, foreground])
-                  : null,
-            ),
-          ),
-        ),
+        home: Scaffold(body: SizedBox(width: 200, height: 200, child: stage)),
       ),
     );
     await tester.pump();
@@ -288,6 +295,314 @@ void main() {
       findsOneWidget,
     );
   });
+
+  group('encrypted cover decryption', () {
+    testWidgets(
+      'non-encrypted URL keeps ExtendedNetworkImageProvider fast path',
+      (tester) async {
+        final fake = _FakeImageCacheService(encryptedUrls: const {});
+
+        const url = 'https://plain.invalid/cover.jpg';
+        const headers = {'Referer': 'https://plain.invalid/'};
+        await pumpStage(
+          tester,
+          coverUrl: url,
+          headers: headers,
+          imageCacheService: fake,
+        );
+
+        expect(fake.requiresCalls, [url]);
+        expect(fake.processCalls, isEmpty);
+        final fg = imageWithWidth(tester, 400);
+        final inner = (fg.image as ResizeImage).imageProvider;
+        expect(inner, isA<ExtendedNetworkImageProvider>());
+      },
+    );
+
+    testWidgets(
+      'localFile overrides encrypted remote URL with zero service calls',
+      (tester) async {
+        const url = 'https://pic.bnghgs.cn/remote.img';
+        final fake = _FakeImageCacheService(encryptedUrls: {url});
+        final local = File('/tmp/local-override.jpg');
+
+        await pumpStage(
+          tester,
+          coverUrl: url,
+          localFile: local,
+          imageCacheService: fake,
+        );
+
+        expect(fake.requiresCalls, isEmpty);
+        expect(fake.processCalls, isEmpty);
+        final fgInner =
+            (imageWithWidth(tester, 400).image as ResizeImage).imageProvider;
+        expect(fgInner, isA<FileImage>());
+        expect((fgInner as FileImage).file.path, local.path);
+      },
+    );
+
+    testWidgets(
+      'encrypted URL decrypts via ImageCacheService and renders a frame',
+      (tester) async {
+        final png = base64Decode(
+          'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII=',
+        );
+        final dir = Directory.systemTemp.createTempSync('ambient_decrypt');
+        addTearDown(() => dir.deleteSync(recursive: true));
+        final decryptedFile = File('${dir.path}/decrypted.png');
+        decryptedFile.writeAsBytesSync(png);
+
+        const url = 'https://pic.bnghgs.cn/encrypted.img';
+        const headers = {'Referer': 'https://source.invalid/'};
+        final completer = Completer<File?>();
+        final fake = _FakeImageCacheService(
+          encryptedUrls: {url},
+          onProcess: (u, h) => completer.future,
+        );
+
+        await pumpStage(
+          tester,
+          coverUrl: url,
+          headers: headers,
+          heroTag: 'enc-hero',
+          placeholder: const Text('decrypting'),
+          imageCacheService: fake,
+        );
+
+        expect(fake.processCalls, [(url, headers)]);
+        expect(find.text('decrypting'), findsOneWidget);
+        expect(find.byType(Image), findsNothing);
+
+        completer.complete(decryptedFile);
+        var heroFound = false;
+        for (var i = 0; i < 25 && !heroFound; i++) {
+          await tester.runAsync(() async {
+            await Future<void>.delayed(const Duration(milliseconds: 50));
+          });
+          await tester.pump(const Duration(milliseconds: 200));
+          heroFound = find.byType(Hero).evaluate().isNotEmpty;
+        }
+
+        expect(find.text('decrypting'), findsNothing);
+        expect(find.byIcon(Icons.broken_image_outlined), findsNothing);
+        expect(find.byType(Hero), findsOneWidget);
+        final ambientInner =
+            (imageWithWidth(tester, 48).image as ResizeImage).imageProvider;
+        final fgInner =
+            (imageWithWidth(tester, 400).image as ResizeImage).imageProvider;
+        expect(ambientInner, isA<FileImage>());
+        expect((ambientInner as FileImage).file.path, decryptedFile.path);
+        expect(fgInner, isA<FileImage>());
+        expect((fgInner as FileImage).file.path, decryptedFile.path);
+      },
+    );
+
+    testWidgets(
+      'encrypted URL shows errorWidget when decryption returns null',
+      (tester) async {
+        const url = 'https://pic.bnghgs.cn/broken.img';
+        final fake = _FakeImageCacheService(
+          encryptedUrls: {url},
+          onProcess: (_, _) async => null,
+        );
+
+        await pumpStage(
+          tester,
+          coverUrl: url,
+          errorWidget: const Text('decrypt-error'),
+          imageCacheService: fake,
+        );
+        await tester.pump();
+
+        expect(find.text('decrypt-error'), findsOneWidget);
+        expect(find.byType(Image), findsNothing);
+      },
+    );
+
+    testWidgets('encrypted URL shows errorWidget when decryption throws', (
+      tester,
+    ) async {
+      const url = 'https://pic.bnghgs.cn/throw.img';
+      final fake = _FakeImageCacheService(
+        encryptedUrls: {url},
+        onProcess: (_, _) async => throw StateError('boom'),
+      );
+
+      await pumpStage(
+        tester,
+        coverUrl: url,
+        errorWidget: const Text('decrypt-threw'),
+        imageCacheService: fake,
+      );
+      await tester.pump();
+
+      expect(find.text('decrypt-threw'), findsOneWidget);
+      expect(find.byType(Image), findsNothing);
+    });
+
+    testWidgets('URL change ignores stale in-flight decryption completion', (
+      tester,
+    ) async {
+      const url1 = 'https://pic.bnghgs.cn/1.img';
+      const url2 = 'https://pic.bnghgs.cn/2.img';
+      final c1 = Completer<File?>();
+      final c2 = Completer<File?>();
+      final fake = _FakeImageCacheService(
+        encryptedUrls: {url1, url2},
+        onProcess: (u, _) => u == url1 ? c1.future : c2.future,
+      );
+
+      await pumpStage(tester, coverUrl: url1, imageCacheService: fake);
+      await pumpStage(tester, coverUrl: url2, imageCacheService: fake);
+
+      // Complete newer URL first, then stale older URL.
+      final file2 = File('/tmp/decrypted-2.jpg');
+      final file1 = File('/tmp/decrypted-1.jpg');
+      c2.complete(file2);
+      await tester.pump();
+      await tester.pump();
+
+      c1.complete(file1);
+      await tester.pump();
+      await tester.pump();
+
+      final fgInner =
+          (imageWithWidth(tester, 400).image as ResizeImage).imageProvider;
+      expect(fgInner, isA<FileImage>());
+      expect((fgInner as FileImage).file.path, file2.path);
+    });
+
+    testWidgets(
+      'same-URL header change ignores stale in-flight decryption completion',
+      (tester) async {
+        const url = 'https://pic.bnghgs.cn/same.img';
+        const headersA = {'Referer': 'https://a.invalid/'};
+        const headersB = {'Referer': 'https://b.invalid/'};
+        final cA = Completer<File?>();
+        final cB = Completer<File?>();
+        final fake = _FakeImageCacheService(
+          encryptedUrls: {url},
+          onProcess: (_, h) =>
+              h?['Referer'] == 'https://a.invalid/' ? cA.future : cB.future,
+        );
+
+        await pumpStage(
+          tester,
+          coverUrl: url,
+          headers: headersA,
+          imageCacheService: fake,
+        );
+        await pumpStage(
+          tester,
+          coverUrl: url,
+          headers: headersB,
+          imageCacheService: fake,
+        );
+
+        final fileB = File('/tmp/decrypted-b.jpg');
+        final fileA = File('/tmp/decrypted-a.jpg');
+        cB.complete(fileB);
+        await tester.pump();
+        await tester.pump();
+
+        cA.complete(fileA);
+        await tester.pump();
+        await tester.pump();
+
+        final fgInner =
+            (imageWithWidth(tester, 400).image as ResizeImage).imageProvider;
+        expect(fgInner, isA<FileImage>());
+        expect((fgInner as FileImage).file.path, fileB.path);
+      },
+    );
+
+    testWidgets('unmount ignores in-flight decryption completion cleanly', (
+      tester,
+    ) async {
+      const url = 'https://pic.bnghgs.cn/unmount.img';
+      final completer = Completer<File?>();
+      final fake = _FakeImageCacheService(
+        encryptedUrls: {url},
+        onProcess: (_, _) => completer.future,
+      );
+
+      await pumpStage(tester, coverUrl: url, imageCacheService: fake);
+      await tester.pumpWidget(const SizedBox.shrink());
+
+      completer.complete(File('/tmp/decrypted-unmounted.jpg'));
+      await tester.pump();
+      expect(tester.takeException(), isNull);
+    });
+
+    testWidgets('identity change evicts both widths of decrypted FileImage', (
+      tester,
+    ) async {
+      const url1 = 'https://pic.bnghgs.cn/evict-1.img';
+      const url2 = 'https://plain.invalid/evict-2.jpg';
+      final decryptedFile = File('/tmp/decrypted-evict.jpg');
+      final fake = _FakeImageCacheService(
+        encryptedUrls: {url1},
+        onProcess: (_, _) async => decryptedFile,
+      );
+
+      await pumpStage(tester, coverUrl: url1, imageCacheService: fake);
+      await tester.pump();
+
+      final fgKey = await ResizeImage(
+        FileImage(decryptedFile),
+        width: AmbientCoverStage.foregroundCacheWidth,
+      ).obtainKey(ImageConfiguration.empty);
+      final ambKey = await ResizeImage(
+        FileImage(decryptedFile),
+        width: AmbientCoverStage.ambientCacheWidth,
+      ).obtainKey(ImageConfiguration.empty);
+      PaintingBinding.instance.imageCache.putIfAbsent(
+        fgKey,
+        () => _PrimedCompleter(),
+      );
+      PaintingBinding.instance.imageCache.putIfAbsent(
+        ambKey,
+        () => _PrimedCompleter(),
+      );
+      expect(PaintingBinding.instance.imageCache.containsKey(fgKey), isTrue);
+      expect(PaintingBinding.instance.imageCache.containsKey(ambKey), isTrue);
+
+      await pumpStage(tester, coverUrl: url2, imageCacheService: fake);
+      await tester.pump(const Duration(milliseconds: 100));
+
+      expect(PaintingBinding.instance.imageCache.containsKey(fgKey), isFalse);
+      expect(PaintingBinding.instance.imageCache.containsKey(ambKey), isFalse);
+    });
+  });
+}
+
+class _FakeImageCacheService extends Fake implements ImageCacheService {
+  _FakeImageCacheService({required this.encryptedUrls, this.onProcess});
+
+  final Set<String> encryptedUrls;
+  final Future<File?> Function(String url, Map<String, String>? headers)?
+  onProcess;
+  final List<String> requiresCalls = [];
+  final List<(String, Map<String, String>?)> processCalls = [];
+
+  @override
+  bool requiresDecryption(String url) {
+    requiresCalls.add(url);
+    return encryptedUrls.contains(url);
+  }
+
+  @override
+  Future<File?> getOrProcessStaticImage(
+    String source, {
+    Map<String, String>? headers,
+    bool isLocalFile = false,
+  }) {
+    processCalls.add((source, headers));
+    final handler = onProcess;
+    if (handler != null) return handler(source, headers);
+    return Future<File?>.value(null);
+  }
 }
 
 class _PrimedCompleter extends ImageStreamCompleter {
