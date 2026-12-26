@@ -9,6 +9,7 @@ import 'package:kuron_generic/kuron_generic.dart';
 import 'package:logger/logger.dart';
 import 'package:flutter/foundation.dart';
 
+import '../mangafire/mangafire_api_client.dart';
 import '../webview_proxy/webview_proxy_engine.dart';
 import 'comix_alt_host_fallback.dart';
 import 'comix_cipher.dart';
@@ -39,6 +40,7 @@ class ComixAdapter implements GenericAdapter {
     this.refreshSiteKey,
     this.mirrorDiscovery,
     this.altHostFallback,
+    this.mangafireApiClient,
     Dio? directDio,
   }) : _directDio = directDio ?? _newDirectDio();
 
@@ -67,6 +69,7 @@ class ComixAdapter implements GenericAdapter {
   final Future<ComixSiteKeyMaterial?> Function()? refreshSiteKey;
   final ComixMirrorDiscovery? mirrorDiscovery;
   final ComixAltHostFallbackInterceptor? altHostFallback;
+  final MangafireApiClient? mangafireApiClient;
   final Dio _dio;
 
   /// Discovers active Comix mirror origins via the configured `comix.name`
@@ -871,6 +874,80 @@ class ComixAdapter implements GenericAdapter {
     );
   }
 
+  static String _extractMangafireHid(String contentId) {
+    final trimmed = contentId.endsWith('/')
+        ? contentId.substring(0, contentId.length - 1)
+        : contentId;
+    final lastPart = trimmed.split('/').last;
+    if (lastPart.contains('.')) return lastPart.split('.').last;
+    if (lastPart.contains('-')) return lastPart.split('-').first;
+    return lastPart;
+  }
+
+  Future<
+    ({List<Content> items, bool hasNext, int? totalItems, int? totalPages})?
+  >
+  _mangafireListFromApi(
+    Uri url,
+    Map<String, dynamic> rawConfig, {
+    CancelToken? cancelToken,
+  }) async {
+    final client = mangafireApiClient;
+    if (client == null) return null;
+
+    final query = <String, dynamic>{
+      'page': url.queryParameters['page'] ?? '1',
+      'limit': '50',
+      'languages[]':
+          url.queryParameters['language'] ??
+          url.queryParameters['languages[]'] ??
+          'en',
+    };
+    final keyword = url.queryParameters['keyword']?.trim();
+    if (keyword != null && keyword.isNotEmpty) {
+      query['keyword'] = keyword;
+    }
+    final sortRaw = url.queryParameters['sort']?.trim();
+    if (sortRaw != null && sortRaw.isNotEmpty) {
+      final parts = sortRaw.split(':');
+      final field = parts.first.trim();
+      final dir = parts.length > 1 && parts[1].trim().isNotEmpty
+          ? parts[1].trim()
+          : 'desc';
+      if (field.isNotEmpty) {
+        query['order[$field]'] = dir;
+      }
+    }
+    for (final entry in url.queryParametersAll.entries) {
+      if (entry.key == 'page' ||
+          entry.key == 'limit' ||
+          entry.key == 'keyword' ||
+          entry.key == 'sort' ||
+          entry.key == 'language' ||
+          entry.key == 'languages[]') {
+        continue;
+      }
+      if (entry.value.isNotEmpty) {
+        query[entry.key] = entry.value.length == 1
+            ? entry.value.first
+            : entry.value;
+      }
+    }
+
+    final json = await client.fetchTitles(
+      queryParameters: query,
+      cancelToken: cancelToken,
+    );
+    if (json == null) return null;
+    final response = SearchResponse.fromJson(json);
+    return (
+      items: response.items.map((m) => _basicContent(m, rawConfig)).toList(),
+      hasNext: response.hasNext,
+      totalItems: response.totalItems,
+      totalPages: response.totalPages,
+    );
+  }
+
   Future<
     ({List<Content> items, bool hasNext, int? totalItems, int? totalPages})
   >
@@ -880,6 +957,12 @@ class ComixAdapter implements GenericAdapter {
     CancelToken? cancelToken,
   }) async {
     if (isMangafire) {
+      final apiResult = await _mangafireListFromApi(
+        url,
+        rawConfig,
+        cancelToken: cancelToken,
+      );
+      if (apiResult != null) return apiResult;
       return _mangafireListFromWebView(
         url,
         rawConfig,
@@ -1311,6 +1394,20 @@ class ComixAdapter implements GenericAdapter {
         : contentId;
     slug = slug.startsWith('title/') ? slug.substring('title/'.length) : slug;
     final pageUrl = '$base/title/$slug';
+    final apiClient = mangafireApiClient;
+    if (apiClient != null) {
+      final hid = _extractMangafireHid(slug);
+      final apiJson = await apiClient.fetchTitleDetail(
+        hid,
+        cancelToken: cancelToken,
+      );
+      if (apiJson != null) {
+        final detail = MangafireDetail.fromJson(apiJson);
+        if (detail.hid.isNotEmpty) {
+          return _buildMangafireDetailResult(detail, base, pageUrl, rawConfig);
+        }
+      }
+    }
     final docResponse = await _dio.getUri(
       Uri.parse(pageUrl),
       cancelToken: cancelToken,
@@ -1350,6 +1447,15 @@ class ComixAdapter implements GenericAdapter {
     if (detail.hid.isEmpty) {
       throw const FormatException('Could not capture mangafire detail');
     }
+    return _buildMangafireDetailResult(detail, base, pageUrl, rawConfig);
+  }
+
+  AdapterDetailResult _buildMangafireDetailResult(
+    MangafireDetail detail,
+    String base,
+    String pageUrl,
+    Map<String, dynamic> rawConfig,
+  ) {
     final genreMap = _resolveGenreMapping(rawConfig);
     final detailLanguages = detail.languages.isNotEmpty
         ? detail.languages
@@ -1582,6 +1688,27 @@ class ComixAdapter implements GenericAdapter {
             ?.toString()
             .startsWith('/api/v2/titles/') ==
         true;
+    final apiClient = mangafireApiClient;
+    if (apiClient != null) {
+      final hid = _extractMangafireHid(slug);
+      final apiItems = await apiClient.fetchAllChaptersOrVolumes(
+        hid: hid,
+        isVolume: isVolume,
+        language: (language != null && language.isNotEmpty) ? language : 'en',
+        limit: 200,
+        cancelToken: cancelToken,
+      );
+      if (apiItems != null) {
+        return _buildMangafireChapters(
+          apiItems,
+          slug: slug,
+          isVolume: isVolume,
+          language: language,
+          chapterGroup: chapterGroup,
+          volumeGroup: volumeGroup,
+        );
+      }
+    }
     final docResponse = await _dio.getUri(
       Uri.parse(pageUrl),
       cancelToken: cancelToken,
@@ -1621,6 +1748,24 @@ class ComixAdapter implements GenericAdapter {
     final decoded = jsonDecode(payload) as Map<String, dynamic>;
     final rawItems =
         (decoded['items'] as List?) ?? (decoded['data'] as List?) ?? const [];
+    return _buildMangafireChapters(
+      rawItems,
+      slug: slug,
+      isVolume: isVolume,
+      language: language,
+      chapterGroup: chapterGroup,
+      volumeGroup: volumeGroup,
+    );
+  }
+
+  List<Chapter> _buildMangafireChapters(
+    List<dynamic> rawItems, {
+    required String slug,
+    required bool isVolume,
+    required String? language,
+    required String chapterGroup,
+    required String volumeGroup,
+  }) {
     final items = rawItems.map((e) {
       final map = e as Map<String, dynamic>;
       final chapter = ComixChapter.fromJson(map);
@@ -1931,6 +2076,17 @@ class ComixAdapter implements GenericAdapter {
               ? imagesEndpoint
               : '/api/chapters/');
     final pageUrl = '$base/title/$titleId/$routeType/$readerId';
+    final apiClient = mangafireApiClient;
+    if (apiClient != null) {
+      final apiJson = await apiClient.fetchPages(
+        id: readerId,
+        isVolume: isVolume,
+        cancelToken: cancelToken,
+      );
+      if (apiJson != null) {
+        return _parseMangafireChapterImages(apiJson, base: base);
+      }
+    }
     final docResponse = await _dio.getUri(
       Uri.parse(pageUrl),
       cancelToken: cancelToken,
@@ -1959,6 +2115,13 @@ class ComixAdapter implements GenericAdapter {
       cancelToken: cancelToken,
     );
     final decoded = jsonDecode(payload) as Map<String, dynamic>;
+    return _parseMangafireChapterImages(decoded, base: base);
+  }
+
+  ChapterData _parseMangafireChapterImages(
+    Map<String, dynamic> decoded, {
+    required String base,
+  }) {
     final partial = decoded['_mfPagedPartial'];
     if (partial is Map<String, dynamic>) {
       final missing = (partial['missing'] as List?)?.join(', ') ?? '?';
@@ -2062,7 +2225,27 @@ class ComixAdapter implements GenericAdapter {
   }) async {
     final relatedFeature =
         (rawConfig['features'] as Map<String, dynamic>?)?['related'] as bool?;
-    if (relatedFeature == false || isMangafire) return const [];
+    if (relatedFeature == false) return const [];
+    if (isMangafire) {
+      final apiClient = mangafireApiClient;
+      if (apiClient == null) return const [];
+      try {
+        final hid = _extractMangafireHid(contentId);
+        final res = await apiClient.fetchRecommendations(
+          hid,
+          cancelToken: cancelToken,
+        );
+        if (res == null) return const [];
+        return SearchResponse.fromJson(res).items
+            .map((m) => _basicContent(m, rawConfig))
+            .toList();
+      } on WebViewChallengeException {
+        rethrow;
+      } catch (e) {
+        if (e is DioException && e.type == DioExceptionType.cancel) rethrow;
+        return const [];
+      }
+    }
     final base = _baseUrl(rawConfig);
     final slug = contentId.startsWith('title/')
         ? contentId.substring('title/'.length)

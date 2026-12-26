@@ -32,4 +32,7 @@ export 'src/comix/comix_descrambler.dart';
 export 'src/comix/comix_network.dart';
 export 'src/comix/comix_adapter.dart';
 export 'src/comix/comix_source_factory.dart';
+export 'src/mangafire/mangafire_vrf_signer.dart';
+export 'src/mangafire/mangafire_payload_decoder.dart';
+export 'src/mangafire/mangafire_api_client.dart';
 export 'src/webview_proxy/webview_proxy_engine.dart';
