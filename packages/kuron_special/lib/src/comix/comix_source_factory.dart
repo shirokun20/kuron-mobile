@@ -1,4 +1,5 @@
 import 'package:dio/dio.dart';
+import 'package:flutter/foundation.dart';
 import 'package:html/parser.dart' as html_parser;
 import 'package:kuron_core/kuron_core.dart';
 import 'package:kuron_generic/kuron_generic.dart';
@@ -23,20 +24,30 @@ final RegExp _mainBuildIdRegex = RegExp(r'^main-([a-z0-9]+)-');
 final RegExp _secureImportRegex = RegExp(r'\./(secure-[\w-]+\.js)');
 const Duration _siteKeyFailureCooldown = Duration(minutes: 1);
 
-Future<ComixSiteKeyMaterial?> _refreshComixSiteKey({
+@visibleForTesting
+Future<ComixSiteKeyMaterial?> refreshComixSiteKey({
   required Dio dio,
   required WebViewProxyEngine engine,
   required String baseUrl,
   required Logger logger,
 }) async {
   try {
-    final userAgent =
-        dio.options.headers['User-Agent']?.toString() ??
-        'Mozilla/5.0 (Linux; Android 10; K) AppleWebKit/537.36 '
-            '(KHTML, like Gecko) Chrome/120.0 Mobile Safari/537.36';
+    final userAgent = ComixAdapter.resolveBrowserUserAgent(
+      dio.options.headers['User-Agent'],
+    );
+    final baseUri = Uri.parse(baseUrl);
+    final cookies = await engine.readCookies(baseUrl);
+    Map<String, String> headersFor(Uri target) => <String, String>{
+      'User-Agent': userAgent,
+      if (cookies.isNotEmpty && ComixAdapter.isSameOrigin(baseUri, target))
+        'Cookie': cookies,
+    };
     final homeRes = await dio.get<String>(
       baseUrl,
-      options: Options(responseType: ResponseType.plain),
+      options: Options(
+        responseType: ResponseType.plain,
+        headers: headersFor(baseUri),
+      ),
     );
     final homeHtml = homeRes.data ?? '';
     final mainSrc = html_parser
@@ -44,14 +55,17 @@ Future<ComixSiteKeyMaterial?> _refreshComixSiteKey({
         .querySelector('script[src*="/dist/main-"]')
         ?.attributes['src'];
     if (mainSrc == null || mainSrc.isEmpty) return null;
-    final mainUri = Uri.parse(baseUrl).resolve(mainSrc);
+    final mainUri = baseUri.resolve(mainSrc);
     final lastSegment = mainUri.pathSegments.isNotEmpty
         ? mainUri.pathSegments.last
         : '';
     final buildId = _mainBuildIdRegex.firstMatch(lastSegment)?.group(1);
     final mainRes = await dio.getUri<String>(
       mainUri,
-      options: Options(responseType: ResponseType.plain),
+      options: Options(
+        responseType: ResponseType.plain,
+        headers: headersFor(mainUri),
+      ),
     );
     final secureName = _secureImportRegex
         .firstMatch(mainRes.data ?? '')
@@ -60,7 +74,10 @@ Future<ComixSiteKeyMaterial?> _refreshComixSiteKey({
     final secureUri = mainUri.resolve(secureName);
     final secureRes = await dio.getUri<String>(
       secureUri,
-      options: Options(responseType: ResponseType.plain),
+      options: Options(
+        responseType: ResponseType.plain,
+        headers: headersFor(secureUri),
+      ),
     );
     final secureSource = secureRes.data ?? '';
     if (secureSource.isEmpty) return null;
@@ -81,7 +98,11 @@ Future<ComixSiteKeyMaterial?> _refreshComixSiteKey({
   required String baseUrlHost,
   required Logger logger,
 }) {
-  final dio = Dio(base.options.copyWith());
+  final clonedHeaders = Map<String, dynamic>.from(base.options.headers);
+  clonedHeaders['User-Agent'] = ComixAdapter.resolveBrowserUserAgent(
+    clonedHeaders['User-Agent'],
+  );
+  final dio = Dio(base.options.copyWith(headers: clonedHeaders));
   dio.httpClientAdapter = base.httpClientAdapter;
   dio.interceptors.addAll(base.interceptors);
   final altHostFallback = ComixAltHostFallbackInterceptor(dio);
@@ -135,7 +156,7 @@ class ComixSourceFactory implements SourceFactory {
     Future<ComixSiteKeyMaterial?> refreshKey() async {
       final now = DateTime.now();
       if (retryAfter != null && now.isBefore(retryAfter!)) return null;
-      final material = await _refreshComixSiteKey(
+      final material = await refreshComixSiteKey(
         dio: stack.dio,
         engine: _engine,
         baseUrl: baseUrl,

@@ -171,7 +171,9 @@ class ComixAltHostFallbackInterceptor extends Interceptor {
     );
     final nextHeaders = Map<String, dynamic>.from(options.headers)
       ..remove('Referer')
-      ..remove('referer');
+      ..remove('referer')
+      ..remove('Cookie')
+      ..remove('cookie');
 
     try {
       final response = await _dio.fetch(

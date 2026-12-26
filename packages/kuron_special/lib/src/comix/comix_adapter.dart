@@ -28,6 +28,13 @@ const int _chapterPageLimit = 100;
 const int _tagCacheSize = 50;
 const int _officialGroupId = 10702;
 
+/// Default mobile browser UA used when syncing CookieManager cookies with
+/// Dio requests (WebView-minted `cf_clearance` is bound to a Chrome/WebView
+/// UA and rejects `Kuron/...` app UAs).
+const String comixDefaultBrowserUserAgent =
+    'Mozilla/5.0 (Linux; Android 10; K) AppleWebKit/537.36 '
+    '(KHTML, like Gecko) Chrome/120.0 Mobile Safari/537.36';
+
 class ComixAdapter implements GenericAdapter {
   ComixAdapter({
     required this._dio,
@@ -218,10 +225,40 @@ class ComixAdapter implements GenericAdapter {
   String _sourceId(Map<String, dynamic> rawConfig) =>
       (rawConfig['source'] as String?)?.toString() ?? defaultSourceId;
 
+  /// Returns true when [a] and [b] share the exact same scheme, host, and
+  /// effective port (defaulting 443 for https, 80 for http).
+  static bool isSameOrigin(Uri a, Uri b) {
+    int effectivePort(Uri u) =>
+        u.hasPort ? u.port : (u.scheme.toLowerCase() == 'https' ? 443 : 80);
+    return a.scheme.toLowerCase() == b.scheme.toLowerCase() &&
+        a.host.toLowerCase() == b.host.toLowerCase() &&
+        effectivePort(a) == effectivePort(b);
+  }
+
+  /// Returns a browser/WebView-compatible User-Agent, never the app's
+  /// `Kuron/...` bot UA (which mismatches WebView-minted `cf_clearance`).
+  static String resolveBrowserUserAgent(Object? configured) {
+    final raw = configured?.toString().trim() ?? '';
+    if (raw.isEmpty || raw.startsWith('Kuron/')) {
+      return comixDefaultBrowserUserAgent;
+    }
+    return raw;
+  }
+
   String _userAgent() =>
-      _dio.options.headers['User-Agent']?.toString() ??
-      'Mozilla/5.0 (Linux; Android 10; K) AppleWebKit/537.36 '
-          '(KHTML, like Gecko) Chrome/120.0 Mobile Safari/537.36';
+      resolveBrowserUserAgent(_dio.options.headers['User-Agent']);
+
+  Future<Map<String, String>> _browserHeaders(
+    String base, {
+    Map<String, String>? extra,
+  }) async {
+    final cookies = await _engine.readCookies(base);
+    return {
+      'User-Agent': _userAgent(),
+      if (cookies.isNotEmpty) 'Cookie': cookies,
+      ...?extra,
+    };
+  }
 
   // ---------------------------------------------------------------- search
 
@@ -1022,9 +1059,7 @@ class ComixAdapter implements GenericAdapter {
       // UA parity: cf_clearance is bound to the UA it was minted with
       // (Chrome, via WebView/Turnstile). The Dio default `Kuron/...`
       // bot UA mismatches it → 403 even with valid cookies.
-      const browserUa =
-          'Mozilla/5.0 (Linux; Android 10; K) AppleWebKit/537.36 '
-          '(KHTML, like Gecko) Chrome/120.0 Mobile Safari/537.36';
+      final browserUa = _userAgent();
       final directResponse = await _directDio.getUri(
         directUri,
         options: Options(
@@ -1337,10 +1372,11 @@ class ComixAdapter implements GenericAdapter {
     final slug = contentId.startsWith('title/')
         ? contentId.substring('title/'.length)
         : contentId;
+    final headers = await _browserHeaders(base);
     final response = await _dio.getUri(
       Uri.parse('$base/title/$slug'),
       cancelToken: cancelToken,
-      options: Options(responseType: ResponseType.plain),
+      options: Options(responseType: ResponseType.plain, headers: headers),
     );
     final document = html_parser.parse(response.data as String);
     final detail = _extractInitialQueries(document).entries
@@ -1853,12 +1889,77 @@ class ComixAdapter implements GenericAdapter {
     CancelToken? cancelToken,
     Map<String, String>? selectors,
   }) async {
-    final response = await _dio.getUri(
-      Uri.parse('$base/title/$mangaSlug'),
-      cancelToken: cancelToken,
-      options: Options(responseType: ResponseType.plain),
-    );
-    final html = response.data as String;
+    final baseUri = Uri.parse(base);
+    var currentUri = Uri.parse('$base/title/$mangaSlug');
+    final baseHeaders = await _browserHeaders(base);
+    late Response<dynamic> response;
+    var redirects = 0;
+    while (true) {
+      final hopHeaders = <String, String>{...baseHeaders};
+      if (!isSameOrigin(baseUri, currentUri)) {
+        hopHeaders.remove('Cookie');
+      }
+      response = await _dio.getUri(
+        currentUri,
+        cancelToken: cancelToken,
+        options: Options(
+          responseType: ResponseType.plain,
+          followRedirects: false,
+          validateStatus: (status) => status != null && status < 500,
+          headers: hopHeaders,
+        ),
+      );
+      final wafPath = _findWafChallengePath(response);
+      if (wafPath != null) {
+        throw WebViewChallengeException(
+          wafPath,
+          pageUrl: currentUri.toString(),
+          userAgent: _userAgent(),
+        );
+      }
+      final status = response.statusCode ?? 200;
+      final location = response.headers.value('location')?.trim();
+      if (status >= 300 &&
+          status < 400 &&
+          location != null &&
+          location.isNotEmpty) {
+        if (redirects >= 5) {
+          throw DioException.badResponse(
+            statusCode: status,
+            requestOptions: response.requestOptions,
+            response: response,
+          );
+        }
+        final nextUri = currentUri.resolve(location);
+        if (nextUri.scheme != 'http' && nextUri.scheme != 'https') {
+          throw DioException.badResponse(
+            statusCode: status,
+            requestOptions: response.requestOptions,
+            response: response,
+          );
+        }
+        currentUri = nextUri;
+        redirects++;
+        continue;
+      }
+      break;
+    }
+    final html = (response.data as String?) ?? '';
+    final statusCode = response.statusCode ?? 200;
+    if (statusCode == 403 && _isCloudflareChallengeHtml(html)) {
+      throw WebViewChallengeException(
+        currentUri.toString(),
+        pageUrl: currentUri.toString(),
+        userAgent: _userAgent(),
+      );
+    }
+    if (statusCode >= 400) {
+      throw DioException.badResponse(
+        statusCode: statusCode,
+        requestOptions: response.requestOptions,
+        response: response,
+      );
+    }
     final document = html_parser.parse(html);
     try {
       final detail = _extractInitialQueries(document).entries
@@ -1887,10 +1988,10 @@ class ComixAdapter implements GenericAdapter {
       final src = mainScript.attributes['src'] ?? '';
       mainScriptUrl = src.startsWith('http')
           ? src
-          : '$base${src.startsWith('/') ? src : '/$src'}';
+          : currentUri.resolve(src).toString();
     }
     final payload = await _engine.runInWebView(
-      pageUrl: '$base/title/$mangaSlug',
+      pageUrl: currentUri.toString(),
       html: document.outerHtml,
       userAgent: _userAgent(),
       buildScript: (pass, reject) => buildChapterListScript(
@@ -2321,17 +2422,30 @@ class ComixAdapter implements GenericAdapter {
   }
 
   static String? _findWafChallengePath(Response<dynamic> response) {
-    if (response.realUri.toString().contains('/@waf/challenge')) {
-      return response.realUri.path;
+    String resolveHttpUri(Uri base, Uri candidate) {
+      final resolved = candidate.hasScheme
+          ? candidate
+          : base.resolveUri(candidate);
+      final scheme = resolved.scheme.toLowerCase();
+      if (scheme == 'http' || scheme == 'https') {
+        return resolved.toString();
+      }
+      return resolved.path.isEmpty ? '/@waf/challenge' : resolved.path;
     }
-    final location = response.headers.value('location');
+
+    final base = response.requestOptions.uri;
+    if (response.realUri.toString().contains('/@waf/challenge')) {
+      return resolveHttpUri(base, response.realUri);
+    }
+    final location = response.headers.value('location')?.trim();
     if (location != null && location.contains('/@waf/challenge')) {
       final parsed = Uri.tryParse(location);
-      return parsed?.path ?? '/@waf/challenge';
+      if (parsed != null) return resolveHttpUri(base, parsed);
+      return '/@waf/challenge';
     }
     for (final redirect in response.redirects) {
       if (redirect.location.toString().contains('/@waf/challenge')) {
-        return redirect.location.path;
+        return resolveHttpUri(base, redirect.location);
       }
     }
     return null;
@@ -2390,12 +2504,14 @@ class ComixAdapter implements GenericAdapter {
           '_': cipher.sign(path, query),
         },
       );
+      final headers = await _browserHeaders(base);
       final response = await _dio.getUri(
         uri,
         cancelToken: cancelToken,
         options: Options(
           followRedirects: false,
           validateStatus: (status) => status != null && status < 500,
+          headers: headers,
         ),
       );
       final wafPath = _findWafChallengePath(response);
@@ -2411,7 +2527,7 @@ class ComixAdapter implements GenericAdapter {
           rawData is String &&
           _isCloudflareChallengeHtml(rawData)) {
         throw WebViewChallengeException(
-          '/@waf/challenge',
+          uri.toString(),
           pageUrl: uri.toString(),
           userAgent: _userAgent(),
         );
@@ -2461,6 +2577,14 @@ class ComixAdapter implements GenericAdapter {
       },
     );
     try {
+      final headers = await _browserHeaders(
+        base,
+        extra: const {
+          'Accept': 'application/json',
+          'X-Requested-With': 'XMLHttpRequest',
+          'X-Rt': '0',
+        },
+      );
       final response = await _dio.getUri<List<int>>(
         uri,
         cancelToken: cancelToken,
@@ -2468,11 +2592,7 @@ class ComixAdapter implements GenericAdapter {
           responseType: ResponseType.bytes,
           followRedirects: false,
           validateStatus: (status) => status != null && status < 500,
-          headers: {
-            'Accept': 'application/json',
-            'X-Requested-With': 'XMLHttpRequest',
-            'X-Rt': '0',
-          },
+          headers: headers,
         ),
       );
 
@@ -2499,7 +2619,7 @@ class ComixAdapter implements GenericAdapter {
       final statusCode = response.statusCode ?? 200;
       if (statusCode == 403 && _isCloudflareChallengeHtml(decodedText)) {
         throw WebViewChallengeException(
-          '/@waf/challenge',
+          uri.toString(),
           pageUrl: uri.toString(),
           userAgent: _userAgent(),
         );

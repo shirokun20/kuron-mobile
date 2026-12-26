@@ -9,7 +9,18 @@ import android.graphics.Canvas
 import android.graphics.ImageDecoder
 import android.graphics.Paint
 import android.graphics.Rect
+import android.graphics.Typeface
+import android.graphics.drawable.GradientDrawable
 import android.graphics.pdf.PdfDocument
+import android.text.TextUtils
+import android.view.Gravity
+import android.view.View
+import android.webkit.WebChromeClient
+import android.widget.ImageButton
+import android.widget.ProgressBar
+import androidx.core.view.ViewCompat
+import androidx.core.view.WindowCompat
+import androidx.core.view.WindowInsetsCompat
 import android.os.Build
 import android.net.ConnectivityManager
 import android.net.Uri
@@ -400,6 +411,59 @@ class KuronNativePlugin :
     companion object {
         /** `bytes <start>-<end>/<total>` — total may be `*` (unverifiable). */
         private val CONTENT_RANGE_RE = Regex("""bytes (\d+)-(\d+)/(\d+|\*)""")
+
+        /**
+         * Guards [handleOpenInteractiveWebView] auto-dismiss: returns true
+         * only when [finishedUrl] is http(s) on the exact same origin
+         * (scheme, host, and effective port) as [targetUrl] and has moved
+         * away from [challengePath] (decoding percent-encoded paths so
+         * encoded challenge paths cannot slip past). Pure JVM helper for
+         * unit tests.
+         */
+        internal fun shouldAutoDismissInteractiveWebView(
+            targetUrl: String,
+            finishedUrl: String?,
+            challengePath: String?,
+        ): Boolean {
+            if (finishedUrl.isNullOrBlank()) return false
+            val target = runCatching { java.net.URI(targetUrl) }.getOrNull() ?: return false
+            val finished = runCatching { java.net.URI(finishedUrl) }.getOrNull() ?: return false
+            val targetScheme = target.scheme?.lowercase() ?: return false
+            val finishedScheme = finished.scheme?.lowercase() ?: return false
+            if ((finishedScheme != "http" && finishedScheme != "https") ||
+                finishedScheme != targetScheme
+            ) {
+                return false
+            }
+            val targetHost = target.host?.lowercase()?.takeIf { it.isNotEmpty() } ?: return false
+            val finishedHost = finished.host?.lowercase()?.takeIf { it.isNotEmpty() } ?: return false
+            if (finishedHost != targetHost) return false
+            fun effectivePort(uri: java.net.URI, scheme: String): Int =
+                if (uri.port != -1) uri.port else if (scheme == "https") 443 else 80
+            if (effectivePort(finished, finishedScheme) != effectivePort(target, targetScheme)) {
+                return false
+            }
+            fun normalizePath(raw: String?): String {
+                val base = raw.orEmpty()
+                val decoded = runCatching {
+                    java.net.URLDecoder.decode(base.replace("+", "%2B"), "UTF-8")
+                }.getOrDefault(base)
+                return decoded.replace(Regex("/+"), "/").trimEnd('/')
+            }
+            val normFinished = normalizePath(finished.rawPath)
+            val normChallenge = normalizePath(
+                challengePath?.takeIf { it.isNotEmpty() } ?: target.rawPath,
+            )
+            if (normFinished == normChallenge) return false
+            val lowerPath = normFinished.lowercase()
+            if (lowerPath.contains("/@waf/challenge") ||
+                lowerPath.contains("/cdn-cgi/challenge-platform") ||
+                lowerPath.contains("/cdn-cgi/l/chk_jschl")
+            ) {
+                return false
+            }
+            return true
+        }
 
         /**
          * Safe channel-arg extraction: the argument list itself may be
@@ -2459,6 +2523,30 @@ class KuronNativePlugin :
                     runCatching { result.success(value) }
                 }
             }
+            var dialogRef: android.app.Dialog? = null
+            var rootRef: LinearLayout? = null
+            var webViewRef: WebView? = null
+            val cleanedUp = AtomicBoolean(false)
+            fun cleanup() {
+                if (!cleanedUp.compareAndSet(false, true)) return
+                runCatching { CookieManager.getInstance().flush() }
+                rootRef?.let { r ->
+                    runCatching { ViewCompat.setOnApplyWindowInsetsListener(r, null) }
+                }
+                webViewRef?.let { wv ->
+                    runCatching { wv.webChromeClient = null }
+                    runCatching { wv.webViewClient = android.webkit.WebViewClient() }
+                    runCatching { wv.stopLoading() }
+                    runCatching { (wv.parent as? ViewGroup)?.removeView(wv) }
+                    runCatching { wv.destroy() }
+                }
+                dialogRef?.let { d ->
+                    runCatching { d.setOnDismissListener(null) }
+                }
+                webViewRef = null
+                rootRef = null
+                dialogRef = null
+            }
             try {
                 // Item 208 (Option A) — optional caller theme colors: pick
                 // the light Material dialog theme for a light background
@@ -2482,45 +2570,152 @@ class KuronNativePlugin :
                         android.R.style.Theme_Material_NoActionBar
                     },
                 )
+                dialog.window?.let { win ->
+                    WindowCompat.setDecorFitsSystemWindows(win, false)
+                    val insetsController = WindowCompat.getInsetsController(win, win.decorView)
+                    insetsController.isAppearanceLightStatusBars = bgIsLight
+                    insetsController.isAppearanceLightNavigationBars = bgIsLight
+                }
                 // Codex fix — build dialog children with the dialog's themed
                 // context (Material light/dark per above), not the host
                 // activity context, so widget defaults match the dialog theme.
+                dialogRef = dialog
                 val dialogContext = dialog.context
+                val density = hostActivity.resources.displayMetrics.density
+                fun dp(value: Float): Int = (value * density).toInt()
+                val resolvedBgColor = bgColor ?: if (bgIsLight) {
+                    android.graphics.Color.WHITE
+                } else {
+                    android.graphics.Color.parseColor("#121212")
+                }
+                val resolvedTxtColor = txtColor ?: if (bgIsLight) {
+                    android.graphics.Color.parseColor("#1F1B16")
+                } else {
+                    android.graphics.Color.parseColor("#F5F2EE")
+                }
+                val subtitleColor = (resolvedTxtColor and 0x00FFFFFF) or (0x99 shl 24)
+                val dividerColor = if (bgIsLight) 0x1F000000 else 0x26FFFFFF
+                val accentColor = android.graphics.Color.parseColor("#B85C38")
+                val parsedHost = runCatching { android.net.Uri.parse(url)?.host }.getOrNull().orEmpty()
+
                 val root = LinearLayout(dialogContext).apply {
                     orientation = LinearLayout.VERTICAL
+                    setBackgroundColor(resolvedBgColor)
                     layoutParams = ViewGroup.LayoutParams(
                         ViewGroup.LayoutParams.MATCH_PARENT,
                         ViewGroup.LayoutParams.MATCH_PARENT,
                     )
                 }
+                rootRef = root
+                val baseBarHeight = dp(56f)
+                val baseBarLeft = dp(4f)
+                val baseBarRight = dp(16f)
                 val bar = LinearLayout(dialogContext).apply {
                     orientation = LinearLayout.HORIZONTAL
-                    val pad = (16 * hostActivity.resources.displayMetrics.density).toInt()
-                    setPadding(pad, pad, pad, pad)
+                    gravity = Gravity.CENTER_VERTICAL
+                    setBackgroundColor(resolvedBgColor)
+                    setPadding(baseBarLeft, 0, baseBarRight, 0)
                     layoutParams = LinearLayout.LayoutParams(
                         LinearLayout.LayoutParams.MATCH_PARENT,
-                        LinearLayout.LayoutParams.WRAP_CONTENT,
+                        baseBarHeight,
                     )
                 }
-                if (bgColor != null) root.setBackgroundColor(bgColor)
-                val titleView = TextView(dialogContext).apply {
-                    text = title
-                    textSize = 18f
-                    if (txtColor != null) setTextColor(txtColor)
+                val closeButton = ImageButton(dialogContext).apply {
+                    layoutParams = LinearLayout.LayoutParams(dp(48f), dp(48f))
+                    setImageResource(android.R.drawable.ic_menu_close_clear_cancel)
+                    setColorFilter(resolvedTxtColor)
+                    val outValue = android.util.TypedValue()
+                    if (dialogContext.theme.resolveAttribute(
+                            android.R.attr.selectableItemBackgroundBorderless,
+                            outValue,
+                            true,
+                        )
+                    ) {
+                        setBackgroundResource(outValue.resourceId)
+                    } else {
+                        background = null
+                    }
+                    contentDescription = "Close"
+                    setOnClickListener { dialog.dismiss() }
+                }
+                val titleContainer = LinearLayout(dialogContext).apply {
+                    orientation = LinearLayout.VERTICAL
+                    setPadding(dp(4f), 0, dp(8f), 0)
                     layoutParams = LinearLayout.LayoutParams(
                         0,
                         LinearLayout.LayoutParams.WRAP_CONTENT,
                         1f,
                     )
                 }
+                val titleView = TextView(dialogContext).apply {
+                    text = title
+                    textSize = 16f
+                    typeface = Typeface.DEFAULT_BOLD
+                    maxLines = 1
+                    ellipsize = TextUtils.TruncateAt.END
+                    setTextColor(resolvedTxtColor)
+                }
+                val subtitleView = TextView(dialogContext).apply {
+                    text = parsedHost
+                    textSize = 12f
+                    maxLines = 1
+                    ellipsize = TextUtils.TruncateAt.END
+                    setTextColor(subtitleColor)
+                    visibility = if (parsedHost.isNotEmpty()) View.VISIBLE else View.GONE
+                }
+                titleContainer.addView(titleView)
+                titleContainer.addView(subtitleView)
                 val doneButton = Button(dialogContext).apply {
                     text = "Done"
+                    isAllCaps = false
+                    textSize = 13f
+                    typeface = Typeface.DEFAULT_BOLD
+                    setTextColor(android.graphics.Color.WHITE)
+                    gravity = Gravity.CENTER
+                    minWidth = 0
+                    minimumWidth = 0
+                    minHeight = dp(34f)
+                    minimumHeight = dp(34f)
+                    setPadding(dp(16f), 0, dp(16f), 0)
+                    stateListAnimator = null
+                    background = GradientDrawable().apply {
+                        shape = GradientDrawable.RECTANGLE
+                        cornerRadius = dp(999f).toFloat()
+                        setColor(accentColor)
+                    }
+                    layoutParams = LinearLayout.LayoutParams(
+                        LinearLayout.LayoutParams.WRAP_CONTENT,
+                        dp(34f),
+                    )
                     setOnClickListener { dialog.dismiss() }
                 }
-                bar.addView(titleView)
+                bar.addView(closeButton)
+                bar.addView(titleContainer)
                 bar.addView(doneButton)
+                val divider = View(dialogContext).apply {
+                    setBackgroundColor(dividerColor)
+                    layoutParams = LinearLayout.LayoutParams(
+                        LinearLayout.LayoutParams.MATCH_PARENT,
+                        dp(1f).coerceAtLeast(1),
+                    )
+                }
+                val progressBar = ProgressBar(
+                    dialogContext,
+                    null,
+                    android.R.attr.progressBarStyleHorizontal,
+                ).apply {
+                    max = 100
+                    progress = 0
+                    visibility = View.GONE
+                    progressTintList = android.content.res.ColorStateList.valueOf(accentColor)
+                    layoutParams = LinearLayout.LayoutParams(
+                        LinearLayout.LayoutParams.MATCH_PARENT,
+                        dp(2f).coerceAtLeast(2),
+                    )
+                }
                 val webView = WebView(dialogContext)
-                if (bgColor != null) webView.setBackgroundColor(bgColor)
+                webViewRef = webView
+                webView.setBackgroundColor(resolvedBgColor)
                 with(webView.settings) {
                     javaScriptEnabled = true
                     domStorageEnabled = true
@@ -2534,6 +2729,16 @@ class KuronNativePlugin :
                     android.net.Uri.parse(url)?.path
                 } catch (e: Exception) {
                     null
+                }
+                webView.webChromeClient = object : WebChromeClient() {
+                    override fun onProgressChanged(view: WebView?, newProgress: Int) {
+                        if (newProgress in 1..99) {
+                            progressBar.visibility = View.VISIBLE
+                            progressBar.progress = newProgress
+                        } else {
+                            progressBar.visibility = View.GONE
+                        }
+                    }
                 }
                 webView.webViewClient = object : android.webkit.WebViewClient() {
                     override fun shouldOverrideUrlLoading(
@@ -2552,20 +2757,19 @@ class KuronNativePlugin :
                         finishedUrl: String?,
                     ) {
                         super.onPageFinished(view, finishedUrl)
-                        CookieManager.getInstance().flush()
-                        try {
-                            val finished = finishedUrl?.let {
-                                android.net.Uri.parse(it)
-                            }
-                            val schemeOk = finished?.scheme == "http" ||
-                                finished?.scheme == "https"
-                            if (schemeOk && finished?.path != challengePath) {
-                                // Solved and redirected away from the
-                                // challenge — close without manual Done.
+                        runCatching { CookieManager.getInstance().flush() }
+                        if (shouldAutoDismissInteractiveWebView(
+                                targetUrl = url,
+                                finishedUrl = finishedUrl,
+                                challengePath = challengePath,
+                            )
+                        ) {
+                            // Solved and redirected on target origin away from
+                            // the challenge — flush again and close cleanly.
+                            runCatching { CookieManager.getInstance().flush() }
+                            if (dialog.isShowing) {
                                 runCatching { dialog.dismiss() }
                             }
-                        } catch (e: Exception) {
-                            // Keep the dialog open on parse failure.
                         }
                     }
                 }
@@ -2575,21 +2779,34 @@ class KuronNativePlugin :
                     1f,
                 )
                 root.addView(bar)
+                root.addView(divider)
+                root.addView(progressBar)
                 root.addView(webView)
+                ViewCompat.setOnApplyWindowInsetsListener(root) { _, windowInsets ->
+                    val insets = windowInsets.getInsets(WindowInsetsCompat.Type.systemBars())
+                    bar.setPadding(baseBarLeft, insets.top, baseBarRight, 0)
+                    bar.layoutParams = bar.layoutParams.apply {
+                        height = baseBarHeight + insets.top
+                    }
+                    root.setPadding(insets.left, 0, insets.right, 0)
+                    webView.setPadding(0, 0, 0, insets.bottom)
+                    WindowInsetsCompat.CONSUMED
+                }
                 dialog.setContentView(root)
                 dialog.setOnDismissListener {
-                    CookieManager.getInstance().flush()
-                    runCatching { webView.stopLoading() }
-                    runCatching {
-                        (webView.parent as? ViewGroup)?.removeView(webView)
-                    }
-                    runCatching { webView.destroy() }
+                    cleanup()
                     settle(true)
                 }
                 webView.loadUrl(url)
                 dialog.show()
             } catch (e: Exception) {
-                runCatching { result.error("WEBVIEW_ERROR", e.message, null) }
+                runCatching {
+                    if (dialogRef?.isShowing == true) dialogRef?.dismiss()
+                }
+                cleanup()
+                if (settled.compareAndSet(false, true)) {
+                    runCatching { result.error("WEBVIEW_ERROR", e.message, null) }
+                }
             }
         }
     }
