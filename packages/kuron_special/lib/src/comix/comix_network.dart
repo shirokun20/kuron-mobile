@@ -1,5 +1,7 @@
 import 'package:dio/dio.dart';
 
+import 'comix_alt_host_fallback.dart';
+
 // Image request policy + retry plumbing for comix-family sources
 // (keiyoushi Comix.kt `imageRequest`, 404 fallbacks, server-error retry).
 
@@ -37,16 +39,14 @@ class ComixImageHeaderInterceptor extends Interceptor {
   final String _baseUrlHost;
 
   @override
-  void onRequest(
-    RequestOptions options,
-    RequestInterceptorHandler handler,
-  ) {
+  void onRequest(RequestOptions options, RequestInterceptorHandler handler) {
     var path = options.path;
     if (path.contains('#')) {
       path = ComixImagePolicy.requestUrl(path);
       options.path = path;
     }
     options.headers.remove('Referer');
+    options.headers.remove('referer');
     if (ComixImagePolicy.shouldRemoveOrigin(
       options.uri.toString(),
       _baseUrlHost,
@@ -107,13 +107,25 @@ class ComixRetryInterceptor extends Interceptor {
       handler.next(err);
       return;
     }
+    // Never replay an alternate-host fallback attempt or clobber its `?r=`.
+    if (options.extra.containsKey(
+          ComixAltHostFallbackInterceptor.altHostIndexExtraKey,
+        ) ||
+        options.extra[ComixAltHostFallbackInterceptor
+                .altHostExhaustedExtraKey] ==
+            true) {
+      handler.next(err);
+      return;
+    }
     final attempts = (options.extra[_retryCountKey] as int?) ?? 0;
     try {
       if (status == 404 && options.extra[_fallbackDoneKey] != true) {
         for (final fallback in _fallbacks) {
           if (_isCancelled(options)) break;
-          final candidate =
-              options.uri.toString().replaceFirst(_fallbackPathRegex, fallback);
+          final candidate = options.uri.toString().replaceFirst(
+            _fallbackPathRegex,
+            fallback,
+          );
           if (candidate == options.uri.toString()) continue;
           final response = await _dio.fetch(
             options.copyWith(

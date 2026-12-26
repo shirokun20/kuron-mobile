@@ -10,8 +10,11 @@ import 'package:logger/logger.dart';
 import 'package:flutter/foundation.dart';
 
 import '../webview_proxy/webview_proxy_engine.dart';
+import 'comix_alt_host_fallback.dart';
 import 'comix_cipher.dart';
 import 'comix_dto.dart';
+import 'comix_mirror_discovery.dart';
+import 'comix_site_key.dart';
 
 // 3-tier hybrid source adapter for comix.to (keiyoushi Comix.kt exact
 // behavior, adapted to the GenericAdapter interface):
@@ -29,10 +32,13 @@ class ComixAdapter implements GenericAdapter {
     required this._dio,
     required this._engine,
     required this._logger,
-    this.defaultBaseUrl = 'https://comix.to',
+    this.defaultBaseUrl = 'https://comix.li',
     this.defaultSourceId = 'comix',
     this.originKind = 'comix',
     this.configuredDetailTimeoutSeconds,
+    this.refreshSiteKey,
+    this.mirrorDiscovery,
+    this.altHostFallback,
     Dio? directDio,
   }) : _directDio = directDio ?? _newDirectDio();
 
@@ -58,7 +64,45 @@ class ComixAdapter implements GenericAdapter {
 
   final Dio _directDio;
   final int? configuredDetailTimeoutSeconds;
+  final Future<ComixSiteKeyMaterial?> Function()? refreshSiteKey;
+  final ComixMirrorDiscovery? mirrorDiscovery;
+  final ComixAltHostFallbackInterceptor? altHostFallback;
   final Dio _dio;
+
+  /// Discovers active Comix mirror origins via the configured `comix.name`
+  /// hub discovery client (cached & bounded; returns fallback mirrors on
+  /// errors).
+  Future<List<String>> discoverMirrors({
+    CancelToken? cancelToken,
+    bool forceRefresh = false,
+  }) async {
+    final discovery = mirrorDiscovery;
+    if (discovery == null) return ComixMirrorDiscovery.fallbackMirrors;
+    return discovery.discover(
+      cancelToken: cancelToken,
+      forceRefresh: forceRefresh,
+    );
+  }
+
+  void _recordAltHosts(ChapterPagesResponse response) {
+    final interceptor = altHostFallback;
+    if (interceptor == null) return;
+    final meta = ComixAltHostMetadata(
+      altHosts: response.altHosts,
+      alt2: response.alt2,
+      altNode: response.altNode,
+    );
+    if (meta.candidateHosts().isEmpty) return;
+    final hosts = <String>{
+      if (response.baseUrl.isNotEmpty) response.baseUrl,
+      for (final item in response.items)
+        if (item.url.startsWith('http')) item.url,
+    };
+    for (final host in hosts) {
+      interceptor.recordAltHosts(host, meta);
+    }
+  }
+
   final WebViewProxyEngine _engine;
   final Logger _logger;
   final String defaultBaseUrl;
@@ -1632,7 +1676,7 @@ class ComixAdapter implements GenericAdapter {
     required String mangaId,
     CancelToken? cancelToken,
   }) async {
-    if (!_engine.hasCipher) return null;
+    if (!_engine.hasSiteKey && !_engine.hasCipher) return null;
     final out = <ComixChapter>[];
     var page = 1;
     while (page <= maxChapterPages) {
@@ -1642,6 +1686,8 @@ class ComixAdapter implements GenericAdapter {
           'limit': ['$_chapterPageLimit'],
           'order[number]': ['desc'],
           'page': ['$page'],
+          'v': ['0'],
+          'w': ['0'],
         },
         {'baseUrl': base},
         cancelToken: cancelToken,
@@ -1789,14 +1835,17 @@ class ComixAdapter implements GenericAdapter {
     if (numericId != null) {
       final pages = await getSigned<Map<String, dynamic>>(
         '/api/v1/chapters/$numericId',
-        const {},
+        const {
+          'v': ['0'],
+          'w': ['0'],
+        },
         rawConfig,
         cancelToken: cancelToken,
       );
       if (pages != null) {
-        return ChapterData(
-          images: buildPages(ChapterPagesResponse.fromJson(pages)),
-        );
+        final dto = ChapterPagesResponse.fromJson(pages);
+        _recordAltHosts(dto);
+        return ChapterData(images: buildPages(dto));
       }
     }
     // Tier 3 fallback needs the chapter path cached from fetchChapters.
@@ -1836,13 +1885,11 @@ class ComixAdapter implements GenericAdapter {
       ),
       cancelToken: cancelToken,
     );
-    return ChapterData(
-      images: buildPages(
-        ChapterPagesResponse.fromJson(
-          jsonDecode(payload) as Map<String, dynamic>,
-        ),
-      ),
+    final dto = ChapterPagesResponse.fromJson(
+      jsonDecode(payload) as Map<String, dynamic>,
     );
+    _recordAltHosts(dto);
+    return ChapterData(images: buildPages(dto));
   }
 
   /// Mangafire reader: boot `/title/{titleId}/chapter/{numericId}`, capture the
@@ -1966,9 +2013,13 @@ class ComixAdapter implements GenericAdapter {
     return ChapterData(images: urls);
   }
 
-  /// Builds reader image URLs with V3 / legacy-scramble markers
-  /// (Comix.kt `buildPages`).
-  static List<String> buildPages(ChapterPagesResponse response) {
+  /// Builds reader image URLs. Modern Comix responses emit direct URLs
+  /// (with `?v3` when `s == 1`). Pass [legacyFourthPageScramble] = `true` only
+  /// for legacy 4th-page byte-XOR compatibility.
+  static List<String> buildPages(
+    ChapterPagesResponse response, {
+    bool legacyFourthPageScramble = false,
+  }) {
     final base = response.baseUrl.endsWith('/')
         ? response.baseUrl.substring(0, response.baseUrl.length - 1)
         : response.baseUrl;
@@ -1979,7 +2030,8 @@ class ComixAdapter implements GenericAdapter {
           ? dto.url
           : '$base/${dto.url.replaceFirst(RegExp(r'^/+'), '')}';
       final isV3 = dto.s == 1 || full.contains('?v3');
-      final isLegacyScramble = !isV3 && (index + 1) % 4 == 0;
+      final isLegacyScramble =
+          legacyFourthPageScramble && !isV3 && (index + 1) % 4 == 0;
       if (isV3) {
         final uri = Uri.parse(full);
         if (uri.queryParameters.containsKey('v3')) {
@@ -2015,7 +2067,24 @@ class ComixAdapter implements GenericAdapter {
     final slug = contentId.startsWith('title/')
         ? contentId.substring('title/'.length)
         : contentId;
+    final mangaId = slug.split('-').first;
     try {
+      if (mangaId.isNotEmpty) {
+        final recommended = await getSigned<Map<String, dynamic>>(
+          '/api/v1/manga/$mangaId/recommended',
+          const {},
+          rawConfig,
+          cancelToken: cancelToken,
+        );
+        if (recommended != null) {
+          final parsed = SearchResponse.fromJson(recommended);
+          if (parsed.items.isNotEmpty) {
+            return parsed.items
+                .map((m) => _basicContent(m, rawConfig))
+                .toList();
+          }
+        }
+      }
       final response = await _dio.getUri(
         Uri.parse('$base/title/$slug'),
         cancelToken: cancelToken,
@@ -2041,6 +2110,8 @@ class ComixAdapter implements GenericAdapter {
       return SearchResponse.fromJson(related).items
           .map((m) => _basicContent(m, rawConfig))
           .toList();
+    } on WebViewChallengeException {
+      rethrow;
     } catch (e) {
       if (e is DioException && e.type == DioExceptionType.cancel) rethrow;
       return const [];
@@ -2056,14 +2127,74 @@ class ComixAdapter implements GenericAdapter {
 
   // ----------------------------------------------------------------- signed
 
-  /// Tier-1 signed GET. Returns null when no cipher is cached or the call
-  /// fails (resets the cipher on failure, like upstream).
+  static bool _isCloudflareChallengeHtml(String body) {
+    final lower = body.toLowerCase();
+    return lower.contains('cf-chl-') ||
+        lower.contains('cf-turnstile') ||
+        lower.contains('challenges.cloudflare.com') ||
+        lower.contains('just a moment') ||
+        lower.contains('attention required') ||
+        lower.contains('checking your browser');
+  }
+
+  static String? _findWafChallengePath(Response<dynamic> response) {
+    if (response.realUri.toString().contains('/@waf/challenge')) {
+      return response.realUri.path;
+    }
+    final location = response.headers.value('location');
+    if (location != null && location.contains('/@waf/challenge')) {
+      final parsed = Uri.tryParse(location);
+      return parsed?.path ?? '/@waf/challenge';
+    }
+    for (final redirect in response.redirects) {
+      if (redirect.location.toString().contains('/@waf/challenge')) {
+        return redirect.location.path;
+      }
+    }
+    return null;
+  }
+
+  static void _throwIfChallengePayload(
+    dynamic decoded, {
+    required String pageUrl,
+    required String userAgent,
+  }) {
+    if (decoded is! Map<String, dynamic>) return;
+    final error = decoded['error']?.toString();
+    final code = decoded['code']?.toString();
+    if (error == 'captcha_required' || code == 'captcha_required') {
+      throw WebViewChallengeException(
+        decoded['challenge_path']?.toString() ??
+            decoded['challengePath']?.toString() ??
+            '/@waf/challenge',
+        pageUrl: pageUrl,
+        userAgent: userAgent,
+      );
+    }
+  }
+
+  /// Tier-1 signed GET. Prefers [ComixSiteKey] (`x-enc: 3` + `X-Rt: 0`) with
+  /// legacy [ComixCipher] fallback. Raises [WebViewChallengeException]
+  /// immediately on `captcha_required`, `/@waf/challenge`, or 403 challenge
+  /// interstitials (never auto-solves). Retries at most once on
+  /// `key_retired` / `invalid_token`.
   Future<T?> getSigned<T>(
     String path,
     Map<String, List<String>> params,
     Map<String, dynamic> rawConfig, {
     CancelToken? cancelToken,
   }) async {
+    final initialSiteKey = _engine.siteKey;
+    if (initialSiteKey != null) {
+      return _getSignedWithSiteKey<T>(
+        initialSiteKey,
+        path,
+        params,
+        rawConfig,
+        cancelToken: cancelToken,
+      );
+    }
+
     final cipher = _engine.cipher;
     if (cipher == null) return null;
     try {
@@ -2076,19 +2207,164 @@ class ComixAdapter implements GenericAdapter {
           '_': cipher.sign(path, query),
         },
       );
-      final response = await _dio.getUri(uri, cancelToken: cancelToken);
-      final data = response.data is String
-          ? jsonDecode(response.data as String)
-          : response.data;
+      final response = await _dio.getUri(
+        uri,
+        cancelToken: cancelToken,
+        options: Options(
+          followRedirects: false,
+          validateStatus: (status) => status != null && status < 500,
+        ),
+      );
+      final wafPath = _findWafChallengePath(response);
+      if (wafPath != null) {
+        throw WebViewChallengeException(
+          wafPath,
+          pageUrl: uri.toString(),
+          userAgent: _userAgent(),
+        );
+      }
+      final rawData = response.data;
+      if ((response.statusCode ?? 200) == 403 &&
+          rawData is String &&
+          _isCloudflareChallengeHtml(rawData)) {
+        throw WebViewChallengeException(
+          '/@waf/challenge',
+          pageUrl: uri.toString(),
+          userAgent: _userAgent(),
+        );
+      }
+      final data = rawData is String ? jsonDecode(rawData) : rawData;
+      _throwIfChallengePayload(
+        data,
+        pageUrl: uri.toString(),
+        userAgent: _userAgent(),
+      );
+      if ((response.statusCode ?? 200) >= 400) return null;
       if (data is Map<String, dynamic> && data.containsKey('e')) {
         final decrypted = cipher.decrypt(data['e'] as String);
-        return jsonDecode(decrypted) as T;
+        final decoded = jsonDecode(decrypted);
+        _throwIfChallengePayload(
+          decoded,
+          pageUrl: uri.toString(),
+          userAgent: _userAgent(),
+        );
+        return decoded as T;
       }
       return data as T;
+    } on WebViewChallengeException {
+      rethrow;
     } catch (e) {
       if (e is DioException && e.type == DioExceptionType.cancel) rethrow;
-      _logger.w('comix: signed call failed, cipher reset: $e');
+      _logger.w('comix: signed call failed, cipher reset (${e.runtimeType})');
       _engine.resetCipher();
+      return null;
+    }
+  }
+
+  Future<T?> _getSignedWithSiteKey<T>(
+    ComixSiteKey activeKey,
+    String path,
+    Map<String, List<String>> params,
+    Map<String, dynamic> rawConfig, {
+    CancelToken? cancelToken,
+    bool hasRetried = false,
+  }) async {
+    final base = _baseUrl(rawConfig);
+    final entries = ComixSiteKey.canonicalEntries(params);
+    final uri = Uri.parse('$base$path').replace(
+      queryParameters: {
+        for (final e in entries) e.key: e.value,
+        '_': activeKey.sign(path, params),
+      },
+    );
+    try {
+      final response = await _dio.getUri<List<int>>(
+        uri,
+        cancelToken: cancelToken,
+        options: Options(
+          responseType: ResponseType.bytes,
+          followRedirects: false,
+          validateStatus: (status) => status != null && status < 500,
+          headers: {
+            'Accept': 'application/json',
+            'X-Requested-With': 'XMLHttpRequest',
+            'X-Rt': '0',
+          },
+        ),
+      );
+
+      final wafPath = _findWafChallengePath(response);
+      if (wafPath != null) {
+        throw WebViewChallengeException(
+          wafPath,
+          pageUrl: uri.toString(),
+          userAgent: _userAgent(),
+        );
+      }
+
+      if (activeKey.isStaleForBuildId(response.headers.value('x-build-id'))) {
+        _logger.i('comix: siteKey stale for newer x-build-id, resetting');
+        _engine.resetSiteKey();
+      }
+
+      final rawBytes = Uint8List.fromList(response.data ?? const <int>[]);
+      final encHeader = response.headers.value('x-enc')?.trim();
+      final decodedText = encHeader == '3'
+          ? activeKey.decryptXEnc3(rawBytes)
+          : utf8.decode(rawBytes, allowMalformed: true);
+
+      final statusCode = response.statusCode ?? 200;
+      if (statusCode == 403 && _isCloudflareChallengeHtml(decodedText)) {
+        throw WebViewChallengeException(
+          '/@waf/challenge',
+          pageUrl: uri.toString(),
+          userAgent: _userAgent(),
+        );
+      }
+
+      final dynamic decoded = decodedText.trim().isEmpty
+          ? null
+          : jsonDecode(decodedText);
+      _throwIfChallengePayload(
+        decoded,
+        pageUrl: uri.toString(),
+        userAgent: _userAgent(),
+      );
+      if (decoded is Map<String, dynamic>) {
+        final code = decoded['code']?.toString();
+        if (code == 'key_retired' || code == 'invalid_token') {
+          _engine.resetSiteKey();
+          if (hasRetried ||
+              refreshSiteKey == null ||
+              cancelToken?.isCancelled == true) {
+            return null;
+          }
+          final fresh = await refreshSiteKey!();
+          if (fresh == null || !fresh.isValid) return null;
+          _engine.setSiteKey(fresh);
+          return await _getSignedWithSiteKey<T>(
+            _engine.siteKey!,
+            path,
+            params,
+            rawConfig,
+            cancelToken: cancelToken,
+            hasRetried: true,
+          );
+        }
+      }
+
+      if (statusCode >= 400) return null;
+      return decoded as T?;
+    } on WebViewChallengeException {
+      rethrow;
+    } on FormatException {
+      // Never log FormatException.source — it can contain decrypted payloads.
+      _logger.w('comix: x-enc: 3 or JSON decode failed, resetting siteKey');
+      _engine.resetSiteKey();
+      return null;
+    } catch (e) {
+      if (e is DioException && e.type == DioExceptionType.cancel) rethrow;
+      _logger.w('comix: siteKey signed call failed (${e.runtimeType})');
       return null;
     }
   }

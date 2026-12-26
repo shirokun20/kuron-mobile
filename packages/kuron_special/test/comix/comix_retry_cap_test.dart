@@ -7,6 +7,7 @@ import 'dart:typed_data';
 
 import 'package:dio/dio.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:kuron_special/src/comix/comix_alt_host_fallback.dart';
 import 'package:kuron_special/src/comix/comix_network.dart';
 
 /// Counts outbound attempts and answers every one with [status].
@@ -70,10 +71,7 @@ void main() {
     );
 
     // 1 initial attempt + bounded retries (was 1 + 10).
-    expect(
-      adapter.calls,
-      1 + ComixRetryInterceptor.maxServerErrorAttempts,
-    );
+    expect(adapter.calls, 1 + ComixRetryInterceptor.maxServerErrorAttempts);
     expect(ComixRetryInterceptor.maxServerErrorAttempts, lessThanOrEqualTo(3));
   });
 
@@ -109,6 +107,23 @@ void main() {
 
     // Exactly the initial attempt: the 500 that arrived with a cancelled
     // token must not schedule retry delays or refetches.
+    expect(adapter.calls, 1);
+  });
+
+  test('skips retry when alternate-host fallback is active', () async {
+    final adapter = _CountingAdapter(502);
+    final dio = _dioWith(adapter);
+
+    await expectLater(
+      dio.get(
+        'https://cdn2.example/i/1.jpg?r=1',
+        options: Options(
+          extra: {ComixAltHostFallbackInterceptor.altHostIndexExtraKey: 1},
+        ),
+      ),
+      throwsA(isA<DioException>()),
+    );
+
     expect(adapter.calls, 1);
   });
 }

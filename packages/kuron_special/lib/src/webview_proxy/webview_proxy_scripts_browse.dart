@@ -14,6 +14,47 @@ String buildBootstrapScript({
     '''
 (function () {
     const captures = window.__comixCipherCaptures = [];
+    const keyHolders = window.__comixKeyHolders = new Set();
+    const originalDefineProperty = Object.defineProperty;
+    Object.defineProperty = new Proxy(originalDefineProperty, {
+        apply(define, self, args) {
+            const holder = Reflect.apply(define, self, args);
+            try {
+                if (holder && typeof holder === 'object') keyHolders.add(holder);
+            } catch (e) {}
+            return holder;
+        },
+    });
+    const findSiteKey = () => {
+        for (const holder of keyHolders) {
+            let names = [];
+            try {
+                names = Object.getOwnPropertyNames(holder);
+            } catch (e) {
+                continue;
+            }
+            for (const name of names) {
+                try {
+                    const value = holder[name];
+                    if (
+                        !value ||
+                        typeof value !== 'object' ||
+                        typeof value.kid !== 'string' ||
+                        typeof value.material !== 'function'
+                    ) {
+                        continue;
+                    }
+                    const material = value.material();
+                    if (material && material.length === 1088) {
+                        return { kid: value.kid, material: Array.from(material) };
+                    }
+                } catch (e) {
+                    continue;
+                }
+            }
+        }
+        return null;
+    };
     const originalAtob = window.atob.bind(window);
     window.atob = function (value) {
         const decoded = originalAtob(value);
@@ -31,7 +72,8 @@ String buildBootstrapScript({
         const material = sboxes.length === 3 && keys.length === 3
             ? { sboxes, keys }
             : null;
-        window.$bridgeName.post(JSON.stringify({ payload, material }));
+        const siteKey = findSiteKey();
+        window.$bridgeName.post(JSON.stringify({ payload, material, siteKey }));
     };
     window.$rejectName = function (error) {
         window.$errorBridgeName.post(String(error && error.message || error));

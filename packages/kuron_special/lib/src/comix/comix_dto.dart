@@ -592,10 +592,19 @@ class ComixChapter {
 }
 
 class ChapterPagesResponse {
-  const ChapterPagesResponse(this.baseUrl, this.items);
+  const ChapterPagesResponse(
+    this.baseUrl,
+    this.items, {
+    this.altHosts = const [],
+    this.alt2,
+    this.altNode,
+  });
 
   final String baseUrl;
   final List<ChapterPageDto> items;
+  final List<String> altHosts;
+  final String? alt2;
+  final String? altNode;
 
   factory ChapterPagesResponse.fromJson(Map<String, dynamic> json) {
     if (json['pi'] is List) {
@@ -611,7 +620,13 @@ class ChapterPagesResponse {
           )
           .where((e) => e.url.isNotEmpty)
           .toList();
-      return ChapterPagesResponse('', items);
+      return ChapterPagesResponse(
+        '',
+        items,
+        altHosts: _parseAltHosts(json['alt']),
+        alt2: _nonEmptyString(json['alt2']),
+        altNode: _nonEmptyString(json['alt_node'] ?? json['altNode']),
+      );
     }
 
     final Map<String, dynamic> pages;
@@ -655,8 +670,31 @@ class ChapterPagesResponse {
           _firstUrlString(pages, baseUrlLike: true) ??
           '',
       pageMaps.map((e) => ChapterPageDto.fromJson(e)).toList(),
+      altHosts: _parseAltHosts(pages['alt'] ?? json['alt']),
+      alt2: _nonEmptyString(pages['alt2'] ?? json['alt2']),
+      altNode: _nonEmptyString(
+        pages['alt_node'] ??
+            pages['altNode'] ??
+            json['alt_node'] ??
+            json['altNode'],
+      ),
     );
   }
+}
+
+List<String> _parseAltHosts(Object? raw) {
+  if (raw is! List) return const [];
+  return raw
+      .whereType<String>()
+      .map((e) => e.trim())
+      .where((e) => e.isNotEmpty)
+      .toList();
+}
+
+String? _nonEmptyString(Object? raw) {
+  if (raw is! String) return null;
+  final trimmed = raw.trim();
+  return trimmed.isEmpty ? null : trimmed;
 }
 
 class ChapterPageDto {

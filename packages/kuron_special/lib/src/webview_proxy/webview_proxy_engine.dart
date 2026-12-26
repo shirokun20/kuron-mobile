@@ -8,6 +8,7 @@ import 'package:kuron_native/kuron_native.dart';
 import 'package:logger/logger.dart';
 
 import '../comix/comix_cipher.dart';
+import '../comix/comix_site_key.dart';
 
 part 'webview_proxy_scripts_browse.dart';
 part 'webview_proxy_scripts_reader.dart';
@@ -428,11 +429,113 @@ class WebViewProxyEngine {
   final Logger _logger;
 
   ComixCipher? _cipher;
+  ComixSiteKey? _siteKey;
 
   ComixCipher? get cipher => _cipher;
   bool get hasCipher => _cipher != null;
 
+  ComixSiteKey? get siteKey => _siteKey;
+  bool get hasSiteKey => _siteKey != null;
+
   void resetCipher() => _cipher = null;
+  void resetSiteKey() => _siteKey = null;
+
+  void setSiteKey(ComixSiteKeyMaterial material) {
+    _siteKey = ComixSiteKey(material);
+  }
+
+  /// Extracts a 1088-byte `SiteKey` from a `secure-*.js` module source in a
+  /// short-lived WebView matching Keiyoushi `SecureKey.read()` (pure property
+  /// observer; zero Turnstile/CAPTCHA interaction). Returns null on timeout
+  /// or when no key is found.
+  Future<ComixSiteKeyMaterial?> readSiteKey({
+    required String baseUrl,
+    required String scriptSource,
+    String? buildId,
+    required String userAgent,
+    CancelToken? cancelToken,
+    Duration timeout = const Duration(seconds: 20),
+  }) async {
+    if (cancelToken?.isCancelled == true) {
+      throw DioException.requestCancelled(
+        requestOptions: RequestOptions(path: baseUrl),
+        reason: cancelToken?.cancelError,
+      );
+    }
+    final bridgeName = _randomBridgeName();
+    final errorBridgeName = _randomBridgeName();
+    final passPayloadName = _randomBridgeName();
+    final rejectName = _randomBridgeName();
+    final captureScript =
+        '''
+(() => {
+    const holders = window.__comixKeyHolders;
+    if (!holders) return;
+    for (const holder of holders) {
+        let names = [];
+        try { names = Object.getOwnPropertyNames(holder); } catch (e) { continue; }
+        for (const name of names) {
+            try {
+                const value = holder[name];
+                if (!value || typeof value !== 'object' || typeof value.kid !== 'string' || typeof value.material !== 'function') continue;
+                const material = value.material();
+                if (material && material.length === 1088) {
+                    window.$passPayloadName(JSON.stringify({ kid: value.kid, material: Array.from(material) }));
+                    return;
+                }
+            } catch (e) { continue; }
+        }
+    }
+})();
+''';
+    final bootstrap = buildBootstrapScript(
+      bridgeName: bridgeName,
+      errorBridgeName: errorBridgeName,
+      passPayloadName: passPayloadName,
+      rejectName: rejectName,
+      initializationScript: captureScript,
+    );
+    try {
+      final raw = await _native
+          .runProxyWebView(
+            pageUrl: baseUrl,
+            html: '<script type="module">$scriptSource</script>',
+            userAgent: userAgent,
+            allowedHosts: allowedHosts,
+            bridgeName: bridgeName,
+            errorBridgeName: errorBridgeName,
+            bootstrapScript: bootstrap,
+            captureScript: captureScript,
+            pollIntervalMs: scriptRetryIntervalMs,
+            extendDeadlineOnApiTraffic: false,
+          )
+          .timeout(timeout);
+      final envelope = jsonDecode(raw) as Map<String, dynamic>;
+      final rawKey =
+          envelope['siteKey'] ??
+          envelope['site_key'] ??
+          (envelope['payload'] is String
+              ? jsonDecode(envelope['payload'] as String)
+              : null);
+      if (rawKey is! Map<String, dynamic>) return null;
+      final material = ComixSiteKeyMaterial.fromJson({
+        ...rawKey,
+        'buildId': ?buildId,
+      });
+      if (!material.isValid) return null;
+      setSiteKey(material);
+      return material;
+    } on TimeoutException {
+      _logger.w('comix: siteKey extraction timed out');
+      return null;
+    } on PlatformException {
+      return null;
+    } catch (e) {
+      if (e is DioException && e.type == DioExceptionType.cancel) rethrow;
+      _logger.w('comix: siteKey extraction failed (${e.runtimeType})');
+      return null;
+    }
+  }
 
   /// Reads the native WebView cookie jar for [url] (same store the
   /// proxied pages run in). Lets direct Dio calls ride the captured
@@ -549,9 +652,16 @@ class WebViewProxyEngine {
       rethrow;
     }
 
-    final capture = WebViewCapture.fromJson(
-      jsonDecode(raw) as Map<String, dynamic>,
-    );
+    final decodedCapture = jsonDecode(raw) as Map<String, dynamic>;
+    final rawSiteKey = decodedCapture['siteKey'] ?? decodedCapture['site_key'];
+    if (rawSiteKey is Map<String, dynamic>) {
+      final siteKeyMaterial = ComixSiteKeyMaterial.fromJson(rawSiteKey);
+      if (siteKeyMaterial.isValid) {
+        setSiteKey(siteKeyMaterial);
+        _logger.i('comix: siteKey material captured, Tier-1 unlocked');
+      }
+    }
+    final capture = WebViewCapture.fromJson(decodedCapture);
     final material = capture.material;
     if (material != null && material.isValid) {
       _cipher = ComixCipher(material);

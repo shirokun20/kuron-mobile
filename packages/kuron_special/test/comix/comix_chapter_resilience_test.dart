@@ -6,6 +6,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:kuron_special/src/comix/comix_adapter.dart';
 import 'package:kuron_special/src/comix/comix_dto.dart';
+import 'package:kuron_special/src/comix/comix_site_key.dart';
 import 'package:kuron_special/src/webview_proxy/webview_proxy_engine.dart';
 import 'package:logger/logger.dart';
 
@@ -67,10 +68,10 @@ void main() {
     arguments = {};
     TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
         .setMockMethodCallHandler(channel, (call) async {
-      expect(call.method, 'runProxyWebView');
-      arguments = Map<String, dynamic>.from(call.arguments as Map);
-      return jsonEncode({'payload': jsonEncode(payload), 'material': null});
-    });
+          expect(call.method, 'runProxyWebView');
+          arguments = Map<String, dynamic>.from(call.arguments as Map);
+          return jsonEncode({'payload': jsonEncode(payload), 'material': null});
+        });
   });
 
   tearDown(() {
@@ -79,14 +80,14 @@ void main() {
   });
 
   ComixAdapter comixAdapter(_TitleClient client) => ComixAdapter(
-        dio: Dio()..httpClientAdapter = client,
-        engine: WebViewProxyEngine(
-          sourceHost: 'comix.to',
-          allowedHosts: comixAllowedHosts,
-          logger: Logger(level: Level.off),
-        ),
-        logger: Logger(level: Level.off),
-      );
+    dio: Dio()..httpClientAdapter = client,
+    engine: WebViewProxyEngine(
+      sourceHost: 'comix.to',
+      allowedHosts: comixAllowedHosts,
+      logger: Logger(level: Level.off),
+    ),
+    logger: Logger(level: Level.off),
+  );
 
   test('chapter script never matches on names or fn source', () {
     final script = buildChapterListScript(
@@ -183,48 +184,44 @@ void main() {
       },
     });
     expect(response.baseUrl, 'https://img.example/x/');
-    expect(
-      response.items.map((e) => e.url).toList(),
-      ['https://img.example/x/1.webp', 'https://img.example/x/2.webp'],
-    );
+    expect(response.items.map((e) => e.url).toList(), [
+      'https://img.example/x/1.webp',
+      'https://img.example/x/2.webp',
+    ]);
   });
 
-  test('fetchChapters keeps SPA bootable and normalizes rotated items',
-      () async {
-    payload = [
-      {
-        'zz': 991122,
-        'qq': 12.0,
-        'ww': 'A New Dawn',
-        'ee': '/title/n93ny-the-crown/991122-chapter-12',
-        'tt': '3 days ago',
-      },
-      {
-        'zz': 991100,
-        'qq': 11.0,
-        'ww': 'Old Wounds',
-        'ee': '/title/n93ny-the-crown/991100-chapter-11',
-        'tt': '10 days ago',
-      },
-    ];
-    final chapters =
-        await comixAdapter(_TitleClient(_titleHtml)).fetchChapters(
-      'n93ny-the-crown',
-      config,
-    );
-    // The title HTML handed to the WebView still boots the SPA (the
-    // capture script needs its signed requests + atob cipher material).
-    expect(arguments['html'], contains('/dist/main-abc123.js'));
-    expect(
-      (arguments['captureScript'] as String),
-      contains('/manga/'),
-    );
-    expect(chapters, hasLength(2));
-    expect(chapters[0].id, '991122:n93ny-the-crown');
-    expect(chapters[0].title, 'Chapter 12: A New Dawn');
-    expect(chapters[1].id, '991100:n93ny-the-crown');
-    expect(chapters[1].uploadDate, isNotNull);
-  });
+  test(
+    'fetchChapters keeps SPA bootable and normalizes rotated items',
+    () async {
+      payload = [
+        {
+          'zz': 991122,
+          'qq': 12.0,
+          'ww': 'A New Dawn',
+          'ee': '/title/n93ny-the-crown/991122-chapter-12',
+          'tt': '3 days ago',
+        },
+        {
+          'zz': 991100,
+          'qq': 11.0,
+          'ww': 'Old Wounds',
+          'ee': '/title/n93ny-the-crown/991100-chapter-11',
+          'tt': '10 days ago',
+        },
+      ];
+      final chapters = await comixAdapter(_TitleClient(_titleHtml))
+          .fetchChapters('n93ny-the-crown', config);
+      // The title HTML handed to the WebView still boots the SPA (the
+      // capture script needs its signed requests + atob cipher material).
+      expect(arguments['html'], contains('/dist/main-abc123.js'));
+      expect((arguments['captureScript'] as String), contains('/manga/'));
+      expect(chapters, hasLength(2));
+      expect(chapters[0].id, '991122:n93ny-the-crown');
+      expect(chapters[0].title, 'Chapter 12: A New Dawn');
+      expect(chapters[1].id, '991100:n93ny-the-crown');
+      expect(chapters[1].uploadDate, isNotNull);
+    },
+  );
 
   test('page probe is arity-first batched without 8s stalls', () {
     final script = buildPageListScript(
@@ -252,8 +249,7 @@ void main() {
   // browser globals: an unrelated chapters-shaped parse BEFORE any
   // encrypted response must not win, then an encrypted chapters fetch
   // followed by the decrypted re-parse must deliver the items.
-  test('encrypted fetch arms gated JSON.parse capture (node e2e)',
-      () async {
+  test('encrypted fetch arms gated JSON.parse capture (node e2e)', () async {
     final script = buildChapterListScript(
       passPayloadName: 'passC',
       rejectName: 'rejectD',
@@ -267,14 +263,15 @@ void main() {
         ..writeAsStringSync(script);
       final harnessFile = File('${dir.path}/harness.js')
         ..writeAsStringSync(_nodeHarness);
-      final result = await Process.run(
-        'node',
-        [harnessFile.path, scriptFile.path],
-      ).timeout(const Duration(seconds: 60));
+      final result = await Process.run('node', [
+        harnessFile.path,
+        scriptFile.path,
+      ]).timeout(const Duration(seconds: 60));
       expect(
         result.stdout,
         contains('E2E_PASS'),
-        reason: 'exit=${result.exitCode}\nstdout:\n${result.stdout}\n'
+        reason:
+            'exit=${result.exitCode}\nstdout:\n${result.stdout}\n'
             'stderr:\n${result.stderr}',
       );
       expect(result.exitCode, 0);
@@ -290,36 +287,39 @@ void main() {
   // dynamic import intercepted to a fake 46-export module: only the export
   // that fires `/chapters` AND returns chapter items may win, and manga
   // objects must never count as chapters.
-  test('probe ignores rec exports, selects chapters firer (node e2e)',
-      () async {
-    final script = buildChapterListScript(
-      passPayloadName: 'passC',
-      rejectName: 'rejectD',
-      mangaIdJson: jsonEncode('7gjzm'),
-      mainScriptUrlJson: jsonEncode('https://comix.to/dist/main-x.js'),
-      latestChapterId: null,
-    );
-    final dir = await Directory.systemTemp.createTemp('comix_probe_');
-    try {
-      final scriptFile = File('${dir.path}/capture.js')
-        ..writeAsStringSync(script);
-      final harnessFile = File('${dir.path}/probe.js')
-        ..writeAsStringSync(nodeProbeHarness);
-      final result = await Process.run(
-        'node',
-        [harnessFile.path, scriptFile.path],
-      ).timeout(const Duration(seconds: 120));
-      expect(
-        result.stdout,
-        contains('PROBE_PASS'),
-        reason: 'exit=${result.exitCode}\nstdout:\n${result.stdout}\n'
-            'stderr:\n${result.stderr}',
+  test(
+    'probe ignores rec exports, selects chapters firer (node e2e)',
+    () async {
+      final script = buildChapterListScript(
+        passPayloadName: 'passC',
+        rejectName: 'rejectD',
+        mangaIdJson: jsonEncode('7gjzm'),
+        mainScriptUrlJson: jsonEncode('https://comix.to/dist/main-x.js'),
+        latestChapterId: null,
       );
-      expect(result.exitCode, 0);
-    } finally {
-      await dir.delete(recursive: true);
-    }
-  });
+      final dir = await Directory.systemTemp.createTemp('comix_probe_');
+      try {
+        final scriptFile = File('${dir.path}/capture.js')
+          ..writeAsStringSync(script);
+        final harnessFile = File('${dir.path}/probe.js')
+          ..writeAsStringSync(nodeProbeHarness);
+        final result = await Process.run('node', [
+          harnessFile.path,
+          scriptFile.path,
+        ]).timeout(const Duration(seconds: 120));
+        expect(
+          result.stdout,
+          contains('PROBE_PASS'),
+          reason:
+              'exit=${result.exitCode}\nstdout:\n${result.stdout}\n'
+              'stderr:\n${result.stderr}',
+        );
+        expect(result.exitCode, 0);
+      } finally {
+        await dir.delete(recursive: true);
+      }
+    },
+  );
 
   // Live-device observation: page-1 chapters are SSR-rendered in
   // `.mchap-list .mchap-item`, so no API call is needed — scrape the DOM
@@ -338,14 +338,15 @@ void main() {
         ..writeAsStringSync(script);
       final harnessFile = File('${dir.path}/domch.js')
         ..writeAsStringSync(nodeDomChapterHarness);
-      final result = await Process.run(
-        'node',
-        [harnessFile.path, scriptFile.path],
-      ).timeout(const Duration(seconds: 60));
+      final result = await Process.run('node', [
+        harnessFile.path,
+        scriptFile.path,
+      ]).timeout(const Duration(seconds: 60));
       expect(
         result.stdout,
         contains('DOMCH_PASS'),
-        reason: 'exit=${result.exitCode}\nstdout:\n${result.stdout}\n'
+        reason:
+            'exit=${result.exitCode}\nstdout:\n${result.stdout}\n'
             'stderr:\n${result.stderr}',
       );
       expect(result.exitCode, 0);
@@ -369,17 +370,18 @@ void main() {
         ..writeAsStringSync(script);
       final harnessFile = File('${dir.path}/dompg.js')
         ..writeAsStringSync(nodeDomPagesHarness);
-      final result = await Process.run(
-        'node',
-        [harnessFile.path, scriptFile.path],
-      ).timeout(const Duration(seconds: 60));
+      final result = await Process.run('node', [
+        harnessFile.path,
+        scriptFile.path,
+      ]).timeout(const Duration(seconds: 60));
       expect(
         result.stdout,
         contains('DOMPG_PASS'),
-        reason: 'exit=${result.exitCode}\nstdout:\n${result.stdout}\n'
+        reason:
+            'exit=${result.exitCode}\nstdout:\n${result.stdout}\n'
             'stderr:\n${result.stderr}',
       );
-    expect(result.exitCode, 0);
+      expect(result.exitCode, 0);
     } finally {
       await dir.delete(recursive: true);
     }
@@ -401,14 +403,15 @@ void main() {
         ..writeAsStringSync(script);
       final harnessFile = File('${dir.path}/pgempty.js')
         ..writeAsStringSync(nodeEmptyPagesHarness);
-      final result = await Process.run(
-        'node',
-        [harnessFile.path, scriptFile.path],
-      ).timeout(const Duration(seconds: 60));
+      final result = await Process.run('node', [
+        harnessFile.path,
+        scriptFile.path,
+      ]).timeout(const Duration(seconds: 60));
       expect(
         result.stdout,
         contains('PGEMPTY_PASS'),
-        reason: 'exit=${result.exitCode}\nstdout:\n${result.stdout}\n'
+        reason:
+            'exit=${result.exitCode}\nstdout:\n${result.stdout}\n'
             'stderr:\n${result.stderr}',
       );
       expect(result.exitCode, 0);
@@ -467,36 +470,441 @@ void main() {
   // `HTTP 403 {"error":"captcha_required","challenge":"/@waf/challenge"}`
   // while the SSR `.mchap-list` is absent. The script must reject
   // immediately with `CAPTCHA_REQUIRED:<path>` instead of waiting 30s.
-  test('403 captcha_required rejects fast with challenge path (node e2e)',
-      () async {
-    final script = buildChapterListScript(
-      passPayloadName: 'passC',
-      rejectName: 'rejectD',
-      mangaIdJson: jsonEncode('nnl80'),
-      mainScriptUrlJson: jsonEncode(''),
-      latestChapterId: null,
-    );
-    final dir = await Directory.systemTemp.createTemp('comix_waf_');
-    try {
-      final scriptFile = File('${dir.path}/capture.js')
-        ..writeAsStringSync(script);
-      final harnessFile = File('${dir.path}/waf.js')
-        ..writeAsStringSync(nodeWafHarness);
-      final result = await Process.run(
-        'node',
-        [harnessFile.path, scriptFile.path],
-      ).timeout(const Duration(seconds: 60));
-      expect(
-        result.stdout,
-        contains('WAF_PASS'),
-        reason: 'exit=${result.exitCode}\nstdout:\n${result.stdout}\n'
-            'stderr:\n${result.stderr}',
+  test(
+    '403 captcha_required rejects fast with challenge path (node e2e)',
+    () async {
+      final script = buildChapterListScript(
+        passPayloadName: 'passC',
+        rejectName: 'rejectD',
+        mangaIdJson: jsonEncode('nnl80'),
+        mainScriptUrlJson: jsonEncode(''),
+        latestChapterId: null,
       );
-      expect(result.exitCode, 0);
-    } finally {
-      await dir.delete(recursive: true);
+      final dir = await Directory.systemTemp.createTemp('comix_waf_');
+      try {
+        final scriptFile = File('${dir.path}/capture.js')
+          ..writeAsStringSync(script);
+        final harnessFile = File('${dir.path}/waf.js')
+          ..writeAsStringSync(nodeWafHarness);
+        final result = await Process.run('node', [
+          harnessFile.path,
+          scriptFile.path,
+        ]).timeout(const Duration(seconds: 60));
+        expect(
+          result.stdout,
+          contains('WAF_PASS'),
+          reason:
+              'exit=${result.exitCode}\nstdout:\n${result.stdout}\n'
+              'stderr:\n${result.stderr}',
+        );
+        expect(result.exitCode, 0);
+      } finally {
+        await dir.delete(recursive: true);
+      }
+    },
+  );
+
+  group('Phase A Comix SiteKey integration', () {
+    ComixSiteKeyMaterial testKeyMaterial({
+      String kid = 'k1',
+      int seed = 1,
+      String? buildId = '10',
+    }) {
+      final bytes = Uint8List(ComixSiteKeyMaterial.expectedMaterialLength);
+      for (var i = 0; i < bytes.length; i++) {
+        bytes[i] = (i * 29 + seed * 13) & 0xff;
+      }
+      return ComixSiteKeyMaterial(kid: kid, material: bytes, buildId: buildId);
     }
+
+    Uint8List encodeXEnc3(
+      String jsonPayload,
+      ComixSiteKeyMaterial mat, {
+      int offset = 42,
+    }) {
+      final mask = mat.material.sublist(64);
+      final rawDeflate = Uint8List.fromList(
+        ZLibCodec(raw: true).encode(utf8.encode(jsonPayload)),
+      );
+      final out = Uint8List(2 + rawDeflate.length);
+      out[0] = (offset >> 8) & 0xff;
+      out[1] = offset & 0xff;
+      final start = offset % 1024;
+      for (var i = 0; i < rawDeflate.length; i++) {
+        out[2 + i] = rawDeflate[i] ^ mask[(start + i) % 1024];
+      }
+      return out;
+    }
+
+    test('sends X-Rt: 0, Accept, X-Requested-With, and _=<kid>~<sig> and decodes x-enc: 3', () async {
+      final mat = testKeyMaterial(kid: 'kidA', seed: 5);
+      final seen = <RequestOptions>[];
+      final dio = Dio()
+        ..httpClientAdapter = _CallbackAdapter((options) async {
+          seen.add(options);
+          final body = encodeXEnc3(
+            jsonEncode({
+              'result': {
+                'items': [
+                  {'hid': 'h1', 'title': 'Decoded Title'},
+                ],
+                'meta': {'page': 1, 'lastPage': 1},
+              },
+            }),
+            mat,
+          );
+          return ResponseBody.fromBytes(
+            body,
+            200,
+            headers: {
+              'x-enc': ['3'],
+              'content-type': ['application/octet-stream'],
+            },
+          );
+        });
+      final engine = WebViewProxyEngine(
+        sourceHost: 'comix.li',
+        allowedHosts: comixAllowedHosts,
+        logger: Logger(level: Level.off),
+      )..setSiteKey(mat);
+      final adapter = ComixAdapter(
+        dio: dio,
+        engine: engine,
+        logger: Logger(level: Level.off),
+      );
+
+      final result = await adapter.getSigned<Map<String, dynamic>>(
+        '/api/v1/manga',
+        {
+          'page': ['1'],
+        },
+        const {'baseUrl': 'https://comix.li'},
+      );
+
+      expect(result, isNotNull);
+      final parsed = SearchResponse.fromJson(result!);
+      expect(parsed.items.single.title, 'Decoded Title');
+      expect(seen, hasLength(1));
+      expect(seen.single.headers['X-Rt'], '0');
+      expect(seen.single.headers['Accept'], 'application/json');
+      expect(seen.single.headers['X-Requested-With'], 'XMLHttpRequest');
+      expect(
+        seen.single.uri.queryParameters['_'],
+        matches(RegExp(r'^kidA~[A-Za-z0-9\-_]{16}$')),
+      );
+    });
+
+    test('passes v=0&w=0 on chapters and chapter-images endpoints', () async {
+      final mat = testKeyMaterial(kid: 'kidB', seed: 2);
+      final seen = <Uri>[];
+      final dio = Dio()
+        ..httpClientAdapter = _CallbackAdapter((options) async {
+          seen.add(options.uri);
+          if (options.uri.path.endsWith('/chapters')) {
+            return ResponseBody.fromString(
+              jsonEncode({
+                'result': {
+                  'items': [
+                    {'id': 123, 'number': 1, 'name': 'Ch 1'},
+                  ],
+                  'meta': {'page': 1, 'lastPage': 1},
+                },
+              }),
+              200,
+            );
+          }
+          return ResponseBody.fromString(
+            jsonEncode({
+              'result': {
+                'pages': {
+                  'baseUrl': 'https://cdn.example/',
+                  'items': [
+                    {'url': 'p1.webp', 's': 0},
+                  ],
+                },
+              },
+            }),
+            200,
+          );
+        });
+      final engine = WebViewProxyEngine(
+        sourceHost: 'comix.li',
+        allowedHosts: comixAllowedHosts,
+        logger: Logger(level: Level.off),
+      )..setSiteKey(mat);
+      final adapter = ComixAdapter(
+        dio: dio,
+        engine: engine,
+        logger: Logger(level: Level.off),
+      );
+
+      await adapter.fetchChapters('abc-slug', const {
+        'baseUrl': 'https://comix.li',
+      });
+      await adapter.fetchChapterImages('123:abc-slug', const {
+        'baseUrl': 'https://comix.li',
+      });
+
+      expect(seen, hasLength(2));
+      for (final uri in seen) {
+        expect(uri.queryParameters['v'], '0');
+        expect(uri.queryParameters['w'], '0');
+      }
+    });
+
+    test('key_retired invalidates siteKey and retries EXACTLY ONCE', () async {
+      var calls = 0;
+      var refreshes = 0;
+      final dio = Dio()
+        ..httpClientAdapter = _CallbackAdapter((_) async {
+          calls++;
+          return ResponseBody.fromString(
+            jsonEncode({'code': 'key_retired'}),
+            403,
+          );
+        });
+      final engine = WebViewProxyEngine(
+        sourceHost: 'comix.li',
+        allowedHosts: comixAllowedHosts,
+        logger: Logger(level: Level.off),
+      )..setSiteKey(testKeyMaterial(kid: 'old'));
+      final adapter = ComixAdapter(
+        dio: dio,
+        engine: engine,
+        logger: Logger(level: Level.off),
+        refreshSiteKey: () async {
+          refreshes++;
+          return testKeyMaterial(kid: 'fresh', seed: 9);
+        },
+      );
+
+      final result = await adapter.getSigned<Map<String, dynamic>>(
+        '/api/v1/manga',
+        const {},
+        const {'baseUrl': 'https://comix.li'},
+      );
+
+      expect(result, isNull);
+      expect(refreshes, 1);
+      expect(calls, 2);
+      expect(engine.hasSiteKey, isFalse);
+    });
+
+    test('captcha_required throws WebViewChallengeException immediately (0 retries)', () async {
+      var calls = 0;
+      var refreshes = 0;
+      final dio = Dio()
+        ..httpClientAdapter = _CallbackAdapter((_) async {
+          calls++;
+          return ResponseBody.fromString(
+            jsonEncode({
+              'error': 'captcha_required',
+              'challenge_path': '/@waf/challenge',
+            }),
+            403,
+          );
+        });
+      final engine = WebViewProxyEngine(
+        sourceHost: 'comix.li',
+        allowedHosts: comixAllowedHosts,
+        logger: Logger(level: Level.off),
+      )..setSiteKey(testKeyMaterial());
+      final adapter = ComixAdapter(
+        dio: dio,
+        engine: engine,
+        logger: Logger(level: Level.off),
+        refreshSiteKey: () async {
+          refreshes++;
+          return testKeyMaterial(kid: 'never');
+        },
+      );
+
+      await expectLater(
+        adapter.getSigned<Map<String, dynamic>>(
+          '/api/v1/manga',
+          const {},
+          const {'baseUrl': 'https://comix.li'},
+        ),
+        throwsA(isA<WebViewChallengeException>()),
+      );
+      expect(calls, 1);
+      expect(refreshes, 0);
+    });
+
+    test('403 Cloudflare HTML interstitial throws WebViewChallengeException immediately', () async {
+      var calls = 0;
+      final dio = Dio()
+        ..httpClientAdapter = _CallbackAdapter((_) async {
+          calls++;
+          return ResponseBody.fromString(
+            '<html><title>Just a moment...</title><div class="cf-turnstile"></div></html>',
+            403,
+            headers: {
+              'content-type': ['text/html'],
+            },
+          );
+        });
+      final engine = WebViewProxyEngine(
+        sourceHost: 'comix.li',
+        allowedHosts: comixAllowedHosts,
+        logger: Logger(level: Level.off),
+      )..setSiteKey(testKeyMaterial());
+      final adapter = ComixAdapter(
+        dio: dio,
+        engine: engine,
+        logger: Logger(level: Level.off),
+      );
+
+      await expectLater(
+        adapter.getSigned<Map<String, dynamic>>(
+          '/api/v1/manga',
+          const {},
+          const {'baseUrl': 'https://comix.li'},
+        ),
+        throwsA(isA<WebViewChallengeException>()),
+      );
+      expect(calls, 1);
+    });
+
+    test(
+      'resets siteKey when x-build-id response header is newer (base-36)',
+      () async {
+        final dio = Dio()
+          ..httpClientAdapter = _CallbackAdapter(
+            (_) async => ResponseBody.fromString(
+              jsonEncode({
+                'result': {'items': []},
+              }),
+              200,
+              headers: {
+                'x-build-id': ['11'],
+              },
+            ),
+          );
+        final engine = WebViewProxyEngine(
+          sourceHost: 'comix.li',
+          allowedHosts: comixAllowedHosts,
+          logger: Logger(level: Level.off),
+        )..setSiteKey(testKeyMaterial(buildId: '10'));
+        final adapter = ComixAdapter(
+          dio: dio,
+          engine: engine,
+          logger: Logger(level: Level.off),
+        );
+
+        await adapter.getSigned<Map<String, dynamic>>(
+          '/api/v1/manga',
+          const {},
+          const {'baseUrl': 'https://comix.li'},
+        );
+        expect(engine.hasSiteKey, isFalse);
+      },
+    );
+
+    test('fetchRelated queries /api/v1/manga/{hid}/recommended before SSR fallback', () async {
+      final seen = <Uri>[];
+      final dio = Dio()
+        ..httpClientAdapter = _CallbackAdapter((options) async {
+          seen.add(options.uri);
+          return ResponseBody.fromString(
+            jsonEncode({
+              'result': {
+                'items': [
+                  {'hid': 'rel1', 'title': 'Related Manga'},
+                ],
+                'meta': {'page': 1, 'lastPage': 1},
+              },
+            }),
+            200,
+          );
+        });
+      final engine = WebViewProxyEngine(
+        sourceHost: 'comix.li',
+        allowedHosts: comixAllowedHosts,
+        logger: Logger(level: Level.off),
+      )..setSiteKey(testKeyMaterial());
+      final adapter = ComixAdapter(
+        dio: dio,
+        engine: engine,
+        logger: Logger(level: Level.off),
+      );
+
+      final related = await adapter.fetchRelated('n93ny-the-crown', const {
+        'baseUrl': 'https://comix.li',
+      });
+
+      expect(related, hasLength(1));
+      expect(related.single.id, 'rel1');
+      expect(seen.single.path, '/api/v1/manga/n93ny/recommended');
+    });
+
+    test(
+      'bootstrap script includes SiteKey holder observer matching SecureKey.kt',
+      () {
+        final script = buildBootstrapScript(
+          bridgeName: 'bridgeA',
+          errorBridgeName: 'bridgeB',
+          passPayloadName: 'passC',
+          rejectName: 'rejectD',
+        );
+        expect(script, contains('__comixKeyHolders'));
+        expect(script, contains('Object.defineProperty'));
+        expect(script, contains('1088'));
+        expect(script, contains('siteKey'));
+      },
+    );
+
+    test('302 Location /@waf/challenge throws WebViewChallengeException without following redirect', () async {
+      RequestOptions? capturedOptions;
+      final dio = Dio()
+        ..httpClientAdapter = _CallbackAdapter((options) async {
+          capturedOptions = options;
+          return ResponseBody.fromString(
+            '',
+            302,
+            headers: {
+              'location': ['https://comix.li/@waf/challenge'],
+            },
+          );
+        });
+      final engine = WebViewProxyEngine(
+        sourceHost: 'comix.li',
+        allowedHosts: comixAllowedHosts,
+        logger: Logger(level: Level.off),
+      )..setSiteKey(testKeyMaterial());
+      final adapter = ComixAdapter(
+        dio: dio,
+        engine: engine,
+        logger: Logger(level: Level.off),
+      );
+
+      await expectLater(
+        adapter.getSigned<Map<String, dynamic>>(
+          '/api/v1/manga',
+          const {},
+          const {'baseUrl': 'https://comix.li'},
+        ),
+        throwsA(isA<WebViewChallengeException>()),
+      );
+      expect(capturedOptions?.followRedirects, isFalse);
+    });
   });
+}
+
+class _CallbackAdapter implements HttpClientAdapter {
+  _CallbackAdapter(this._handler);
+
+  final Future<ResponseBody> Function(RequestOptions options) _handler;
+
+  @override
+  Future<ResponseBody> fetch(
+    RequestOptions options,
+    Stream<Uint8List>? requestStream,
+    Future<void>? cancelFuture,
+  ) => _handler(options);
+
+  @override
+  void close({bool force = false}) {}
 }
 
 /// Node harness: stubs `window`/`document`/`XMLHttpRequest`/`fetch`, evals

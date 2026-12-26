@@ -132,7 +132,7 @@ void main() {
     expect(ComixChapter.parseRelativeDate('not a date'), isNull);
   });
 
-  test('buildPages marks V3 and legacy scramble', () {
+  test('buildPages emits plain URLs by default and legacy scramble opt-in', () {
     final response = ChapterPagesResponse.fromJson({
       'result': {
         'pages': {
@@ -146,12 +146,18 @@ void main() {
         },
       },
     });
-    final pages = ComixAdapter.buildPages(response);
-    expect(pages[0], contains('?v3'));
-    expect(pages[1], isNot(contains('#scrambled')));
-    expect(pages[2], isNot(contains('#scrambled')));
-    // index 3 -> (3+1)%4==0 -> legacy scramble marker.
-    expect(pages[3], endsWith('#scrambled'));
+    final modernPages = ComixAdapter.buildPages(response);
+    expect(modernPages[0], contains('?v3'));
+    expect(modernPages[1], isNot(contains('#scrambled')));
+    expect(modernPages[2], isNot(contains('#scrambled')));
+    expect(modernPages[3], isNot(contains('#scrambled')));
+
+    final legacyPages = ComixAdapter.buildPages(
+      response,
+      legacyFourthPageScramble: true,
+    );
+    expect(legacyPages[0], contains('?v3'));
+    expect(legacyPages[3], endsWith('#scrambled'));
   });
 
   test('absolutizeUrl handles relative and schema-relative paths', () {
@@ -552,6 +558,39 @@ void main() {
         if (tempFile.existsSync()) tempFile.deleteSync();
       }
     }
+  });
+
+  test('ChapterPagesResponse parses alt, alt2, and alt_node metadata', () {
+    final response = ChapterPagesResponse.fromJson({
+      'result': {
+        'pages': {
+          'baseUrl': 'https://cdn1.example/',
+          'alt': ['cdn2.example', '  ', 'cdn3.example'],
+          'alt2': 'backup.example',
+          'alt_node': 's2',
+          'items': [
+            {'url': 'i5/aaa.webp', 's': 0},
+          ],
+        },
+      },
+    });
+    expect(response.altHosts, ['cdn2.example', 'cdn3.example']);
+    expect(response.alt2, 'backup.example');
+    expect(response.altNode, 's2');
+
+    final absent = ChapterPagesResponse.fromJson({
+      'result': {
+        'pages': {
+          'baseUrl': 'https://cdn1.example/',
+          'items': [
+            {'url': 'i5/aaa.webp', 's': 0},
+          ],
+        },
+      },
+    });
+    expect(absent.altHosts, isEmpty);
+    expect(absent.alt2, isNull);
+    expect(absent.altNode, isNull);
   });
 }
 
