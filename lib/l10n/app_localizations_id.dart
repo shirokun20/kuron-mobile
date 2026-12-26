@@ -7253,6 +7253,9 @@ class AppLocalizationsId extends AppLocalizations {
   String get globalSearchStatusError => 'Error';
 
   @override
+  String get globalSearchStatusCfRequired => 'Perlu CF';
+
+  @override
   String globalSearchSkippedDisabled(int count) {
     return '$count source nonaktif dilewati';
   }

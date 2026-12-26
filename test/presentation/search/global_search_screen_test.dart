@@ -87,14 +87,18 @@ GlobalSourceResult _result({
   required GlobalSourceStatus status,
   GlobalSearchMode category = GlobalSearchMode.read,
   List<Content> items = const [],
+  String? errorMessage,
   GlobalSearchSkipReason? skipReason,
+  bool requiresBypass = false,
 }) => GlobalSourceResult(
   sourceId: sourceId,
   displayName: displayName,
   status: status,
   category: category,
   items: items,
+  errorMessage: errorMessage,
   skipReason: skipReason,
+  requiresBypass: requiresBypass,
 );
 
 Content _item(String sourceId, String id, String title) => Content(
@@ -299,4 +303,79 @@ void main() {
     await cubit.close();
     expect(repo.lastHandle?.cancelled, isTrue);
   });
+
+  testWidgets(
+    'collapsed footer shows CF Required badge and sanitized error labels at 320dp',
+    (tester) async {
+      tester.view.physicalSize = const Size(320, 700);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.reset);
+
+      final repo = _TestRepo();
+      repo.builder = (_, _) {
+        final handle = _TestHandle(
+          totalEligibleCount: 2,
+          waveSize: 12,
+          skippedResults: [
+            _result(
+              sourceId: 'cf_one',
+              displayName: 'MangaFire Source',
+              status: GlobalSourceStatus.cfRequired,
+              skipReason: GlobalSearchSkipReason.requiresBypass,
+              requiresBypass: true,
+            ),
+          ],
+        );
+        handle.dispatchedCount = 2;
+        return handle;
+      };
+      final cubit = GlobalSearchCubit(
+        globalSearchUseCase: GlobalSearchUseCase(repository: repo),
+      );
+      addTearDown(cubit.close);
+
+      await tester.pumpWidget(_buildHost(cubit: cubit));
+      cubit.submitQuery('naruto');
+      await tester.pump();
+
+      final handle = repo.lastHandle!;
+      handle.controller.add(
+        _result(
+          sourceId: 'err_tok',
+          displayName: 'MangaFire Error',
+          status: GlobalSourceStatus.error,
+          errorMessage: 'DioException: 403 missing_token https://secret.example/api?token=abc',
+        ),
+      );
+      handle.controller.add(
+        _result(
+          sourceId: 'err_302',
+          displayName: 'MangaDex Redirect',
+          status: GlobalSourceStatus.error,
+          errorMessage: '<html>302 https://cf.example/chk cookie=xyz</html>',
+        ),
+      );
+      handle.isRunning = false;
+      await tester.pumpAndSettle();
+
+      // Visible while footer is still collapsed.
+      expect(find.text('CF Required (1)'), findsOneWidget);
+      expect(tester.takeException(), isNull);
+
+      // Expand footer and verify CF row + sanitized short error labels.
+      final footer = find.byKey(const Key('globalSearchIssuesFooter'));
+      await tester.ensureVisible(footer);
+      await tester.tap(footer);
+      await tester.pumpAndSettle();
+
+      expect(find.text('MangaFire Source'), findsOneWidget);
+      expect(find.text('CF Required'), findsOneWidget);
+      expect(find.text('403 missing_token'), findsOneWidget);
+      expect(find.text('HTTP 302'), findsOneWidget);
+      expect(find.textContaining('https://'), findsNothing);
+      expect(find.textContaining('token=abc'), findsNothing);
+      expect(find.textContaining('<html>'), findsNothing);
+      expect(tester.takeException(), isNull);
+    },
+  );
 }

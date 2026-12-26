@@ -212,10 +212,7 @@ void main() {
     final interceptor = ComixImageHeaderInterceptor(baseUrlHost: 'comix.to');
     final options = RequestOptions(
       path: 'https://8pl.blogofscott.site/hi/test#scrambled',
-      headers: {
-        'Referer': 'https://comix.to/',
-        'Origin': 'https://comix.to',
-      },
+      headers: {'Referer': 'https://comix.to/', 'Origin': 'https://comix.to'},
     );
     interceptor.onRequest(options, RequestInterceptorHandler());
     expect(options.path, 'https://8pl.blogofscott.site/hi/test');
@@ -347,8 +344,20 @@ void main() {
   });
 
   test('allowed host lists cover fallback + CF hosts', () {
-    expect(comixAllowedHosts, contains('comix.ws'));
-    expect(comixAllowedHosts, contains('challenges.cloudflare.com'));
+    expect(
+      comixAllowedHosts,
+      containsAll([
+        'comix.to',
+        '.comix.to',
+        'comix.li',
+        '.comix.li',
+        'comix.st',
+        '.comix.st',
+        'comix.ws',
+        '.comix.ws',
+        'challenges.cloudflare.com',
+      ]),
+    );
     expect(mangafireAllowedHosts, contains('mangafire.to'));
     // SPA bundle host — without it the shell never boots (timeout bug).
     expect(mangafireAllowedHosts, contains('s.mfcdn.nl'));
@@ -384,10 +393,10 @@ void main() {
         'languages': ['en', 'id'],
         'genres': [
           {'title': 'Adventure'},
-          {'title': 'Action'}
+          {'title': 'Action'},
         ],
         'authors': [
-          {'title': 'Oda'}
+          {'title': 'Oda'},
         ],
       },
     });
@@ -453,8 +462,10 @@ void main() {
     );
   });
 
-  test('MangaFire chapters page 2 payload parses items and displays chapter info', () {
-    const jsonStr = '''
+  test(
+    'MangaFire chapters page 2 payload parses items and displays chapter info',
+    () {
+      const jsonStr = '''
 {
     "items": [
         {
@@ -486,20 +497,21 @@ void main() {
     }
 }
 ''';
-    final decoded = jsonDecode(jsonStr) as Map<String, dynamic>;
-    final items = (decoded['items'] as List)
-        .map((e) => ComixChapter.fromJson(e as Map<String, dynamic>))
-        .toList();
-    expect(items.length, 2);
-    expect(items[0].id, 3099671);
-    expect(items[0].number, 20.0);
-    expect(items[0].displayName(), "Chapter 20: Azusa's Determination");
-    expect(items[0].uploadDate(), isNotNull);
+      final decoded = jsonDecode(jsonStr) as Map<String, dynamic>;
+      final items = (decoded['items'] as List)
+          .map((e) => ComixChapter.fromJson(e as Map<String, dynamic>))
+          .toList();
+      expect(items.length, 2);
+      expect(items[0].id, 3099671);
+      expect(items[0].number, 20.0);
+      expect(items[0].displayName(), "Chapter 20: Azusa's Determination");
+      expect(items[0].uploadDate(), isNotNull);
 
-    expect(items[1].id, 6476139);
-    expect(items[1].number, 7.1);
-    expect(items[1].displayName(), 'Chapter 7.1');
-  });
+      expect(items[1].id, 6476139);
+      expect(items[1].number, 7.1);
+      expect(items[1].displayName(), 'Chapter 7.1');
+    },
+  );
 
   test('all generated scripts are syntactically valid JavaScript', () {
     final scripts = <String, String>{
@@ -525,12 +537,17 @@ void main() {
       );
     }
     for (final entry in scripts.entries) {
-      final tempFile = File('${Directory.systemTemp.path}/test_${entry.key}.js');
+      final tempFile = File(
+        '${Directory.systemTemp.path}/test_${entry.key}.js',
+      );
       tempFile.writeAsStringSync(entry.value);
       try {
         final result = Process.runSync('node', ['-c', tempFile.path]);
-        expect(result.exitCode, 0,
-            reason: 'JS syntax error in ${entry.key}: ${result.stderr}');
+        expect(
+          result.exitCode,
+          0,
+          reason: 'JS syntax error in ${entry.key}: ${result.stderr}',
+        );
       } finally {
         if (tempFile.existsSync()) tempFile.deleteSync();
       }

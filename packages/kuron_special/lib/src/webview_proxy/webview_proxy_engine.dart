@@ -83,6 +83,10 @@ class WebViewChallengeException implements Exception {
 const List<String> comixAllowedHosts = [
   'comix.to',
   '.comix.to',
+  'comix.li',
+  '.comix.li',
+  'comix.st',
+  '.comix.st',
   'comix.ws',
   '.comix.ws',
   'challenges.cloudflare.com',

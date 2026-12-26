@@ -738,6 +738,7 @@ class _GlobalSearchScreenState extends State<GlobalSearchScreen> {
   }) {
     final failed = state.failedResults;
     final empty = state.emptyResults;
+    final cfRequired = state.cfRequiredResults;
     final skippedDisabled = state.skippedDisabledCount;
 
     final isDark = cs.brightness == Brightness.dark;
@@ -745,6 +746,13 @@ class _GlobalSearchScreenState extends State<GlobalSearchScreen> {
     final errorPillFg = isDark
         ? Colors.red.shade200
         : Color.alphaBlend(Colors.black.withValues(alpha: 0.35), cs.error);
+    final cfPillBg = AppColors.warning.withValues(alpha: isDark ? 0.24 : 0.18);
+    final cfPillFg = isDark
+        ? AppColors.warning
+        : Color.alphaBlend(
+            Colors.black.withValues(alpha: 0.45),
+            AppColors.warning,
+          );
 
     return Padding(
       padding: const EdgeInsets.fromLTRB(
@@ -774,12 +782,26 @@ class _GlobalSearchScreenState extends State<GlobalSearchScreen> {
               DesignTokens.spaceMd,
               DesignTokens.spaceMd,
             ),
-            title: Text(
-              l10n.globalSearchEmptyFooter(state.footerIssueCount),
-              style: TextStyleConst.label.copyWith(
-                color: cs.onSurfaceVariant,
-                fontWeight: FontWeight.w600,
-              ),
+            title: Wrap(
+              spacing: DesignTokens.spaceXs,
+              runSpacing: DesignTokens.spaceXs,
+              crossAxisAlignment: WrapCrossAlignment.center,
+              children: [
+                Text(
+                  l10n.globalSearchEmptyFooter(state.footerIssueCount),
+                  style: TextStyleConst.label.copyWith(
+                    color: cs.onSurfaceVariant,
+                    fontWeight: FontWeight.w600,
+                  ),
+                ),
+                if (cfRequired.isNotEmpty)
+                  _miniPill(
+                    label:
+                        '${l10n.globalSearchStatusCfRequired} (${cfRequired.length})',
+                    background: cfPillBg,
+                    foreground: cfPillFg,
+                  ),
+              ],
             ),
             children: [
               if (skippedDisabled > 0)
@@ -804,7 +826,7 @@ class _GlobalSearchScreenState extends State<GlobalSearchScreen> {
                     ],
                   ),
                 ),
-              for (final item in failed)
+              for (final item in cfRequired)
                 Padding(
                   padding: const EdgeInsets.only(bottom: DesignTokens.spaceXs),
                   child: Row(
@@ -817,6 +839,46 @@ class _GlobalSearchScreenState extends State<GlobalSearchScreen> {
                           style: TextStyleConst.bodySmall.copyWith(
                             color: cs.onSurface,
                           ),
+                        ),
+                      ),
+                      const SizedBox(width: DesignTokens.spaceSm),
+                      _miniPill(
+                        label: l10n.globalSearchStatusCfRequired,
+                        background: cfPillBg,
+                        foreground: cfPillFg,
+                      ),
+                    ],
+                  ),
+                ),
+              for (final item in failed)
+                Padding(
+                  padding: const EdgeInsets.only(bottom: DesignTokens.spaceXs),
+                  child: Row(
+                    children: [
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            Text(
+                              item.displayName,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: TextStyleConst.bodySmall.copyWith(
+                                color: cs.onSurface,
+                              ),
+                            ),
+                            if (sanitizeGlobalSearchError(item.errorMessage)
+                                case final reason?)
+                              Text(
+                                reason,
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: TextStyleConst.caption.copyWith(
+                                  color: cs.onSurfaceVariant,
+                                ),
+                              ),
+                          ],
                         ),
                       ),
                       const SizedBox(width: DesignTokens.spaceSm),

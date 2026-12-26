@@ -5190,6 +5190,7 @@
   "globalSearchStatusEmpty": "Empty",
   "globalSearchStatusTimeout": "Timeout",
   "globalSearchStatusError": "Error",
+  "globalSearchStatusCfRequired": "CF Required",
   "globalSearchSkippedDisabled": "{count} disabled sources skipped",
   "@globalSearchSkippedDisabled": {"placeholders": {"count": {"type": "int"}}}
 }

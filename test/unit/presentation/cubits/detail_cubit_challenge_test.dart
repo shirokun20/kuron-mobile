@@ -34,8 +34,7 @@ class _MockRemoveFromFavoritesUseCase extends Mock
 
 class _MockUserDataRepository extends Mock implements UserDataRepository {}
 
-class _MockImageMetadataService extends Mock
-    implements ImageMetadataService {}
+class _MockImageMetadataService extends Mock implements ImageMetadataService {}
 
 class _MockContentSourceRegistry extends Mock
     implements ContentSourceRegistry {}
@@ -46,25 +45,23 @@ class _MockOfflineContentManager extends Mock
 class _MockLogger extends Mock implements Logger {}
 
 Content _content() => Content(
-      id: 'nnl80-slug',
-      sourceId: 'comix',
-      title: 'Academy Survival Guide',
-      coverUrl: '',
-      tags: const [],
-      artists: const [],
-      characters: const [],
-      parodies: const [],
-      groups: const [],
-      language: 'en',
-      pageCount: 0,
-      imageUrls: const [],
-      uploadDate: DateTime(2026),
-      sourceUrl: 'https://comix.to/title/nnl80-slug',
-    );
+  id: 'nnl80-slug',
+  sourceId: 'comix',
+  title: 'Academy Survival Guide',
+  coverUrl: '',
+  tags: const [],
+  artists: const [],
+  characters: const [],
+  parodies: const [],
+  groups: const [],
+  language: 'en',
+  pageCount: 0,
+  imageUrls: const [],
+  uploadDate: DateTime(2026),
+  sourceUrl: 'https://comix.to/title/nnl80-slug',
+);
 
-DetailCubit _cubit({
-  required GetContentChaptersUseCase chaptersUseCase,
-}) =>
+DetailCubit _cubit({required GetContentChaptersUseCase chaptersUseCase}) =>
     DetailCubit(
       getContentDetailUseCase: _MockGetContentDetailUseCase(),
       getRelatedContentUseCase: _MockGetRelatedContentUseCase(),
@@ -89,11 +86,13 @@ void main() {
   });
 
   DetailLoaded emitLoaded(DetailCubit cubit) {
-    cubit.emit(DetailLoaded(
-      content: _content(),
-      isFavorited: false,
-      lastUpdated: DateTime(2026),
-    ));
+    cubit.emit(
+      DetailLoaded(
+        content: _content(),
+        isFavorited: false,
+        lastUpdated: DateTime(2026),
+      ),
+    );
     return cubit.state as DetailLoaded;
   }
 
@@ -116,13 +115,32 @@ void main() {
     expect(state, isA<DetailLoaded>());
     final loaded = state as DetailLoaded;
     expect(loaded.isChaptersLoading, isFalse);
-    expect(
-      loaded.chaptersChallengeUrl,
-      'https://comix.to/@waf/challenge',
-    );
+    expect(loaded.chaptersChallengeUrl, 'https://comix.to/@waf/challenge');
     expect(loaded.chaptersChallengeUserAgent, 'comix-proxy-ua');
     expect(loaded.chaptersError, isNotNull);
   });
+
+  test(
+    'relative challenge prefers pageUrl origin over stale sourceUrl',
+    () async {
+      final chapters = _MockGetContentChaptersUseCase();
+      when(() => chapters(any())).thenThrow(
+        const WebViewChallengeException(
+          '/@waf/challenge',
+          pageUrl: 'https://comix.st/title/nnl80-slug',
+          userAgent: 'comix-proxy-ua',
+        ),
+      );
+      final cubit = _cubit(chaptersUseCase: chapters);
+      addTearDown(cubit.close);
+      emitLoaded(cubit);
+
+      await cubit.loadChapterLane(language: 'en', scanGroup: 'Chapter');
+
+      final loaded = cubit.state as DetailLoaded;
+      expect(loaded.chaptersChallengeUrl, 'https://comix.st/@waf/challenge');
+    },
+  );
 
   test('PlatformException CAPTCHA_REQUIRED resolves verify URL', () async {
     final chapters = _MockGetContentChaptersUseCase();
@@ -140,10 +158,7 @@ void main() {
 
     final loaded = cubit.state as DetailLoaded;
     expect(loaded.isChaptersLoading, isFalse);
-    expect(
-      loaded.chaptersChallengeUrl,
-      'https://comix.to/@waf/challenge',
-    );
+    expect(loaded.chaptersChallengeUrl, 'https://comix.to/@waf/challenge');
     expect(loaded.chaptersError, isNotNull);
   });
 
@@ -164,18 +179,14 @@ void main() {
 
   test('retryChapters clears the error and refetches', () async {
     final chapters = _MockGetContentChaptersUseCase();
-    when(() => chapters(any())).thenThrow(
-      const WebViewChallengeException('/@waf/challenge'),
-    );
+    when(() => chapters(any()))
+        .thenThrow(const WebViewChallengeException('/@waf/challenge'));
     final cubit = _cubit(chaptersUseCase: chapters);
     addTearDown(cubit.close);
     emitLoaded(cubit);
 
     await cubit.loadChapterLane(language: 'en', scanGroup: 'Chapter');
-    expect(
-      (cubit.state as DetailLoaded).chaptersChallengeUrl,
-      isNotNull,
-    );
+    expect((cubit.state as DetailLoaded).chaptersChallengeUrl, isNotNull);
 
     when(() => chapters(any())).thenAnswer(
       (_) async => const [

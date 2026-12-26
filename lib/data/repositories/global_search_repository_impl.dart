@@ -29,6 +29,17 @@ typedef SourceDisplayInfoProvider = SourceConfigDisplayInfo Function(
   String sourceId,
 );
 
+/// Callback type for checking whether a `requiresBypass` source already has
+/// cached Cloudflare clearance (sync 0ms check, no network or WebView).
+typedef BypassClearanceChecker = bool Function(String sourceId);
+
+/// Returns `true` when [cookieHeader] contains a non-empty `cf_clearance`
+/// cookie value at a proper cookie boundary.
+bool hasValidCfClearanceHeader(String? cookieHeader) {
+  if (cookieHeader == null || cookieHeader.isEmpty) return false;
+  return RegExp(r'(?:^|;\s*)cf_clearance=[^;\s]+').hasMatch(cookieHeader);
+}
+
 /// Bounded, progressive, wave-based implementation of [GlobalSearchRepository].
 ///
 /// Guarantees:
@@ -60,6 +71,7 @@ class GlobalSearchRepositoryImpl implements GlobalSearchRepository {
     this._isSearchFeatureEnabled,
     this._usageScoreProvider,
     this._displayInfoProvider,
+    this._hasBypassClearance,
     Logger? logger,
     int maxConcurrency = GlobalSearchRepository.defaultMaxConcurrency,
     Duration perSourceTimeout = GlobalSearchRepository.defaultTimeout,
@@ -82,6 +94,7 @@ class GlobalSearchRepositoryImpl implements GlobalSearchRepository {
   final SourceSearchFeatureChecker? _isSearchFeatureEnabled;
   final SourceUsageScoreProvider? _usageScoreProvider;
   final SourceDisplayInfoProvider? _displayInfoProvider;
+  final BypassClearanceChecker? _hasBypassClearance;
   final Logger _logger;
   final int _maxConcurrency;
   final Duration _perSourceTimeout;
@@ -177,7 +190,7 @@ class GlobalSearchRepositoryImpl implements GlobalSearchRepository {
               iconPath: source.iconPath,
               category: evaluation.category,
               safety: evaluation.safety,
-              status: GlobalSourceStatus.skipped,
+              status: evaluation.skipStatus ?? GlobalSourceStatus.skipped,
               skipReason: evaluation.skipReason,
               requiresBypass: evaluation.info.requiresBypass,
               languages: evaluation.info.languages,
@@ -252,6 +265,7 @@ class GlobalSearchRepositoryImpl implements GlobalSearchRepository {
           return (
             source: null,
             skipReason: GlobalSearchSkipReason.disabled,
+            skipStatus: GlobalSourceStatus.skipped,
             info: candidate.info,
             category: candidate.category,
             safety: candidate.safety,
@@ -261,6 +275,7 @@ class GlobalSearchRepositoryImpl implements GlobalSearchRepository {
         return (
           source: eval.skipReason == null ? liveSource : null,
           skipReason: eval.skipReason,
+          skipStatus: eval.skipStatus ?? GlobalSourceStatus.skipped,
           info: eval.info,
           category: eval.category,
           safety: eval.safety,
@@ -321,11 +336,17 @@ class GlobalSearchRepositoryImpl implements GlobalSearchRepository {
       query: query,
       filter: filter,
     );
+    final skipStatus =
+        skipReason == GlobalSearchSkipReason.requiresBypass &&
+            filter.includeBypass
+        ? GlobalSourceStatus.cfRequired
+        : (skipReason != null ? GlobalSourceStatus.skipped : null);
     return _CandidateEvaluation(
       info: info,
       category: category,
       safety: safety,
       skipReason: skipReason,
+      skipStatus: skipStatus,
     );
   }
 
@@ -410,6 +431,11 @@ class GlobalSearchRepositoryImpl implements GlobalSearchRepository {
     if (info.requiresBypass && !filter.includeBypass) {
       return GlobalSearchSkipReason.requiresBypass;
     }
+    if (info.requiresBypass &&
+        _hasBypassClearance != null &&
+        !_hasBypassClearance(source.id)) {
+      return GlobalSearchSkipReason.requiresBypass;
+    }
     return null;
   }
 
@@ -433,12 +459,14 @@ class _CandidateEvaluation {
     required this.category,
     required this.safety,
     required this.skipReason,
+    this.skipStatus,
   });
 
   final SourceConfigDisplayInfo info;
   final GlobalSearchMode category;
   final GlobalSearchSafety safety;
   final GlobalSearchSkipReason? skipReason;
+  final GlobalSourceStatus? skipStatus;
 }
 
 class _SearchCandidate {
@@ -476,6 +504,7 @@ class _GlobalSearchCacheEntry {
 typedef _LiveRecheck = ({
   ContentSource? source,
   GlobalSearchSkipReason? skipReason,
+  GlobalSourceStatus skipStatus,
   SourceConfigDisplayInfo info,
   GlobalSearchMode category,
   GlobalSearchSafety safety,
@@ -602,7 +631,7 @@ class _GlobalSearchSession implements GlobalSearchHandle {
             iconPath: candidate.source.iconPath,
             category: live.category,
             safety: live.safety,
-            status: GlobalSourceStatus.skipped,
+            status: live.skipStatus,
             skipReason: live.skipReason,
             requiresBypass: live.info.requiresBypass,
             languages: live.info.languages,
@@ -674,7 +703,7 @@ class _GlobalSearchSession implements GlobalSearchHandle {
         iconPath: candidate.source.iconPath,
         category: liveBeforeSlot.category,
         safety: liveBeforeSlot.safety,
-        status: GlobalSourceStatus.skipped,
+        status: liveBeforeSlot.skipStatus,
         skipReason: liveBeforeSlot.skipReason,
         requiresBypass: liveBeforeSlot.info.requiresBypass,
         languages: liveBeforeSlot.info.languages,
@@ -734,7 +763,7 @@ class _GlobalSearchSession implements GlobalSearchHandle {
           iconPath: candidate.source.iconPath,
           category: live.category,
           safety: live.safety,
-          status: GlobalSourceStatus.skipped,
+          status: live.skipStatus,
           skipReason: live.skipReason,
           requiresBypass: live.info.requiresBypass,
           languages: live.info.languages,
@@ -876,7 +905,7 @@ class _GlobalSearchSession implements GlobalSearchHandle {
           category: live.category,
           safety: live.safety,
           status: GlobalSourceStatus.error,
-          errorMessage: e.toString(),
+          errorMessage: sanitizeGlobalSearchError(e.toString()),
           requiresBypass: live.info.requiresBypass,
           languages: live.info.languages,
         );

@@ -45,6 +45,21 @@ abstract class GlobalSearchState extends BaseCubitState
       )
       .toList(growable: false);
 
+  List<GlobalSourceResult> get cfRequiredResults {
+    final byId = <String, GlobalSourceResult>{};
+    for (final r in skippedResults) {
+      if (r.status == GlobalSourceStatus.cfRequired) {
+        byId[r.sourceId] = r;
+      }
+    }
+    for (final r in results) {
+      if (r.status == GlobalSourceStatus.cfRequired) {
+        byId[r.sourceId] = r;
+      }
+    }
+    return List<GlobalSourceResult>.unmodifiable(byId.values);
+  }
+
   List<GlobalSourceResult> get skippedDisabledResults => skippedResults
       .where((r) => r.skipReason == GlobalSearchSkipReason.disabled)
       .toList(growable: false);
@@ -53,7 +68,10 @@ abstract class GlobalSearchState extends BaseCubitState
       remainingSourcesCount > waveSize ? waveSize : remainingSourcesCount;
 
   int get footerIssueCount =>
-      emptyResults.length + failedResults.length + skippedDisabledCount;
+      emptyResults.length +
+      failedResults.length +
+      cfRequiredResults.length +
+      skippedDisabledCount;
 
   @override
   List<Object?> get props => [

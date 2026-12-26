@@ -7227,6 +7227,9 @@ class AppLocalizationsEn extends AppLocalizations {
   String get globalSearchStatusError => 'Error';
 
   @override
+  String get globalSearchStatusCfRequired => 'CF Required';
+
+  @override
   String globalSearchSkippedDisabled(int count) {
     return '$count disabled sources skipped';
   }

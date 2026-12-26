@@ -643,6 +643,198 @@ void main() {
         expect(s1.searchCalls, equals(2));
       },
     );
+
+    test(
+      'hasValidCfClearanceHeader validates cookie name boundary and value',
+      () {
+        expect(hasValidCfClearanceHeader(null), isFalse);
+        expect(hasValidCfClearanceHeader(''), isFalse);
+        expect(hasValidCfClearanceHeader('cf_clearance='), isFalse);
+        expect(hasValidCfClearanceHeader('not_cf_clearance=abc'), isFalse);
+        expect(hasValidCfClearanceHeader('cf_clearance=abc123'), isTrue);
+        expect(
+          hasValidCfClearanceHeader('__cf_bm=foo; cf_clearance=abc123; sid=1'),
+          isTrue,
+        );
+      },
+    );
+
+    test('sanitizeGlobalSearchError uses allowlisted labels only', () {
+      expect(sanitizeGlobalSearchError(null), isNull);
+      expect(sanitizeGlobalSearchError('   '), isNull);
+      expect(
+        sanitizeGlobalSearchError(
+          'DioException [bad response]: 403 missing_token at https://secret.example/api?token=xyz',
+        ),
+        '403 missing_token',
+      );
+      expect(
+        sanitizeGlobalSearchError(
+          '<html><body>302 Redirect https://cf.example/chk cookie=abc</body></html>',
+        ),
+        'HTTP 302',
+      );
+      expect(
+        sanitizeGlobalSearchError(
+          'Oops <b>bad</b> https://evil.example/x token=secret123',
+        ),
+        isNull,
+      );
+      expect(
+        sanitizeGlobalSearchError(
+          'Auth failed Bearer eyJhbGciOiJIUzI1NiJ9.secret //cdn.example/path',
+        ),
+        isNull,
+      );
+      expect(
+        sanitizeGlobalSearchError(
+          '<html><body>secret internal trace</body></html>',
+        ),
+        isNull,
+      );
+      expect(
+        sanitizeGlobalSearchError('{"token": "quoted_secret_value"}'),
+        isNull,
+      );
+      expect(sanitizeGlobalSearchError('<p>private server detail</p>'), isNull);
+      expect(
+        sanitizeGlobalSearchError('Cookie: sid=one; session_secret=two'),
+        isNull,
+      );
+      expect(
+        sanitizeGlobalSearchError(
+          'SocketException: Connection refused https://example.com:443/search',
+        ),
+        'Network error',
+      );
+      expect(
+        sanitizeGlobalSearchError(
+          'SocketException: Connection refused, port = 443',
+        ),
+        'Network error',
+      );
+      for (final label in [
+        '403 missing_token',
+        'CF challenge',
+        'HTTP 302',
+        'Timeout',
+        'Network error',
+        'SSL error',
+      ]) {
+        expect(sanitizeGlobalSearchError(label), label);
+      }
+    });
+
+    test(
+      'CF source without cached clearance fast-skips in 0ms as cfRequired',
+      () async {
+        final registry = ContentSourceRegistry();
+        final cfSource = _FakeContentSource(
+          id: 'cf_missing',
+          displayName: 'CF Missing',
+        );
+        final okSource = _FakeContentSource(
+          id: 'normal',
+          displayName: 'Normal',
+        );
+        registry
+          ..register(cfSource)
+          ..register(okSource);
+
+        final repo = GlobalSearchRepositoryImpl(
+          registry: registry,
+          displayInfoProvider: (id) => SourceConfigDisplayInfo(
+            sourceId: id,
+            requiresBypass: id == 'cf_missing',
+          ),
+          hasBypassClearance: (_) => false,
+        );
+
+        final handle = repo.search(
+          query: 'test',
+          filter: const GlobalSearchFilter(includeBypass: true),
+        );
+        final cfSkip = handle.skippedResults.singleWhere(
+          (r) => r.sourceId == 'cf_missing',
+        );
+        expect(cfSkip.status, GlobalSourceStatus.cfRequired);
+        expect(cfSkip.skipReason, GlobalSearchSkipReason.requiresBypass);
+
+        final events = await handle.stream.toList();
+        expect(cfSource.searchCalls, equals(0));
+        expect(okSource.searchCalls, equals(1));
+        expect(events.any((e) => e.sourceId == 'cf_missing'), isFalse);
+      },
+    );
+
+    test(
+      'CF source with cached clearance proceeds normally when includeBypass',
+      () async {
+        final registry = ContentSourceRegistry();
+        final cfSource = _FakeContentSource(
+          id: 'cf_valid',
+          displayName: 'CF Valid',
+        );
+        registry.register(cfSource);
+
+        final repo = GlobalSearchRepositoryImpl(
+          registry: registry,
+          displayInfoProvider: (id) => SourceConfigDisplayInfo(
+            sourceId: id,
+            requiresBypass: id == 'cf_valid',
+          ),
+          hasBypassClearance: (id) => id == 'cf_valid',
+        );
+
+        final handle = repo.search(
+          query: 'test',
+          filter: const GlobalSearchFilter(includeBypass: true),
+        );
+        expect(handle.skippedResults, isEmpty);
+
+        final events = await handle.stream.toList();
+        expect(cfSource.searchCalls, equals(1));
+        expect(
+          events.any(
+            (e) =>
+                e.sourceId == 'cf_valid' &&
+                e.status == GlobalSourceStatus.loaded,
+          ),
+          isTrue,
+        );
+      },
+    );
+
+    test(
+      'includeBypass false skips bypass source as skipped even with clearance',
+      () async {
+        final registry = ContentSourceRegistry();
+        final cfSource = _FakeContentSource(
+          id: 'cf_opt_out',
+          displayName: 'CF Opt Out',
+        );
+        registry.register(cfSource);
+
+        final repo = GlobalSearchRepositoryImpl(
+          registry: registry,
+          displayInfoProvider: (id) =>
+              SourceConfigDisplayInfo(sourceId: id, requiresBypass: true),
+          hasBypassClearance: (_) => true,
+        );
+
+        final handle = repo.search(
+          query: 'test',
+          filter: const GlobalSearchFilter(includeBypass: false),
+        );
+        final skipped = handle.skippedResults.singleWhere(
+          (r) => r.sourceId == 'cf_opt_out',
+        );
+        expect(skipped.status, GlobalSourceStatus.skipped);
+        expect(skipped.skipReason, GlobalSearchSkipReason.requiresBypass);
+        await handle.stream.toList();
+        expect(cfSource.searchCalls, equals(0));
+      },
+    );
   });
 }
 

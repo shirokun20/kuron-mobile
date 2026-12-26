@@ -10,7 +10,15 @@ enum GlobalSearchMode { all, read, stream, hybrid }
 enum GlobalSearchSafety { all, sfw, mixed, adult }
 
 /// Per-source execution status during a global search session.
-enum GlobalSourceStatus { loading, loaded, empty, timeout, error, skipped }
+enum GlobalSourceStatus {
+  loading,
+  loaded,
+  empty,
+  timeout,
+  error,
+  cfRequired,
+  skipped,
+}
 
 /// Explicit reason a source was skipped before hitting the network.
 enum GlobalSearchSkipReason {
@@ -96,4 +104,55 @@ abstract class GlobalSearchHandle {
   /// Aborts all registered `OnCancelRegister` callbacks, stops dispatching new
   /// sources, ignores late responses, and closes [stream].
   void cancel();
+}
+
+/// Returns a short, allowlisted user-safe label for [raw] error messages, or
+/// `null` when no known safe category matches. Never returns arbitrary raw
+/// text, URLs, tokens, cookies, HTML, or stack traces. Idempotent.
+String? sanitizeGlobalSearchError(String? raw) {
+  if (raw == null || raw.trim().isEmpty) return null;
+  final trimmed = raw.trim();
+  const canonical = <String>{
+    '403 missing_token',
+    'CF challenge',
+    'Timeout',
+    'Network error',
+    'SSL error',
+  };
+  if (canonical.contains(trimmed) ||
+      RegExp(r'^HTTP [3-5]\d{2}$').hasMatch(trimmed)) {
+    return trimmed;
+  }
+
+  final withoutUrls = trimmed
+      .replaceAll(RegExp(r'https?://\S+', caseSensitive: false), '')
+      .replaceAll(RegExp(r'(?<!\w)//\S+'), '');
+  final lower = withoutUrls.toLowerCase();
+  if (lower.contains('missing_token')) return '403 missing_token';
+  if (lower.contains('captcha') ||
+      lower.contains('challenge') ||
+      lower.contains('cloudflare')) {
+    return 'CF challenge';
+  }
+  if (lower.contains('timed out') || lower.contains('timeout')) {
+    return 'Timeout';
+  }
+  if (lower.contains('socketexception') ||
+      lower.contains('failed host lookup') ||
+      lower.contains('connection') ||
+      lower.contains('network error')) {
+    return 'Network error';
+  }
+  if (lower.contains('handshake') ||
+      lower.contains('certificate') ||
+      lower.contains('ssl') ||
+      lower.contains('tls')) {
+    return 'SSL error';
+  }
+  final statusMatch = RegExp(
+    r'\b(?:http\s*/?\s*\d(?:\.\d)?\s+|status(?:\s+code)?\s*[:=]?\s*)?([3-5]\d{2})\b',
+    caseSensitive: false,
+  ).firstMatch(withoutUrls);
+  if (statusMatch != null) return 'HTTP ${statusMatch.group(1)}';
+  return null;
 }

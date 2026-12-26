@@ -1011,9 +1011,11 @@ class DetailCubit extends BaseCubit<DetailState> {
   ({String message, String? challengeUrl, String? userAgent})
   _chapterErrorParts(Object e, Content content) {
     String? challengePath;
+    String? challengePageUrl;
     String? userAgent;
     if (e is WebViewChallengeException) {
       challengePath = e.challengePath;
+      challengePageUrl = e.pageUrl;
       userAgent = e.userAgent;
     } else if (e is PlatformException && e.code == 'WEBVIEW_PROXY') {
       final message = e.message ?? '';
@@ -1026,10 +1028,18 @@ class DetailCubit extends BaseCubit<DetailState> {
       if (challengePath.startsWith('http')) {
         challengeUrl = challengePath;
       } else {
-        final origin = Uri.tryParse(content.sourceUrl ?? 'https://comix.to');
+        final pageOrigin = challengePageUrl != null
+            ? Uri.tryParse(challengePageUrl)
+            : null;
+        final contentOrigin = content.sourceUrl != null
+            ? Uri.tryParse(content.sourceUrl!)
+            : null;
+        final origin = (pageOrigin != null && pageOrigin.host.isNotEmpty)
+            ? pageOrigin
+            : contentOrigin;
         final host = origin != null && origin.host.isNotEmpty
             ? '${origin.scheme.isEmpty ? 'https' : origin.scheme}://${origin.host}'
-            : 'https://comix.to';
+            : 'https://comix.li';
         final path = challengePath.startsWith('/')
             ? challengePath
             : '/$challengePath';

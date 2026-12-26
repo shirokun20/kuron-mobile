@@ -7022,6 +7022,9 @@ class AppLocalizationsZh extends AppLocalizations {
   String get globalSearchStatusError => '错误';
 
   @override
+  String get globalSearchStatusCfRequired => '需要 CF 验证';
+
+  @override
   String globalSearchSkippedDisabled(int count) {
     return '已跳过 $count 个已禁用源';
   }

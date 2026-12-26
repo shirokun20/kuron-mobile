@@ -25,9 +25,7 @@ Dio _buildComixDio({
   dio.interceptors.addAll(base.interceptors);
   dio.interceptors.add(ComixRetryInterceptor(dio));
   dio.interceptors.add(ComixDescramblerInterceptor(logger: logger));
-  dio.interceptors.add(
-    ComixImageHeaderInterceptor(baseUrlHost: baseUrlHost),
-  );
+  dio.interceptors.add(ComixImageHeaderInterceptor(baseUrlHost: baseUrlHost));
   try {
     dio.httpClientAdapter = NativeAdapter(
       createCupertinoConfiguration: () =>
@@ -56,21 +54,21 @@ class ComixSourceFactory implements SourceFactory {
   @override
   ContentSource create(Map<String, dynamic> config) {
     final baseUrl = (config['baseUrl'] as String?) ?? 'https://comix.to';
-    final host = Uri.tryParse(baseUrl)?.host ?? 'comix.to';
-    final timeoutSeconds = (config['network'] as Map<String, dynamic>?)?['detailTimeoutSeconds'] as int?;
-    final dio = _buildComixDio(
-      base: _dio,
-      baseUrlHost: host,
-      logger: _logger,
-    );
+    final parsedHost = Uri.tryParse(baseUrl)?.host ?? '';
+    final host = parsedHost.isNotEmpty ? parsedHost : 'comix.to';
+    final timeoutSeconds =
+        (config['network'] as Map<String, dynamic>?)?['detailTimeoutSeconds']
+            as int?;
+    final dio = _buildComixDio(base: _dio, baseUrlHost: host, logger: _logger);
     return GenericHttpSource(
-      rawConfig: config,
+      rawConfig: {'baseUrl': baseUrl, ...config},
       dio: dio,
       logger: _logger,
       adapterOverride: ComixAdapter(
         dio: dio,
         engine: _engine,
         logger: _logger,
+        defaultBaseUrl: baseUrl,
         configuredDetailTimeoutSeconds: timeoutSeconds,
       ),
     );
@@ -98,12 +96,10 @@ class MangafireSourceFactory implements SourceFactory {
   ContentSource create(Map<String, dynamic> config) {
     final baseUrl = (config['baseUrl'] as String?) ?? 'https://mangafire.to';
     final host = Uri.tryParse(baseUrl)?.host ?? 'mangafire.to';
-    final timeoutSeconds = (config['network'] as Map<String, dynamic>?)?['detailTimeoutSeconds'] as int?;
-    final dio = _buildComixDio(
-      base: _dio,
-      baseUrlHost: host,
-      logger: _logger,
-    );
+    final timeoutSeconds =
+        (config['network'] as Map<String, dynamic>?)?['detailTimeoutSeconds']
+            as int?;
+    final dio = _buildComixDio(base: _dio, baseUrlHost: host, logger: _logger);
     return GenericHttpSource(
       rawConfig: {'baseUrl': baseUrl, ...config},
       dio: dio,

@@ -12307,6 +12307,12 @@ abstract class AppLocalizations {
   /// **'Error'**
   String get globalSearchStatusError;
 
+  /// No description provided for @globalSearchStatusCfRequired.
+  ///
+  /// In en, this message translates to:
+  /// **'CF Required'**
+  String get globalSearchStatusCfRequired;
+
   /// No description provided for @globalSearchSkippedDisabled.
   ///
   /// In en, this message translates to:

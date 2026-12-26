@@ -4021,6 +4021,7 @@
   "globalSearchStatusEmpty": "Kosong",
   "globalSearchStatusTimeout": "Timeout",
   "globalSearchStatusError": "Error",
+  "globalSearchStatusCfRequired": "Perlu CF",
   "globalSearchSkippedDisabled": "{count} source nonaktif dilewati",
   "@globalSearchSkippedDisabled": {"placeholders": {"count": {"type": "int"}}}
 }

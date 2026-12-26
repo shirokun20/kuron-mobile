@@ -4617,6 +4617,7 @@
   "globalSearchStatusEmpty": "无结果",
   "globalSearchStatusTimeout": "超时",
   "globalSearchStatusError": "错误",
+  "globalSearchStatusCfRequired": "需要 CF 验证",
   "globalSearchSkippedDisabled": "已跳过 {count} 个已禁用源",
   "@globalSearchSkippedDisabled": {"placeholders": {"count": {"type": "int"}}}
 }

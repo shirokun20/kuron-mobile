@@ -1094,14 +1094,16 @@ void _setupDataSources() {
   });
 
   // Comix-family per-origin WebView proxy engines. One instance per
-  // origin keeps cipher caches isolated (comix.to vs mangafire.to).
-  getIt.registerLazySingleton<WebViewProxyEngine>(
-    () => WebViewProxyEngine(
-      sourceHost: 'comix.to',
+  // origin keeps cipher caches isolated (comix vs mangafire.to).
+  getIt.registerLazySingleton<WebViewProxyEngine>(() {
+    final raw = getIt<RemoteConfigService>().getRawConfig('comix') ?? const {};
+    final baseUrl = raw['baseUrl'] as String? ?? '';
+    final parsedHost = Uri.tryParse(baseUrl)?.host ?? '';
+    return WebViewProxyEngine(
+      sourceHost: parsedHost.isNotEmpty ? parsedHost : 'comix.li',
       allowedHosts: comixAllowedHosts,
-    ),
-    instanceName: 'comix',
-  );
+    );
+  }, instanceName: 'comix');
   getIt.registerLazySingleton<WebViewProxyEngine>(
     () => WebViewProxyEngine(
       sourceHost: 'mangafire.to',
@@ -2184,6 +2186,15 @@ void _setupCubits() {
       healthMonitor: getIt<SourceHealthMonitor>(),
       canAccessSource: (sourceId) =>
           getIt<WatchHubCubit>().canAccessSource(sourceId),
+      hasBypassClearance: (sourceId) {
+        final raw = getIt<RemoteConfigService>().getRawConfig(sourceId);
+        final baseUrl = raw?['baseUrl'] as String? ?? '';
+        if (baseUrl.isEmpty) return false;
+        final cookieHeader = WebViewSessionAdapter.getCachedCookieHeaderForUrl(
+          baseUrl,
+        );
+        return hasValidCfClearanceHeader(cookieHeader);
+      },
       logger: getIt<Logger>(),
     ),
   );
