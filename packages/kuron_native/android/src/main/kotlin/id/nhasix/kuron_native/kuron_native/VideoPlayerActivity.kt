@@ -239,6 +239,30 @@ class VideoPlayerActivity : AppCompatActivity() {
         }.getOrNull()
 
         /**
+         * True when synthesizing an `Origin` header from [referer] for
+         * [streamUrl] is appropriate: both are valid http(s) URLs without
+         * userinfo and differ in scheme, host (case-insensitive), or effective
+         * port (`80` for http, `443` for https). Browsers omit `Origin` on
+         * same-origin `<video>` GETs, and some origins reject it with HTTP 502.
+         */
+        internal fun shouldSynthesizeOriginHeader(
+            streamUrl: String?,
+            referer: String?,
+        ): Boolean {
+            val streamUri = streamUrl?.trim()?.takeIf { isHttpUrl(it) }
+                ?.let { runCatching { java.net.URI(it) }.getOrNull() }
+                ?.takeIf { it.port == -1 || it.port in 1..65535 }
+                ?: return false
+            val refUri = referer?.trim()?.takeIf { isHttpUrl(it) }
+                ?.let { runCatching { java.net.URI(it) }.getOrNull() }
+                ?.takeIf { it.port == -1 || it.port in 1..65535 }
+                ?: return false
+            return streamUri.scheme?.lowercase() != refUri.scheme?.lowercase() ||
+                streamUri.host?.lowercase() != refUri.host?.lowercase() ||
+                effectivePort(streamUri) != effectivePort(refUri)
+        }
+
+        /**
          * Build a JS `RegExp` source matching built-in host keywords plus any
          * config-provided [extraKeywords], escaping literals safely.
          */
@@ -2459,10 +2483,14 @@ class VideoPlayerActivity : AppCompatActivity() {
             }
             // Hotlink-checked HLS/progress hosts (morencius, abyss): keep an
             // explicit Origin when the extractor set one, else derive it from
-            // the referer so the request is not Origin-less.
-            if (!containsKey("Origin")) {
+            // the referer only for cross-origin requests. Browsers omit Origin
+            // on same-origin <video> GETs and some origins (e.g. nekopoirn
+            // Teldrive) reject them with HTTP 502.
+            if (keys.none { it.equals("Origin", ignoreCase = true) }) {
                 entry.referer?.trim()?.takeIf { it.isNotEmpty() }?.let { ref ->
-                    deriveOrigin(ref)?.let { put("Origin", it) }
+                    if (shouldSynthesizeOriginHeader(entry.url, ref)) {
+                        deriveOrigin(ref)?.let { put("Origin", it) }
+                    }
                 }
             }
             if (!containsKey("User-Agent")) {
