@@ -15,6 +15,7 @@ class SourceConfigDisplayInfo {
     this.contentMode,
     this.languages = const <String>[],
     this.isEnabled = true,
+    this.requiresBypass = false,
   });
 
   final String sourceId;
@@ -41,6 +42,9 @@ class SourceConfigDisplayInfo {
 
   /// Whether this source is enabled across the installed config and manifest.
   final bool isEnabled;
+
+  /// Whether this source requires Cloudflare / WebView bypass.
+  final bool requiresBypass;
 
   String get idWithVersion =>
       version == null || version!.isEmpty ? sourceId : '$sourceId • v$version';
@@ -91,6 +95,14 @@ SourceConfigDisplayInfo resolveSourceConfigDisplayInfo({
       (typedConfig?.enabled ?? true) &&
       rawConfig?['enabled'] != false &&
       manifestEnabled;
+  // Mirror sourceRequiresBypass (network.requiresBypass or legacy
+  // network.cloudflare.bypassEnabled) without importing the installer service.
+  final network = rawConfig?['network'];
+  final cloudflare = network is Map ? network['cloudflare'] : null;
+  final requiresBypass =
+      network is Map &&
+      (network['requiresBypass'] == true ||
+          (cloudflare is Map && cloudflare['bypassEnabled'] == true));
 
   return SourceConfigDisplayInfo(
     sourceId: sourceId,
@@ -114,6 +126,7 @@ SourceConfigDisplayInfo resolveSourceConfigDisplayInfo({
         manifestContentMode,
     languages: metaLanguages.isNotEmpty ? metaLanguages : manifestLanguages,
     isEnabled: isEnabled,
+    requiresBypass: requiresBypass,
   );
 }
 

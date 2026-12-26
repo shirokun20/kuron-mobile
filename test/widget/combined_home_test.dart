@@ -143,6 +143,7 @@ void main() {
     final loader = _MockSourceLoader();
     when(() => loader.maintenanceSourceIds).thenReturn(<String>{});
     when(() => loader.isUnderMaintenance(any())).thenReturn(false);
+    when(() => loader.isDisabled(any())).thenReturn(false);
     GetIt.instance.registerSingleton<SourceLoader>(loader);
 
     final remoteConfig = _MockRemoteConfigService();

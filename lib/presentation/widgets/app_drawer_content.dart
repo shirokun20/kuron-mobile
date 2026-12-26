@@ -4,6 +4,8 @@ import 'package:go_router/go_router.dart';
 import 'package:nhasixapp/core/constants/text_style_const.dart';
 import 'package:nhasixapp/l10n/app_localizations.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
+import 'package:nhasixapp/presentation/cubits/combined_home/combined_home_cubit.dart';
+import 'package:nhasixapp/presentation/cubits/combined_home/combined_home_state.dart';
 import 'package:nhasixapp/presentation/cubits/source/source_cubit.dart';
 import 'package:nhasixapp/presentation/cubits/source/source_state.dart';
 import 'package:nhasixapp/presentation/cubits/network/network_cubit.dart';
@@ -866,37 +868,75 @@ class _AppDrawerContentState extends State<AppDrawerContent>
           ),
           const SizedBox(height: 6),
 
-          // Subtitle badge: active source name when selected, else generic subtitle
+          // Subtitle badge: "Semua" in combined mode, active source name when
+          // selected, else generic subtitle.
           BlocBuilder<SourceCubit, SourceState>(
             builder: (context, sourceState) {
-              final activeSource = sourceState.activeSource;
-              final subtitleText =
-                  (activeSource != null &&
-                      activeSource.displayName.trim().isNotEmpty)
-                  ? activeSource.displayName
-                  : l10n.appSubtitleDescription;
-              return Container(
-                padding: const EdgeInsets.symmetric(
-                  horizontal: 14,
-                  vertical: 5,
-                ),
-                decoration: BoxDecoration(
-                  color: theme.colorScheme.surfaceContainerHighest,
-                  borderRadius: BorderRadius.circular(DesignTokens.radius2xl),
-                  border: Border.all(
-                    color: theme.colorScheme.outline.withValues(alpha: 0.2),
+              CombinedHomeCubit? combinedCubit;
+              try {
+                combinedCubit = context.read<CombinedHomeCubit>();
+              } on ProviderNotFoundException {
+                combinedCubit = null;
+              }
+
+              Widget buildBadge(bool isCombinedSelected) {
+                final activeSource = sourceState.activeSource;
+                final subtitleText = isCombinedSelected
+                    ? 'Semua'
+                    : ((activeSource != null &&
+                              activeSource.displayName.trim().isNotEmpty)
+                          ? activeSource.displayName
+                          : l10n.appSubtitleDescription);
+                return Container(
+                  key: const Key('drawerHeaderSourceBadge'),
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 14,
+                    vertical: 5,
                   ),
-                ),
-                child: Text(
-                  subtitleText,
-                  style: TextStyleConst.bodySmall.copyWith(
-                    color: theme.colorScheme.onSurfaceVariant,
-                    fontSize: 11,
-                    fontWeight: FontWeight.w500,
+                  decoration: BoxDecoration(
+                    color: theme.colorScheme.surfaceContainerHighest,
+                    borderRadius: BorderRadius.circular(DesignTokens.radius2xl),
+                    border: Border.all(
+                      color: theme.colorScheme.outline.withValues(alpha: 0.2),
+                    ),
                   ),
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                ),
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      if (isCombinedSelected) ...[
+                        Icon(
+                          Icons.hub_outlined,
+                          size: 13,
+                          color: theme.colorScheme.primary,
+                        ),
+                        const SizedBox(width: DesignTokens.spaceXs),
+                      ],
+                      Flexible(
+                        child: Text(
+                          subtitleText,
+                          style: TextStyleConst.bodySmall.copyWith(
+                            color: theme.colorScheme.onSurfaceVariant,
+                            fontSize: 11,
+                            fontWeight: FontWeight.w500,
+                          ),
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                        ),
+                      ),
+                    ],
+                  ),
+                );
+              }
+
+              if (combinedCubit == null) {
+                return buildBadge(false);
+              }
+              return BlocBuilder<CombinedHomeCubit, CombinedHomeState>(
+                bloc: combinedCubit,
+                buildWhen: (previous, current) =>
+                    previous.isCombinedSelected != current.isCombinedSelected,
+                builder: (context, combinedState) =>
+                    buildBadge(combinedState.isCombinedSelected),
               );
             },
           ),

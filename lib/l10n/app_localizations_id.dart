@@ -3657,6 +3657,27 @@ class AppLocalizationsId extends AppLocalizations {
   String get sourceSelectorNoResults => 'Tidak ada sumber yang cocok';
 
   @override
+  String get sourceSelectorActiveBadge => 'Aktif';
+
+  @override
+  String get sourceSelectorGroupStream => 'STREAM';
+
+  @override
+  String get sourceSelectorGroupHybrid => 'HYBRID';
+
+  @override
+  String get sourceSelectorGroupManga => 'MANGA';
+
+  @override
+  String get sourceSelectorFilterManga => 'Manga';
+
+  @override
+  String get sourceSelectorFilterMixed => 'Campuran';
+
+  @override
+  String get sourceSelectorFilterAdult => '18+';
+
+  @override
   String get settingsCustomSourceTitle => 'Tambah Sumber Kustom';
 
   @override
@@ -4093,6 +4114,12 @@ class AppLocalizationsId extends AppLocalizations {
 
   @override
   String get typeGameCg => 'Game CG';
+
+  @override
+  String get typeAnime => 'Anime';
+
+  @override
+  String get typeVideo => 'Video';
 
   @override
   String get sortOldToNew => 'Lama ke Baru';

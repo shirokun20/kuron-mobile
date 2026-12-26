@@ -616,7 +616,11 @@ class _MainScreenScrollableState extends State<MainScreenScrollable>
           previous.isCombinedSelected != current.isCombinedSelected,
       builder: (context, combinedState) {
         if (combinedState.isCombinedSelected) {
-          return CombinedHomeList(onContentTap: _onContentTap);
+          return CombinedHomeList(
+            onContentTap: _onContentTap,
+            remoteConfigService: _remoteConfigService,
+            sourceRegistry: _contentSourceRegistry,
+          );
         }
         return _buildSingleSourceBody();
       },

@@ -3639,6 +3639,27 @@ class AppLocalizationsEn extends AppLocalizations {
   String get sourceSelectorNoResults => 'No source matches your search';
 
   @override
+  String get sourceSelectorActiveBadge => 'Active';
+
+  @override
+  String get sourceSelectorGroupStream => 'STREAM';
+
+  @override
+  String get sourceSelectorGroupHybrid => 'HYBRID';
+
+  @override
+  String get sourceSelectorGroupManga => 'MANGA';
+
+  @override
+  String get sourceSelectorFilterManga => 'Manga';
+
+  @override
+  String get sourceSelectorFilterMixed => 'Mixed';
+
+  @override
+  String get sourceSelectorFilterAdult => '18+';
+
+  @override
   String get settingsCustomSourceTitle => 'Add Custom Source';
 
   @override
@@ -4071,6 +4092,12 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get typeGameCg => 'Game CG';
+
+  @override
+  String get typeAnime => 'Anime';
+
+  @override
+  String get typeVideo => 'Video';
 
   @override
   String get sortOldToNew => 'Old to New';

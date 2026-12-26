@@ -6255,6 +6255,48 @@ abstract class AppLocalizations {
   /// **'No source matches your search'**
   String get sourceSelectorNoResults;
 
+  /// No description provided for @sourceSelectorActiveBadge.
+  ///
+  /// In en, this message translates to:
+  /// **'Active'**
+  String get sourceSelectorActiveBadge;
+
+  /// No description provided for @sourceSelectorGroupStream.
+  ///
+  /// In en, this message translates to:
+  /// **'STREAM'**
+  String get sourceSelectorGroupStream;
+
+  /// No description provided for @sourceSelectorGroupHybrid.
+  ///
+  /// In en, this message translates to:
+  /// **'HYBRID'**
+  String get sourceSelectorGroupHybrid;
+
+  /// No description provided for @sourceSelectorGroupManga.
+  ///
+  /// In en, this message translates to:
+  /// **'MANGA'**
+  String get sourceSelectorGroupManga;
+
+  /// No description provided for @sourceSelectorFilterManga.
+  ///
+  /// In en, this message translates to:
+  /// **'Manga'**
+  String get sourceSelectorFilterManga;
+
+  /// No description provided for @sourceSelectorFilterMixed.
+  ///
+  /// In en, this message translates to:
+  /// **'Mixed'**
+  String get sourceSelectorFilterMixed;
+
+  /// No description provided for @sourceSelectorFilterAdult.
+  ///
+  /// In en, this message translates to:
+  /// **'18+'**
+  String get sourceSelectorFilterAdult;
+
   /// No description provided for @settingsCustomSourceTitle.
   ///
   /// In en, this message translates to:
@@ -7016,6 +7058,18 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Game CG'**
   String get typeGameCg;
+
+  /// No description provided for @typeAnime.
+  ///
+  /// In en, this message translates to:
+  /// **'Anime'**
+  String get typeAnime;
+
+  /// No description provided for @typeVideo.
+  ///
+  /// In en, this message translates to:
+  /// **'Video'**
+  String get typeVideo;
 
   /// No description provided for @sortOldToNew.
   ///

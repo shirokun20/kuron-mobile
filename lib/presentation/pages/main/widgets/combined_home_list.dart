@@ -1,10 +1,13 @@
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:kuron_core/kuron_core.dart';
+import 'package:nhasixapp/core/config/remote_config_service.dart';
 import 'package:nhasixapp/core/constants/design_tokens.dart';
 import 'package:nhasixapp/core/constants/text_style_const.dart';
-import 'package:nhasixapp/core/di/service_locator.dart';
 import 'package:nhasixapp/core/utils/responsive_grid_delegate.dart';
+import 'package:nhasixapp/core/utils/source_config_display_utils.dart';
+import 'package:nhasixapp/core/utils/source_shelf_badges.dart';
+import 'package:nhasixapp/domain/value_objects/watch_role.dart';
 import 'package:nhasixapp/presentation/cubits/combined_home/combined_home_cubit.dart';
 import 'package:nhasixapp/presentation/cubits/combined_home/combined_home_state.dart';
 import 'package:nhasixapp/presentation/cubits/settings/settings_cubit.dart';
@@ -15,10 +18,19 @@ import 'package:nhasixapp/presentation/widgets/shimmer_loading_widgets.dart';
 // Home "Semua" combined grid: renders the [CombinedHomeCubit] feed
 // in a responsive grid layout with cover, title, source id, and content type.
 class CombinedHomeList extends StatelessWidget {
-  const CombinedHomeList({super.key, this.onContentTap});
+  const CombinedHomeList({
+    super.key,
+    this.onContentTap,
+    this.remoteConfigService,
+    this.sourceRegistry,
+  });
 
   /// Tap passthrough (MainScreen navigates to the detail screen).
   final void Function(Content content)? onContentTap;
+
+  /// Injected services (zero `getIt` lookups inside widgets).
+  final RemoteConfigService? remoteConfigService;
+  final ContentSourceRegistry? sourceRegistry;
 
   @override
   Widget build(BuildContext context) {
@@ -58,14 +70,33 @@ class CombinedHomeList extends StatelessWidget {
   }
 
   static Map<String, String>? _getImageHeaders(
+    ContentSourceRegistry? registry,
     String sourceId,
     String imageUrl,
   ) {
-    if (imageUrl.isEmpty) return null;
-    if (!getIt.isRegistered<ContentSourceRegistry>()) return null;
-    return getIt<ContentSourceRegistry>()
+    if (registry == null || imageUrl.isEmpty) return null;
+    return registry
         .getSource(sourceId)
         ?.getImageDownloadHeaders(imageUrl: imageUrl);
+  }
+
+  static Map<String, SourceConfigDisplayInfo> _resolveSourceInfos(
+    RemoteConfigService? remoteConfig,
+    List<Content> contents,
+  ) {
+    if (contents.isEmpty || remoteConfig == null) {
+      return const <String, SourceConfigDisplayInfo>{};
+    }
+    final infoById = <String, SourceConfigDisplayInfo>{};
+    for (final content in contents) {
+      final sourceId = content.sourceId;
+      if (infoById.containsKey(sourceId)) continue;
+      infoById[sourceId] = resolveSourceConfigDisplayInfo(
+        remoteConfigService: remoteConfig,
+        sourceId: sourceId,
+      );
+    }
+    return infoById;
   }
 
   Widget _buildGrid(
@@ -74,6 +105,11 @@ class CombinedHomeList extends StatelessWidget {
     bool overlayLoading = false,
   }) {
     final columns = _getColumnCount(context);
+    final sourceInfoById = _resolveSourceInfos(
+      remoteConfigService,
+      state.contents,
+    );
+    final registry = sourceRegistry;
     final grid = ShimmerScope(
       child: RefreshIndicator(
         onRefresh: () => context.read<CombinedHomeCubit>().refresh(),
@@ -97,10 +133,12 @@ class CombinedHomeList extends StatelessWidget {
                             : '');
                   return CombinedHomeGridCard(
                     content: content,
+                    sourceInfo: sourceInfoById[content.sourceId],
                     onTap: onContentTap == null
                         ? null
                         : () => onContentTap!(content),
                     httpHeaders: _getImageHeaders(
+                      registry,
                       content.sourceId,
                       effectiveCoverUrl,
                     ),
@@ -230,15 +268,38 @@ class CombinedHomeGridCard extends StatelessWidget {
   const CombinedHomeGridCard({
     super.key,
     required this.content,
+    this.sourceInfo,
     this.onTap,
     this.httpHeaders,
   });
 
   final Content content;
+  final SourceConfigDisplayInfo? sourceInfo;
   final VoidCallback? onTap;
   final Map<String, String>? httpHeaders;
 
-  static String _typeLabel(AppLocalizations l10n, Content content) {
+  static String resolveContentTypeLabel(
+    AppLocalizations l10n,
+    Content content,
+    SourceConfigDisplayInfo? sourceInfo,
+  ) {
+    final category = sourceInfo == null
+        ? null
+        : shelfCategoryFor(
+            sourceId: content.sourceId,
+            contentMode: sourceInfo.contentMode,
+            watchRole: sourceInfo.watchRole,
+            videoLayout: sourceInfo.videoLayout,
+            contentType: sourceInfo.contentType,
+          );
+    if (sourceInfo != null &&
+        (category == SourceShelfCategory.movie ||
+            (sourceInfo.videoLayout?.isVideo ?? false))) {
+      return sourceInfo.watchRole == WatchRole.anime
+          ? l10n.typeAnime
+          : l10n.typeVideo;
+    }
+
     String? byTag({required bool includeDoujin}) {
       for (final tag in content.tags) {
         final name = tag.name.toLowerCase();
@@ -264,7 +325,18 @@ class CombinedHomeGridCard extends StatelessWidget {
       case ContentType.gameCG:
         return l10n.typeGameCg;
       case ContentType.doujinshi:
-        return byTag(includeDoujin: false) ?? l10n.typeDoujinshi;
+        final tagLabel = byTag(includeDoujin: false);
+        if (tagLabel != null) return tagLabel;
+        final declaredType =
+            sourceInfo?.contentType?.trim().toLowerCase() ?? '';
+        if (declaredType.contains('doujin')) return l10n.typeDoujinshi;
+        final hasExplicitSourceMeta =
+            sourceInfo != null &&
+            (sourceInfo.contentMode != null || sourceInfo.contentType != null);
+        if (hasExplicitSourceMeta && category == SourceShelfCategory.komik) {
+          return l10n.typeManga;
+        }
+        return l10n.typeDoujinshi;
       case ContentType.unknown:
         return byTag(includeDoujin: true) ?? l10n.typeManga;
     }
@@ -306,7 +378,7 @@ class CombinedHomeGridCard extends StatelessWidget {
     final coverUrl = content.coverUrl.isNotEmpty
         ? content.coverUrl
         : (content.imageUrls.isNotEmpty ? content.imageUrls.first : '');
-    final typeLabel = _typeLabel(l10n, content);
+    final typeLabel = resolveContentTypeLabel(l10n, content, sourceInfo);
     final radius = BorderRadius.circular(DesignTokens.radiusXl);
 
     final placeholder = Container(

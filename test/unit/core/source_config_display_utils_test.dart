@@ -104,4 +104,27 @@ void main() {
 
     expect(info.isEnabled, isFalse);
   });
+
+  test(
+    'detects requiresBypass from legacy network.cloudflare.bypassEnabled',
+    () {
+      when(() => remoteConfigService.manifest).thenReturn(null);
+      when(() => remoteConfigService.getConfig('legacycf')).thenReturn(
+        SourceConfig(source: 'legacycf', version: '1.0.0', enabled: true),
+      );
+      when(() => remoteConfigService.getRawConfig('legacycf')).thenReturn({
+        'source': 'legacycf',
+        'network': {
+          'cloudflare': {'bypassEnabled': true},
+        },
+      });
+
+      final info = resolveSourceConfigDisplayInfo(
+        remoteConfigService: remoteConfigService,
+        sourceId: 'legacycf',
+      );
+
+      expect(info.requiresBypass, isTrue);
+    },
+  );
 }

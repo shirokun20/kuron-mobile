@@ -3538,6 +3538,27 @@ class AppLocalizationsZh extends AppLocalizations {
   String get sourceSelectorNoResults => '没有匹配的来源';
 
   @override
+  String get sourceSelectorActiveBadge => '当前';
+
+  @override
+  String get sourceSelectorGroupStream => '流媒体';
+
+  @override
+  String get sourceSelectorGroupHybrid => '混合';
+
+  @override
+  String get sourceSelectorGroupManga => '漫画';
+
+  @override
+  String get sourceSelectorFilterManga => '漫画';
+
+  @override
+  String get sourceSelectorFilterMixed => '混合';
+
+  @override
+  String get sourceSelectorFilterAdult => '18+';
+
+  @override
   String get settingsCustomSourceTitle => '添加自定义来源';
 
   @override
@@ -3964,6 +3985,12 @@ class AppLocalizationsZh extends AppLocalizations {
 
   @override
   String get typeGameCg => '游戏CG';
+
+  @override
+  String get typeAnime => '动画';
+
+  @override
+  String get typeVideo => '视频';
 
   @override
   String get sortOldToNew => '从旧到新';
