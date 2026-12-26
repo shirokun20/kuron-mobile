@@ -6975,4 +6975,54 @@ class AppLocalizationsZh extends AppLocalizations {
   String sourcesReachableCount(int reachable, int total) {
     return '$reachable/$total 个源可访问';
   }
+
+  @override
+  String get globalSearchTitle => '全局搜索';
+
+  @override
+  String get globalSearchHint => '跨源搜索...';
+
+  @override
+  String get globalSearchAllSourcesAction => '搜索所有源';
+
+  @override
+  String get globalSearchIncludeCf => '包含 CF';
+
+  @override
+  String globalSearchProgress(int completed, int total) {
+    return '已检查 $completed / $total 个源';
+  }
+
+  @override
+  String globalSearchMoreSources(int count) {
+    return '再搜索 $count 个源';
+  }
+
+  @override
+  String get globalSearchSeeAll => '查看全部';
+
+  @override
+  String globalSearchEmptyFooter(int count) {
+    return '无结果 / 错误 ($count)';
+  }
+
+  @override
+  String get globalSearchEmptyPrompt => '输入关键词以在已安装的源中搜索。';
+
+  @override
+  String get globalSearchNoResults => '在已检查的源中未找到匹配结果。';
+
+  @override
+  String get globalSearchStatusEmpty => '无结果';
+
+  @override
+  String get globalSearchStatusTimeout => '超时';
+
+  @override
+  String get globalSearchStatusError => '错误';
+
+  @override
+  String globalSearchSkippedDisabled(int count) {
+    return '已跳过 $count 个已禁用源';
+  }
 }

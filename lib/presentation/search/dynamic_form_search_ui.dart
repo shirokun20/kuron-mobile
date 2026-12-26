@@ -40,6 +40,8 @@ class DynamicFormSearchUI extends StatefulWidget {
   final DynamicFormSearchCubit? cubit;
   final DynamicFormSearchCubit Function()? cubitFactory;
   final Logger? logger;
+  final String? initialQuery;
+  final VoidCallback? onApplied;
 
   const DynamicFormSearchUI({
     super.key,
@@ -50,6 +52,8 @@ class DynamicFormSearchUI extends StatefulWidget {
     this.cubit,
     this.cubitFactory,
     this.logger,
+    this.initialQuery,
+    this.onApplied,
   });
 
   /// A field participates in the built query only when it declares a
@@ -106,6 +110,7 @@ class _DynamicFormSearchUIState extends State<DynamicFormSearchUI> {
 
   // Keyed by field logical name (e.g. "query", "status", "order", "genre")
   final Map<String, TextEditingController> _textControllers = {};
+  String? _seededInitialQueryField;
   final Map<String, String?> _selectValues = {};
   final Map<String, List<DynamicOption>> _multiSelectValues = {};
   final Map<String, List<String>> _tagChipValues = {};
@@ -194,6 +199,22 @@ class _DynamicFormSearchUIState extends State<DynamicFormSearchUI> {
           _multiSelectValues[entry.key] = [];
         default:
           break; // 'page' and unknown types are ignored in the UI
+      }
+    }
+    final seed = widget.initialQuery?.trim() ?? '';
+    if (seed.isNotEmpty) {
+      final queryController = _textControllers['query'];
+      if (queryController != null) {
+        queryController.text = seed;
+        _seededInitialQueryField = 'query';
+      } else {
+        for (final entry in widget.config.params.entries) {
+          if (entry.value.type == 'text') {
+            _textControllers[entry.key]?.text = seed;
+            _seededInitialQueryField = entry.key;
+            break;
+          }
+        }
       }
     }
   }
@@ -308,7 +329,7 @@ class _DynamicFormSearchUIState extends State<DynamicFormSearchUI> {
     List<String> values,
     DynamicFormSearchState cubitState,
   ) {
-    if (values.isEmpty) return;
+    if (values.isEmpty || name == _seededInitialQueryField) return;
     final rawField = cubitState.rawFieldConfig(name);
 
     switch (field.type) {
@@ -374,7 +395,9 @@ class _DynamicFormSearchUIState extends State<DynamicFormSearchUI> {
     if (!_formKey.currentState!.validate()) return;
 
     final queryValue = _textControllers['query']?.text.trim() ?? '';
-    if (queryValue.isNotEmpty && RegExp(r'^\d+$').hasMatch(queryValue)) {
+    if (_seededInitialQueryField == null &&
+        queryValue.isNotEmpty &&
+        RegExp(r'^\d+$').hasMatch(queryValue)) {
       if (!mounted) return;
       context.push('/content/${Uri.encodeComponent(queryValue)}');
       return;
@@ -407,6 +430,11 @@ class _DynamicFormSearchUIState extends State<DynamicFormSearchUI> {
     }
 
     if (!mounted) return;
+    final onApplied = widget.onApplied;
+    if (onApplied != null) {
+      onApplied();
+      return;
+    }
     if (context.canPop()) {
       context.pop(true);
       return;

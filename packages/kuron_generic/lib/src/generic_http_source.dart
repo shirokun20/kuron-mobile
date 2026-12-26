@@ -494,7 +494,13 @@ class GenericHttpSource implements ContentSource {
   }
 
   @override
-  bool get participatesInGlobalSearch => true;
+  bool get participatesInGlobalSearch {
+    final features = _rawConfig['features'];
+    if (features is Map && features['search'] == false) {
+      return false;
+    }
+    return true;
+  }
 
   @override
   int get globalSearchPriority => 100;

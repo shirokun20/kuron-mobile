@@ -7204,4 +7204,56 @@ class AppLocalizationsId extends AppLocalizations {
   String sourcesReachableCount(int reachable, int total) {
     return '$reachable/$total source dapat dijangkau';
   }
+
+  @override
+  String get globalSearchTitle => 'Pencarian Global';
+
+  @override
+  String get globalSearchHint => 'Cari di berbagai source...';
+
+  @override
+  String get globalSearchAllSourcesAction => 'Cari di semua source';
+
+  @override
+  String get globalSearchIncludeCf => 'Sertakan CF';
+
+  @override
+  String globalSearchProgress(int completed, int total) {
+    return '$completed / $total source dicek';
+  }
+
+  @override
+  String globalSearchMoreSources(int count) {
+    return 'Cari $count source lagi';
+  }
+
+  @override
+  String get globalSearchSeeAll => 'Lihat semua';
+
+  @override
+  String globalSearchEmptyFooter(int count) {
+    return 'Kosong / Error ($count)';
+  }
+
+  @override
+  String get globalSearchEmptyPrompt =>
+      'Ketik kata kunci untuk mencari di semua source terpasang.';
+
+  @override
+  String get globalSearchNoResults =>
+      'Tidak ada hasil yang cocok dari source yang dicek.';
+
+  @override
+  String get globalSearchStatusEmpty => 'Kosong';
+
+  @override
+  String get globalSearchStatusTimeout => 'Timeout';
+
+  @override
+  String get globalSearchStatusError => 'Error';
+
+  @override
+  String globalSearchSkippedDisabled(int count) {
+    return '$count source nonaktif dilewati';
+  }
 }

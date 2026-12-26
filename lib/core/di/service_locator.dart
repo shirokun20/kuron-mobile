@@ -96,6 +96,10 @@ import 'package:nhasixapp/data/repositories/video_playback_repository_impl.dart'
 import 'package:nhasixapp/domain/repositories/video_playback_repository.dart';
 import 'package:nhasixapp/data/repositories/recommendation_repository_impl.dart';
 import 'package:nhasixapp/data/repositories/combined_home_repository_impl.dart';
+import 'package:nhasixapp/data/repositories/global_search_repository_impl.dart';
+import 'package:nhasixapp/domain/repositories/global_search_repository.dart';
+import 'package:nhasixapp/domain/usecases/search/global_search_usecase.dart';
+import 'package:nhasixapp/presentation/search/state/global_search/global_search_cubit.dart';
 import 'package:nhasixapp/data/repositories/settings_repository_impl.dart';
 import 'package:nhasixapp/data/repositories/reader_settings_repository_impl.dart';
 import 'package:nhasixapp/data/repositories/reader_repository_impl.dart';
@@ -2167,6 +2171,28 @@ void _setupCubits() {
   getIt.registerFactory<CombinedHomeCubit>(
     () => CombinedHomeCubit(
       getCombinedHomeUseCase: getIt<GetCombinedHomeUseCase>(),
+      logger: getIt<Logger>(),
+    ),
+  );
+
+  // GlobalSearchRepository / UseCase / Cubit — bounded wave-based cross-source search
+  getIt.registerLazySingleton<GlobalSearchRepository>(
+    () => GlobalSearchRepositoryImpl(
+      registry: getIt<ContentSourceRegistry>(),
+      remoteConfigService: getIt<RemoteConfigService>(),
+      sourceLoader: getIt<SourceLoader>(),
+      healthMonitor: getIt<SourceHealthMonitor>(),
+      canAccessSource: (sourceId) =>
+          getIt<WatchHubCubit>().canAccessSource(sourceId),
+      logger: getIt<Logger>(),
+    ),
+  );
+  getIt.registerLazySingleton<GlobalSearchUseCase>(
+    () => GlobalSearchUseCase(repository: getIt<GlobalSearchRepository>()),
+  );
+  getIt.registerFactory<GlobalSearchCubit>(
+    () => GlobalSearchCubit(
+      globalSearchUseCase: getIt<GlobalSearchUseCase>(),
       logger: getIt<Logger>(),
     ),
   );

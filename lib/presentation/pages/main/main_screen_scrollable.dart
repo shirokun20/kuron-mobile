@@ -470,7 +470,10 @@ class _MainScreenScrollableState extends State<MainScreenScrollable>
   }
 
   Future<void> _handleSearchPressed() async {
-    final result = await context.push(AppRoute.search);
+    final route = _combinedHomeCubit.state.isCombinedSelected
+        ? AppRoute.globalSearch
+        : AppRoute.search;
+    final result = await context.push(route);
     if (result == true && context.mounted) {
       await _reloadSearchFilter();
     }

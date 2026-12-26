@@ -7178,4 +7178,56 @@ class AppLocalizationsEn extends AppLocalizations {
   String sourcesReachableCount(int reachable, int total) {
     return '$reachable/$total sources reachable';
   }
+
+  @override
+  String get globalSearchTitle => 'Global Search';
+
+  @override
+  String get globalSearchHint => 'Search across sources...';
+
+  @override
+  String get globalSearchAllSourcesAction => 'Search all sources';
+
+  @override
+  String get globalSearchIncludeCf => 'Include CF';
+
+  @override
+  String globalSearchProgress(int completed, int total) {
+    return '$completed / $total sources checked';
+  }
+
+  @override
+  String globalSearchMoreSources(int count) {
+    return 'Search $count more sources';
+  }
+
+  @override
+  String get globalSearchSeeAll => 'See all';
+
+  @override
+  String globalSearchEmptyFooter(int count) {
+    return 'Empty / Errors ($count)';
+  }
+
+  @override
+  String get globalSearchEmptyPrompt =>
+      'Type a query to search across your installed sources.';
+
+  @override
+  String get globalSearchNoResults =>
+      'No matching results found across checked sources.';
+
+  @override
+  String get globalSearchStatusEmpty => 'Empty';
+
+  @override
+  String get globalSearchStatusTimeout => 'Timeout';
+
+  @override
+  String get globalSearchStatusError => 'Error';
+
+  @override
+  String globalSearchSkippedDisabled(int count) {
+    return '$count disabled sources skipped';
+  }
 }

@@ -12228,6 +12228,90 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'{reachable}/{total} sources reachable'**
   String sourcesReachableCount(int reachable, int total);
+
+  /// No description provided for @globalSearchTitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Global Search'**
+  String get globalSearchTitle;
+
+  /// No description provided for @globalSearchHint.
+  ///
+  /// In en, this message translates to:
+  /// **'Search across sources...'**
+  String get globalSearchHint;
+
+  /// No description provided for @globalSearchAllSourcesAction.
+  ///
+  /// In en, this message translates to:
+  /// **'Search all sources'**
+  String get globalSearchAllSourcesAction;
+
+  /// No description provided for @globalSearchIncludeCf.
+  ///
+  /// In en, this message translates to:
+  /// **'Include CF'**
+  String get globalSearchIncludeCf;
+
+  /// No description provided for @globalSearchProgress.
+  ///
+  /// In en, this message translates to:
+  /// **'{completed} / {total} sources checked'**
+  String globalSearchProgress(int completed, int total);
+
+  /// No description provided for @globalSearchMoreSources.
+  ///
+  /// In en, this message translates to:
+  /// **'Search {count} more sources'**
+  String globalSearchMoreSources(int count);
+
+  /// No description provided for @globalSearchSeeAll.
+  ///
+  /// In en, this message translates to:
+  /// **'See all'**
+  String get globalSearchSeeAll;
+
+  /// No description provided for @globalSearchEmptyFooter.
+  ///
+  /// In en, this message translates to:
+  /// **'Empty / Errors ({count})'**
+  String globalSearchEmptyFooter(int count);
+
+  /// No description provided for @globalSearchEmptyPrompt.
+  ///
+  /// In en, this message translates to:
+  /// **'Type a query to search across your installed sources.'**
+  String get globalSearchEmptyPrompt;
+
+  /// No description provided for @globalSearchNoResults.
+  ///
+  /// In en, this message translates to:
+  /// **'No matching results found across checked sources.'**
+  String get globalSearchNoResults;
+
+  /// No description provided for @globalSearchStatusEmpty.
+  ///
+  /// In en, this message translates to:
+  /// **'Empty'**
+  String get globalSearchStatusEmpty;
+
+  /// No description provided for @globalSearchStatusTimeout.
+  ///
+  /// In en, this message translates to:
+  /// **'Timeout'**
+  String get globalSearchStatusTimeout;
+
+  /// No description provided for @globalSearchStatusError.
+  ///
+  /// In en, this message translates to:
+  /// **'Error'**
+  String get globalSearchStatusError;
+
+  /// No description provided for @globalSearchSkippedDisabled.
+  ///
+  /// In en, this message translates to:
+  /// **'{count} disabled sources skipped'**
+  String globalSearchSkippedDisabled(int count);
 }
 
 class _AppLocalizationsDelegate

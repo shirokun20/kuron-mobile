@@ -2,6 +2,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:logger/logger.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:go_router/go_router.dart';
+import 'package:kuron_core/kuron_core.dart' show ContentSourceRegistry;
 import 'package:nhasixapp/core/di/service_locator.dart';
 import 'package:nhasixapp/l10n/app_localizations.dart';
 import 'package:nhasixapp/core/routing/app_route.dart';
@@ -13,6 +14,8 @@ import 'package:nhasixapp/presentation/pages/settings/settings_screen.dart';
 import 'package:nhasixapp/presentation/pages/splash/splash_screen.dart';
 import 'package:nhasixapp/presentation/pages/main/main_screen_scrollable.dart';
 import 'package:nhasixapp/presentation/search/search_screen.dart';
+import 'package:nhasixapp/presentation/search/global_search_screen.dart';
+import 'package:nhasixapp/presentation/search/state/global_search/global_search_cubit.dart';
 import 'package:nhasixapp/presentation/pages/content_by_tag/content_by_tag_screen.dart';
 import 'package:nhasixapp/presentation/detail/detail_screen.dart';
 import 'package:nhasixapp/presentation/detail/state/detail_cubit.dart';
@@ -117,12 +120,16 @@ class AppRouter {
       GoRoute(
         path: AppRoute.search,
         name: AppRoute.searchName,
-        pageBuilder: (context, state) => AppAnimations.animatedPageBuilder(
-          context,
-          state,
-          const SearchScreen(),
-          kind: RouteKind.forward,
-        ),
+        pageBuilder: (context, state) {
+          final query = state.uri.queryParameters['q'];
+          final fromGlobal = state.uri.queryParameters['from'] == 'global';
+          return AppAnimations.animatedPageBuilder(
+            context,
+            state,
+            SearchScreen(query: query, returnToHomeOnApply: fromGlobal),
+            kind: RouteKind.forward,
+          );
+        },
       ),
 
       // Filter Data Screen
@@ -169,6 +176,49 @@ class AppRouter {
               supportsExclude: supportsExclude,
             ),
             kind: RouteKind.upward,
+          );
+        },
+      ),
+
+      // Global Search Screen (must stay BEFORE '/search/:query')
+      GoRoute(
+        path: AppRoute.globalSearch,
+        name: AppRoute.globalSearchName,
+        pageBuilder: (context, state) {
+          final query = state.uri.queryParameters['q'];
+          final watchHub = getIt.isRegistered<WatchHubCubit>()
+              ? getIt<WatchHubCubit>()
+              : null;
+          final child = GlobalSearchScreen(
+            initialQuery: query,
+            remoteConfigService: getIt<RemoteConfigService>(),
+            sourceRegistry: getIt<ContentSourceRegistry>(),
+            canAccessSourceOverride: watchHub?.canAccessSource,
+            onSeeAllTap: (sourceId, activeQuery) async {
+              watchHub?.exitCombinedHome();
+              getIt<SourceCubit>().switchSource(sourceId);
+              final trimmed = activeQuery.trim();
+              final location = trimmed.isEmpty
+                  ? '${AppRoute.search}?from=global'
+                  : '${AppRoute.search}?q=${Uri.encodeComponent(trimmed)}&from=global';
+              final applied = await context.push<bool>(location);
+              if (applied == true && context.mounted) {
+                context.pop(true);
+              }
+            },
+          );
+          final providers = <BlocProvider<dynamic>>[
+            BlocProvider<GlobalSearchCubit>(
+              create: (_) => getIt<GlobalSearchCubit>(),
+            ),
+            if (watchHub != null)
+              BlocProvider<WatchHubCubit>.value(value: watchHub),
+          ];
+          return AppAnimations.animatedPageBuilder(
+            context,
+            state,
+            MultiBlocProvider(providers: providers, child: child),
+            kind: RouteKind.forward,
           );
         },
       ),

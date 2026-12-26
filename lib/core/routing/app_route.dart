@@ -3,6 +3,7 @@ class AppRoute {
   static const String splash = '/';
   static const String home = '/home';
   static const String search = '/search';
+  static const String globalSearch = '/search/global';
   static const String contentByTag = '/searchByTag';
 
   // Content routes
@@ -49,6 +50,7 @@ class AppRoute {
   static const String splashName = 'splash';
   static const String homeName = 'home';
   static const String searchName = 'search';
+  static const String globalSearchName = 'global-search';
   static const String searchNameWithQuery = 'search-query';
   static const String contentByTagName = 'content-by-tag';
   static const String contentDetailName = 'content-detail';

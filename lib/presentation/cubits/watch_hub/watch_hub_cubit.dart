@@ -64,6 +64,13 @@ class WatchHubCubit extends BaseCubit<WatchHubState> {
     _boundCombinedHome = cubit;
   }
 
+  /// Releases the Home screen's Combined ("Semua") mode if currently active.
+  void exitCombinedHome() {
+    _onEnterSingleRole?.call();
+    final bound = _boundCombinedHome;
+    if (bound != null && !bound.isClosed) bound.exitCombined();
+  }
+
   static String _hashPin(String pin) =>
       sha256.convert(utf8.encode(pin)).toString();
 
