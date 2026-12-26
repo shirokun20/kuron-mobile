@@ -436,7 +436,34 @@ class GenericScraperAdapter implements GenericAdapter {
         (scraper['responseMaxDecodedBytes'] as num?)?.toInt() ??
         (nestedMax as num?)?.toInt() ??
         _defaultShellMaxDecodedBytes;
-    return decodeBase64HtmlShell(body, maxDecodedBytes: maxDecodedBytes);
+    String? failureReason;
+    int? failureCompressedBytes;
+    int? failureDecodedBytes;
+    final decoded = decodeBase64HtmlShell(
+      body,
+      maxDecodedBytes: maxDecodedBytes,
+      onFailure: (reason, {compressedBytes, decodedBytes}) {
+        failureReason = reason;
+        failureCompressedBytes = compressedBytes;
+        failureDecodedBytes = decodedBytes;
+      },
+    );
+    if (failureReason != null &&
+        (failureReason != 'no_match' ||
+            body.trimLeft().startsWith('<script') ||
+            body.contains('atob('))) {
+      final baseUrl = rawConfig['baseUrl'];
+      final host = baseUrl is String ? Uri.tryParse(baseUrl)?.host : null;
+      final safeHost = (host == null || host.isEmpty) ? 'unknown' : host;
+      _logger.w(
+        'responseTransform=base64HtmlShell '
+        'stage=decode reason=$failureReason host=$safeHost '
+        'rawLen=${body.length} '
+        'compressedBytes=${failureCompressedBytes ?? -1} '
+        'decodedBytes=${failureDecodedBytes ?? -1}',
+      );
+    }
+    return decoded;
   }
 
   /// Absolute `/wp-admin/admin-ajax.php` endpoint for a page URL, keeping only
