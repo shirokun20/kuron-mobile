@@ -8,6 +8,8 @@ import 'package:nhasixapp/core/constants/text_style_const.dart';
 import 'package:nhasixapp/core/di/service_locator.dart';
 import 'package:nhasixapp/domain/entities/entities.dart';
 import 'package:nhasixapp/l10n/app_localizations.dart';
+import 'package:nhasixapp/presentation/detail/widgets/chapter_group_widgets.dart';
+import 'package:nhasixapp/presentation/utils/chapter_group_presenter.dart';
 import 'package:nhasixapp/presentation/utils/chapter_language_presenter.dart';
 import 'package:nhasixapp/presentation/widgets/download_button_widget.dart';
 import 'package:nhasixapp/domain/services/ehentai_download_strategy.dart';
@@ -494,6 +496,7 @@ class DetailChapterSection extends StatefulWidget {
     this.availableLanguageKeys,
     this.selectedLanguageKey,
     this.isLoadingSelectedLanguage = false,
+    this.isVolumeMode = false,
     this.onLanguageSelected,
   });
 
@@ -507,6 +510,7 @@ class DetailChapterSection extends StatefulWidget {
   final List<String>? availableLanguageKeys;
   final String? selectedLanguageKey;
   final bool isLoadingSelectedLanguage;
+  final bool isVolumeMode;
   final ValueChanged<String>? onLanguageSelected;
 
   @override
@@ -515,10 +519,42 @@ class DetailChapterSection extends StatefulWidget {
 
 class _DetailChapterSectionState extends State<DetailChapterSection> {
   String? _selectedLanguageKey;
+  bool _showAllLanguages = false;
+  final Map<String, bool> _groupExpandedOverrides = {};
+
+  @override
+  void didUpdateWidget(covariant DetailChapterSection oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.content.id != widget.content.id) {
+      _groupExpandedOverrides.clear();
+      _showAllLanguages = false;
+    } else if (oldWidget.selectedLanguageKey != widget.selectedLanguageKey) {
+      _showAllLanguages = false;
+    }
+  }
+
+  void _selectAllLanguages() {
+    setState(() => _showAllLanguages = true);
+  }
 
   void _selectLanguage(String key) {
-    setState(() => _selectedLanguageKey = key);
+    setState(() {
+      _showAllLanguages = false;
+      _selectedLanguageKey = key;
+    });
     widget.onLanguageSelected?.call(key);
+  }
+
+  bool _isGroupExpanded(ChapterGroup group) {
+    final override = _groupExpandedOverrides[group.key];
+    if (override != null) return override;
+    return group.variants.length <= 5;
+  }
+
+  void _toggleGroup(ChapterGroup group) {
+    setState(() {
+      _groupExpandedOverrides[group.key] = !_isGroupExpanded(group);
+    });
   }
 
   @override
@@ -572,24 +608,27 @@ class _DetailChapterSectionState extends State<DetailChapterSection> {
       _selectedLanguageKey = selectedLanguageKey;
     }
     final hasMultipleLanguageOptions = availableLanguageKeys.length > 1;
+    final isAllMode = hasMultipleLanguageOptions && _showAllLanguages;
     final selectedLane = selectedLanguageKey == null
         ? null
         : loadedByKey[selectedLanguageKey];
     final selectedChapters = selectedLane?.chapters ?? const <Chapter>[];
-    final previewEntries = hasMultipleLanguageOptions
-        ? _buildChapterPreviewEntries(selectedChapters)
-        : _buildChapterPreviewEntries(
-            chapters,
-            labelForKey: widget.formatLanguageLabel,
-          );
-    final visibleChapterCount = hasMultipleLanguageOptions
-        ? selectedChapters.length
-        : chapters.length;
-    final viewAllLanguageKey =
-        selectedLanguageKey ??
-        (availableLanguageKeys.length == 1
-            ? availableLanguageKeys.first
-            : null);
+    final visibleChapters = (hasMultipleLanguageOptions && !isAllMode)
+        ? selectedChapters
+        : chapters;
+    final showLanguageBadges =
+        isAllMode ||
+        (!hasMultipleLanguageOptions && loadedPresentation.hasMultipleLanes);
+    final previewGroups = ChapterGroupPresenter.groupByNumber(visibleChapters)
+        .take(5)
+        .toList();
+    final visibleChapterCount = visibleChapters.length;
+    final viewAllLanguageKey = isAllMode
+        ? null
+        : (selectedLanguageKey ??
+              (availableLanguageKeys.length == 1
+                  ? availableLanguageKeys.first
+                  : null));
     final colorScheme = Theme.of(context).colorScheme;
     final selectedLaneLabel = viewAllLanguageKey == null
         ? null
@@ -643,7 +682,7 @@ class _DetailChapterSectionState extends State<DetailChapterSection> {
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
                       Text(
-                        l10n.chaptersTitle,
+                        widget.isVolumeMode ? 'Volumes' : l10n.chaptersTitle,
                         style: TextStyleConst.headingSmall.copyWith(
                           color: colorScheme.onSurface,
                           fontWeight: FontWeight.w800,
@@ -651,11 +690,17 @@ class _DetailChapterSectionState extends State<DetailChapterSection> {
                       ),
                       const SizedBox(height: 2),
                       Text(
-                        selectedLane == null
-                            ? l10n.chapterCount(chapters.length)
+                        isAllMode
+                            ? 'All languages • ${chapters.length} loaded'
                             : widget.isLoadingSelectedLanguage &&
-                                  selectedLane.chapters.isEmpty
-                            ? '${selectedLaneLabel ?? selectedLane.label} • ${l10n.loading}'
+                                  selectedChapters.isEmpty
+                            ? '${selectedLaneLabel ?? selectedLanguageKey ?? ''} • ${l10n.loading}'
+                            : selectedLane == null
+                            ? (hasMultipleLanguageOptions
+                                  ? '${selectedLaneLabel ?? selectedLanguageKey} • 0 loaded'
+                                  : widget.isVolumeMode
+                                  ? '${chapters.length} volumes'
+                                  : l10n.chapterCount(chapters.length))
                             : '${selectedLaneLabel ?? selectedLane.label} • ${selectedLane.chapters.length} loaded',
                         style: TextStyleConst.bodySmall.copyWith(
                           color: colorScheme.onSurfaceVariant,
@@ -666,7 +711,7 @@ class _DetailChapterSectionState extends State<DetailChapterSection> {
                   ),
                 ),
                 Text(
-                  '${chapters.length}',
+                  '$visibleChapterCount',
                   style: TextStyleConst.labelLarge.copyWith(
                     color: colorScheme.primary,
                     fontWeight: FontWeight.w800,
@@ -691,11 +736,21 @@ class _DetailChapterSectionState extends State<DetailChapterSection> {
                 scrollDirection: Axis.horizontal,
                 child: Row(
                   children: [
+                    if (chapters.isNotEmpty) ...[
+                      _buildAllLanguagesChip(
+                        colorScheme: colorScheme,
+                        selected: isAllMode,
+                        loadedCount: chapters.length,
+                      ),
+                      const SizedBox(width: 8),
+                    ],
                     for (final languageKey in availableLanguageKeys) ...[
                       _buildLanguageChip(
                         colorScheme: colorScheme,
                         languageKey: languageKey,
-                        selectedLanguageKey: selectedLanguageKey,
+                        selectedLanguageKey: isAllMode
+                            ? null
+                            : selectedLanguageKey,
                         loadedCount:
                             loadedByKey[languageKey]?.chapters.length ?? 0,
                       ),
@@ -705,7 +760,9 @@ class _DetailChapterSectionState extends State<DetailChapterSection> {
                 ),
               ),
             ),
-          if (widget.isLoadingSelectedLanguage && visibleChapterCount == 0)
+          if (!isAllMode &&
+              widget.isLoadingSelectedLanguage &&
+              visibleChapterCount == 0)
             Padding(
               padding: const EdgeInsets.fromLTRB(12, 10, 12, 4),
               child: Container(
@@ -742,7 +799,7 @@ class _DetailChapterSectionState extends State<DetailChapterSection> {
                 ),
               ),
             )
-          else if (previewEntries.isEmpty)
+          else if (previewGroups.isEmpty)
             Padding(
               padding: const EdgeInsets.fromLTRB(12, 10, 12, 4),
               child: Container(
@@ -756,7 +813,9 @@ class _DetailChapterSectionState extends State<DetailChapterSection> {
                   ),
                 ),
                 child: Text(
-                  l10n.noChaptersFound,
+                  widget.isVolumeMode
+                      ? 'No volumes found.'
+                      : l10n.noChaptersFound,
                   style: TextStyleConst.bodyMedium.copyWith(
                     color: colorScheme.onSurfaceVariant,
                     fontWeight: FontWeight.w600,
@@ -765,315 +824,370 @@ class _DetailChapterSectionState extends State<DetailChapterSection> {
               ),
             )
           else
-            ListView.builder(
-              shrinkWrap: true,
-              physics: const NeverScrollableScrollPhysics(),
+            Padding(
               padding: const EdgeInsets.fromLTRB(12, 10, 12, 4),
-              itemCount: previewEntries.length,
-              itemBuilder: (context, index) {
-                final entry = previewEntries[index];
-                if (entry.isHeader) {
-                  return Container(
-                    margin: const EdgeInsets.fromLTRB(4, 8, 4, 8),
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: 12,
-                      vertical: 8,
-                    ),
-                    decoration: BoxDecoration(
-                      color: colorScheme.secondaryContainer.withValues(
-                        alpha: 0.5,
-                      ),
-                      borderRadius: BorderRadius.circular(
-                        DesignTokens.radiusLg,
-                      ),
-                      border: Border.all(
-                        color: colorScheme.secondary.withValues(alpha: 0.35),
-                      ),
-                    ),
-                    child: Row(
-                      children: [
-                        Icon(
-                          Icons.translate,
-                          size: 14,
-                          color: colorScheme.onSecondaryContainer,
-                        ),
-                        const SizedBox(width: 6),
-                        Text(
-                          entry.languageLabel ?? l10n.languageLabel,
-                          style: TextStyleConst.labelMedium.copyWith(
-                            color: colorScheme.onSecondaryContainer,
-                            fontWeight: FontWeight.w700,
-                          ),
-                        ),
-                      ],
-                    ),
-                  );
-                }
+              child: Column(
+                children: [
+                  for (var index = 0; index < previewGroups.length; index++)
+                    Builder(
+                      builder: (context) {
+                        final group = previewGroups[index];
+                        final displayIndex = index + 1;
+                        if (group.isMultiVariant) {
+                          return ChapterGroupedCard(
+                            group: group,
+                            parentContent: widget.content,
+                            chapterHistory: widget.chapterHistory,
+                            isExpanded: _isGroupExpanded(group),
+                            onToggleExpanded: () => _toggleGroup(group),
+                            onChapterTap: widget.onChapterTap,
+                            canDownload: widget.canDownload,
+                            showLanguageBadges: showLanguageBadges,
+                            fallbackDisplayIndex: displayIndex,
+                          );
+                        }
 
-                final chapter = entry.chapter!;
-                final displayIndex = entry.chapterIndex ?? (index + 1);
-                final isRead = widget.chapterHistory.containsKey(chapter.id);
-                final isCompleted =
-                    isRead && widget.chapterHistory[chapter.id]!.isCompleted;
-                final progress = isRead
-                    ? widget.chapterHistory[chapter.id]!.lastPage /
-                          widget.chapterHistory[chapter.id]!.totalPages
-                    : 0.0;
-                final chapterContent = Content(
-                  id: chapter.id,
-                  title: '${widget.content.title} - ${chapter.title}',
-                  coverUrl: widget.content.coverUrl,
-                  uploadDate: chapter.uploadDate ?? DateTime.now(),
-                  language: widget.content.language,
-                  pageCount: 0,
-                  imageUrls: const [],
-                  sourceId: widget.content.sourceId,
-                  url: chapter.url,
-                  relatedContent: const [],
-                  tags: widget.content.tags,
-                  artists: widget.content.artists,
-                  groups: widget.content.groups,
-                  characters: widget.content.characters,
-                  parodies: widget.content.parodies,
-                  favorites: 0,
-                );
+                        final chapter = group.variants.first;
+                        final isRead = widget.chapterHistory.containsKey(
+                          chapter.id,
+                        );
+                        final isCompleted =
+                            isRead &&
+                            widget.chapterHistory[chapter.id]!.isCompleted;
+                        final progress = isRead
+                            ? widget.chapterHistory[chapter.id]!.lastPage /
+                                  widget.chapterHistory[chapter.id]!.totalPages
+                            : 0.0;
+                        final displayTitle = ChapterGroupPresenter.displayTitle(
+                          chapter,
+                          fallbackLabel: group.label,
+                        );
+                        final langCode =
+                            ChapterGroupPresenter.shortLanguageBadge(
+                              chapter.language,
+                            );
+                        final isRaw = ChapterGroupPresenter.isRawChapter(
+                          chapter,
+                        );
+                        final uploader =
+                            ChapterGroupPresenter.meaningfulScanGroup(chapter);
+                        final chapterContent = Content(
+                          id: chapter.id,
+                          title: '${widget.content.title} - $displayTitle',
+                          coverUrl: widget.content.coverUrl,
+                          uploadDate: chapter.uploadDate ?? DateTime.now(),
+                          language: widget.content.language,
+                          pageCount: 0,
+                          imageUrls: const [],
+                          sourceId: widget.content.sourceId,
+                          url: chapter.url,
+                          relatedContent: const [],
+                          tags: widget.content.tags,
+                          artists: widget.content.artists,
+                          groups: widget.content.groups,
+                          characters: widget.content.characters,
+                          parodies: widget.content.parodies,
+                          favorites: 0,
+                        );
 
-                final isExternal = chapter.isExternal;
-                final externalHost = isExternal
-                    ? (Uri.tryParse(chapter.externalUrl!.trim())?.host ?? '')
-                    : '';
-                final subtitleParts = [
-                  if (isExternal && externalHost.isNotEmpty)
-                    AppLocalizations.of(context)!
-                        .externalChapterBadge(externalHost),
-                  if ((chapter.scanGroup ?? '').trim().isNotEmpty)
-                    chapter.scanGroup!.trim(),
-                  if (isRead)
-                    isCompleted
-                        ? l10n.chapterCompleted
-                        : l10n.continueFromPage(
-                            widget.chapterHistory[chapter.id]!.lastPage,
-                          ),
-                ];
-
-                return AnimatedContainer(
-                  duration: const Duration(milliseconds: 160),
-                  margin: const EdgeInsets.only(bottom: 10),
-                  decoration: BoxDecoration(
-                    color: colorScheme.surface,
-                    borderRadius: BorderRadius.circular(DesignTokens.radiusLg),
-                    border: Border.all(
-                      color: isCompleted
-                          ? colorScheme.tertiary
-                          : isRead
-                          ? colorScheme.primary.withValues(alpha: 0.55)
-                          : colorScheme.outlineVariant.withValues(alpha: 0.6),
-                      width: isRead ? 1.4 : 1,
-                    ),
-                  ),
-                  child: Material(
-                    color: Colors.transparent,
-                    child: InkWell(
-                      onTap: () => widget.onChapterTap(chapter),
-                      borderRadius: BorderRadius.circular(
-                        DesignTokens.radiusLg,
-                      ),
-                      child: Padding(
-                        padding: const EdgeInsets.all(12),
-                        child: Row(
-                          children: [
-                            Stack(
-                              children: [
-                                Container(
-                                  width: 48,
-                                  height: 48,
-                                  decoration: BoxDecoration(
-                                    color: isCompleted
-                                        ? colorScheme.tertiaryContainer
-                                        : colorScheme.primaryContainer,
-                                    borderRadius: BorderRadius.circular(
-                                      DesignTokens.radiusMd,
-                                    ),
+                        final isExternal = chapter.isExternal;
+                        final externalHost = isExternal
+                            ? (Uri.tryParse(chapter.externalUrl!.trim())
+                                      ?.host ??
+                                  '')
+                            : '';
+                        final subtitleParts = [
+                          if (isExternal && externalHost.isNotEmpty)
+                            AppLocalizations.of(context)!
+                                .externalChapterBadge(externalHost),
+                          ?uploader,
+                          if (isRead)
+                            isCompleted
+                                ? l10n.chapterCompleted
+                                : l10n.continueFromPage(
+                                    widget.chapterHistory[chapter.id]!.lastPage,
                                   ),
-                                  child: Center(
-                                    child: isCompleted
-                                        ? Icon(
-                                            Icons.check,
-                                            color:
-                                                colorScheme.onTertiaryContainer,
-                                            size: 24,
-                                          )
-                                        : isRead
-                                        ? Stack(
-                                            alignment: Alignment.center,
-                                            children: [
-                                              Text(
-                                                '$displayIndex',
-                                                style: TextStyleConst
-                                                    .headingSmall
-                                                    .copyWith(
-                                                      color: colorScheme
-                                                          .onPrimaryContainer,
-                                                      fontWeight:
-                                                          FontWeight.bold,
-                                                      fontSize: 18,
-                                                    ),
-                                              ),
-                                              SizedBox(
-                                                width: 40,
-                                                height: 40,
-                                                child: CircularProgressIndicator(
-                                                  value: progress,
-                                                  strokeWidth: 3,
-                                                  backgroundColor: Colors.white
-                                                      .withValues(alpha: 0.3),
-                                                  valueColor:
-                                                      AlwaysStoppedAnimation<
-                                                        Color
-                                                      >(
-                                                        Colors.white.withValues(
-                                                          alpha: 0.9,
+                        ];
+
+                        return AnimatedContainer(
+                          duration: const Duration(milliseconds: 160),
+                          margin: const EdgeInsets.only(bottom: 10),
+                          decoration: BoxDecoration(
+                            color: colorScheme.surface,
+                            borderRadius: BorderRadius.circular(
+                              DesignTokens.radiusLg,
+                            ),
+                            border: Border.all(
+                              color: isCompleted
+                                  ? colorScheme.tertiary
+                                  : isRead
+                                  ? colorScheme.primary.withValues(alpha: 0.55)
+                                  : colorScheme.outlineVariant.withValues(
+                                      alpha: 0.6,
+                                    ),
+                              width: isRead ? 1.4 : 1,
+                            ),
+                          ),
+                          child: Material(
+                            color: Colors.transparent,
+                            child: InkWell(
+                              onTap: () => widget.onChapterTap(chapter),
+                              borderRadius: BorderRadius.circular(
+                                DesignTokens.radiusLg,
+                              ),
+                              child: Padding(
+                                padding: const EdgeInsets.all(12),
+                                child: Row(
+                                  children: [
+                                    Stack(
+                                      children: [
+                                        Container(
+                                          width: 48,
+                                          height: 48,
+                                          padding: const EdgeInsets.all(4),
+                                          decoration: BoxDecoration(
+                                            color: isCompleted
+                                                ? colorScheme.tertiaryContainer
+                                                : colorScheme.primaryContainer,
+                                            borderRadius: BorderRadius.circular(
+                                              DesignTokens.radiusMd,
+                                            ),
+                                          ),
+                                          child: Center(
+                                            child: isCompleted
+                                                ? Icon(
+                                                    Icons.check,
+                                                    color: colorScheme
+                                                        .onTertiaryContainer,
+                                                    size: 24,
+                                                  )
+                                                : isRead
+                                                ? Stack(
+                                                    alignment: Alignment.center,
+                                                    children: [
+                                                      FittedBox(
+                                                        fit: BoxFit.scaleDown,
+                                                        child: Text(
+                                                          group.numberLabel ??
+                                                              '$displayIndex',
+                                                          style: TextStyleConst
+                                                              .headingSmall
+                                                              .copyWith(
+                                                                color: colorScheme
+                                                                    .onPrimaryContainer,
+                                                                fontWeight:
+                                                                    FontWeight
+                                                                        .bold,
+                                                                fontSize: 18,
+                                                              ),
                                                         ),
                                                       ),
+                                                      SizedBox(
+                                                        width: 40,
+                                                        height: 40,
+                                                        child: CircularProgressIndicator(
+                                                          value: progress,
+                                                          strokeWidth: 3,
+                                                          backgroundColor:
+                                                              Colors.white
+                                                                  .withValues(
+                                                                    alpha: 0.3,
+                                                                  ),
+                                                          valueColor:
+                                                              AlwaysStoppedAnimation<
+                                                                Color
+                                                              >(
+                                                                Colors.white
+                                                                    .withValues(
+                                                                      alpha:
+                                                                          0.9,
+                                                                    ),
+                                                              ),
+                                                        ),
+                                                      ),
+                                                    ],
+                                                  )
+                                                : FittedBox(
+                                                    fit: BoxFit.scaleDown,
+                                                    child: Text(
+                                                      group.numberLabel ??
+                                                          '$displayIndex',
+                                                      style: TextStyleConst
+                                                          .headingSmall
+                                                          .copyWith(
+                                                            color: colorScheme
+                                                                .onPrimaryContainer,
+                                                            fontWeight:
+                                                                FontWeight.bold,
+                                                          ),
+                                                    ),
+                                                  ),
+                                          ),
+                                        ),
+                                        if (isRead)
+                                          Positioned(
+                                            right: 0,
+                                            top: 0,
+                                            child: Container(
+                                              width: 14,
+                                              height: 14,
+                                              decoration: BoxDecoration(
+                                                color: isCompleted
+                                                    ? colorScheme.tertiary
+                                                    : colorScheme.primary,
+                                                shape: BoxShape.circle,
+                                                border: Border.all(
+                                                  color: colorScheme.surface,
+                                                  width: 2,
                                                 ),
                                               ),
-                                            ],
-                                          )
-                                        : Text(
-                                            '$displayIndex',
-                                            style: TextStyleConst.headingSmall
-                                                .copyWith(
-                                                  color: colorScheme
-                                                      .onPrimaryContainer,
-                                                  fontWeight: FontWeight.bold,
-                                                ),
+                                              child: Icon(
+                                                isCompleted
+                                                    ? Icons.done
+                                                    : Icons.play_arrow,
+                                                size: 8,
+                                                color: isCompleted
+                                                    ? colorScheme.onTertiary
+                                                    : colorScheme.onPrimary,
+                                              ),
+                                            ),
                                           ),
-                                  ),
-                                ),
-                                if (isRead)
-                                  Positioned(
-                                    right: 0,
-                                    top: 0,
-                                    child: Container(
-                                      width: 14,
-                                      height: 14,
-                                      decoration: BoxDecoration(
-                                        color: isCompleted
-                                            ? colorScheme.tertiary
-                                            : colorScheme.primary,
-                                        shape: BoxShape.circle,
-                                        border: Border.all(
-                                          color: colorScheme.surface,
-                                          width: 2,
+                                      ],
+                                    ),
+                                    const SizedBox(width: 12),
+                                    Expanded(
+                                      child: Column(
+                                        crossAxisAlignment:
+                                            CrossAxisAlignment.start,
+                                        children: [
+                                          if ((showLanguageBadges &&
+                                                  langCode != null) ||
+                                              isRaw) ...[
+                                            Wrap(
+                                              spacing: 6,
+                                              runSpacing: 4,
+                                              crossAxisAlignment:
+                                                  WrapCrossAlignment.center,
+                                              children: [
+                                                if (showLanguageBadges &&
+                                                    langCode != null)
+                                                  ChapterLanguageBadge(
+                                                    code: langCode,
+                                                    compact: true,
+                                                  ),
+                                                if (isRaw)
+                                                  const ChapterRawBadge(),
+                                              ],
+                                            ),
+                                            const SizedBox(height: 3),
+                                          ],
+                                          Text(
+                                            displayTitle,
+                                            style: TextStyleConst.bodyLarge
+                                                .copyWith(
+                                                  fontWeight: isRead
+                                                      ? FontWeight.w700
+                                                      : FontWeight.w600,
+                                                  color: isCompleted
+                                                      ? colorScheme.tertiary
+                                                      : isRead
+                                                      ? colorScheme.primary
+                                                      : colorScheme.onSurface,
+                                                ),
+                                            maxLines: 2,
+                                            overflow: TextOverflow.ellipsis,
+                                          ),
+                                          if (subtitleParts.isNotEmpty) ...[
+                                            const SizedBox(height: 4),
+                                            Text(
+                                              subtitleParts.join(' • '),
+                                              style: TextStyleConst.bodySmall
+                                                  .copyWith(
+                                                    color: isRead
+                                                        ? colorScheme.primary
+                                                        : colorScheme
+                                                              .onSurfaceVariant,
+                                                    fontWeight: FontWeight.w500,
+                                                  ),
+                                              maxLines: 1,
+                                              overflow: TextOverflow.ellipsis,
+                                            ),
+                                          ],
+                                        ],
+                                      ),
+                                    ),
+                                    Row(
+                                      mainAxisSize: MainAxisSize.min,
+                                      children: [
+                                        if (widget.canDownload &&
+                                            !isExternal) ...[
+                                          SizedBox(
+                                            width: 48,
+                                            height: 48,
+                                            child: DownloadButtonWidget(
+                                              content: chapterContent,
+                                              size: DownloadButtonSize.small,
+                                              showText: false,
+                                              showProgress: true,
+                                            ),
+                                          ),
+                                        ],
+                                        const SizedBox(width: 6),
+                                        ConstrainedBox(
+                                          constraints: const BoxConstraints(
+                                            maxWidth: 112,
+                                          ),
+                                          child: FilledButton.tonalIcon(
+                                            onPressed: () =>
+                                                widget.onChapterTap(chapter),
+                                            icon: Icon(
+                                              isExternal
+                                                  ? Icons.open_in_new
+                                                  : isCompleted
+                                                  ? Icons.replay
+                                                  : Icons.menu_book_outlined,
+                                              size: 16,
+                                            ),
+                                            label: Text(
+                                              isCompleted
+                                                  ? l10n.readAgain
+                                                  : isRead
+                                                  ? l10n.continueReading
+                                                  : l10n.readChapter,
+                                              maxLines: 1,
+                                              overflow: TextOverflow.ellipsis,
+                                            ),
+                                            style: FilledButton.styleFrom(
+                                              padding:
+                                                  const EdgeInsets.symmetric(
+                                                    horizontal: 10,
+                                                    vertical: 8,
+                                                  ),
+                                              minimumSize: const Size(0, 40),
+                                              tapTargetSize:
+                                                  MaterialTapTargetSize
+                                                      .shrinkWrap,
+                                              shape: RoundedRectangleBorder(
+                                                borderRadius:
+                                                    BorderRadius.circular(
+                                                      DesignTokens.radiusLg,
+                                                    ),
+                                              ),
+                                            ),
+                                          ),
                                         ),
-                                      ),
-                                      child: Icon(
-                                        isCompleted
-                                            ? Icons.done
-                                            : Icons.play_arrow,
-                                        size: 8,
-                                        color: isCompleted
-                                            ? colorScheme.onTertiary
-                                            : colorScheme.onPrimary,
-                                      ),
-                                    ),
-                                  ),
-                              ],
-                            ),
-                            const SizedBox(width: 12),
-                            Expanded(
-                              child: Column(
-                                crossAxisAlignment: CrossAxisAlignment.start,
-                                children: [
-                                  Text(
-                                    chapter.title,
-                                    style: TextStyleConst.bodyLarge.copyWith(
-                                      fontWeight: isRead
-                                          ? FontWeight.w700
-                                          : FontWeight.w600,
-                                      color: isCompleted
-                                          ? colorScheme.tertiary
-                                          : isRead
-                                          ? colorScheme.primary
-                                          : colorScheme.onSurface,
-                                    ),
-                                    maxLines: 2,
-                                    overflow: TextOverflow.ellipsis,
-                                  ),
-                                  if (subtitleParts.isNotEmpty) ...[
-                                    const SizedBox(height: 4),
-                                    Text(
-                                      subtitleParts.join(' • '),
-                                      style: TextStyleConst.bodySmall.copyWith(
-                                        color: isRead
-                                            ? colorScheme.primary
-                                            : colorScheme.onSurfaceVariant,
-                                        fontWeight: FontWeight.w500,
-                                      ),
-                                      maxLines: 1,
-                                      overflow: TextOverflow.ellipsis,
+                                      ],
                                     ),
                                   ],
-                                ],
+                                ),
                               ),
                             ),
-                            Row(
-                              mainAxisSize: MainAxisSize.min,
-                              children: [
-                                if (widget.canDownload) ...[
-                                  SizedBox(
-                                    width: 44,
-                                    height: 44,
-                                    child: DownloadButtonWidget(
-                                      content: chapterContent,
-                                      size: DownloadButtonSize.small,
-                                      showText: false,
-                                      showProgress: true,
-                                    ),
-                                  ),
-                                ],
-                                const SizedBox(width: 6),
-                                FilledButton.tonalIcon(
-                                  onPressed: () => widget.onChapterTap(chapter),
-                                  icon: Icon(
-                                    isExternal
-                                        ? Icons.open_in_new
-                                        : isCompleted
-                                        ? Icons.replay
-                                        : Icons.menu_book_outlined,
-                                    size: 16,
-                                  ),
-                                  label: Text(
-                                    isCompleted
-                                        ? l10n.readAgain
-                                        : isRead
-                                        ? l10n.continueReading
-                                        : l10n.readChapter,
-                                  ),
-                                  style: FilledButton.styleFrom(
-                                    padding: const EdgeInsets.symmetric(
-                                      horizontal: 12,
-                                      vertical: 8,
-                                    ),
-                                    minimumSize: const Size(0, 40),
-                                    tapTargetSize:
-                                        MaterialTapTargetSize.shrinkWrap,
-                                    shape: RoundedRectangleBorder(
-                                      borderRadius: BorderRadius.circular(
-                                        DesignTokens.radiusLg,
-                                      ),
-                                    ),
-                                  ),
-                                ),
-                              ],
-                            ),
-                          ],
-                        ),
-                      ),
+                          ),
+                        );
+                      },
                     ),
-                  ),
-                );
-              },
+                ],
+              ),
             ),
           if (visibleChapterCount > 5 ||
               widget.content.sourceId == 'mangadex' ||
@@ -1099,6 +1213,36 @@ class _DetailChapterSectionState extends State<DetailChapterSection> {
             ),
         ],
       ),
+    );
+  }
+
+  Widget _buildAllLanguagesChip({
+    required ColorScheme colorScheme,
+    required bool selected,
+    required int loadedCount,
+  }) {
+    return ChoiceChip(
+      selected: selected,
+      showCheckmark: false,
+      avatar: selected ? const Icon(Icons.check, size: 16) : null,
+      label: Text('All  $loadedCount'),
+      selectedColor: colorScheme.primaryContainer,
+      backgroundColor: colorScheme.surfaceContainerHighest,
+      labelStyle: TextStyleConst.labelMedium.copyWith(
+        color: selected
+            ? colorScheme.onPrimaryContainer
+            : colorScheme.onSurfaceVariant,
+        fontWeight: selected ? FontWeight.w700 : FontWeight.w500,
+      ),
+      side: BorderSide(
+        color: selected
+            ? colorScheme.primary.withValues(alpha: 0.5)
+            : colorScheme.outlineVariant,
+      ),
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(DesignTokens.radiusMd),
+      ),
+      onSelected: (_) => _selectAllLanguages(),
     );
   }
 
@@ -1514,68 +1658,4 @@ class DetailRelatedSection extends StatelessWidget {
       ),
     );
   }
-}
-
-List<_ChapterListEntry> _buildChapterPreviewEntries(
-  List<Chapter> chapters, {
-  String Function(String languageCode)? labelForKey,
-}) {
-  final entries = <_ChapterListEntry>[];
-  var displayIndex = 1;
-  var chapterCount = 0;
-
-  if (labelForKey == null) {
-    for (final chapter in chapters) {
-      if (chapterCount >= 5) {
-        return entries;
-      }
-      entries.add(_ChapterListEntry.chapter(chapter, displayIndex));
-      displayIndex += 1;
-      chapterCount += 1;
-    }
-    return entries;
-  }
-
-  final grouped = ChapterLanguagePresenter.build(
-    chapters,
-    labelForKey: labelForKey,
-  );
-
-  for (final lane in grouped.lanes) {
-    entries.add(_ChapterListEntry.header(lane.label));
-    for (final chapter in lane.chapters) {
-      if (chapterCount >= 5) {
-        return entries;
-      }
-      entries.add(_ChapterListEntry.chapter(chapter, displayIndex));
-      displayIndex += 1;
-      chapterCount += 1;
-    }
-  }
-
-  return entries;
-}
-
-class _ChapterListEntry {
-  const _ChapterListEntry._({
-    required this.isHeader,
-    this.languageLabel,
-    this.chapter,
-    this.chapterIndex,
-  });
-
-  factory _ChapterListEntry.header(String label) =>
-      _ChapterListEntry._(isHeader: true, languageLabel: label);
-
-  factory _ChapterListEntry.chapter(Chapter chapter, int chapterIndex) =>
-      _ChapterListEntry._(
-        isHeader: false,
-        chapter: chapter,
-        chapterIndex: chapterIndex,
-      );
-
-  final bool isHeader;
-  final String? languageLabel;
-  final Chapter? chapter;
-  final int? chapterIndex;
 }

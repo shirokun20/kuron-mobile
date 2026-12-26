@@ -83,6 +83,7 @@ function buildScenarioDom() {
       makeElement({ attrs: { src: 'https://mangafire.to/flags/gb.png' } }),
       makeElement({ attrs: { src: 'https://mangafire.to/flags/jp.png' } }),
       makeElement({ attrs: { src: 'https://mangafire.to/flags/us.png' } }),
+      makeElement({ attrs: { src: 'https://flagcdn.com/w40/mx.png' } }),
     ];
     const langBtn = makeElement({
       attrs: {
@@ -108,6 +109,11 @@ function buildScenarioDom() {
             textContent: 'Japanese',
             attrs: { role: 'option' },
             qs: (s) => (s === 'img.flag' ? flags[1] : null),
+          }),
+          makeElement({
+            textContent: 'Spanish (LATAM)',
+            attrs: { role: 'option' },
+            qs: (s) => (s === 'img.flag' ? flags[3] : null),
           }),
         ]
       : [];
@@ -172,7 +178,8 @@ function buildScenarioDom() {
               attrs: { href: 'https://mangafire.to/title/dkw-one-piece/chapter/ch_p' + currentPage },
               qs: (s) => {
                 if (s === '.chapter__label') return makeElement({ textContent: 'Chapter ' + (1000 - currentPage) });
-                if (s === 'img.flag') return makeElement({ attrs: { src: '/flags/gb.png' } });
+                if (s === '.chapter__name') return makeElement({ textContent: 'Direct Confrontation…!?' });
+                if (s === 'img.flag') return makeElement({ attrs: { src: '/flags/mx.png' } });
                 return null;
               },
             }),
@@ -268,6 +275,132 @@ function buildScenarioDom() {
     };
   }
 
+  if (scenario === 'volumes_lang_switch') {
+    selectedLanguageLabel = currentTick === 0 ? 'English' : selectedLanguageLabel;
+    const langBtn = {
+      textContent: '',
+      classList: { contains: () => false, add: () => {}, remove: () => {} },
+      closest: () => null,
+      getAttribute: (k) => {
+        if (k === 'aria-label') return 'Language: ' + selectedLanguageLabel;
+        if (k === 'aria-expanded') return langDropdownOpen ? 'true' : 'false';
+        return null;
+      },
+      querySelector: () => null,
+      querySelectorAll: () => [],
+      click: () => {
+        langDropdownOpen = !langDropdownOpen;
+      },
+    };
+    function tabs() {
+      return [
+        makeElement({
+          textContent: 'Chapters',
+          classes: activeTab === 'Chapters'
+            ? ['section-tabs__item', 'section-tabs__item--active']
+            : ['section-tabs__item'],
+          attrs: { 'aria-selected': activeTab === 'Chapters' ? 'true' : 'false' },
+          onClick: () => {
+            activeTab = 'Chapters';
+          },
+        }),
+        makeElement({
+          textContent: 'Volumes',
+          classes: activeTab === 'Volumes'
+            ? ['section-tabs__item', 'section-tabs__item--active']
+            : ['section-tabs__item'],
+          attrs: { 'aria-selected': activeTab === 'Volumes' ? 'true' : 'false' },
+          onClick: () => {
+            volumeTabClicks++;
+            activeTab = 'Volumes';
+          },
+        }),
+      ];
+    }
+    function langOptions() {
+      return langDropdownOpen
+        ? [
+            makeElement({
+              textContent: 'English',
+              attrs: { role: 'option' },
+              qs: (s) =>
+                s === 'img.flag'
+                  ? makeElement({ attrs: { src: 'https://flagcdn.com/w40/gb.png' } })
+                  : null,
+              onClick: () => {
+                selectedLanguageLabel = 'English';
+                langDropdownOpen = false;
+              },
+            }),
+            makeElement({
+              textContent: 'Spanish (LATAM)',
+              attrs: { role: 'option' },
+              qs: (s) =>
+                s === 'img.flag'
+                  ? makeElement({ attrs: { src: 'https://flagcdn.com/w40/mx.png' } })
+                  : null,
+              onClick: () => {
+                selectedLanguageLabel = 'Spanish (LATAM)';
+                langDropdownOpen = false;
+              },
+            }),
+          ]
+        : [];
+    }
+    function volumeCards() {
+      if (activeTab !== 'Volumes') return [];
+      const isLatam = selectedLanguageLabel === 'Spanish (LATAM)';
+      return [
+        makeElement({
+          textContent: isLatam ? 'Vol 6' : 'Vol 99',
+          attrs: {
+            href:
+              'https://mangafire.to/title/w1q37/volume/' +
+              (isLatam ? '66vrv' : 'wrong_en'),
+          },
+        }),
+      ];
+    }
+    return {
+      location: { origin: 'https://mangafire.to', pathname: '/title/w1q37' },
+      querySelector: (sel) => {
+        if (sel === 'button[aria-label^="Language:"]') return langBtn;
+        return null;
+      },
+      querySelectorAll: (sel) => {
+        if (sel === '.section-tabs__item') return tabs();
+        if (sel.includes('[role="listbox"] [role="option"]')) return langOptions();
+        if (sel.includes('volume-card')) return volumeCards();
+        return [];
+      },
+    };
+  }
+
+  if (scenario === 'volumes_lang_never_changes') {
+    selectedLanguageLabel = 'English';
+    const langBtn = makeElement({
+      attrs: { 'aria-label': 'Language: English', 'aria-expanded': 'false' },
+    });
+    return {
+      location: { origin: 'https://mangafire.to', pathname: '/title/w1q37' },
+      querySelector: (sel) => {
+        if (sel === 'button[aria-label^="Language:"]') return langBtn;
+        return null;
+      },
+      querySelectorAll: (sel) => {
+        if (sel.includes('volume-card')) {
+          return [
+            makeElement({
+              textContent: 'Vol 6',
+              attrs: { href: 'https://mangafire.to/title/w1q37/volume/wrong_en' },
+            }),
+          ];
+        }
+        return [];
+      },
+    };
+  }
+
   if (scenario === 'browse_dom_pagination') {
     const cards = [
       makeElement({
@@ -354,5 +487,6 @@ console.log(
     nextPageClicks,
     currentPage,
     activeTab,
+    selectedLanguageLabel,
   })
 );

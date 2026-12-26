@@ -352,13 +352,14 @@ class DetailCubit extends BaseCubit<DetailState> {
     return match != null ? int.parse(match.group(1)!) : 100;
   }
 
-  Future<({List<Chapter> newChapters, bool isFullyLoaded})>
+  Future<({List<Chapter> newChapters, bool isFullyLoaded, int nextPage})>
   loadMoreChaptersForBottomSheet({
     required String contentId,
     required String sourceId,
     required String languageKey,
     required List<Chapter> currentChapters,
     String? scanGroup,
+    int? page,
   }) async {
     final limit = resolveChapterPageLimit(sourceId, scanGroup: scanGroup);
     final loadedForLang = currentChapters
@@ -372,14 +373,15 @@ class DetailCubit extends BaseCubit<DetailState> {
         )
         .length;
     final isPageSource = sourceId == 'mangafire';
+    final requestPage = page ?? (loadedForLang ~/ limit) + 1;
     final next = await _getContentChaptersUseCase(
       GetContentChaptersParams(
         contentId: ContentId(contentId),
         sourceId: sourceId,
         language: languageKey,
-        page: isPageSource
-            ? (loadedForLang == 0 ? 1 : (loadedForLang / limit).ceil() + 1)
-            : null,
+        // Use explicit page cursor when supplied; otherwise floor division + 1
+        // so a partial page (e.g. 13/20) re-fetches and dedupes its remainder.
+        page: isPageSource ? requestPage : null,
         offset: isPageSource ? null : loadedForLang,
         scanGroup: scanGroup ?? 'Chapter',
       ),
@@ -389,7 +391,11 @@ class DetailCubit extends BaseCubit<DetailState> {
         .where((chapter) => existingIds.add(chapter.id))
         .toList(growable: false);
     final isFullyLoaded = isPageSource ? next.isEmpty : next.length < limit;
-    return (newChapters: nextChapters, isFullyLoaded: isFullyLoaded);
+    return (
+      newChapters: nextChapters,
+      isFullyLoaded: isFullyLoaded,
+      nextPage: requestPage + 1,
+    );
   }
 
   // Per-language expanded chapter lists kept outside state so they survive

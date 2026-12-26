@@ -308,19 +308,28 @@ String buildApiCaptureScript({
                     return;
                 }
             }
-            if (!apiPathMarker.includes('volumes') && targetLanguage && targetLanguage !== 'all' && langAttempts < 12) {
+            if (targetLanguage && targetLanguage !== 'all') {
                 const langBtn = document.querySelector('button[aria-label^="Language:"]');
-                if (langBtn) {
-                    const langNames = {
-                        en: 'english', ja: 'japanese', ko: 'korean', zh: 'chinese',
-                        es: 'spanish', 'es-la': 'spanish (la)', fr: 'french',
-                        id: 'indonesian', 'pt-br': 'portuguese (br)', pt: 'portuguese',
-                        de: 'german', it: 'italian', ru: 'russian', vi: 'vietnamese',
-                        uk: 'ukrainian', ar: 'arabic', th: 'thai', pl: 'polish', tr: 'turkish'
-                    };
-                    const wantedName = langNames[targetLanguage] || targetLanguage;
-                    const currentLabel = (langBtn.getAttribute('aria-label') || '').toLowerCase();
-                    if (!currentLabel.includes(wantedName)) {
+                if (!langBtn) {
+                    return;
+                }
+                const langNames = {
+                    en: 'english', ja: 'japanese', ko: 'korean', zh: 'chinese',
+                    es: 'spanish', 'es-la': 'spanish (la)', fr: 'french',
+                    id: 'indonesian', 'pt-br': 'portuguese (br)', pt: 'portuguese',
+                    de: 'german', it: 'italian', ru: 'russian', vi: 'vietnamese',
+                    uk: 'ukrainian', ar: 'arabic', th: 'thai', pl: 'polish', tr: 'turkish'
+                };
+                const wantedName = langNames[targetLanguage] || targetLanguage;
+                const currentLabel = (langBtn.getAttribute('aria-label') || '')
+                    .toLowerCase()
+                    .replace(/^language:\\s*/, '')
+                    .trim();
+                const labelMatches = targetLanguage === 'es-la'
+                    ? currentLabel === 'spanish (la)' || currentLabel === 'spanish (latam)'
+                    : currentLabel === wantedName;
+                if (!labelMatches) {
+                    if (langAttempts < 12) {
                         langAttempts++;
                         const dropdownRoot = langBtn.closest('.dropdown');
                         const options = Array.from(document.querySelectorAll(
@@ -334,9 +343,9 @@ String buildApiCaptureScript({
                             const match = options.find(opt => {
                                 const txt = opt.textContent.trim().toLowerCase();
                                 const flag = opt.querySelector('img.flag')?.getAttribute('src')?.match(/\\/([a-z]{2})\\.png/)?.[1];
-                                const flagMap = {gb: 'en', us: 'en', jp: 'ja', kr: 'ko', cn: 'zh', br: 'pt-br', vn: 'vi', ua: 'uk'};
+                                const flagMap = {gb: 'en', us: 'en', jp: 'ja', kr: 'ko', cn: 'zh', mx: 'es-la', br: 'pt-br', vn: 'vi', ua: 'uk'};
                                 const code = flag ? (flagMap[flag] || flag) : '';
-                                return code === targetLanguage || txt === wantedName || txt.startsWith(wantedName);
+                                return code === targetLanguage || txt === wantedName || (targetLanguage === 'es-la' && txt === 'spanish (latam)');
                             });
                             if (match) {
                                 match.click();
@@ -346,8 +355,8 @@ String buildApiCaptureScript({
                             langBtn.click();
                             return;
                         }
-                        return;
                     }
+                    return;
                 }
             }
             if (targetPage <= 1) {
@@ -454,12 +463,27 @@ String buildApiCaptureScript({
         return true;
     };
 
+    const isLanguageMatch = rawUrl => {
+        if (!targetLanguage || targetLanguage === 'all' || !rawUrl) return true;
+        try {
+            const u = new URL(rawUrl, window.location.origin);
+            const lang = u.searchParams.get('language');
+            if (lang) return lang.toLowerCase() === targetLanguage;
+            // MangaFire omits `language=` only for its default English request;
+            // never accept a language-less (possibly late in-flight) response
+            // when another language lane was requested.
+            return targetLanguage === 'en';
+        } catch (e) {
+            return false;
+        }
+    };
+
     const capture = (parsed, rawUrl) => {
         try {
             if (window[payloadKey]) return true;
             let ok = false;
             try { ok = ($captureTestJs); } catch (e) { ok = false; }
-            if (ok && isPageMatch(parsed, rawUrl)) {
+            if (ok && isPageMatch(parsed, rawUrl) && isLanguageMatch(rawUrl)) {
                 window[payloadKey] = JSON.stringify(parsed);
                 window.$passPayloadName(window[payloadKey]);
                 return true;

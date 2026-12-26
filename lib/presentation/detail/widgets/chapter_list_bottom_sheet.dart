@@ -4,6 +4,8 @@ import 'package:kuron_core/kuron_core.dart';
 import 'package:nhasixapp/l10n/app_localizations.dart';
 import 'package:nhasixapp/core/constants/text_style_const.dart';
 import 'package:nhasixapp/presentation/detail/state/detail_cubit.dart';
+import 'package:nhasixapp/presentation/detail/widgets/chapter_group_widgets.dart';
+import 'package:nhasixapp/presentation/utils/chapter_group_presenter.dart';
 import 'package:nhasixapp/presentation/utils/chapter_language_presenter.dart';
 import 'package:nhasixapp/presentation/widgets/download_button_widget.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
@@ -33,14 +35,18 @@ class ChapterListBottomSheet extends StatefulWidget {
 class _ChapterListBottomSheetState extends State<ChapterListBottomSheet> {
   late final List<Chapter> _chapters;
   String? _selectedLanguageKey;
+  bool _showAllLanguages = false;
   bool _isLoadingMore = false;
-  String? _loadMoreError;
+  final Map<String, String> _loadMoreErrorsByLanguage = {};
   final Set<String> _fullyLoadedLanguages = {};
+  final Map<String, int> _nextPageByLanguage = {};
+  final Map<String, bool> _groupExpandedOverrides = {};
 
   @override
   void initState() {
     super.initState();
     _selectedLanguageKey = widget.initialLanguageKey;
+    _showAllLanguages = widget.initialLanguageKey == null;
     if (widget.allChapters != null) {
       _chapters = widget.initialScanGroup == 'Volume'
           ? [...widget.allChapters!]
@@ -52,12 +58,18 @@ class _ChapterListBottomSheetState extends State<ChapterListBottomSheet> {
           .where((c) => c.scanGroup != 'Volume')
           .toList();
     }
-    if (widget.content.sourceId == 'mangafire' &&
-        widget.initialScanGroup == 'Volume' &&
-        _chapters.length < 30 &&
-        _selectedLanguageKey != null) {
-      _fullyLoadedLanguages.add(_selectedLanguageKey!);
-    }
+  }
+
+  bool _isGroupExpanded(ChapterGroup group) {
+    final override = _groupExpandedOverrides[group.key];
+    if (override != null) return override;
+    return group.variants.length <= 5;
+  }
+
+  void _toggleGroup(ChapterGroup group) {
+    setState(() {
+      _groupExpandedOverrides[group.key] = !_isGroupExpanded(group);
+    });
   }
 
   @override
@@ -70,15 +82,22 @@ class _ChapterListBottomSheetState extends State<ChapterListBottomSheet> {
       labelForKey: _languageLabel,
     );
     _selectedLanguageKey = chapterLanguages.selectedKey;
-    final loadMoreLanguageKey =
-        chapterLanguages.selectedKey ??
-        (chapterLanguages.lanes.length == 1
-            ? chapterLanguages.lanes.first.key
-            : null);
+    final isAllMode = chapterLanguages.hasMultipleLanes && _showAllLanguages;
+    final loadMoreLanguageKey = isAllMode
+        ? null
+        : (chapterLanguages.selectedKey ??
+              (chapterLanguages.lanes.length == 1
+                  ? chapterLanguages.lanes.first.key
+                  : null));
     final canLoadMore = _canLoadMore(loadMoreLanguageKey);
-    final entries = chapterLanguages.hasMultipleLanes
-        ? _buildGroupedEntries(chapterLanguages.selectedChapters)
-        : _buildGroupedEntries(chapters, labelForKey: _languageLabel);
+    final visibleChapters = (chapterLanguages.hasMultipleLanes && !isAllMode)
+        ? chapterLanguages.selectedChapters
+        : chapters;
+    final showLanguageBadges =
+        isAllMode ||
+        (!chapterLanguages.hasMultipleLanes &&
+            chapterLanguages.lanes.length > 1);
+    final groups = ChapterGroupPresenter.groupByNumber(visibleChapters);
     ChapterLanguageLane? selectedLane;
     for (final lane in chapterLanguages.lanes) {
       if (lane.key == loadMoreLanguageKey) {
@@ -86,7 +105,9 @@ class _ChapterListBottomSheetState extends State<ChapterListBottomSheet> {
         break;
       }
     }
-    final loadedCount = selectedLane?.chapters.length ?? chapters.length;
+    final loadedCount = isAllMode
+        ? chapters.length
+        : (selectedLane?.chapters.length ?? chapters.length);
 
     return DraggableScrollableSheet(
       initialChildSize: 0.7,
@@ -129,34 +150,55 @@ class _ChapterListBottomSheetState extends State<ChapterListBottomSheet> {
                   Padding(
                     padding: const EdgeInsets.fromLTRB(20, 0, 20, 16),
                     child: Row(
-                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
                       children: [
-                        Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            Text(
-                              widget.initialScanGroup == 'Volume'
-                                  ? 'Volumes'
-                                  : l10n.chaptersTitle,
-                              style: TextStyleConst.headingMedium.copyWith(
-                                color: Theme.of(context).colorScheme.onSurface,
-                                fontWeight: FontWeight.bold,
-                              ),
-                            ),
-                            if (selectedLane != null) ...[
-                              const SizedBox(height: 2),
+                        Expanded(
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
                               Text(
-                                '${selectedLane.label} • $loadedCount loaded',
-                                style: TextStyleConst.bodySmall.copyWith(
+                                widget.initialScanGroup == 'Volume'
+                                    ? 'Volumes'
+                                    : l10n.chaptersTitle,
+                                style: TextStyleConst.headingMedium.copyWith(
                                   color: Theme.of(context)
                                       .colorScheme
-                                      .onSurfaceVariant,
-                                  fontWeight: FontWeight.w500,
+                                      .onSurface,
+                                  fontWeight: FontWeight.bold,
                                 ),
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
                               ),
+                              if (isAllMode) ...[
+                                const SizedBox(height: 2),
+                                Text(
+                                  'All languages • $loadedCount loaded',
+                                  style: TextStyleConst.bodySmall.copyWith(
+                                    color: Theme.of(context)
+                                        .colorScheme
+                                        .onSurfaceVariant,
+                                    fontWeight: FontWeight.w500,
+                                  ),
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                ),
+                              ] else if (selectedLane != null) ...[
+                                const SizedBox(height: 2),
+                                Text(
+                                  '${selectedLane.label} • $loadedCount loaded',
+                                  style: TextStyleConst.bodySmall.copyWith(
+                                    color: Theme.of(context)
+                                        .colorScheme
+                                        .onSurfaceVariant,
+                                    fontWeight: FontWeight.w500,
+                                  ),
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                ),
+                              ],
                             ],
-                          ],
+                          ),
                         ),
+                        const SizedBox(width: 8),
                         Container(
                           padding: const EdgeInsets.symmetric(
                             horizontal: 12,
@@ -172,7 +214,9 @@ class _ChapterListBottomSheetState extends State<ChapterListBottomSheet> {
                             ),
                           ),
                           child: Text(
-                            l10n.chapterCount(chapters.length),
+                            widget.initialScanGroup == 'Volume'
+                                ? '$loadedCount volumes'
+                                : l10n.chapterCount(loadedCount),
                             style: TextStyleConst.labelMedium.copyWith(
                               color: Theme.of(context)
                                   .colorScheme
@@ -201,11 +245,18 @@ class _ChapterListBottomSheetState extends State<ChapterListBottomSheet> {
                         scrollDirection: Axis.horizontal,
                         child: Row(
                           children: [
+                            _buildAllLanguagesChip(
+                              context,
+                              totalCount: chapters.length,
+                              selected: isAllMode,
+                            ),
+                            const SizedBox(width: 8),
                             for (final lane in chapterLanguages.lanes) ...[
                               _buildLanguageChip(
                                 context,
                                 lane: lane,
                                 selected:
+                                    !isAllMode &&
                                     lane.key == chapterLanguages.selectedKey,
                               ),
                               const SizedBox(width: 8),
@@ -220,54 +271,33 @@ class _ChapterListBottomSheetState extends State<ChapterListBottomSheet> {
                     child: ListView.builder(
                       controller: scrollController,
                       padding: const EdgeInsets.all(16),
-                      itemCount: entries.length,
+                      itemCount: groups.length,
                       itemBuilder: (context, index) {
-                        final entry = entries[index];
-                        if (entry.isHeader) {
-                          return Container(
-                            margin: const EdgeInsets.fromLTRB(0, 4, 0, 10),
-                            padding: const EdgeInsets.symmetric(
-                              horizontal: 12,
-                              vertical: 8,
+                        final group = groups[index];
+                        final displayIndex = index + 1;
+                        if (group.isMultiVariant) {
+                          return ChapterGroupedCard(
+                            group: group,
+                            parentContent: widget.content,
+                            chapterHistory: chapterHistory ?? const {},
+                            isExpanded: _isGroupExpanded(group),
+                            onToggleExpanded: () => _toggleGroup(group),
+                            onChapterTap: (chapter) {
+                              context.pop();
+                              widget.detailCubit.openChapter(chapter);
+                            },
+                            canDownload: widget.detailCubit.isFeatureEnabled(
+                              widget.content.sourceId,
+                              (f) => f.download,
                             ),
-                            decoration: BoxDecoration(
-                              color: Theme.of(context)
-                                  .colorScheme
-                                  .secondaryContainer
-                                  .withValues(alpha: 0.55),
-                              borderRadius: BorderRadius.circular(
-                                DesignTokens.radiusLg,
-                              ),
-                              border: Border.all(
-                                color: Theme.of(context).colorScheme.secondary
-                                    .withValues(alpha: 0.3),
-                              ),
-                            ),
-                            child: Row(
-                              children: [
-                                Icon(
-                                  Icons.translate,
-                                  size: 14,
-                                  color: Theme.of(context)
-                                      .colorScheme
-                                      .onSecondaryContainer,
-                                ),
-                                const SizedBox(width: 6),
-                                Text(
-                                  entry.languageLabel!,
-                                  style: TextStyleConst.labelMedium.copyWith(
-                                    color: Theme.of(context)
-                                        .colorScheme
-                                        .onSecondaryContainer,
-                                    fontWeight: FontWeight.w700,
-                                  ),
-                                ),
-                              ],
-                            ),
+                            showLanguageBadges: showLanguageBadges,
+                            fallbackDisplayIndex: displayIndex,
+                            showProgressText: false,
+                            margin: const EdgeInsets.only(bottom: 12),
                           );
                         }
 
-                        final chapter = entry.chapter!;
+                        final chapter = group.variants.first;
 
                         // Check history and calculate progress
                         bool isRead = false;
@@ -277,15 +307,29 @@ class _ChapterListBottomSheetState extends State<ChapterListBottomSheet> {
                           final history = chapterHistory[chapter.id];
                           isRead = history != null;
                           isCompleted = history?.isCompleted ?? false;
-                          if (history != null) {
+                          if (history != null && history.totalPages > 0) {
                             progress = history.lastPage / history.totalPages;
                           }
                         }
 
+                        final displayTitle = ChapterGroupPresenter.displayTitle(
+                          chapter,
+                          fallbackLabel: group.label,
+                        );
+                        final langCode =
+                            ChapterGroupPresenter.shortLanguageBadge(
+                              chapter.language,
+                            );
+                        final isRaw = ChapterGroupPresenter.isRawChapter(
+                          chapter,
+                        );
+                        final uploader =
+                            ChapterGroupPresenter.meaningfulScanGroup(chapter);
+
                         // Create Content object for download widget (reusing from DetailScreen logic)
                         final chapterContent = Content(
                           id: chapter.id,
-                          title: '${widget.content.title} - ${chapter.title}',
+                          title: '${widget.content.title} - $displayTitle',
                           coverUrl: widget.content.coverUrl,
                           uploadDate: chapter.uploadDate ?? DateTime.now(),
                           language: widget.content.language,
@@ -312,12 +356,10 @@ class _ChapterListBottomSheetState extends State<ChapterListBottomSheet> {
                           if (isExternal && externalHost.isNotEmpty)
                             AppLocalizations.of(context)!
                                 .externalChapterBadge(externalHost),
-                          if ((chapter.scanGroup ?? '').trim().isNotEmpty)
-                            chapter.scanGroup!.trim(),
+                          ?uploader,
                         ];
-                        final hasScanGroup = (chapter.scanGroup ?? '')
-                            .trim()
-                            .isNotEmpty;
+                        final hasScanGroup = uploader != null;
+                        final badgeText = group.numberLabel ?? '$displayIndex';
                         return AnimatedContainer(
                           duration: const Duration(milliseconds: 160),
                           margin: const EdgeInsets.only(bottom: 12),
@@ -363,15 +405,12 @@ class _ChapterListBottomSheetState extends State<ChapterListBottomSheet> {
                                         Container(
                                           width: 46,
                                           height: 46,
+                                          padding: const EdgeInsets.all(4),
                                           decoration: BoxDecoration(
                                             color: isCompleted
                                                 ? Theme.of(context)
                                                       .colorScheme
                                                       .tertiaryContainer
-                                                : isRead
-                                                ? Theme.of(context)
-                                                      .colorScheme
-                                                      .primaryContainer
                                                 : Theme.of(context)
                                                       .colorScheme
                                                       .primaryContainer,
@@ -392,18 +431,21 @@ class _ChapterListBottomSheetState extends State<ChapterListBottomSheet> {
                                                 ? Stack(
                                                     alignment: Alignment.center,
                                                     children: [
-                                                      Text(
-                                                        '${entry.chapterIndex ?? (index + 1)}',
-                                                        style: TextStyleConst
-                                                            .titleMedium
-                                                            .copyWith(
-                                                              color: Theme.of(context)
-                                                                  .colorScheme
-                                                                  .onPrimaryContainer,
-                                                              fontWeight:
-                                                                  FontWeight
-                                                                      .bold,
-                                                            ),
+                                                      FittedBox(
+                                                        fit: BoxFit.scaleDown,
+                                                        child: Text(
+                                                          badgeText,
+                                                          style: TextStyleConst
+                                                              .titleMedium
+                                                              .copyWith(
+                                                                color: Theme.of(context)
+                                                                    .colorScheme
+                                                                    .onPrimaryContainer,
+                                                                fontWeight:
+                                                                    FontWeight
+                                                                        .bold,
+                                                              ),
+                                                        ),
                                                       ),
                                                       // Progress ring for in-progress chapters
                                                       SizedBox(
@@ -437,17 +479,20 @@ class _ChapterListBottomSheetState extends State<ChapterListBottomSheet> {
                                                       ),
                                                     ],
                                                   )
-                                                : Text(
-                                                    '${entry.chapterIndex ?? (index + 1)}',
-                                                    style: TextStyleConst
-                                                        .titleMedium
-                                                        .copyWith(
-                                                          color: Theme.of(context)
-                                                              .colorScheme
-                                                              .onPrimaryContainer,
-                                                          fontWeight:
-                                                              FontWeight.bold,
-                                                        ),
+                                                : FittedBox(
+                                                    fit: BoxFit.scaleDown,
+                                                    child: Text(
+                                                      badgeText,
+                                                      style: TextStyleConst
+                                                          .titleMedium
+                                                          .copyWith(
+                                                            color: Theme.of(context)
+                                                                .colorScheme
+                                                                .onPrimaryContainer,
+                                                            fontWeight:
+                                                                FontWeight.bold,
+                                                          ),
+                                                    ),
                                                   ),
                                           ),
                                         ),
@@ -487,8 +532,29 @@ class _ChapterListBottomSheetState extends State<ChapterListBottomSheet> {
                                         crossAxisAlignment:
                                             CrossAxisAlignment.start,
                                         children: [
+                                          if ((showLanguageBadges &&
+                                                  langCode != null) ||
+                                              isRaw) ...[
+                                            Wrap(
+                                              spacing: 6,
+                                              runSpacing: 4,
+                                              crossAxisAlignment:
+                                                  WrapCrossAlignment.center,
+                                              children: [
+                                                if (showLanguageBadges &&
+                                                    langCode != null)
+                                                  ChapterLanguageBadge(
+                                                    code: langCode,
+                                                    compact: true,
+                                                  ),
+                                                if (isRaw)
+                                                  const ChapterRawBadge(),
+                                              ],
+                                            ),
+                                            const SizedBox(height: 3),
+                                          ],
                                           Text(
-                                            chapter.title,
+                                            displayTitle,
                                             style: TextStyleConst.bodyLarge
                                                 .copyWith(
                                                   fontWeight: FontWeight.w600,
@@ -545,13 +611,14 @@ class _ChapterListBottomSheetState extends State<ChapterListBottomSheet> {
                                     Row(
                                       mainAxisSize: MainAxisSize.min,
                                       children: [
-                                        if (widget.detailCubit.isFeatureEnabled(
-                                          widget.content.sourceId,
-                                          (f) => f.download,
-                                        ))
+                                        if (!isExternal &&
+                                            widget.detailCubit.isFeatureEnabled(
+                                              widget.content.sourceId,
+                                              (f) => f.download,
+                                            ))
                                           SizedBox(
-                                            width: 44,
-                                            height: 44,
+                                            width: 48,
+                                            height: 48,
                                             child: DownloadButtonWidget(
                                               content: chapterContent,
                                               size: DownloadButtonSize.small,
@@ -613,7 +680,7 @@ class _ChapterListBottomSheetState extends State<ChapterListBottomSheet> {
                           label: Text(
                             _isLoadingMore
                                 ? l10n.loading
-                                : _loadMoreError ??
+                                : _loadMoreErrorsByLanguage[loadMoreLanguageKey!] ??
                                       l10n.loadMoreChapters(
                                         selectedLane?.label ??
                                             l10n.chaptersTitle,
@@ -640,6 +707,43 @@ class _ChapterListBottomSheetState extends State<ChapterListBottomSheet> {
     }
     return widget.content.sourceId == 'mangadex' ||
         widget.content.sourceId == 'mangafire';
+  }
+
+  Widget _buildAllLanguagesChip(
+    BuildContext context, {
+    required int totalCount,
+    required bool selected,
+  }) {
+    final colorScheme = Theme.of(context).colorScheme;
+    return ChoiceChip(
+      selected: selected,
+      showCheckmark: false,
+      avatar: selected ? const Icon(Icons.check, size: 16) : null,
+      label: Text('All  $totalCount'),
+      labelStyle: TextStyleConst.labelMedium.copyWith(
+        color: selected
+            ? colorScheme.onPrimaryContainer
+            : colorScheme.onSurface,
+        fontWeight: selected ? FontWeight.w700 : FontWeight.w500,
+      ),
+      selectedColor: colorScheme.primaryContainer,
+      backgroundColor: colorScheme.surfaceContainerHighest.withValues(
+        alpha: 0.6,
+      ),
+      side: BorderSide(
+        color: selected
+            ? colorScheme.primary.withValues(alpha: 0.55)
+            : colorScheme.outlineVariant,
+      ),
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(DesignTokens.radiusMd),
+      ),
+      onSelected: (_) {
+        setState(() {
+          _showAllLanguages = true;
+        });
+      },
+    );
   }
 
   Widget _buildLanguageChip(
@@ -673,8 +777,8 @@ class _ChapterListBottomSheetState extends State<ChapterListBottomSheet> {
       ),
       onSelected: (_) {
         setState(() {
+          _showAllLanguages = false;
           _selectedLanguageKey = lane.key;
-          _loadMoreError = null;
         });
       },
     );
@@ -684,7 +788,7 @@ class _ChapterListBottomSheetState extends State<ChapterListBottomSheet> {
     if (_isLoadingMore) return;
     setState(() {
       _isLoadingMore = true;
-      _loadMoreError = null;
+      _loadMoreErrorsByLanguage.remove(languageKey);
     });
 
     try {
@@ -694,10 +798,13 @@ class _ChapterListBottomSheetState extends State<ChapterListBottomSheet> {
         languageKey: languageKey,
         currentChapters: _chapters,
         scanGroup: widget.initialScanGroup,
+        page: _nextPageByLanguage[languageKey],
       );
 
+      if (!mounted) return;
       setState(() {
         _chapters.addAll(result.newChapters);
+        _nextPageByLanguage[languageKey] = result.nextPage;
         if (result.isFullyLoaded) {
           _fullyLoadedLanguages.add(languageKey);
         }
@@ -710,7 +817,9 @@ class _ChapterListBottomSheetState extends State<ChapterListBottomSheet> {
       );
     } catch (_) {
       if (mounted) {
-        setState(() => _loadMoreError = 'Retry load more');
+        setState(() {
+          _loadMoreErrorsByLanguage[languageKey] = 'Retry load more';
+        });
       }
     } finally {
       if (mounted) {
@@ -719,63 +828,10 @@ class _ChapterListBottomSheetState extends State<ChapterListBottomSheet> {
     }
   }
 
-  List<_GroupedChapterEntry> _buildGroupedEntries(
-    List<Chapter> chapters, {
-    String Function(String languageCode)? labelForKey,
-  }) {
-    final entries = <_GroupedChapterEntry>[];
-    var index = 1;
-
-    if (labelForKey == null) {
-      for (final chapter in chapters) {
-        entries.add(_GroupedChapterEntry.chapter(chapter, index));
-        index += 1;
-      }
-      return entries;
-    }
-
-    final grouped = ChapterLanguagePresenter.build(
-      chapters,
-      labelForKey: labelForKey,
-    );
-    for (final lane in grouped.lanes) {
-      entries.add(_GroupedChapterEntry.header(lane.label));
-      for (final chapter in lane.chapters) {
-        entries.add(_GroupedChapterEntry.chapter(chapter, index));
-        index += 1;
-      }
-    }
-    return entries;
-  }
-
   String _languageLabel(String code) {
     return widget.detailCubit.resolveLanguageLabel(
       code,
       defaultLabel: AppLocalizations.of(context)!.languageLabel,
     );
   }
-}
-
-class _GroupedChapterEntry {
-  const _GroupedChapterEntry._({
-    required this.isHeader,
-    this.languageLabel,
-    this.chapter,
-    this.chapterIndex,
-  });
-
-  factory _GroupedChapterEntry.header(String label) =>
-      _GroupedChapterEntry._(isHeader: true, languageLabel: label);
-
-  factory _GroupedChapterEntry.chapter(Chapter chapter, int index) =>
-      _GroupedChapterEntry._(
-        isHeader: false,
-        chapter: chapter,
-        chapterIndex: index,
-      );
-
-  final bool isHeader;
-  final String? languageLabel;
-  final Chapter? chapter;
-  final int? chapterIndex;
 }

@@ -1704,6 +1704,9 @@ class _DetailScreenState extends State<DetailScreen> {
                 content.sourceId,
                 (f) => f.download,
               ),
+              isVolumeMode:
+                  content.sourceId == 'mangafire' &&
+                  _mangaFireCoordinator.selectedType == 'Volume',
               availableLanguageKeys: content.sourceId == 'mangafire'
                   ? _mangaFireCoordinator.extractAvailableLanguageKeys(content)
                   : (() {
@@ -1786,7 +1789,14 @@ class _DetailScreenState extends State<DetailScreen> {
       if (detailState.chaptersError != null) {
         return _buildChaptersErrorCard(detailState);
       }
-      return _buildNoChaptersNotice();
+      return ListenableBuilder(
+        listenable: _mangaFireCoordinator,
+        builder: (context, _) => _buildNoChaptersNotice(
+          isVolumeMode:
+              content.sourceId == 'mangafire' &&
+              _mangaFireCoordinator.selectedType == 'Volume',
+        ),
+      );
     }
 
     return Container(
@@ -1928,7 +1938,7 @@ class _DetailScreenState extends State<DetailScreen> {
     );
   }
 
-  Widget _buildNoChaptersNotice() {
+  Widget _buildNoChaptersNotice({bool isVolumeMode = false}) {
     final l10n = AppLocalizations.of(context)!;
 
     return Container(
@@ -1947,7 +1957,7 @@ class _DetailScreenState extends State<DetailScreen> {
           const SizedBox(width: 12),
           Expanded(
             child: Text(
-              l10n.noChaptersFound,
+              isVolumeMode ? 'No volumes found.' : l10n.noChaptersFound,
               style: TextStyleConst.bodyMedium.copyWith(
                 color: Theme.of(context).colorScheme.onSurfaceVariant,
               ),
@@ -2685,6 +2695,22 @@ class _DetailScreenState extends State<DetailScreen> {
     );
   }
 
+  double _copyLinkSnackBarBottomMargin(BuildContext context) {
+    final viewInsetsBottom = MediaQuery.viewInsetsOf(context).bottom;
+    if (viewInsetsBottom > 0) {
+      final topPadding = MediaQuery.paddingOf(context).top;
+      final availableAboveKeyboard =
+          MediaQuery.sizeOf(context).height - viewInsetsBottom - topPadding;
+      if (availableAboveKeyboard >= 96.0) {
+        return viewInsetsBottom + 16.0;
+      }
+      // On compact viewports where the keyboard covers the SnackBar zone,
+      // dismiss focus so the floating SnackBar stays visible above the FAB.
+      FocusManager.instance.primaryFocus?.unfocus();
+    }
+    return 92.0;
+  }
+
   // Copy content link to clipboard
   void _copyContentLink(Content content) {
     try {
@@ -2696,8 +2722,11 @@ class _DetailScreenState extends State<DetailScreen> {
 
       // Show success feedback
       final messenger = ScaffoldMessenger.of(context);
+      final bottomMargin = _copyLinkSnackBarBottomMargin(context);
       messenger.showSnackBar(
         SnackBar(
+          behavior: SnackBarBehavior.floating,
+          margin: EdgeInsets.fromLTRB(16, 0, 16, bottomMargin),
           content: Row(
             children: [
               Icon(
@@ -2733,10 +2762,13 @@ class _DetailScreenState extends State<DetailScreen> {
       Logger().e('Error copying link: $e');
 
       final messenger = ScaffoldMessenger.of(context);
+      final bottomMargin = _copyLinkSnackBarBottomMargin(context);
 
       // Show error feedback
       messenger.showSnackBar(
         SnackBar(
+          behavior: SnackBarBehavior.floating,
+          margin: EdgeInsets.fromLTRB(16, 0, 16, bottomMargin),
           content: Row(
             children: [
               Icon(

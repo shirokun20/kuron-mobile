@@ -52,7 +52,8 @@ void main() {
         {'id': 26, 'name': 'Romance'},
         {'id': 7, 'name': 'Ecchi'},
       ]);
-      expect(data['languages'], containsAll(['en', 'ja']));
+      expect(data['languages'], containsAll(['en', 'ja', 'es-la']));
+      expect(data['languages'], isNot(contains('mx')));
     },
   );
 
@@ -100,7 +101,10 @@ void main() {
       expect(out['nextPageClicks'], greaterThan(0));
       final data =
           (out['payload'] as Map<String, dynamic>)['data'] as List<dynamic>;
-      expect((data.single as Map<String, dynamic>)['id'], 'ch_p6');
+      final ch = data.single as Map<String, dynamic>;
+      expect(ch['id'], 'ch_p6');
+      expect(ch['language'], 'es-la');
+      expect(ch['name'], 'Direct Confrontation…!?');
     },
   );
 
@@ -129,6 +133,361 @@ void main() {
       final first = data.single as Map<String, dynamic>;
       expect(first['id'], 'abc123');
       expect(first['number'], 87);
+    },
+  );
+
+  test(
+    'volumes tab switches language to es-la and waits before capturing',
+    () async {
+      final script = buildApiCaptureScript(
+        payloadKey: '__mfVolumesPayload',
+        passPayloadName: 'passPayload',
+        captureTestJs:
+            'parsed && Array.isArray(parsed.data) && parsed.data.length > 0',
+        apiPathMarker: '/volumes',
+        targetPage: 1,
+        targetLanguage: 'es-la',
+        renderedPayloadJs: mangaFireRenderedVolumesJs,
+      );
+      final out = await runScenario(
+        scenario: 'volumes_lang_switch',
+        script: script,
+      );
+      expect(out['captured'], isTrue);
+      expect(out['activeTab'], 'Volumes');
+      expect(out['selectedLanguageLabel'], 'Spanish (LATAM)');
+      final data =
+          (out['payload'] as Map<String, dynamic>)['data'] as List<dynamic>;
+      final first = data.single as Map<String, dynamic>;
+      expect(first['id'], '66vrv');
+      expect(first['number'], 6);
+    },
+  );
+
+  test('volumes DOM never captures wrong language after 24+ ticks', () async {
+    final script = buildApiCaptureScript(
+      payloadKey: '__mfVolumesPayload',
+      passPayloadName: 'passPayload',
+      captureTestJs:
+          'parsed && Array.isArray(parsed.data) && parsed.data.length > 0',
+      apiPathMarker: '/volumes',
+      targetPage: 1,
+      targetLanguage: 'es-la',
+      renderedPayloadJs: mangaFireRenderedVolumesJs,
+    );
+    final out = await runScenario(
+      scenario: 'volumes_lang_never_changes',
+      script: script,
+    );
+    expect(out['captured'], isFalse);
+    expect(out['payload'], isNull);
+  });
+
+  test('api capture script rejects wrong-language fetch and accepts matching language', () async {
+    final script = buildApiCaptureScript(
+      payloadKey: '__mfVolumesPayload_langGate',
+      passPayloadName: 'passPayload',
+      captureTestJs:
+          'parsed && Array.isArray(parsed.data) && parsed.data.length > 0',
+      apiPathMarker: '/volumes',
+      targetPage: 1,
+      targetLanguage: 'es-la',
+    );
+    final dir = await Directory.systemTemp.createTemp('mf_lang_gate');
+    final scriptFile = File('${dir.path}/script.js');
+    await scriptFile.writeAsString(script);
+    final runnerFile = File('${dir.path}/run.js');
+    await runnerFile.writeAsString(r'''
+const fs = require('fs');
+const vm = require('vm');
+const script = fs.readFileSync(process.argv[2], 'utf8');
+let captured = [];
+const sandbox = {
+  URL,
+  console,
+  location: { origin: 'https://mangafire.to' },
+  document: {
+    querySelector: (s) =>
+      s === 'button[aria-label^="Language:"]'
+        ? { getAttribute: () => 'Language: Spanish (LATAM)' }
+        : null,
+    querySelectorAll: () => [],
+  },
+  setInterval: () => 1,
+  clearInterval: () => {},
+  XMLHttpRequest: function () {},
+  window: {
+    location: { origin: 'https://mangafire.to' },
+    XMLHttpRequest: function () {},
+    fetch: async (url) => ({
+      url,
+      clone: () => ({
+        text: async () =>
+          url.includes('es-la')
+            ? JSON.stringify({ data: [{ id: '66vrv', number: 6 }] })
+            : JSON.stringify({ data: [{ id: 'wrong_en', number: 99 }] }),
+      }),
+    }),
+    passPayload: (raw) => captured.push(JSON.parse(raw)),
+  },
+};
+sandbox.window.XMLHttpRequest.prototype = { open: () => {}, send: () => {} };
+vm.createContext(sandbox);
+vm.runInContext(script, sandbox);
+(async () => {
+  await sandbox.window.fetch('https://mangafire.to/api/v2/titles/w1q37/volumes?order=desc&page=1');
+  await sandbox.window.fetch('https://mangafire.to/api/v2/titles/w1q37/volumes?language=en&order=desc&page=1');
+  await new Promise((r) => setTimeout(r, 10));
+  const afterWrong = captured.length;
+  await sandbox.window.fetch('https://mangafire.to/api/v2/titles/w1q37/volumes?language=es-la&order=desc&page=1');
+  await new Promise((r) => setTimeout(r, 10));
+  console.log(JSON.stringify({ afterWrong, captured }));
+})();
+''');
+    try {
+      final result = await Process.run('node', [
+        runnerFile.path,
+        scriptFile.path,
+      ]);
+      expect(result.exitCode, 0, reason: 'node failed: ${result.stderr}');
+      final out = jsonDecode(result.stdout as String) as Map<String, dynamic>;
+      expect(out['afterWrong'], 0);
+      final captured = out['captured'] as List<dynamic>;
+      expect(captured, hasLength(1));
+      final data =
+          (captured.single as Map<String, dynamic>)['data'] as List<dynamic>;
+      expect((data.single as Map<String, dynamic>)['id'], '66vrv');
+    } finally {
+      await dir.delete(recursive: true);
+    }
+  });
+
+  test('volumes DOM rejects es target when label is Spanish (LATAM)', () async {
+    final script = buildApiCaptureScript(
+      payloadKey: '__mfVolumesPayload_esVsLatam',
+      passPayloadName: 'passPayload',
+      captureTestJs:
+          'parsed && Array.isArray(parsed.data) && parsed.data.length > 0',
+      apiPathMarker: '/volumes',
+      targetPage: 1,
+      targetLanguage: 'es',
+      renderedPayloadJs: mangaFireRenderedVolumesJs,
+    );
+    final dir = await Directory.systemTemp.createTemp('mf_es_vs_latam');
+    final scriptFile = File('${dir.path}/script.js');
+    await scriptFile.writeAsString(script);
+    final runnerFile = File('${dir.path}/run.js');
+    await runnerFile.writeAsString(r'''
+const fs = require('fs');
+const vm = require('vm');
+const script = fs.readFileSync(process.argv[2], 'utf8');
+let captured = false;
+const sandbox = {
+  URL,
+  console,
+  location: { origin: 'https://mangafire.to', pathname: '/title/w1q37' },
+  document: {
+    querySelector: (s) =>
+      s === 'button[aria-label^="Language:"]'
+        ? { getAttribute: () => 'Language: Spanish (LATAM)' }
+        : null,
+    querySelectorAll: (s) =>
+      s.includes('volume-card')
+        ? [
+            {
+              href: 'https://mangafire.to/title/w1q37/volume/66vrv',
+              textContent: 'Vol 6',
+              querySelector: () => null,
+            },
+          ]
+        : [],
+  },
+  setInterval: () => 1,
+  clearInterval: () => {},
+  XMLHttpRequest: function () {},
+  window: {
+    location: { origin: 'https://mangafire.to', pathname: '/title/w1q37' },
+    XMLHttpRequest: function () {},
+    fetch: () => Promise.reject(new Error('offline')),
+    passPayload: () => { captured = true; },
+  },
+};
+sandbox.window.XMLHttpRequest.prototype = { open: () => {}, send: () => {} };
+vm.createContext(sandbox);
+vm.runInContext(script, sandbox);
+console.log(JSON.stringify({ captured }));
+''');
+    try {
+      final result = await Process.run('node', [
+        runnerFile.path,
+        scriptFile.path,
+      ]);
+      expect(result.exitCode, 0, reason: 'node failed: ${result.stderr}');
+      final out = jsonDecode(result.stdout as String) as Map<String, dynamic>;
+      expect(out['captured'], isFalse);
+    } finally {
+      await dir.delete(recursive: true);
+    }
+  });
+
+  test(
+    'pagination trigger selects exact es option over earlier Spanish (LATAM)',
+    () async {
+      final script = buildApiCaptureScript(
+        payloadKey: '__mfExactEsOption',
+        passPayloadName: 'passPayload',
+        captureTestJs:
+            'parsed && Array.isArray(parsed.data) && parsed.data.length > 0',
+        apiPathMarker: '/volumes',
+        targetPage: 2,
+        targetLanguage: 'es',
+      );
+      final dir = await Directory.systemTemp.createTemp('mf_exact_es');
+      final scriptFile = File('${dir.path}/script.js');
+      await scriptFile.writeAsString(script);
+      final runnerFile = File('${dir.path}/run.js');
+      await runnerFile.writeAsString(r'''
+const fs = require('fs');
+const vm = require('vm');
+const script = fs.readFileSync(process.argv[2], 'utf8');
+const clicked = [];
+const intervals = [];
+const langBtn = {
+  closest: () => null,
+  getAttribute: (k) => (k === 'aria-label' ? 'Language: English' : 'true'),
+  click: () => clicked.push('open'),
+};
+const options = [
+  {
+    textContent: 'Spanish (LATAM)',
+    querySelector: () => null,
+    click: () => clicked.push('latam'),
+  },
+  {
+    textContent: 'Spanish',
+    querySelector: () => null,
+    click: () => clicked.push('es'),
+  },
+];
+const sandbox = {
+  URL,
+  console,
+  location: { origin: 'https://mangafire.to' },
+  document: {
+    querySelector: (s) => {
+      if (s === 'button[aria-label^="Language:"]') return langBtn;
+      if (s.includes('volume')) return { href: 'https://mangafire.to/title/w1q37/volume/en1' };
+      return null;
+    },
+    querySelectorAll: (s) => (s.includes('[role="option"]') ? options : []),
+  },
+  setInterval: (fn) => {
+    intervals.push(fn);
+    return intervals.length;
+  },
+  clearInterval: () => {},
+  XMLHttpRequest: function () {},
+  window: {
+    location: { origin: 'https://mangafire.to' },
+    XMLHttpRequest: function () {},
+    fetch: () => Promise.reject(new Error('offline')),
+    passPayload: () => {},
+  },
+};
+sandbox.window.XMLHttpRequest.prototype = { open: () => {}, send: () => {} };
+vm.createContext(sandbox);
+vm.runInContext(script, sandbox);
+intervals.forEach((fn) => fn());
+console.log(JSON.stringify({ clicked }));
+''');
+      try {
+        final result = await Process.run('node', [
+          runnerFile.path,
+          scriptFile.path,
+        ]);
+        expect(result.exitCode, 0, reason: 'node failed: ${result.stderr}');
+        final out = jsonDecode(result.stdout as String) as Map<String, dynamic>;
+        expect(out['clicked'], ['es']);
+      } finally {
+        await dir.delete(recursive: true);
+      }
+    },
+  );
+
+  test(
+    'page 2 does not settle empty after 12 failed language switch attempts',
+    () async {
+      final script = buildApiCaptureScript(
+        payloadKey: '__mfPage2LangGuard',
+        passPayloadName: 'passPayload',
+        captureTestJs:
+            'parsed && Array.isArray(parsed.data) && parsed.data.length > 0',
+        apiPathMarker: '/volumes',
+        targetPage: 2,
+        targetLanguage: 'es-la',
+      );
+      final dir = await Directory.systemTemp.createTemp('mf_p2_lang_guard');
+      final scriptFile = File('${dir.path}/script.js');
+      await scriptFile.writeAsString(script);
+      final runnerFile = File('${dir.path}/run.js');
+      await runnerFile.writeAsString(r'''
+const fs = require('fs');
+const vm = require('vm');
+const script = fs.readFileSync(process.argv[2], 'utf8');
+let captured = false;
+let langClicks = 0;
+const intervals = [];
+const langBtn = {
+  closest: () => null,
+  getAttribute: (k) => (k === 'aria-label' ? 'Language: English' : 'false'),
+  click: () => { langClicks++; },
+};
+const sandbox = {
+  URL,
+  console,
+  location: { origin: 'https://mangafire.to' },
+  document: {
+    querySelector: (s) => {
+      if (s === 'button[aria-label^="Language:"]') return langBtn;
+      if (s.includes('volume')) return { href: 'https://mangafire.to/title/w1q37/volume/en1' };
+      return null;
+    },
+    querySelectorAll: (s) =>
+      s.includes('volume-card')
+        ? [{ href: 'https://mangafire.to/title/w1q37/volume/en1' }]
+        : [],
+  },
+  setInterval: (fn) => {
+    intervals.push(fn);
+    return intervals.length;
+  },
+  clearInterval: () => {},
+  XMLHttpRequest: function () {},
+  window: {
+    location: { origin: 'https://mangafire.to' },
+    XMLHttpRequest: function () {},
+    fetch: () => Promise.reject(new Error('offline')),
+    passPayload: () => { captured = true; },
+  },
+};
+sandbox.window.XMLHttpRequest.prototype = { open: () => {}, send: () => {} };
+vm.createContext(sandbox);
+vm.runInContext(script, sandbox);
+for (let i = 0; i < 20; i++) intervals.forEach((fn) => fn());
+console.log(JSON.stringify({ captured, langClicks }));
+''');
+      try {
+        final result = await Process.run('node', [
+          runnerFile.path,
+          scriptFile.path,
+        ]);
+        expect(result.exitCode, 0, reason: 'node failed: ${result.stderr}');
+        final out = jsonDecode(result.stdout as String) as Map<String, dynamic>;
+        expect(out['captured'], isFalse);
+        expect(out['langClicks'], 12);
+      } finally {
+        await dir.delete(recursive: true);
+      }
     },
   );
 

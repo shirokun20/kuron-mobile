@@ -150,10 +150,11 @@ const mangaFireRenderedDetailJs = r'''
         const hasVolumes = Array.from(document.querySelectorAll('.section-tabs__item'))
             .some(el => el.textContent.trim().toLowerCase() === 'volumes');
         const langMap = {gb: 'en', us: 'en', jp: 'ja', kr: 'ko',
-            cn: 'zh', br: 'pt-br', vn: 'vi', ua: 'uk'};
+            cn: 'zh', mx: 'es-la', br: 'pt-br', vn: 'vi', ua: 'uk'};
         const textToLang = {
             english: 'en', japanese: 'ja', korean: 'ko', chinese: 'zh',
-            spanish: 'es', 'spanish (la)': 'es-la', french: 'fr',
+            spanish: 'es', 'spanish (la)': 'es-la', 'spanish (latam)': 'es-la',
+            french: 'fr',
             indonesian: 'id', 'portuguese (br)': 'pt-br', portuguese: 'pt',
             german: 'de', it: 'italian', italian: 'it', russian: 'ru', vietnamese: 'vi',
             ukrainian: 'uk', arabic: 'ar', thai: 'th', polish: 'pl', turkish: 'tr'
@@ -183,7 +184,8 @@ const mangaFireRenderedDetailJs = r'''
 const mangaFireRenderedChaptersJs = r'''
 (() => {
     const langBtn = document.querySelector('button[aria-label^="Language:"]');
-    if (typeof targetLanguage === 'string' && targetLanguage && targetLanguage !== 'all' && langBtn) {
+    if (typeof targetLanguage === 'string' && targetLanguage && targetLanguage !== 'all') {
+        if (!langBtn) return;
         const langNames = {
             en: 'english', ja: 'japanese', ko: 'korean', zh: 'chinese',
             es: 'spanish', 'es-la': 'spanish (la)', fr: 'french',
@@ -192,9 +194,14 @@ const mangaFireRenderedChaptersJs = r'''
             uk: 'ukrainian', ar: 'arabic', th: 'thai', pl: 'polish', tr: 'turkish'
         };
         const wanted = langNames[targetLanguage] || targetLanguage;
-        const label = (langBtn.getAttribute('aria-label') || '').toLowerCase();
-        window.__mfChapLangTicks = (window.__mfChapLangTicks || 0) + 1;
-        if (!label.includes(wanted) && window.__mfChapLangTicks < 24) return;
+        const normLabel = (langBtn.getAttribute('aria-label') || '')
+            .toLowerCase()
+            .replace(/^language:\s*/, '')
+            .trim();
+        const matchesLang = targetLanguage === 'es-la'
+            ? normLabel === 'spanish (la)' || normLabel === 'spanish (latam)'
+            : normLabel === wanted;
+        if (!matchesLang) return;
     }
     const list = document.querySelector('.chapters__list');
     const selected = document.querySelector('.chapters .pagination__page.control--primary');
@@ -207,9 +214,10 @@ const mangaFireRenderedChaptersJs = r'''
                 !parts[4] || !Number.isFinite(number)) return [];
             const flag = link.querySelector('img.flag')?.getAttribute('src')?.match(/\/([a-z]{2})\.png/)?.[1];
             const languages = {gb: 'en', us: 'en', jp: 'ja', kr: 'ko',
-                cn: 'zh', br: 'pt-br', vn: 'vi', ua: 'uk'};
+                cn: 'zh', mx: 'es-la', br: 'pt-br', vn: 'vi', ua: 'uk'};
             const language = flag ? (languages[flag] || flag) : null;
-            return [{id: parts[4], number, language, name: ''}];
+            const name = link.querySelector('.chapter__name')?.textContent?.trim() || '';
+            return [{id: parts[4], number, language, name}];
         });
         if (data.length) capture({data});
     }
@@ -222,11 +230,31 @@ const mangaFireRenderedVolumesJs = r'''
         .find(el => el.textContent.trim().toLowerCase() === 'volumes');
     const isVolActive = !volTab || volTab.classList.contains('section-tabs__item--active') || volTab.getAttribute('aria-selected') === 'true';
     if (!isVolActive) return;
+    const langBtn = document.querySelector('button[aria-label^="Language:"]');
+    if (typeof targetLanguage === 'string' && targetLanguage && targetLanguage !== 'all') {
+        if (!langBtn) return;
+        const langNames = {
+            en: 'english', ja: 'japanese', ko: 'korean', zh: 'chinese',
+            es: 'spanish', 'es-la': 'spanish (la)', fr: 'french',
+            id: 'indonesian', 'pt-br': 'portuguese (br)', pt: 'portuguese',
+            de: 'german', it: 'italian', ru: 'russian', vi: 'vietnamese',
+            uk: 'ukrainian', ar: 'arabic', th: 'thai', pl: 'polish', tr: 'turkish'
+        };
+        const wanted = langNames[targetLanguage] || targetLanguage;
+        const normLabel = (langBtn.getAttribute('aria-label') || '')
+            .toLowerCase()
+            .replace(/^language:\s*/, '')
+            .trim();
+        const matchesLang = targetLanguage === 'es-la'
+            ? normLabel === 'spanish (la)' || normLabel === 'spanish (latam)'
+            : normLabel === wanted;
+        if (!matchesLang) return;
+    }
     const cards = Array.from(document.querySelectorAll('.chapters__panel a[href*="/volume/"], a.volume-card[href*="/volume/"]'));
     const selected = document.querySelector('.chapters .pagination__page.control--primary, .volumes .pagination__page.control--primary, .pagination__page.control--primary');
     if (cards.length && (selected ? Number(selected.textContent) === targetPage : targetPage === 1)) {
         const languages = {gb: 'en', us: 'en', jp: 'ja', kr: 'ko',
-            cn: 'zh', br: 'pt-br', vn: 'vi', ua: 'uk'};
+            cn: 'zh', mx: 'es-la', br: 'pt-br', vn: 'vi', ua: 'uk'};
         const data = cards.flatMap(link => {
             const url = new URL(link.href, location.origin);
             const parts = url.pathname.split('/');

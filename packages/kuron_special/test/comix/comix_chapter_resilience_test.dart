@@ -171,6 +171,32 @@ void main() {
     expect(chapter.name, 'Real');
   });
 
+  test(
+    'ComixChapter keeps explicit empty name instead of slug id fallback',
+    () {
+      final chapter = ComixChapter.fromJson({
+        'id': 'do7dyk',
+        'number': 36,
+        'language': 'en',
+        'name': '',
+      });
+      expect(chapter.name, isEmpty);
+      expect(chapter.displayName(), 'Chapter 36');
+    },
+  );
+
+  test('ComixChapter excludes id, url, and href from fallback name', () {
+    final chapter = ComixChapter.fromJson({
+      'id': 'do7dyk',
+      'url': 'chapter-do7dyk',
+      'href': 'href-do7dyk',
+      'number': 36,
+      'language': 'en',
+    });
+    expect(chapter.name, isEmpty);
+    expect(chapter.displayName(), 'Chapter 36');
+  });
+
   test('ChapterPagesResponse parses rotated pages envelope', () {
     final response = ChapterPagesResponse.fromJson({
       'result': {

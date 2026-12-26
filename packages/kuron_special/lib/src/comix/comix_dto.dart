@@ -492,8 +492,15 @@ class ComixChapter {
     final number = _numAsDouble(rawNumber) ?? _fallbackNumber(json, id) ?? 0.0;
     final rawName = _aliased(json, const ['name', 'ux', 'title', 'RR']);
     final language = json['language'] as String?;
+    final hasExplicitEmptyName =
+        json.containsKey('name') &&
+        json['name'] is String &&
+        (json['name'] as String).trim().isEmpty;
     final name =
-        (rawName as String?) ?? _fallbackName(json, excluded: language) ?? '';
+        (rawName as String?) ??
+        (hasExplicitEmptyName
+            ? ''
+            : _fallbackName(json, excluded: language) ?? '');
     return ComixChapter(
       id: id,
       url:
@@ -786,11 +793,15 @@ String? _fallbackName(Map<String, dynamic> json, {String? excluded}) {
   String? best;
   for (final entry in json.entries) {
     final key = entry.key.toLowerCase();
-    // Metadata keys are never titles (`type: unofficial`, language codes).
+    // Metadata keys are never titles (`type: unofficial`, language codes,
+    // slug IDs, or URLs).
     if (key == 'language' ||
         key == 'lang' ||
         key == 'type' ||
-        key == 'status') {
+        key == 'status' ||
+        key == 'id' ||
+        key == 'url' ||
+        key == 'href') {
       continue;
     }
     final value = entry.value;

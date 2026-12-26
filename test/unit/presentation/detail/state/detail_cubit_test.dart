@@ -1011,5 +1011,118 @@ void main() {
       verifyNever(() => videoSource.getComments(any()));
       verifyZeroInteractions(getRelatedContentUseCase);
     });
+
+    test('loadMoreChaptersForBottomSheet refetches partial page 1 instead of skipping remainder', () async {
+      final existing = List.generate(
+        13,
+        (i) => Chapter(
+          id: 'en-${i + 1}',
+          title: 'Chapter ${40 - i}',
+          url: '/en-${i + 1}',
+          language: 'en',
+          scanGroup: 'Chapter',
+        ),
+      );
+      final fullPage1 = List.generate(
+        20,
+        (i) => Chapter(
+          id: 'en-${i + 1}',
+          title: 'Chapter ${40 - i}',
+          url: '/en-${i + 1}',
+          language: 'en',
+          scanGroup: 'Chapter',
+        ),
+      );
+      when(() => getContentChaptersUseCase(any()))
+          .thenAnswer((_) async => fullPage1);
+
+      final result = await cubit.loadMoreChaptersForBottomSheet(
+        contentId: 'w1q37',
+        sourceId: 'mangafire',
+        languageKey: 'en',
+        currentChapters: existing,
+        scanGroup: 'Chapter',
+      );
+
+      final captured =
+          verify(() => getContentChaptersUseCase(captureAny())).captured.single
+              as GetContentChaptersParams;
+      expect(captured.page, 1);
+      expect(result.newChapters.length, 7);
+      expect(result.isFullyLoaded, isFalse);
+    });
+
+    test('loadMoreChaptersForBottomSheet keeps paginating after short page and stops on empty', () async {
+      final existing = List.generate(
+        13,
+        (i) => Chapter(
+          id: 'en-${i + 1}',
+          title: 'Chapter ${13 - i}',
+          url: '/en-${i + 1}',
+          language: 'en',
+          scanGroup: 'Chapter',
+        ),
+      );
+      when(() => getContentChaptersUseCase(any()))
+          .thenAnswer((_) async => existing);
+
+      final shortResult = await cubit.loadMoreChaptersForBottomSheet(
+        contentId: 'w1q37',
+        sourceId: 'mangafire',
+        languageKey: 'en',
+        currentChapters: existing,
+        scanGroup: 'Chapter',
+      );
+
+      expect(shortResult.newChapters, isEmpty);
+      expect(shortResult.isFullyLoaded, isFalse);
+      expect(shortResult.nextPage, 2);
+
+      when(() => getContentChaptersUseCase(any()))
+          .thenAnswer((_) async => const []);
+
+      final emptyResult = await cubit.loadMoreChaptersForBottomSheet(
+        contentId: 'w1q37',
+        sourceId: 'mangafire',
+        languageKey: 'en',
+        currentChapters: existing,
+        scanGroup: 'Chapter',
+        page: shortResult.nextPage,
+      );
+
+      expect(emptyResult.newChapters, isEmpty);
+      expect(emptyResult.isFullyLoaded, isTrue);
+    });
+
+    test('loadMoreChaptersForBottomSheet does not terminate on full page with duplicate ids', () async {
+      final existing = List.generate(
+        20,
+        (i) => Chapter(
+          id: 'en-${i + 1}',
+          title: 'Chapter ${40 - i}',
+          url: '/en-${i + 1}',
+          language: 'en',
+          scanGroup: 'Chapter',
+        ),
+      );
+      when(() => getContentChaptersUseCase(any()))
+          .thenAnswer((_) async => existing);
+
+      final result = await cubit.loadMoreChaptersForBottomSheet(
+        contentId: 'w1q37',
+        sourceId: 'mangafire',
+        languageKey: 'en',
+        currentChapters: existing,
+        scanGroup: 'Chapter',
+      );
+
+      final captured =
+          verify(() => getContentChaptersUseCase(captureAny())).captured.single
+              as GetContentChaptersParams;
+      expect(captured.page, 2);
+      expect(result.newChapters, isEmpty);
+      expect(result.isFullyLoaded, isFalse);
+      expect(result.nextPage, 3);
+    });
   });
 }
