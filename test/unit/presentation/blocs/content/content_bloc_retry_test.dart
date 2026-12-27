@@ -1,3 +1,4 @@
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:logger/logger.dart';
 import 'package:mocktail/mocktail.dart';
@@ -332,6 +333,30 @@ void main() {
         await Future<void>.delayed(const Duration(milliseconds: 150));
 
         expect(contentBloc.state, isA<ContentEmpty>());
+      },
+    );
+
+    test(
+      'PlatformException WEBVIEW_PROXY Timed out maps to network (retryable)',
+      () async {
+        when(
+          () =>
+              mockSearchContentUseCase(any(), onCancel: any(named: 'onCancel')),
+        ).thenThrow(
+          PlatformException(
+            code: 'WEBVIEW_PROXY',
+            message: 'Timed out waiting for WebView',
+          ),
+        );
+
+        contentBloc.add(ContentSearchEvent(const SearchFilter()));
+        await Future<void>.delayed(const Duration(milliseconds: 30));
+
+        final state = contentBloc.state;
+        expect(state, isA<ContentError>());
+        final error = state as ContentError;
+        expect(error.errorType, ContentErrorType.network);
+        expect(error.canRetry, isTrue);
       },
     );
   });

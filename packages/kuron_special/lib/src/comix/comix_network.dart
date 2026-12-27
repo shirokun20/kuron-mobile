@@ -61,6 +61,23 @@ class ComixImageHeaderInterceptor extends Interceptor {
 /// bounded server-error retry with `?r=<attempt>&8` (max 3 attempts, 1.5s
 /// apart — a 10x storm held the radio awake ~15s per failed image and kept
 /// the device warm on image-heavy screens).
+/// True when an HTML body looks like a Cloudflare challenge interstitial.
+bool isCloudflareChallengeHtml(String body) {
+  final lower = body.toLowerCase();
+  return lower.contains('cf-chl-') ||
+      lower.contains('cf-turnstile') ||
+      lower.contains('challenges.cloudflare.com') ||
+      lower.contains('just a moment') ||
+      lower.contains('attention required') ||
+      lower.contains('checking your browser');
+}
+
+String _challengeBodyText(dynamic data) => data is String ? data : '';
+
+bool _isCloudflare503(Response<dynamic>? response) =>
+    response?.statusCode == 503 &&
+    isCloudflareChallengeHtml(_challengeBodyText(response?.data));
+
 class ComixRetryInterceptor extends Interceptor {
   ComixRetryInterceptor(this._dio);
 
@@ -143,6 +160,10 @@ class ComixRetryInterceptor extends Interceptor {
           }
         }
       } else if (status >= 500 && attempts < maxServerErrorAttempts) {
+        if (_isCloudflare503(err.response)) {
+          handler.next(err);
+          return;
+        }
         await Future<void>.delayed(_retryDelay);
         if (_isCancelled(options)) {
           handler.next(err);
@@ -168,7 +189,11 @@ class ComixRetryInterceptor extends Interceptor {
         // Non-2xx: the re-entrant onError for this fetch continues the
         // bounded chain (count already incremented above).
       }
-    } catch (_) {
+    } catch (retryErr) {
+      if (retryErr is DioException && _isCloudflare503(retryErr.response)) {
+        handler.next(retryErr);
+        return;
+      }
       // Fall through to the original error.
     }
     handler.next(err);

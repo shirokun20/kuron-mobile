@@ -1136,7 +1136,8 @@ class ContentBloc extends Bloc<ContentEvent, ContentState> {
       return ContentErrorType.notFound;
     } else if (errorString.contains('network') ||
         errorString.contains('connection') ||
-        errorString.contains('timeout')) {
+        errorString.contains('timeout') ||
+        errorString.contains('timed out')) {
       return ContentErrorType.network;
     } else if (errorString.contains('server') || errorString.contains('5')) {
       return ContentErrorType.server;

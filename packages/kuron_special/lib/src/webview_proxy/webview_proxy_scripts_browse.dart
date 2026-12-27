@@ -87,9 +87,12 @@ ${initializationScript ?? ''}
 /// [apiPathMarker] selects the list API per origin (`/api/v1/manga` for
 /// comix, `/api/titles` for mangafire). The keyword gate matches when no
 /// keyword is expected or the raw URL contains it (covers both
-/// `?keyword=` and `/search/{kw}` styles).
+/// `?keyword=` and `/search/{kw}` styles). When [rejectName] is supplied,
+/// `captcha_required` JSON payloads reject immediately and persistent
+/// 403/5xx responses on the target API reject after a bounded count.
 String buildBrowseScript({
   required String passPayloadName,
+  String? rejectName,
   required String expectedKeywordJson,
   String apiPathMarker = '/api/v1/manga',
   int? targetPage,
@@ -107,7 +110,49 @@ String buildBrowseScript({
     // responses may capture, so shell/trending lanes can't win the race.
     const allowBlindCapture = targetPageNum == null && !urlFragment;
     const isMangaFireV2 = apiPathMarker === '/api/v2/titles';
+    const canReject = ${rejectName != null};
+    let settled = false;
+    let targetErrorCount = 0;
+    const maxTargetErrors = 2;
+    const fail = (message) => {
+        if (!canReject || settled || window[payloadKey]) return;
+        settled = true;
+        ${rejectName != null ? "if (typeof window.$rejectName === 'function') window.$rejectName(new Error(message));" : ''}
+    };
+    const checkChallenge = (status, text) => {
+        if (!canReject) return false;
+        try {
+            const statusBlocked = status === 403 || status === 503;
+            const bodySaysCaptcha = typeof text === 'string' &&
+                text.indexOf('captcha_required') !== -1;
+            const objSaysCaptcha = text && typeof text === 'object' &&
+                (text.error === 'captcha_required' ||
+                    text.code === 'captcha_required' ||
+                    typeof text.challenge === 'string');
+            if (!statusBlocked && !bodySaysCaptcha && !objSaysCaptcha) return false;
+            const parsed = typeof text === 'string' ? JSON.parse(text) : text;
+            if (parsed && (parsed.error === 'captcha_required' ||
+                parsed.code === 'captcha_required' ||
+                typeof parsed.challenge === 'string')) {
+                fail('CAPTCHA_REQUIRED:' + (parsed.challenge || '/@waf/challenge'));
+                return true;
+            }
+        } catch (e) {}
+        return false;
+    };
+    const recordTargetError = (status) => {
+        if (!canReject) return false;
+        if (status === 403 || status >= 500) {
+            targetErrorCount++;
+            if (targetErrorCount >= maxTargetErrors) {
+                fail('HTTP_' + status + ':' + apiPathMarker);
+            }
+            return true;
+        }
+        return false;
+    };
     const capture = (parsed, allowEmpty = false) => {
+        if (settled) return false;
         try {
             if (parsed && (Array.isArray(parsed.items) || Array.isArray(parsed.data))) {
                 parsed = { result: parsed };
@@ -121,6 +166,7 @@ String buildBrowseScript({
                 resultItems &&
                 (allowEmpty || resultItems.length > 0)
             ) {
+                settled = true;
                 window[payloadKey] = JSON.stringify(parsed);
                 window.$passPayloadName(window[payloadKey]);
                 return true;
@@ -215,9 +261,15 @@ String buildBrowseScript({
         window.fetch = function () {
             return originalFetch.apply(this, arguments).then(response => {
                 try {
+                    const status = response && response.status || 0;
                     const url = response && response.url || '';
-                    if (shouldCaptureUrl(url)) {
-                        response.clone().text().then(captureText).catch(() => {});
+                    const matchesTarget = shouldCaptureUrl(url);
+                    if (matchesTarget || status === 403 || status === 503) {
+                        response.clone().text().then(text => {
+                            if (checkChallenge(status, text)) return;
+                            if (matchesTarget && recordTargetError(status)) return;
+                            if (matchesTarget) captureText(text, url);
+                        }).catch(() => {});
                     }
                 } catch (e) {}
                 return response;
@@ -232,18 +284,34 @@ String buildBrowseScript({
         return originalOpen.apply(this, arguments);
     };
     XMLHttpRequest.prototype.send = function () {
-        this.addEventListener('load', function () {
-            try {
-                if (shouldCaptureUrl(this.__comixBrowseUrl)) {
+        if (!this.__comixBrowseLoadBound) {
+            this.__comixBrowseLoadBound = true;
+            this.addEventListener('load', function () {
+                try {
+                    const status = this.status || 0;
+                    const url = this.__comixBrowseUrl || '';
+                    const matchesTarget = shouldCaptureUrl(url);
+                    if (!matchesTarget && status !== 403 && status !== 503) return;
                     const data = (this.response != null && typeof this.response === 'object') ? this.response : this.responseText;
+                    if (status === 403 || status === 503 ||
+                        (matchesTarget && typeof data === 'string' &&
+                            data.indexOf('captcha_required') !== -1) ||
+                        (matchesTarget && data && typeof data === 'object' &&
+                            (data.error === 'captcha_required' ||
+                                data.code === 'captcha_required' ||
+                                typeof data.challenge === 'string'))) {
+                        if (checkChallenge(status, data)) return;
+                    }
+                    if (matchesTarget && recordTargetError(status)) return;
+                    if (!matchesTarget) return;
                     if (typeof data === 'string') {
                         captureText(data);
                     } else if (data && typeof data === 'object') {
                         capture(data, true);
                     }
-                }
-            } catch (e) {}
-        });
+                } catch (e) {}
+            });
+        }
         return originalSend.apply(this, arguments);
     };
 

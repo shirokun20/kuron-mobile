@@ -15,6 +15,7 @@ import 'comix_alt_host_fallback.dart';
 import 'comix_cipher.dart';
 import 'comix_dto.dart';
 import 'comix_mirror_discovery.dart';
+import 'comix_network.dart';
 import 'comix_site_key.dart';
 
 // 3-tier hybrid source adapter for comix.to (keiyoushi Comix.kt exact
@@ -45,6 +46,7 @@ class ComixAdapter implements GenericAdapter {
     this.originKind = 'comix',
     this.configuredDetailTimeoutSeconds,
     this.refreshSiteKey,
+    this.siteKeyRefreshTimeout = const Duration(seconds: 20),
     this.mirrorDiscovery,
     this.altHostFallback,
     this.mangafireApiClient,
@@ -74,6 +76,8 @@ class ComixAdapter implements GenericAdapter {
   final Dio _directDio;
   final int? configuredDetailTimeoutSeconds;
   final Future<ComixSiteKeyMaterial?> Function()? refreshSiteKey;
+  final Duration siteKeyRefreshTimeout;
+  Future<ComixSiteKeyMaterial?>? _inFlightSiteKeyRefresh;
   final ComixMirrorDiscovery? mirrorDiscovery;
   final ComixAltHostFallbackInterceptor? altHostFallback;
   final MangafireApiClient? mangafireApiClient;
@@ -1011,6 +1015,57 @@ class ComixAdapter implements GenericAdapter {
         cancelToken: cancelToken,
       );
     }
+    final genreMarker = url.queryParametersAll.entries
+        .where((e) => e.key.startsWith('genres_in'))
+        .expand((e) => e.value)
+        .firstOrNull;
+    final keyword =
+        url.queryParameters['q'] ??
+        url.queryParameters['keyword'] ??
+        genreMarker ??
+        '';
+    // Bounded warm siteKey refresh before Tier-1/Tier-3 on cold keyword search;
+    // concurrent callers share one in-flight refresh and each waiter exits
+    // promptly on cancellation or timeout.
+    if (keyword.isNotEmpty &&
+        !_engine.hasSiteKey &&
+        !_engine.hasCipher &&
+        refreshSiteKey != null) {
+      if (cancelToken?.isCancelled == true) {
+        throw DioException.requestCancelled(
+          requestOptions: RequestOptions(path: url.toString()),
+          reason: cancelToken!.cancelError?.error,
+        );
+      }
+      final sharedRefresh = _inFlightSiteKeyRefresh ??= () {
+        late final Future<ComixSiteKeyMaterial?> managed;
+        managed = refreshSiteKey!()
+            .then<ComixSiteKeyMaterial?>((value) => value)
+            .timeout(siteKeyRefreshTimeout, onTimeout: () => null)
+            .catchError((Object e) {
+              _logger.d(
+                'comix: warm refreshSiteKey before search failed (${e.runtimeType})',
+              );
+              return null;
+            })
+            .whenComplete(() {
+              if (identical(_inFlightSiteKeyRefresh, managed)) {
+                _inFlightSiteKeyRefresh = null;
+              }
+            });
+        return managed;
+      }();
+      final fresh = await _raceRefreshWithCancel(
+        sharedRefresh,
+        url: url,
+        cancelToken: cancelToken,
+        timeout: siteKeyRefreshTimeout,
+      );
+      if (fresh != null && fresh.isValid) {
+        _engine.setSiteKey(fresh);
+      }
+    }
+
     // Tier 1 — native signed API.
     final signed = await getSigned<Map<String, dynamic>>(
       '/api/v1/manga',
@@ -1116,13 +1171,89 @@ class ComixAdapter implements GenericAdapter {
         '(hasCookie=${cookies.isNotEmpty}, error=$detail)',
       );
     }
-    // Tier 2 — HTML scrape.
-    final docResponse = await _dio.getUri(
-      url,
-      cancelToken: cancelToken,
-      options: Options(responseType: ResponseType.plain),
-    );
-    final document = html_parser.parse(docResponse.data as String);
+    // Tier 2 — HTML scrape with manual redirect inspection (NativeAdapter
+    // drops redirect history, so each 3xx hop must be checked before follow).
+    var currentUri = url;
+    late Response<dynamic> docResponse;
+    var redirects = 0;
+    while (true) {
+      try {
+        docResponse = await _dio.getUri(
+          currentUri,
+          cancelToken: cancelToken,
+          options: Options(
+            responseType: ResponseType.plain,
+            followRedirects: false,
+            validateStatus: (status) => status != null && status < 500,
+          ),
+        );
+      } on DioException catch (e) {
+        final errStatus = e.response?.statusCode ?? 0;
+        final errBody = e.response?.data is String
+            ? e.response!.data as String
+            : '';
+        if (errStatus == 503 && _isCloudflareChallengeHtml(errBody)) {
+          throw WebViewChallengeException(
+            currentUri.toString(),
+            pageUrl: currentUri.toString(),
+            userAgent: _userAgent(),
+          );
+        }
+        rethrow;
+      }
+      final wafPath = _findWafChallengePath(docResponse);
+      if (wafPath != null) {
+        throw WebViewChallengeException(
+          wafPath,
+          pageUrl: currentUri.toString(),
+          userAgent: _userAgent(),
+        );
+      }
+      final status = docResponse.statusCode ?? 200;
+      final location = docResponse.headers.value('location')?.trim();
+      if (status >= 300 &&
+          status < 400 &&
+          location != null &&
+          location.isNotEmpty) {
+        if (redirects >= 5) {
+          throw DioException.badResponse(
+            statusCode: status,
+            requestOptions: docResponse.requestOptions,
+            response: docResponse,
+          );
+        }
+        final nextUri = currentUri.resolve(location);
+        if (nextUri.scheme != 'http' && nextUri.scheme != 'https') {
+          throw DioException.badResponse(
+            statusCode: status,
+            requestOptions: docResponse.requestOptions,
+            response: docResponse,
+          );
+        }
+        currentUri = nextUri;
+        redirects++;
+        continue;
+      }
+      break;
+    }
+    final docHtml = (docResponse.data as String?) ?? '';
+    final docStatus = docResponse.statusCode ?? 200;
+    if ((docStatus == 403 || docStatus == 503) &&
+        _isCloudflareChallengeHtml(docHtml)) {
+      throw WebViewChallengeException(
+        currentUri.toString(),
+        pageUrl: currentUri.toString(),
+        userAgent: _userAgent(),
+      );
+    }
+    if (docStatus >= 400) {
+      throw DioException.badResponse(
+        statusCode: docStatus,
+        requestOptions: docResponse.requestOptions,
+        response: docResponse,
+      );
+    }
+    final document = html_parser.parse(docHtml);
     final scraped = _extractBrowseResponse(document);
     if (scraped != null) {
       return (
@@ -1133,24 +1264,17 @@ class ComixAdapter implements GenericAdapter {
       );
     }
 
-    // Tier 3 — per-request WebView.
-    final genreMarker = url.queryParametersAll.entries
-        .where((e) => e.key.startsWith('genres_in'))
-        .expand((e) => e.value)
-        .firstOrNull;
-    final keyword =
-        url.queryParameters['q'] ??
-        url.queryParameters['keyword'] ??
-        genreMarker ??
-        '';
+    // Tier 3 — per-request WebView. Derive contentRating from the caller's
+    // original search URL so server redirects cannot override it.
     final contentRating = _effectiveContentRating(url);
     final payload = await _engine.runInWebView(
-      pageUrl: url.toString(),
-      html: docResponse.data as String,
+      pageUrl: currentUri.toString(),
+      html: docHtml,
       userAgent: _userAgent(),
       initializationScript: _contentFilterInit(contentRating),
-      buildScript: (pass, _) => buildBrowseScript(
+      buildScript: (pass, reject) => buildBrowseScript(
         passPayloadName: pass,
+        rejectName: reject,
         expectedKeywordJson: jsonEncode(keyword),
       ),
       cancelToken: cancelToken,
@@ -1164,6 +1288,43 @@ class ComixAdapter implements GenericAdapter {
       totalItems: webResponse.totalItems,
       totalPages: webResponse.totalPages,
     );
+  }
+
+  Future<ComixSiteKeyMaterial?> _raceRefreshWithCancel(
+    Future<ComixSiteKeyMaterial?> sharedRefresh, {
+    required Uri url,
+    CancelToken? cancelToken,
+    Duration timeout = const Duration(seconds: 20),
+  }) async {
+    final completer = Completer<ComixSiteKeyMaterial?>();
+    final timer = Timer(timeout, () {
+      if (!completer.isCompleted) completer.complete(null);
+    });
+    if (cancelToken != null) {
+      cancelToken.whenCancel.then((err) {
+        if (!completer.isCompleted) {
+          completer.completeError(
+            DioException.requestCancelled(
+              requestOptions: RequestOptions(path: url.toString()),
+              reason: err.error,
+            ),
+          );
+        }
+      });
+    }
+    sharedRefresh.then(
+      (value) {
+        if (!completer.isCompleted) completer.complete(value);
+      },
+      onError: (_) {
+        if (!completer.isCompleted) completer.complete(null);
+      },
+    );
+    try {
+      return await completer.future;
+    } finally {
+      timer.cancel();
+    }
   }
 
   Map<String, List<String>> _nativeMangaParams(Uri url) {
@@ -1210,8 +1371,14 @@ class ComixAdapter implements GenericAdapter {
     return 'pornographic';
   }
 
-  String _contentFilterInit(String rating) =>
-      '''
+  String _contentFilterInit(String rating) {
+    final safeRatingJson = jsonEncode(rating)
+        .replaceAll('<', r'\u003c')
+        .replaceAll('>', r'\u003e')
+        .replaceAll('&', r'\u0026')
+        .replaceAll('\u2028', r'\u2028')
+        .replaceAll('\u2029', r'\u2029');
+    return '''
 (function () {
     const key = 'settings_v2';
     let settings = {};
@@ -1220,12 +1387,13 @@ class ComixAdapter implements GenericAdapter {
     } catch (e) {}
     settings.state = {
         ...(settings.state || {}),
-        contentFilter: '$rating'
+        contentFilter: $safeRatingJson
     };
     if (settings.version === undefined) settings.version = 0;
     localStorage.setItem(key, JSON.stringify(settings));
 })();
 ''';
+  }
 
   Map<String, dynamic> _extractInitialQueries(Document document) {
     final script = document.querySelector('script#initial-data');
@@ -2455,15 +2623,8 @@ class ComixAdapter implements GenericAdapter {
 
   // ----------------------------------------------------------------- signed
 
-  static bool _isCloudflareChallengeHtml(String body) {
-    final lower = body.toLowerCase();
-    return lower.contains('cf-chl-') ||
-        lower.contains('cf-turnstile') ||
-        lower.contains('challenges.cloudflare.com') ||
-        lower.contains('just a moment') ||
-        lower.contains('attention required') ||
-        lower.contains('checking your browser');
-  }
+  static bool _isCloudflareChallengeHtml(String body) =>
+      isCloudflareChallengeHtml(body);
 
   static String? _findWafChallengePath(Response<dynamic> response) {
     String resolveHttpUri(Uri base, Uri candidate) {

@@ -7,6 +7,7 @@ import 'package:nhasixapp/core/constants/text_style_const.dart';
 import 'package:nhasixapp/core/di/service_locator.dart';
 import 'package:nhasixapp/core/routing/app_route.dart';
 import 'package:nhasixapp/l10n/app_localizations.dart';
+import 'package:nhasixapp/presentation/blocs/content/content_bloc.dart';
 import 'package:nhasixapp/presentation/cubits/source/source_cubit.dart';
 import 'package:nhasixapp/presentation/cubits/source/source_state.dart';
 import 'package:nhasixapp/presentation/search/dynamic_form_search_ui.dart';
@@ -23,11 +24,15 @@ class SearchScreen extends StatefulWidget {
   /// Optional injected service (avoids `getIt` lookup during widget tests).
   final RemoteConfigService? remoteConfigService;
 
+  /// Optional injected bloc (avoids `getIt` lookup during widget tests).
+  final ContentBloc? contentBloc;
+
   const SearchScreen({
     super.key,
     this.query,
     this.returnToHomeOnApply = false,
     this.remoteConfigService,
+    this.contentBloc,
   });
 
   @override
@@ -38,7 +43,9 @@ class _SearchScreenState extends State<SearchScreen> {
   int _configReloadNonce = 0;
   int _querySeedNonce = 0;
   late String _currentQuery;
+  bool _queryEdited = false;
   RemoteConfigService? _remoteConfigService;
+  ContentBloc? _contentBloc;
 
   @override
   void initState() {
@@ -49,6 +56,9 @@ class _SearchScreenState extends State<SearchScreen> {
         (getIt.isRegistered<RemoteConfigService>()
             ? getIt<RemoteConfigService>()
             : null);
+    _contentBloc =
+        widget.contentBloc ??
+        (getIt.isRegistered<ContentBloc>() ? getIt<ContentBloc>() : null);
   }
 
   Key _searchUiKey(String sourceId) => ValueKey('search-ui-$sourceId');
@@ -80,6 +90,110 @@ class _SearchScreenState extends State<SearchScreen> {
     } else if (result == true) {
       context.pop(true);
     }
+  }
+
+  static String _normalizedQuery(String? raw) {
+    final trimmed = (raw ?? '').trim();
+    if (trimmed.isEmpty) return '';
+    if (trimmed.startsWith('raw:')) {
+      try {
+        final rawQuery = trimmed.substring(4);
+        final params = Uri(query: rawQuery).queryParameters;
+        final extracted = params['q'] ?? params['keyword'] ?? '';
+        return extracted.trim().toLowerCase();
+      } on FormatException {
+        return trimmed.toLowerCase();
+      }
+    }
+    return trimmed.toLowerCase();
+  }
+
+  void _handleQueryChanged(String value) {
+    final previous = _normalizedQuery(_currentQuery);
+    _currentQuery = value;
+    if (_normalizedQuery(value) != previous) {
+      _queryEdited = true;
+      if (_contentBloc?.state is ContentError) {
+        setState(() {});
+      }
+    }
+  }
+
+  Widget _buildSearchErrorBanner(BuildContext context) {
+    final contentBloc = _contentBloc;
+    if (contentBloc == null) return const SizedBox.shrink();
+
+    final l10n = AppLocalizations.of(context)!;
+    final cs = Theme.of(context).colorScheme;
+
+    return BlocBuilder<ContentBloc, ContentState>(
+      bloc: contentBloc,
+      buildWhen: (previous, current) =>
+          previous is ContentError || current is ContentError,
+      builder: (context, state) {
+        if (state is! ContentError || state.searchFilter == null) {
+          return const SizedBox.shrink();
+        }
+        final activeQuery = _normalizedQuery(_currentQuery);
+        final failedQuery = _normalizedQuery(state.searchFilter!.query);
+        final matches = _queryEdited
+            ? failedQuery == activeQuery
+            : (activeQuery.isEmpty || failedQuery == activeQuery);
+        if (!matches) {
+          return const SizedBox.shrink();
+        }
+        return Container(
+          key: const Key('searchErrorBanner'),
+          margin: const EdgeInsets.fromLTRB(
+            DesignTokens.spaceMd,
+            DesignTokens.spaceXs,
+            DesignTokens.spaceMd,
+            DesignTokens.spaceXs,
+          ),
+          padding: const EdgeInsets.symmetric(
+            horizontal: DesignTokens.spaceMd,
+            vertical: DesignTokens.spaceSm,
+          ),
+          decoration: BoxDecoration(
+            color: cs.errorContainer,
+            borderRadius: BorderRadius.circular(DesignTokens.radiusMd),
+          ),
+          child: Row(
+            children: [
+              Icon(Icons.error_outline, size: 18, color: cs.onErrorContainer),
+              const SizedBox(width: DesignTokens.spaceSm),
+              Expanded(
+                child: Text(
+                  state.userFriendlyMessage,
+                  maxLines: 2,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyleConst.caption.copyWith(
+                    color: cs.onErrorContainer,
+                  ),
+                ),
+              ),
+              if (state.canRetry)
+                TextButton(
+                  key: const Key('searchErrorRetryButton'),
+                  onPressed: () {
+                    contentBloc.add(const ContentRetryEvent());
+                    // Pop with false so MainScreenScrollable does not call
+                    // _reloadSearchFilter() and trigger a duplicate search.
+                    if (Navigator.of(context).canPop()) {
+                      Navigator.of(context).pop(false);
+                    }
+                  },
+                  style: TextButton.styleFrom(
+                    foregroundColor: cs.onErrorContainer,
+                    visualDensity: VisualDensity.compact,
+                  ),
+                  child: Text(l10n.retry),
+                ),
+            ],
+          ),
+        );
+      },
+    );
   }
 
   Widget _buildGlobalHelperLink(BuildContext context) {
@@ -180,6 +294,7 @@ class _SearchScreenState extends State<SearchScreen> {
                   }
                 },
               ),
+              _buildSearchErrorBanner(context),
               Expanded(
                 child: Builder(
                   builder: (context) {
@@ -200,7 +315,7 @@ class _SearchScreenState extends State<SearchScreen> {
                         reloadSignal: _configReloadNonce,
                         initialQuery: _currentQuery,
                         externalQueryVersion: _querySeedNonce,
-                        onQueryChanged: (value) => _currentQuery = value,
+                        onQueryChanged: _handleQueryChanged,
                         footer: helperLink,
                       );
                     }
@@ -213,7 +328,7 @@ class _SearchScreenState extends State<SearchScreen> {
                         reloadSignal: _configReloadNonce,
                         initialQuery: _currentQuery,
                         externalQueryVersion: _querySeedNonce,
-                        onQueryChanged: (value) => _currentQuery = value,
+                        onQueryChanged: _handleQueryChanged,
                         footer: helperLink,
                       );
                     }
