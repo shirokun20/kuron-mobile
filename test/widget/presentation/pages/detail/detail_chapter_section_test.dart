@@ -42,6 +42,7 @@ void main() {
   String label(String key) => switch (key) {
     'en' => 'English',
     'id' => 'Indonesian',
+    'ja' => 'Japanese',
     'es' => 'Spanish',
     'es-la' => 'Spanish',
     'pt' => 'Portuguese',
@@ -64,7 +65,7 @@ void main() {
       content: content,
       chapterHistory: const {},
       onChapterTap: (_) {},
-      onViewAll: (_) {},
+      onViewAll: () {},
       formatDate: (_) => 'today',
       formatLanguageLabel: label,
       canDownload: false,
@@ -76,12 +77,10 @@ void main() {
       content: content,
       chapterHistory: const {},
       onChapterTap: (_) {},
-      onViewAll: (_) {},
+      onViewAll: () {},
       formatDate: (_) => 'today',
       formatLanguageLabel: label,
       canDownload: false,
-      availableLanguageKeys: const ['en', 'es'],
-      selectedLanguageKey: 'es',
       isLoadingSelectedLanguage: true,
     ),
   );
@@ -96,7 +95,9 @@ void main() {
     ),
   );
 
-  testWidgets('shows language chips and switches preview lane', (tester) async {
+  testWidgets('shows all languages unified with no mini language chips', (
+    tester,
+  ) async {
     await tester.pumpWidget(
       section(
         content([
@@ -107,15 +108,10 @@ void main() {
       ),
     );
 
-    expect(find.text('English  2'), findsOneWidget);
-    expect(find.text('Indonesian  1'), findsOneWidget);
+    expect(find.byType(ChoiceChip), findsNothing);
+    expect(find.text('All languages • 3 loaded'), findsOneWidget);
     expect(find.text('English 1'), findsOneWidget);
-    expect(find.text('Indonesian 1'), findsNothing);
-
-    await tester.tap(find.text('Indonesian  1'));
-    await tester.pumpAndSettle();
-
-    expect(find.text('English 1'), findsNothing);
+    expect(find.text('English 2'), findsOneWidget);
     expect(find.text('Indonesian 1'), findsOneWidget);
   });
 
@@ -134,22 +130,11 @@ void main() {
     expect(find.text('English 2'), findsOneWidget);
   });
 
-  testWidgets('shows lazy language chips and loading state for unloaded lane', (
-    tester,
-  ) async {
-    await tester.pumpWidget(
-      loadingSection(
-        content([
-          chapter('en-1', 'English 1', 'en'),
-          chapter('en-2', 'English 2', 'english'),
-        ]),
-      ),
-    );
+  testWidgets('shows loading state when chapters are empty', (tester) async {
+    await tester.pumpWidget(loadingSection(content(const [])));
 
-    expect(find.text('English  2'), findsOneWidget);
-    expect(find.text('Language'), findsNothing);
-    expect(find.text('Loading... Spanish'), findsOneWidget);
-    expect(find.text('English 1'), findsNothing);
+    expect(find.byType(ChoiceChip), findsNothing);
+    expect(find.text('Loading... chapters'), findsOneWidget);
   });
 
   testWidgets('renders coverless related items as a simple list', (
@@ -195,7 +180,9 @@ void main() {
     expect(find.text('ONE PIECE x Toriko'), findsOneWidget);
   });
 
-  testWidgets('keeps regional language lanes separate', (tester) async {
+  testWidgets('keeps regional language codes separate in unified view', (
+    tester,
+  ) async {
     await tester.pumpWidget(
       section(
         content([
@@ -207,78 +194,16 @@ void main() {
       ),
     );
 
-    expect(find.text('Portuguese  1'), findsNWidgets(2));
-    expect(find.text('Spanish  1'), findsNWidgets(2));
+    expect(find.byType(ChoiceChip), findsNothing);
+    expect(find.text('PT'), findsOneWidget);
+    expect(find.text('PT-BR'), findsOneWidget);
+    expect(find.text('ES'), findsOneWidget);
+    expect(find.text('ES-LA'), findsOneWidget);
   });
 
-  testWidgets('highlights the search-requested language chip', (tester) async {
-    await tester.pumpWidget(
-      wrap(
-        DetailChapterSection(
-          content: content([
-            chapter('en-1', 'English 1', 'en'),
-            chapter('id-1', 'Indonesian 1', 'id'),
-          ]),
-          chapterHistory: const {},
-          onChapterTap: (_) {},
-          onViewAll: (_) {},
-          formatDate: (_) => 'today',
-          formatLanguageLabel: label,
-          canDownload: false,
-          availableLanguageKeys: const ['en', 'id'],
-          selectedLanguageKey: 'id',
-        ),
-      ),
-    );
-
-    final chips = tester
-        .widgetList<ChoiceChip>(find.byType(ChoiceChip))
-        .toList();
-    ChoiceChip chipFor(String text) =>
-        chips.firstWhere((chip) => (chip.label as Text).data == text);
-    expect(chipFor('Indonesian  1').selected, isTrue);
-    expect(chipFor('English  1').selected, isFalse);
-
-    // Preview follows the requested lane.
-    expect(find.text('Indonesian 1'), findsOneWidget);
-    expect(find.text('English 1'), findsNothing);
-  });
-
-  testWidgets('falls back to English when the requested language is missing', (
+  testWidgets('header count reflects all loaded chapters in unified view', (
     tester,
   ) async {
-    await tester.pumpWidget(
-      wrap(
-        DetailChapterSection(
-          content: content([
-            chapter('en-1', 'English 1', 'en'),
-            chapter('id-1', 'Indonesian 1', 'id'),
-          ]),
-          chapterHistory: const {},
-          onChapterTap: (_) {},
-          onViewAll: (_) {},
-          formatDate: (_) => 'today',
-          formatLanguageLabel: label,
-          canDownload: false,
-          availableLanguageKeys: const ['en', 'id'],
-          selectedLanguageKey: 'fr',
-        ),
-      ),
-    );
-
-    final chips = tester
-        .widgetList<ChoiceChip>(find.byType(ChoiceChip))
-        .toList();
-    ChoiceChip chipFor(String text) =>
-        chips.firstWhere((chip) => (chip.label as Text).data == text);
-    expect(chipFor('English  1').selected, isTrue);
-    expect(chipFor('Indonesian  1').selected, isFalse);
-
-    expect(find.text('English 1'), findsOneWidget);
-    expect(find.text('Indonesian 1'), findsNothing);
-  });
-
-  testWidgets('header count matches selected language lane', (tester) async {
     Finder headerBadge(String count) => find.byWidgetPredicate(
       (widget) =>
           widget is Text &&
@@ -296,33 +221,23 @@ void main() {
       ),
     );
 
-    expect(find.text('English • 2 loaded'), findsOneWidget);
-    expect(headerBadge('2'), findsOneWidget);
-    expect(headerBadge('3'), findsNothing);
-
-    await tester.tap(find.text('Indonesian  1'));
-    await tester.pumpAndSettle();
-
-    expect(find.text('Indonesian • 1 loaded'), findsOneWidget);
-    expect(headerBadge('1'), findsOneWidget);
-    expect(headerBadge('3'), findsNothing);
+    expect(find.text('All languages • 3 loaded'), findsOneWidget);
+    expect(headerBadge('3'), findsOneWidget);
   });
 
-  testWidgets('shows Volume copy and empty state on empty volume lane', (
+  testWidgets('shows Volume copy and empty state when volume list is empty', (
     tester,
   ) async {
     await tester.pumpWidget(
       wrap(
         DetailChapterSection(
-          content: content([chapter('en-1', 'Volume 1', 'en')]),
+          content: content(const []),
           chapterHistory: const {},
           onChapterTap: (_) {},
-          onViewAll: (_) {},
+          onViewAll: () {},
           formatDate: (_) => 'today',
           formatLanguageLabel: label,
           canDownload: false,
-          availableLanguageKeys: const ['en', 'ja'],
-          selectedLanguageKey: 'ja',
           isVolumeMode: true,
         ),
       ),
@@ -334,9 +249,10 @@ void main() {
   });
 
   testWidgets(
-    'All chip shows unified grouped variants and skips fake uploader',
+    'unified view groups variants by language subheaders and skips fake uploader',
     (tester) async {
       Chapter? tapped;
+      var viewAllTapped = false;
       await tester.pumpWidget(
         wrap(
           DetailChapterSection(
@@ -363,6 +279,13 @@ void main() {
                 scanGroup: 'IndoTeam',
               ),
               Chapter(
+                id: 'ja-1',
+                title: 'Chapter 62 JP',
+                url: '/ja-1',
+                language: 'ja',
+                scanGroup: 'JPTeam',
+              ),
+              Chapter(
                 id: 'en-61',
                 title: 'Chapter 61',
                 url: '/en-61',
@@ -372,7 +295,7 @@ void main() {
             ]),
             chapterHistory: const {},
             onChapterTap: (c) => tapped = c,
-            onViewAll: (_) {},
+            onViewAll: () => viewAllTapped = true,
             formatDate: (_) => 'today',
             formatLanguageLabel: label,
             canDownload: false,
@@ -380,21 +303,33 @@ void main() {
         ),
       );
 
-      await tester.tap(find.text('All  4'));
-      await tester.pumpAndSettle();
-
-      expect(find.text('All languages • 4 loaded'), findsOneWidget);
-      expect(find.text('3 variants'), findsOneWidget);
+      expect(find.byType(ChoiceChip), findsNothing);
+      expect(find.text('All languages • 5 loaded'), findsOneWidget);
+      expect(find.text('EN • ID • JA'), findsOneWidget);
+      expect(find.text('4 variants'), findsOneWidget);
+      expect(find.text('English (EN) · 2'), findsOneWidget);
+      expect(find.text('Indonesian (ID) · 1'), findsOneWidget);
+      expect(find.text('Japanese (JA) · 1'), findsOneWidget);
       expect(find.text('RAW'), findsOneWidget);
       expect(find.text('CoolScans'), findsOneWidget);
       expect(find.text('IndoTeam'), findsOneWidget);
+      expect(find.text('JPTeam'), findsOneWidget);
       expect(find.text('Chapter'), findsNothing);
-      expect(find.text('EN'), findsWidgets);
-      expect(find.text('ID'), findsWidgets);
+      // Variant rows inside ChapterGroupedCard must NOT repeat EN/ID/JA badges.
+      // Only the single-variant Chapter 61 row shows its EN pill.
+      expect(find.text('EN'), findsOneWidget);
+      expect(find.text('ID'), findsNothing);
+      expect(find.text('JA'), findsNothing);
 
       await tester.tap(find.text('Chapter 62: The Duel'));
       await tester.pumpAndSettle();
       expect(tapped?.id, 'en-tl');
+
+      await tester.ensureVisible(find.text('View All Chapters'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('View All Chapters'));
+      await tester.pumpAndSettle();
+      expect(viewAllTapped, isTrue);
     },
   );
 
@@ -411,18 +346,21 @@ void main() {
     );
 
     expect(find.text('2 variants'), findsOneWidget);
+    expect(find.text('English (EN) · 2'), findsOneWidget);
     expect(find.text('Chapter 62 Alpha'), findsOneWidget);
     expect(find.text('Chapter 62 Beta'), findsOneWidget);
 
     await tester.tap(find.text('Chapter 62'));
     await tester.pumpAndSettle();
 
+    expect(find.text('English (EN) · 2'), findsNothing);
     expect(find.text('Chapter 62 Alpha'), findsNothing);
     expect(find.text('Chapter 62 Beta'), findsNothing);
 
     await tester.tap(find.text('Chapter 62'));
     await tester.pumpAndSettle();
 
+    expect(find.text('English (EN) · 2'), findsOneWidget);
     expect(find.text('Chapter 62 Alpha'), findsOneWidget);
     expect(find.text('Chapter 62 Beta'), findsOneWidget);
   });
@@ -469,7 +407,7 @@ void main() {
                 ]),
                 chapterHistory: const {},
                 onChapterTap: (_) {},
-                onViewAll: (_) {},
+                onViewAll: () {},
                 formatDate: (_) => 'today',
                 formatLanguageLabel: label,
                 canDownload: false,
@@ -480,8 +418,35 @@ void main() {
       ),
     );
 
-    await tester.tap(find.text('All  2'));
     await tester.pumpAndSettle();
+    expect(find.text('EN • ID'), findsOneWidget);
+    expect(find.text('English (EN) · 1'), findsOneWidget);
+    expect(find.text('Indonesian (ID) · 1'), findsOneWidget);
     expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('does not duplicate code when label already includes (CODE)', (
+    tester,
+  ) async {
+    await tester.pumpWidget(
+      wrap(
+        DetailChapterSection(
+          content: content([
+            chapter('en-1', 'Chapter 62 Alpha', 'en'),
+            chapter('en-2', 'Chapter 62 Beta', 'en'),
+          ]),
+          chapterHistory: const {},
+          onChapterTap: (_) {},
+          onViewAll: () {},
+          formatDate: (_) => 'today',
+          formatLanguageLabel: (k) => 'English (${k.toUpperCase()})',
+          canDownload: false,
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    expect(find.text('English (EN) · 2'), findsOneWidget);
+    expect(find.text('English (EN) (EN) · 2'), findsNothing);
   });
 }

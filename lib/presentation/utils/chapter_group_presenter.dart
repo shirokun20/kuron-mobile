@@ -25,6 +25,18 @@ class ChapterGroup {
   bool get isMultiVariant => variants.length > 1;
 }
 
+class ChapterLanguageVariantGroup {
+  const ChapterLanguageVariantGroup({
+    required this.languageKey,
+    required this.languageCode,
+    required this.variants,
+  });
+
+  final String languageKey;
+  final String? languageCode;
+  final List<Chapter> variants;
+}
+
 class ChapterGroupPresenter {
   const ChapterGroupPresenter._();
 
@@ -141,6 +153,44 @@ class ChapterGroupPresenter {
           languageCodes: List.unmodifiable(group.languageCodes),
           number: group.number,
           numberLabel: group.numberLabel,
+        ),
+    ];
+  }
+
+  /// Groups a chapter group's variants by normalized language key while
+  /// preserving first-seen language order (with unknown language placed last).
+  static List<ChapterLanguageVariantGroup> groupVariantsByLanguage(
+    List<Chapter> variants,
+  ) {
+    if (variants.isEmpty) return const [];
+
+    final grouped = <String, List<Chapter>>{};
+    final orderedKeys = <String>[];
+    for (final chapter in variants) {
+      final key = ChapterLanguagePresenter.normalize(chapter.language);
+      final bucket = grouped[key];
+      if (bucket != null) {
+        bucket.add(chapter);
+      } else {
+        grouped[key] = [chapter];
+        orderedKeys.add(key);
+      }
+    }
+
+    if (orderedKeys.length > 1 &&
+        orderedKeys.contains(unknownChapterLanguageKey)) {
+      orderedKeys.remove(unknownChapterLanguageKey);
+      orderedKeys.add(unknownChapterLanguageKey);
+    }
+
+    return [
+      for (final key in orderedKeys)
+        ChapterLanguageVariantGroup(
+          languageKey: key,
+          languageCode: key == unknownChapterLanguageKey
+              ? null
+              : key.toUpperCase(),
+          variants: List.unmodifiable(grouped[key]!),
         ),
     ];
   }

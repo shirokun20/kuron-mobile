@@ -88,7 +88,7 @@ class ChapterGroupedCard extends StatelessWidget {
     required this.onToggleExpanded,
     required this.onChapterTap,
     required this.canDownload,
-    required this.showLanguageBadges,
+    required this.formatLanguageLabel,
     required this.fallbackDisplayIndex,
     this.showProgressText = true,
     this.margin = const EdgeInsets.only(bottom: 10),
@@ -101,7 +101,7 @@ class ChapterGroupedCard extends StatelessWidget {
   final VoidCallback onToggleExpanded;
   final ValueChanged<Chapter> onChapterTap;
   final bool canDownload;
-  final bool showLanguageBadges;
+  final String Function(String languageKey) formatLanguageLabel;
   final int fallbackDisplayIndex;
   final bool showProgressText;
   final EdgeInsetsGeometry margin;
@@ -115,10 +115,18 @@ class ChapterGroupedCard extends StatelessWidget {
     final allCompleted =
         hasAnyRead &&
         group.variants.every((c) => chapterHistory[c.id]?.isCompleted ?? false);
-    final maxSummaryCodes = 4;
+    const maxSummaryCodes = 4;
     final visibleCodes = group.languageCodes.take(maxSummaryCodes).toList();
     final extraCodeCount = group.languageCodes.length - visibleCodes.length;
+    final codesSummary = visibleCodes.isEmpty
+        ? null
+        : extraCodeCount > 0
+        ? '${visibleCodes.join(' • ')} +$extraCodeCount'
+        : visibleCodes.join(' • ');
     final badgeText = group.numberLabel ?? '$fallbackDisplayIndex';
+    final languageGroups = isExpanded
+        ? ChapterGroupPresenter.groupVariantsByLanguage(group.variants)
+        : const <ChapterLanguageVariantGroup>[];
 
     return Container(
       margin: margin,
@@ -141,7 +149,9 @@ class ChapterGroupedCard extends StatelessWidget {
           Semantics(
             button: true,
             expanded: isExpanded,
-            label: '${group.label}, ${group.variants.length} variants',
+            label: codesSummary == null
+                ? '${group.label}, ${group.variants.length} variants'
+                : '${group.label}, ${group.variants.length} variants, $codesSummary',
             child: Material(
               color: isExpanded
                   ? colorScheme.surfaceContainerHighest.withValues(alpha: 0.35)
@@ -209,9 +219,18 @@ class ChapterGroupedCard extends StatelessWidget {
                             const SizedBox(height: DesignTokens.spaceXs),
                             Wrap(
                               spacing: 6,
-                              runSpacing: 4,
+                              runSpacing: 2,
                               crossAxisAlignment: WrapCrossAlignment.center,
                               children: [
+                                if (codesSummary != null)
+                                  Text(
+                                    codesSummary,
+                                    style: TextStyleConst.labelSmall.copyWith(
+                                      color: colorScheme.primary,
+                                      fontWeight: FontWeight.w700,
+                                      letterSpacing: 0.2,
+                                    ),
+                                  ),
                                 Text(
                                   '${group.variants.length} variants',
                                   style: TextStyleConst.bodySmall.copyWith(
@@ -219,19 +238,6 @@ class ChapterGroupedCard extends StatelessWidget {
                                     fontWeight: FontWeight.w600,
                                   ),
                                 ),
-                                for (final code in visibleCodes)
-                                  ChapterLanguageBadge(
-                                    code: code,
-                                    compact: true,
-                                  ),
-                                if (extraCodeCount > 0)
-                                  Text(
-                                    '+$extraCodeCount',
-                                    style: TextStyleConst.labelSmall.copyWith(
-                                      color: colorScheme.onSurfaceVariant,
-                                      fontWeight: FontWeight.w600,
-                                    ),
-                                  ),
                               ],
                             ),
                           ],
@@ -254,26 +260,89 @@ class ChapterGroupedCard extends StatelessWidget {
               height: 1,
               color: colorScheme.outlineVariant.withValues(alpha: 0.55),
             ),
-            for (var i = 0; i < group.variants.length; i++) ...[
-              if (i > 0)
+            for (
+              var groupIdx = 0;
+              groupIdx < languageGroups.length;
+              groupIdx++
+            ) ...[
+              if (groupIdx > 0)
                 Divider(
                   height: 1,
-                  indent: 14,
-                  endIndent: 14,
-                  color: colorScheme.outlineVariant.withValues(alpha: 0.35),
+                  color: colorScheme.outlineVariant.withValues(alpha: 0.5),
                 ),
-              _ChapterVariantSubRow(
-                chapter: group.variants[i],
-                groupLabel: group.label,
-                parentContent: parentContent,
-                history: chapterHistory[group.variants[i].id],
-                onTap: () => onChapterTap(group.variants[i]),
-                canDownload: canDownload,
-                showLanguageBadge: showLanguageBadges,
-                showProgressText: showProgressText,
+              _ChapterLanguageSubheader(
+                languageGroup: languageGroups[groupIdx],
+                label: formatLanguageLabel(
+                  languageGroups[groupIdx].languageKey,
+                ),
               ),
+              for (
+                var i = 0;
+                i < languageGroups[groupIdx].variants.length;
+                i++
+              ) ...[
+                if (i > 0)
+                  Divider(
+                    height: 1,
+                    indent: 14,
+                    endIndent: 14,
+                    color: colorScheme.outlineVariant.withValues(alpha: 0.35),
+                  ),
+                _ChapterVariantSubRow(
+                  chapter: languageGroups[groupIdx].variants[i],
+                  groupLabel: group.label,
+                  parentContent: parentContent,
+                  history:
+                      chapterHistory[languageGroups[groupIdx].variants[i].id],
+                  onTap: () =>
+                      onChapterTap(languageGroups[groupIdx].variants[i]),
+                  canDownload: canDownload,
+                  showProgressText: showProgressText,
+                ),
+              ],
             ],
           ],
+        ],
+      ),
+    );
+  }
+}
+
+class _ChapterLanguageSubheader extends StatelessWidget {
+  const _ChapterLanguageSubheader({
+    required this.languageGroup,
+    required this.label,
+  });
+
+  final ChapterLanguageVariantGroup languageGroup;
+  final String label;
+
+  @override
+  Widget build(BuildContext context) {
+    final colorScheme = Theme.of(context).colorScheme;
+    final code = languageGroup.languageCode;
+    final headerText = code != null && !label.toUpperCase().contains('($code)')
+        ? '$label ($code) · ${languageGroup.variants.length}'
+        : '$label · ${languageGroup.variants.length}';
+
+    return Container(
+      width: double.infinity,
+      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 6),
+      color: colorScheme.surfaceContainerHighest.withValues(alpha: 0.45),
+      child: Row(
+        children: [
+          Expanded(
+            child: Text(
+              headerText,
+              style: TextStyleConst.labelSmall.copyWith(
+                color: colorScheme.onSurfaceVariant,
+                fontWeight: FontWeight.w700,
+                letterSpacing: 0.2,
+              ),
+              maxLines: 2,
+              overflow: TextOverflow.ellipsis,
+            ),
+          ),
         ],
       ),
     );
@@ -288,7 +357,6 @@ class _ChapterVariantSubRow extends StatelessWidget {
     required this.history,
     required this.onTap,
     required this.canDownload,
-    required this.showLanguageBadge,
     required this.showProgressText,
   });
 
@@ -298,7 +366,6 @@ class _ChapterVariantSubRow extends StatelessWidget {
   final History? history;
   final VoidCallback onTap;
   final bool canDownload;
-  final bool showLanguageBadge;
   final bool showProgressText;
 
   @override
@@ -311,7 +378,6 @@ class _ChapterVariantSubRow extends StatelessWidget {
     final externalHost = isExternal
         ? (Uri.tryParse(chapter.externalUrl!.trim())?.host ?? '')
         : '';
-    final langCode = ChapterGroupPresenter.shortLanguageBadge(chapter.language);
     final isRaw = ChapterGroupPresenter.isRawChapter(chapter);
     final uploader = ChapterGroupPresenter.meaningfulScanGroup(chapter);
     final title = ChapterGroupPresenter.displayTitle(
@@ -403,17 +469,8 @@ class _ChapterVariantSubRow extends StatelessWidget {
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    if ((showLanguageBadge && langCode != null) || isRaw) ...[
-                      Wrap(
-                        spacing: 6,
-                        runSpacing: 4,
-                        crossAxisAlignment: WrapCrossAlignment.center,
-                        children: [
-                          if (showLanguageBadge && langCode != null)
-                            ChapterLanguageBadge(code: langCode, compact: true),
-                          if (isRaw) const ChapterRawBadge(),
-                        ],
-                      ),
+                    if (isRaw) ...[
+                      const ChapterRawBadge(),
                       const SizedBox(height: 3),
                     ],
                     Text(

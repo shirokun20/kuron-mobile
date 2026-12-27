@@ -304,11 +304,6 @@ class _DetailScreenState extends State<DetailScreen> {
   VoidCallback? _cancelVideoSave;
   int _historyRefreshToken = 0;
   late final DetailMangaFireCoordinator _mangaFireCoordinator;
-  // Active chapter language chip for non-MangaFire sources. Seeded from the
-  // search filter (`requestedTranslatedLanguages`); taps update it so the
-  // highlight follows the loaded lane. Null falls back to the presenter's
-  // English-first default inside DetailChapterSection.
-  String? _genericSelectedLanguageKey;
 
   String _resolveDetailHeaderImageUrl(Content content) {
     return DetailScreen.resolveDetailHeaderImageUrlForTesting(content);
@@ -762,9 +757,6 @@ class _DetailScreenState extends State<DetailScreen> {
   @override
   void initState() {
     super.initState();
-    _genericSelectedLanguageKey = DetailScreen.normalizeRequestedLanguage(
-      widget.requestedTranslatedLanguages,
-    );
     _detailCubit = widget.detailCubit ?? context.read<DetailCubit>();
     _mangaFireCoordinator = DetailMangaFireCoordinator(
       detailCubit: _detailCubit,
@@ -1693,9 +1685,29 @@ class _DetailScreenState extends State<DetailScreen> {
             final safeDisplayContent = displayContent.copyWith(
               chapters: displayContent.chapters ?? const <Chapter>[],
             );
-            final mangafireLanguageKey = content.sourceId == 'mangafire'
-                ? _mangaFireCoordinator.resolveSelectedLanguage(content)
-                : null;
+            final availableLanguageKeys = content.sourceId == 'mangafire'
+                ? _mangaFireCoordinator.extractAvailableLanguageKeys(content)
+                : (() {
+                    final keys = content.tags
+                        .where((t) => t.type == 'available_language')
+                        .map((t) => t.name)
+                        .toList();
+                    final requested = widget.requestedTranslatedLanguages
+                        ?.map(ChapterLanguagePresenter.normalize)
+                        .where((k) => k.isNotEmpty)
+                        .toSet();
+                    if (requested != null && requested.isNotEmpty) {
+                      final filtered = keys
+                          .where(
+                            (k) => requested.contains(
+                              ChapterLanguagePresenter.normalize(k),
+                            ),
+                          )
+                          .toList();
+                      if (filtered.isNotEmpty) return filtered;
+                    }
+                    return keys.isNotEmpty ? keys : null;
+                  })();
 
             return DetailChapterSection(
               content: safeDisplayContent,
@@ -1707,68 +1719,16 @@ class _DetailScreenState extends State<DetailScreen> {
               isVolumeMode:
                   content.sourceId == 'mangafire' &&
                   _mangaFireCoordinator.selectedType == 'Volume',
-              availableLanguageKeys: content.sourceId == 'mangafire'
-                  ? _mangaFireCoordinator.extractAvailableLanguageKeys(content)
-                  : (() {
-                      final keys = content.tags
-                          .where((t) => t.type == 'available_language')
-                          .map((t) => t.name)
-                          .toList();
-                      final requested = widget.requestedTranslatedLanguages
-                          ?.map(ChapterLanguagePresenter.normalize)
-                          .where((k) => k.isNotEmpty)
-                          .toSet();
-                      if (requested != null && requested.isNotEmpty) {
-                        final filtered = keys
-                            .where(
-                              (k) => requested.contains(
-                                ChapterLanguagePresenter.normalize(k),
-                              ),
-                            )
-                            .toList();
-                        if (filtered.isNotEmpty) return filtered;
-                      }
-                      return keys.isNotEmpty ? keys : null;
-                    })(),
-              selectedLanguageKey: content.sourceId == 'mangafire'
-                  ? mangafireLanguageKey
-                  : _genericSelectedLanguageKey,
               isLoadingSelectedLanguage: content.sourceId == 'mangafire'
                   ? _mangaFireCoordinator.isLoadingLane
                   : detailState.isChaptersLoading,
-              onLanguageSelected: (languageKey) {
-                if (content.sourceId == 'mangafire') {
-                  unawaited(
-                    _mangaFireCoordinator.onLanguageSelected(
-                      content,
-                      languageKey,
-                    ),
-                  );
-                } else {
-                  setState(() {
-                    _genericSelectedLanguageKey =
-                        ChapterLanguagePresenter.normalize(languageKey);
-                  });
-                  unawaited(
-                    _detailCubit.loadChapterLane(
-                      language: ChapterLanguagePresenter.normalize(languageKey),
-                      scanGroup:
-                          content.chapters?.firstOrNull?.scanGroup ?? 'Chapter',
-                    ),
-                  );
-                }
-              },
               formatDate: _formatDate,
               formatLanguageLabel: _formatChapterLanguageLabel,
               onChapterTap: _detailCubit.openChapter,
-              onViewAll: (selectedLanguageKey) {
+              onViewAll: () {
                 final scanGroup = content.sourceId == 'mangafire'
                     ? _mangaFireCoordinator.selectedType
                     : null;
-                final chapters = _detailCubit.chaptersByLang(
-                  selectedLanguageKey,
-                  scanGroup: scanGroup,
-                );
                 showModalBottomSheet(
                   context: context,
                   isScrollControlled: true,
@@ -1776,9 +1736,8 @@ class _DetailScreenState extends State<DetailScreen> {
                   builder: (context) => ChapterListBottomSheet(
                     content: safeDisplayContent,
                     detailCubit: _detailCubit,
-                    initialLanguageKey: selectedLanguageKey,
-                    allChapters: chapters,
                     initialScanGroup: scanGroup,
+                    availableLanguageKeys: availableLanguageKeys,
                   ),
                 );
               },

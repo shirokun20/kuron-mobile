@@ -9,11 +9,9 @@ class DetailMangaFireCoordinator extends ChangeNotifier {
   final DetailCubit _detailCubit;
 
   String _selectedType = 'Chapter';
-  String? _selectedLanguageKey;
   bool _isLoadingLane = false;
 
   String get selectedType => _selectedType;
-  String? get selectedLanguageKey => _selectedLanguageKey;
   bool get isLoadingLane => _isLoadingLane;
 
   List<String> extractAvailableLanguageKeys(Content content) {
@@ -48,13 +46,6 @@ class DetailMangaFireCoordinator extends ChangeNotifier {
     final availableKeys = extractAvailableLanguageKeys(content);
     if (availableKeys.isEmpty) {
       return null;
-    }
-
-    final selected = _selectedLanguageKey == null
-        ? null
-        : ChapterLanguagePresenter.normalize(_selectedLanguageKey);
-    if (selected != null && availableKeys.contains(selected)) {
-      return selected;
     }
 
     if (availableKeys.contains('en')) {
@@ -108,16 +99,6 @@ class DetailMangaFireCoordinator extends ChangeNotifier {
       _isLoadingLane = false;
       notifyListeners();
     }
-  }
-
-  Future<void> onLanguageSelected(Content content, String languageKey) async {
-    _selectedLanguageKey = languageKey;
-    notifyListeners();
-    await loadLaneIfNeeded(
-      content: content,
-      languageKey: ChapterLanguagePresenter.normalize(languageKey),
-      scanGroup: _selectedType,
-    );
   }
 
   Future<void> onTypeSelected(Content content, String scanGroup) async {

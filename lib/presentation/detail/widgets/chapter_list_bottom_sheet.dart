@@ -17,16 +17,16 @@ class ChapterListBottomSheet extends StatefulWidget {
     super.key,
     required this.content,
     required this.detailCubit,
-    this.initialLanguageKey,
     this.initialScanGroup,
     this.allChapters,
+    this.availableLanguageKeys,
   });
 
   final Content content;
   final DetailCubit detailCubit;
-  final String? initialLanguageKey;
   final String? initialScanGroup;
   final List<Chapter>? allChapters;
+  final List<String>? availableLanguageKeys;
 
   @override
   State<ChapterListBottomSheet> createState() => _ChapterListBottomSheetState();
@@ -34,9 +34,7 @@ class ChapterListBottomSheet extends StatefulWidget {
 
 class _ChapterListBottomSheetState extends State<ChapterListBottomSheet> {
   late final List<Chapter> _chapters;
-  String? _selectedLanguageKey;
-  bool _showAllLanguages = false;
-  bool _isLoadingMore = false;
+  String? _loadingLanguageKey;
   final Map<String, String> _loadMoreErrorsByLanguage = {};
   final Set<String> _fullyLoadedLanguages = {};
   final Map<String, int> _nextPageByLanguage = {};
@@ -45,8 +43,6 @@ class _ChapterListBottomSheetState extends State<ChapterListBottomSheet> {
   @override
   void initState() {
     super.initState();
-    _selectedLanguageKey = widget.initialLanguageKey;
-    _showAllLanguages = widget.initialLanguageKey == null;
     if (widget.allChapters != null) {
       _chapters = widget.initialScanGroup == 'Volume'
           ? [...widget.allChapters!]
@@ -78,36 +74,33 @@ class _ChapterListBottomSheetState extends State<ChapterListBottomSheet> {
     final chapters = _chapters;
     final chapterLanguages = ChapterLanguagePresenter.build(
       chapters,
-      selectedKey: _selectedLanguageKey,
       labelForKey: _languageLabel,
     );
-    _selectedLanguageKey = chapterLanguages.selectedKey;
-    final isAllMode = chapterLanguages.hasMultipleLanes && _showAllLanguages;
-    final loadMoreLanguageKey = isAllMode
-        ? null
-        : (chapterLanguages.selectedKey ??
-              (chapterLanguages.lanes.length == 1
-                  ? chapterLanguages.lanes.first.key
-                  : null));
-    final canLoadMore = _canLoadMore(loadMoreLanguageKey);
-    final visibleChapters = (chapterLanguages.hasMultipleLanes && !isAllMode)
-        ? chapterLanguages.selectedChapters
-        : chapters;
-    final showLanguageBadges =
-        isAllMode ||
-        (!chapterLanguages.hasMultipleLanes &&
-            chapterLanguages.lanes.length > 1);
-    final groups = ChapterGroupPresenter.groupByNumber(visibleChapters);
-    ChapterLanguageLane? selectedLane;
-    for (final lane in chapterLanguages.lanes) {
-      if (lane.key == loadMoreLanguageKey) {
-        selectedLane = lane;
-        break;
-      }
-    }
-    final loadedCount = isAllMode
-        ? chapters.length
-        : (selectedLane?.chapters.length ?? chapters.length);
+    final hasMultipleLanes = chapterLanguages.hasMultipleLanes;
+    final showLanguageBadges = hasMultipleLanes;
+    final groups = ChapterGroupPresenter.groupByNumber(chapters);
+    final loadedCount = chapters.length;
+    final loadedLaneByKey = {
+      for (final lane in chapterLanguages.lanes) lane.key: lane,
+    };
+    final advertisedKeys = _advertisedLanguageKeys();
+    final paginationLanes = <ChapterLanguageLane>[
+      ...chapterLanguages.lanes,
+      for (final key in advertisedKeys)
+        if (!loadedLaneByKey.containsKey(key))
+          ChapterLanguageLane(
+            key: key,
+            label: _languageLabel(key),
+            chapters: const [],
+          ),
+    ];
+    final eligibleLoadMoreLanes = [
+      for (final lane in paginationLanes)
+        if (_canLoadMore(lane.key)) lane,
+    ];
+    final singleLane = chapterLanguages.lanes.length == 1
+        ? chapterLanguages.lanes.first
+        : null;
 
     return DraggableScrollableSheet(
       initialChildSize: 0.7,
@@ -168,7 +161,7 @@ class _ChapterListBottomSheetState extends State<ChapterListBottomSheet> {
                                 maxLines: 1,
                                 overflow: TextOverflow.ellipsis,
                               ),
-                              if (isAllMode) ...[
+                              if (hasMultipleLanes) ...[
                                 const SizedBox(height: 2),
                                 Text(
                                   'All languages • $loadedCount loaded',
@@ -181,10 +174,10 @@ class _ChapterListBottomSheetState extends State<ChapterListBottomSheet> {
                                   maxLines: 1,
                                   overflow: TextOverflow.ellipsis,
                                 ),
-                              ] else if (selectedLane != null) ...[
+                              ] else if (singleLane != null) ...[
                                 const SizedBox(height: 2),
                                 Text(
-                                  '${selectedLane.label} • $loadedCount loaded',
+                                  '${singleLane.label} • $loadedCount loaded',
                                   style: TextStyleConst.bodySmall.copyWith(
                                     color: Theme.of(context)
                                         .colorScheme
@@ -235,37 +228,6 @@ class _ChapterListBottomSheetState extends State<ChapterListBottomSheet> {
                         .withValues(alpha: 0.6),
                   ),
 
-                  if (chapterLanguages.hasMultipleLanes)
-                    Container(
-                      width: double.infinity,
-                      padding: const EdgeInsets.fromLTRB(16, 12, 16, 10),
-                      color: Theme.of(context).colorScheme.surfaceContainer
-                          .withValues(alpha: 0.7),
-                      child: SingleChildScrollView(
-                        scrollDirection: Axis.horizontal,
-                        child: Row(
-                          children: [
-                            _buildAllLanguagesChip(
-                              context,
-                              totalCount: chapters.length,
-                              selected: isAllMode,
-                            ),
-                            const SizedBox(width: 8),
-                            for (final lane in chapterLanguages.lanes) ...[
-                              _buildLanguageChip(
-                                context,
-                                lane: lane,
-                                selected:
-                                    !isAllMode &&
-                                    lane.key == chapterLanguages.selectedKey,
-                              ),
-                              const SizedBox(width: 8),
-                            ],
-                          ],
-                        ),
-                      ),
-                    ),
-
                   // List
                   Expanded(
                     child: ListView.builder(
@@ -290,7 +252,7 @@ class _ChapterListBottomSheetState extends State<ChapterListBottomSheet> {
                               widget.content.sourceId,
                               (f) => f.download,
                             ),
-                            showLanguageBadges: showLanguageBadges,
+                            formatLanguageLabel: _languageLabel,
                             fallbackDisplayIndex: displayIndex,
                             showProgressText: false,
                             margin: const EdgeInsets.only(bottom: 12),
@@ -659,35 +621,36 @@ class _ChapterListBottomSheetState extends State<ChapterListBottomSheet> {
                         textAlign: TextAlign.center,
                       ),
                     ),
-                  if (canLoadMore)
+                  if (eligibleLoadMoreLanes.isNotEmpty)
                     Padding(
                       padding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
-                      child: SizedBox(
-                        width: double.infinity,
-                        child: FilledButton.tonalIcon(
-                          onPressed: _isLoadingMore
-                              ? null
-                              : () => _loadMoreChapters(loadMoreLanguageKey!),
-                          icon: _isLoadingMore
-                              ? const SizedBox(
-                                  width: 16,
-                                  height: DesignTokens.spaceLg,
-                                  child: CircularProgressIndicator(
-                                    strokeWidth: 2,
-                                  ),
-                                )
-                              : const Icon(Icons.expand_more),
-                          label: Text(
-                            _isLoadingMore
-                                ? l10n.loading
-                                : _loadMoreErrorsByLanguage[loadMoreLanguageKey!] ??
-                                      l10n.loadMoreChapters(
-                                        selectedLane?.label ??
-                                            l10n.chaptersTitle,
+                      child: eligibleLoadMoreLanes.length == 1
+                          ? SizedBox(
+                              width: double.infinity,
+                              child: _buildLoadMoreButton(
+                                context,
+                                lane: eligibleLoadMoreLanes.first,
+                                l10n: l10n,
+                              ),
+                            )
+                          : ConstrainedBox(
+                              constraints: const BoxConstraints(maxHeight: 132),
+                              child: SingleChildScrollView(
+                                child: Wrap(
+                                  spacing: 8,
+                                  runSpacing: 8,
+                                  alignment: WrapAlignment.center,
+                                  children: [
+                                    for (final lane in eligibleLoadMoreLanes)
+                                      _buildLoadMoreButton(
+                                        context,
+                                        lane: lane,
+                                        l10n: l10n,
                                       ),
-                          ),
-                        ),
-                      ),
+                                  ],
+                                ),
+                              ),
+                            ),
                     ),
                 ],
               ),
@@ -696,6 +659,54 @@ class _ChapterListBottomSheetState extends State<ChapterListBottomSheet> {
         );
       },
     );
+  }
+
+  Widget _buildLoadMoreButton(
+    BuildContext context, {
+    required ChapterLanguageLane lane,
+    required AppLocalizations l10n,
+  }) {
+    final isLoadingThis = _loadingLanguageKey == lane.key;
+    final isAnyLoading = _loadingLanguageKey != null;
+    return FilledButton.tonalIcon(
+      onPressed: isAnyLoading ? null : () => _loadMoreChapters(lane.key),
+      icon: isLoadingThis
+          ? const SizedBox(
+              width: 16,
+              height: DesignTokens.spaceLg,
+              child: CircularProgressIndicator(strokeWidth: 2),
+            )
+          : const Icon(Icons.expand_more),
+      label: Text(
+        isLoadingThis
+            ? l10n.loading
+            : _loadMoreErrorsByLanguage[lane.key] ??
+                  l10n.loadMoreChapters(lane.label),
+        maxLines: 1,
+        overflow: TextOverflow.ellipsis,
+      ),
+    );
+  }
+
+  List<String> _advertisedLanguageKeys() {
+    final explicit = widget.availableLanguageKeys;
+    final rawKeys = (explicit != null && explicit.isNotEmpty)
+        ? explicit
+        : widget.content.tags
+              .where(
+                (t) =>
+                    t.type == '__mangafire_chapter_language' ||
+                    t.type == 'available_language',
+              )
+              .map((t) => t.name);
+    final normalized =
+        rawKeys
+            .map(ChapterLanguagePresenter.normalize)
+            .where((key) => key.isNotEmpty && key != unknownChapterLanguageKey)
+            .toSet()
+            .toList()
+          ..sort();
+    return normalized;
   }
 
   bool _canLoadMore(String? key) {
@@ -709,85 +720,10 @@ class _ChapterListBottomSheetState extends State<ChapterListBottomSheet> {
         widget.content.sourceId == 'mangafire';
   }
 
-  Widget _buildAllLanguagesChip(
-    BuildContext context, {
-    required int totalCount,
-    required bool selected,
-  }) {
-    final colorScheme = Theme.of(context).colorScheme;
-    return ChoiceChip(
-      selected: selected,
-      showCheckmark: false,
-      avatar: selected ? const Icon(Icons.check, size: 16) : null,
-      label: Text('All  $totalCount'),
-      labelStyle: TextStyleConst.labelMedium.copyWith(
-        color: selected
-            ? colorScheme.onPrimaryContainer
-            : colorScheme.onSurface,
-        fontWeight: selected ? FontWeight.w700 : FontWeight.w500,
-      ),
-      selectedColor: colorScheme.primaryContainer,
-      backgroundColor: colorScheme.surfaceContainerHighest.withValues(
-        alpha: 0.6,
-      ),
-      side: BorderSide(
-        color: selected
-            ? colorScheme.primary.withValues(alpha: 0.55)
-            : colorScheme.outlineVariant,
-      ),
-      shape: RoundedRectangleBorder(
-        borderRadius: BorderRadius.circular(DesignTokens.radiusMd),
-      ),
-      onSelected: (_) {
-        setState(() {
-          _showAllLanguages = true;
-        });
-      },
-    );
-  }
-
-  Widget _buildLanguageChip(
-    BuildContext context, {
-    required ChapterLanguageLane lane,
-    required bool selected,
-  }) {
-    final colorScheme = Theme.of(context).colorScheme;
-    return ChoiceChip(
-      selected: selected,
-      showCheckmark: false,
-      avatar: selected ? const Icon(Icons.check, size: 16) : null,
-      label: Text('${lane.label}  ${lane.chapters.length}'),
-      labelStyle: TextStyleConst.labelMedium.copyWith(
-        color: selected
-            ? colorScheme.onPrimaryContainer
-            : colorScheme.onSurface,
-        fontWeight: selected ? FontWeight.w700 : FontWeight.w500,
-      ),
-      selectedColor: colorScheme.primaryContainer,
-      backgroundColor: colorScheme.surfaceContainerHighest.withValues(
-        alpha: 0.6,
-      ),
-      side: BorderSide(
-        color: selected
-            ? colorScheme.primary.withValues(alpha: 0.55)
-            : colorScheme.outlineVariant,
-      ),
-      shape: RoundedRectangleBorder(
-        borderRadius: BorderRadius.circular(DesignTokens.radiusMd),
-      ),
-      onSelected: (_) {
-        setState(() {
-          _showAllLanguages = false;
-          _selectedLanguageKey = lane.key;
-        });
-      },
-    );
-  }
-
   Future<void> _loadMoreChapters(String languageKey) async {
-    if (_isLoadingMore) return;
+    if (_loadingLanguageKey != null) return;
     setState(() {
-      _isLoadingMore = true;
+      _loadingLanguageKey = languageKey;
       _loadMoreErrorsByLanguage.remove(languageKey);
     });
 
@@ -818,12 +754,13 @@ class _ChapterListBottomSheetState extends State<ChapterListBottomSheet> {
     } catch (_) {
       if (mounted) {
         setState(() {
-          _loadMoreErrorsByLanguage[languageKey] = 'Retry load more';
+          _loadMoreErrorsByLanguage[languageKey] =
+              'Retry ${_languageLabel(languageKey)}';
         });
       }
     } finally {
       if (mounted) {
-        setState(() => _isLoadingMore = false);
+        setState(() => _loadingLanguageKey = null);
       }
     }
   }

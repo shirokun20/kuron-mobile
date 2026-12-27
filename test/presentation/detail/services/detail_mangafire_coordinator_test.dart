@@ -18,7 +18,6 @@ void main() {
   group('DetailMangaFireCoordinator', () {
     test('initial state is correct', () {
       expect(coordinator.selectedType, 'Chapter');
-      expect(coordinator.selectedLanguageKey, isNull);
       expect(coordinator.isLoadingLane, isFalse);
     });
 

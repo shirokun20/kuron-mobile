@@ -287,5 +287,34 @@ void main() {
       expect(ChapterGroupPresenter.shortLanguageBadge(null), isNull);
       expect(ChapterGroupPresenter.shortLanguageBadge('unknown'), isNull);
     });
+
+    test('groupVariantsByLanguage groups by normalized language and orders unknown last', () {
+      expect(ChapterGroupPresenter.groupVariantsByLanguage(const []), isEmpty);
+
+      final result = ChapterGroupPresenter.groupVariantsByLanguage([
+        ch('u-1', 'Chapter 62 Unknown', language: null),
+        ch('en-1', 'Chapter 62 (RAW)', language: 'english'),
+        ch('id-1', 'Chapter 62 ID', language: 'id'),
+        ch('en-2', 'Chapter 62 TL', language: 'en-US'),
+        ch('es-1', 'Chapter 62 ES', language: 'es_la'),
+      ]);
+
+      expect(result.map((g) => g.languageKey).toList(), [
+        'en',
+        'id',
+        'es-la',
+        'unknown',
+      ]);
+      expect(result.map((g) => g.languageCode).toList(), [
+        'EN',
+        'ID',
+        'ES-LA',
+        null,
+      ]);
+      expect(result[0].variants.map((c) => c.id).toList(), ['en-1', 'en-2']);
+      expect(result[1].variants.map((c) => c.id).toList(), ['id-1']);
+      expect(result[2].variants.map((c) => c.id).toList(), ['es-1']);
+      expect(result[3].variants.map((c) => c.id).toList(), ['u-1']);
+    });
   });
 }

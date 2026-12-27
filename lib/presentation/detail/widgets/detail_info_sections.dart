@@ -493,33 +493,25 @@ class DetailChapterSection extends StatefulWidget {
     required this.formatDate,
     required this.formatLanguageLabel,
     required this.canDownload,
-    this.availableLanguageKeys,
-    this.selectedLanguageKey,
     this.isLoadingSelectedLanguage = false,
     this.isVolumeMode = false,
-    this.onLanguageSelected,
   });
 
   final Content content;
   final Map<String, History> chapterHistory;
   final ValueChanged<Chapter> onChapterTap;
-  final ValueChanged<String?> onViewAll;
+  final VoidCallback onViewAll;
   final String Function(DateTime date) formatDate;
   final String Function(String languageCode) formatLanguageLabel;
   final bool canDownload;
-  final List<String>? availableLanguageKeys;
-  final String? selectedLanguageKey;
   final bool isLoadingSelectedLanguage;
   final bool isVolumeMode;
-  final ValueChanged<String>? onLanguageSelected;
 
   @override
   State<DetailChapterSection> createState() => _DetailChapterSectionState();
 }
 
 class _DetailChapterSectionState extends State<DetailChapterSection> {
-  String? _selectedLanguageKey;
-  bool _showAllLanguages = false;
   final Map<String, bool> _groupExpandedOverrides = {};
 
   @override
@@ -527,22 +519,7 @@ class _DetailChapterSectionState extends State<DetailChapterSection> {
     super.didUpdateWidget(oldWidget);
     if (oldWidget.content.id != widget.content.id) {
       _groupExpandedOverrides.clear();
-      _showAllLanguages = false;
-    } else if (oldWidget.selectedLanguageKey != widget.selectedLanguageKey) {
-      _showAllLanguages = false;
     }
-  }
-
-  void _selectAllLanguages() {
-    setState(() => _showAllLanguages = true);
-  }
-
-  void _selectLanguage(String key) {
-    setState(() {
-      _showAllLanguages = false;
-      _selectedLanguageKey = key;
-    });
-    widget.onLanguageSelected?.call(key);
   }
 
   bool _isGroupExpanded(ChapterGroup group) {
@@ -571,68 +548,15 @@ class _DetailChapterSectionState extends State<DetailChapterSection> {
         );
     final loadedPresentation = ChapterLanguagePresenter.build(
       chapters,
-      selectedKey: _selectedLanguageKey,
       labelForKey: widget.formatLanguageLabel,
     );
-    final loadedByKey = {
-      for (final lane in loadedPresentation.lanes) lane.key: lane,
-    };
-    final availableLanguageKeys =
-        (widget.availableLanguageKeys?.isNotEmpty ?? false)
-        ? widget.availableLanguageKeys!
-              .map(ChapterLanguagePresenter.normalize)
-              .where((key) => key.isNotEmpty)
-              .toSet()
-              .toList()
-        : loadedPresentation.lanes.map((lane) => lane.key).toList();
-    availableLanguageKeys.sort((a, b) {
-      if (a == unknownChapterLanguageKey) return 1;
-      if (b == unknownChapterLanguageKey) return -1;
-      return a.compareTo(b);
-    });
-    final preferredSelection =
-        widget.selectedLanguageKey ?? _selectedLanguageKey;
-    final normalizedSelection = preferredSelection == null
-        ? null
-        : ChapterLanguagePresenter.normalize(preferredSelection);
-    final selectedLanguageKey =
-        availableLanguageKeys.contains(normalizedSelection)
-        ? normalizedSelection
-        : (loadedPresentation.selectedKey != null &&
-              availableLanguageKeys.contains(loadedPresentation.selectedKey))
-        ? loadedPresentation.selectedKey
-        : (availableLanguageKeys.contains('en')
-              ? 'en'
-              : availableLanguageKeys.firstOrNull);
-    if (widget.selectedLanguageKey == null) {
-      _selectedLanguageKey = selectedLanguageKey;
-    }
-    final hasMultipleLanguageOptions = availableLanguageKeys.length > 1;
-    final isAllMode = hasMultipleLanguageOptions && _showAllLanguages;
-    final selectedLane = selectedLanguageKey == null
-        ? null
-        : loadedByKey[selectedLanguageKey];
-    final selectedChapters = selectedLane?.chapters ?? const <Chapter>[];
-    final visibleChapters = (hasMultipleLanguageOptions && !isAllMode)
-        ? selectedChapters
-        : chapters;
-    final showLanguageBadges =
-        isAllMode ||
-        (!hasMultipleLanguageOptions && loadedPresentation.hasMultipleLanes);
-    final previewGroups = ChapterGroupPresenter.groupByNumber(visibleChapters)
+    final hasMultipleLanguageLanes = loadedPresentation.hasMultipleLanes;
+    final showLanguageBadges = hasMultipleLanguageLanes;
+    final previewGroups = ChapterGroupPresenter.groupByNumber(chapters)
         .take(5)
         .toList();
-    final visibleChapterCount = visibleChapters.length;
-    final viewAllLanguageKey = isAllMode
-        ? null
-        : (selectedLanguageKey ??
-              (availableLanguageKeys.length == 1
-                  ? availableLanguageKeys.first
-                  : null));
+    final visibleChapterCount = chapters.length;
     final colorScheme = Theme.of(context).colorScheme;
-    final selectedLaneLabel = viewAllLanguageKey == null
-        ? null
-        : widget.formatLanguageLabel(viewAllLanguageKey);
 
     return Container(
       decoration: BoxDecoration(
@@ -690,18 +614,13 @@ class _DetailChapterSectionState extends State<DetailChapterSection> {
                       ),
                       const SizedBox(height: 2),
                       Text(
-                        isAllMode
+                        widget.isLoadingSelectedLanguage && chapters.isEmpty
+                            ? l10n.loading
+                            : hasMultipleLanguageLanes
                             ? 'All languages • ${chapters.length} loaded'
-                            : widget.isLoadingSelectedLanguage &&
-                                  selectedChapters.isEmpty
-                            ? '${selectedLaneLabel ?? selectedLanguageKey ?? ''} • ${l10n.loading}'
-                            : selectedLane == null
-                            ? (hasMultipleLanguageOptions
-                                  ? '${selectedLaneLabel ?? selectedLanguageKey} • 0 loaded'
-                                  : widget.isVolumeMode
-                                  ? '${chapters.length} volumes'
-                                  : l10n.chapterCount(chapters.length))
-                            : '${selectedLaneLabel ?? selectedLane.label} • ${selectedLane.chapters.length} loaded',
+                            : widget.isVolumeMode
+                            ? '${chapters.length} volumes'
+                            : l10n.chapterCount(chapters.length),
                         style: TextStyleConst.bodySmall.copyWith(
                           color: colorScheme.onSurfaceVariant,
                           fontWeight: FontWeight.w500,
@@ -729,40 +648,7 @@ class _DetailChapterSectionState extends State<DetailChapterSection> {
                 supportsEhentaiGalleryDownload: supportsEhentaiGalleryDownload,
               ),
             ),
-          if (hasMultipleLanguageOptions)
-            Padding(
-              padding: const EdgeInsets.fromLTRB(12, 12, 12, 2),
-              child: SingleChildScrollView(
-                scrollDirection: Axis.horizontal,
-                child: Row(
-                  children: [
-                    if (chapters.isNotEmpty) ...[
-                      _buildAllLanguagesChip(
-                        colorScheme: colorScheme,
-                        selected: isAllMode,
-                        loadedCount: chapters.length,
-                      ),
-                      const SizedBox(width: 8),
-                    ],
-                    for (final languageKey in availableLanguageKeys) ...[
-                      _buildLanguageChip(
-                        colorScheme: colorScheme,
-                        languageKey: languageKey,
-                        selectedLanguageKey: isAllMode
-                            ? null
-                            : selectedLanguageKey,
-                        loadedCount:
-                            loadedByKey[languageKey]?.chapters.length ?? 0,
-                      ),
-                      const SizedBox(width: 8),
-                    ],
-                  ],
-                ),
-              ),
-            ),
-          if (!isAllMode &&
-              widget.isLoadingSelectedLanguage &&
-              visibleChapterCount == 0)
+          if (widget.isLoadingSelectedLanguage && visibleChapterCount == 0)
             Padding(
               padding: const EdgeInsets.fromLTRB(12, 10, 12, 4),
               child: Container(
@@ -788,7 +674,7 @@ class _DetailChapterSectionState extends State<DetailChapterSection> {
                     const SizedBox(width: 12),
                     Expanded(
                       child: Text(
-                        '${l10n.loading} ${selectedLaneLabel ?? l10n.chaptersTitle.toLowerCase()}',
+                        '${l10n.loading} ${l10n.chaptersTitle.toLowerCase()}',
                         style: TextStyleConst.bodyMedium.copyWith(
                           color: colorScheme.onSurfaceVariant,
                           fontWeight: FontWeight.w600,
@@ -842,7 +728,7 @@ class _DetailChapterSectionState extends State<DetailChapterSection> {
                             onToggleExpanded: () => _toggleGroup(group),
                             onChapterTap: widget.onChapterTap,
                             canDownload: widget.canDownload,
-                            showLanguageBadges: showLanguageBadges,
+                            formatLanguageLabel: widget.formatLanguageLabel,
                             fallbackDisplayIndex: displayIndex,
                           );
                         }
@@ -1197,7 +1083,7 @@ class _DetailChapterSectionState extends State<DetailChapterSection> {
               child: SizedBox(
                 width: double.infinity,
                 child: OutlinedButton.icon(
-                  onPressed: () => widget.onViewAll(viewAllLanguageKey),
+                  onPressed: widget.onViewAll,
                   icon: const Icon(Icons.list),
                   label: Text(l10n.viewAllChapters),
                   style: OutlinedButton.styleFrom(
@@ -1213,69 +1099,6 @@ class _DetailChapterSectionState extends State<DetailChapterSection> {
             ),
         ],
       ),
-    );
-  }
-
-  Widget _buildAllLanguagesChip({
-    required ColorScheme colorScheme,
-    required bool selected,
-    required int loadedCount,
-  }) {
-    return ChoiceChip(
-      selected: selected,
-      showCheckmark: false,
-      avatar: selected ? const Icon(Icons.check, size: 16) : null,
-      label: Text('All  $loadedCount'),
-      selectedColor: colorScheme.primaryContainer,
-      backgroundColor: colorScheme.surfaceContainerHighest,
-      labelStyle: TextStyleConst.labelMedium.copyWith(
-        color: selected
-            ? colorScheme.onPrimaryContainer
-            : colorScheme.onSurfaceVariant,
-        fontWeight: selected ? FontWeight.w700 : FontWeight.w500,
-      ),
-      side: BorderSide(
-        color: selected
-            ? colorScheme.primary.withValues(alpha: 0.5)
-            : colorScheme.outlineVariant,
-      ),
-      shape: RoundedRectangleBorder(
-        borderRadius: BorderRadius.circular(DesignTokens.radiusMd),
-      ),
-      onSelected: (_) => _selectAllLanguages(),
-    );
-  }
-
-  Widget _buildLanguageChip({
-    required ColorScheme colorScheme,
-    required String languageKey,
-    required String? selectedLanguageKey,
-    required int loadedCount,
-  }) {
-    final selected = languageKey == selectedLanguageKey;
-    final label = widget.formatLanguageLabel(languageKey);
-    return ChoiceChip(
-      selected: selected,
-      showCheckmark: false,
-      avatar: selected ? const Icon(Icons.check, size: 16) : null,
-      label: Text(loadedCount > 0 ? '$label  $loadedCount' : label),
-      selectedColor: colorScheme.primaryContainer,
-      backgroundColor: colorScheme.surfaceContainerHighest,
-      labelStyle: TextStyleConst.labelMedium.copyWith(
-        color: selected
-            ? colorScheme.onPrimaryContainer
-            : colorScheme.onSurfaceVariant,
-        fontWeight: selected ? FontWeight.w700 : FontWeight.w500,
-      ),
-      side: BorderSide(
-        color: selected
-            ? colorScheme.primary.withValues(alpha: 0.5)
-            : colorScheme.outlineVariant,
-      ),
-      shape: RoundedRectangleBorder(
-        borderRadius: BorderRadius.circular(DesignTokens.radiusMd),
-      ),
-      onSelected: (_) => _selectLanguage(languageKey),
     );
   }
 

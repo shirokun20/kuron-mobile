@@ -71,7 +71,7 @@ void main() {
 
   Widget wrapSheet({
     required Content content,
-    String? initialLanguageKey,
+    List<String>? availableLanguageKeys,
     double width = 400,
   }) => MaterialApp(
     localizationsDelegates: const [
@@ -86,96 +86,108 @@ void main() {
         body: ChapterListBottomSheet(
           content: content,
           detailCubit: mockDetailCubit,
-          initialLanguageKey: initialLanguageKey,
+          availableLanguageKeys: availableLanguageKeys,
         ),
       ),
     ),
   );
 
-  testWidgets('defaults to unified All languages grouped view when null', (
-    tester,
-  ) async {
-    final chapters = [
-      const Chapter(
-        id: 'en-raw',
-        title: 'Chapter 62 (RAW)',
-        url: '/en-raw',
-        language: 'en',
-        scanGroup: 'Chapter',
-      ),
-      const Chapter(
-        id: 'en-tl',
-        title: 'Chapter 62: Fight',
-        url: '/en-tl',
-        language: 'en',
-        scanGroup: 'ScanTeamA',
-      ),
-      const Chapter(
-        id: 'id-1',
-        title: 'Chapter 62',
-        url: '/id-1',
-        language: 'id',
-        scanGroup: 'IndoScans',
-      ),
-      const Chapter(
-        id: 'en-61',
-        title: 'Chapter 61',
-        url: '/en-61',
-        language: 'en',
-        scanGroup: 'Chapter',
-      ),
-    ];
+  testWidgets(
+    'defaults to unified All languages grouped view with no mini language chips',
+    (tester) async {
+      final chapters = [
+        const Chapter(
+          id: 'en-raw',
+          title: 'Chapter 62 (RAW)',
+          url: '/en-raw',
+          language: 'en',
+          scanGroup: 'Chapter',
+        ),
+        const Chapter(
+          id: 'en-tl',
+          title: 'Chapter 62: Fight',
+          url: '/en-tl',
+          language: 'en',
+          scanGroup: 'ScanTeamA',
+        ),
+        const Chapter(
+          id: 'id-1',
+          title: 'Chapter 62',
+          url: '/id-1',
+          language: 'id',
+          scanGroup: 'IndoScans',
+        ),
+        const Chapter(
+          id: 'en-61',
+          title: 'Chapter 61',
+          url: '/en-61',
+          language: 'en',
+          scanGroup: 'Chapter',
+        ),
+      ];
 
-    await tester.pumpWidget(wrapSheet(content: makeContent(chapters)));
-    await tester.pumpAndSettle();
+      await tester.pumpWidget(wrapSheet(content: makeContent(chapters)));
+      await tester.pumpAndSettle();
 
-    expect(find.text('All languages • 4 loaded'), findsOneWidget);
-    expect(find.text('3 variants'), findsOneWidget);
-    expect(find.text('RAW'), findsOneWidget);
-    expect(find.text('ScanTeamA'), findsOneWidget);
-    expect(find.text('IndoScans'), findsOneWidget);
-    expect(find.text('Chapter'), findsNothing);
-    expect(find.byIcon(Icons.expand_more), findsNothing);
-  });
+      expect(find.byType(ChoiceChip), findsNothing);
+      expect(find.text('All languages • 4 loaded'), findsOneWidget);
+      expect(find.text('EN • ID'), findsOneWidget);
+      expect(find.text('3 variants'), findsOneWidget);
+      expect(find.text('English (EN) · 2'), findsOneWidget);
+      expect(find.text('Indonesian (ID) · 1'), findsOneWidget);
+      expect(find.text('RAW'), findsOneWidget);
+      expect(find.text('ScanTeamA'), findsOneWidget);
+      expect(find.text('IndoScans'), findsOneWidget);
+      expect(find.text('Chapter'), findsNothing);
+      // Variant rows inside ChapterGroupedCard do not repeat EN/ID badges.
+      expect(find.text('EN'), findsNothing);
+      expect(find.text('ID'), findsNothing);
 
-  testWidgets('single-language quick filter shows Load more and All hides it', (
-    tester,
-  ) async {
-    final chapters = [
-      const Chapter(
-        id: 'en-1',
-        title: 'Chapter 1',
-        url: '/en-1',
-        language: 'en',
-      ),
-      const Chapter(
-        id: 'id-1',
-        title: 'Chapter 1',
-        url: '/id-1',
-        language: 'id',
-      ),
-    ];
+      // Scroll to the single-variant Chapter 61 row which keeps its EN pill.
+      await tester.scrollUntilVisible(
+        find.text('Chapter 61'),
+        150,
+        scrollable: find.byType(Scrollable).first,
+      );
+      await tester.pumpAndSettle();
+      expect(find.text('EN'), findsOneWidget);
+      expect(find.text('ID'), findsNothing);
+    },
+  );
 
-    await tester.pumpWidget(
-      wrapSheet(content: makeContent(chapters, sourceId: 'mangafire')),
-    );
-    await tester.pumpAndSettle();
+  testWidgets(
+    'unified All mode shows Load more buttons for all eligible lanes',
+    (tester) async {
+      final chapters = [
+        const Chapter(
+          id: 'en-1',
+          title: 'Chapter 1',
+          url: '/en-1',
+          language: 'en',
+        ),
+        const Chapter(
+          id: 'id-1',
+          title: 'Chapter 1',
+          url: '/id-1',
+          language: 'id',
+        ),
+      ];
 
-    // All mode hides single-language load more.
-    expect(find.text('Load more English'), findsNothing);
+      await tester.pumpWidget(
+        wrapSheet(
+          content: makeContent(chapters, sourceId: 'mangafire'),
+          availableLanguageKeys: const ['en', 'id', 'es-la'],
+        ),
+      );
+      await tester.pumpAndSettle();
 
-    await tester.tap(find.text('English  1'));
-    await tester.pumpAndSettle();
-
-    expect(find.text('English • 1 loaded'), findsOneWidget);
-    expect(find.text('Load more English'), findsOneWidget);
-
-    await tester.tap(find.text('All  2'));
-    await tester.pumpAndSettle();
-
-    expect(find.text('All languages • 2 loaded'), findsOneWidget);
-    expect(find.text('Load more English'), findsNothing);
-  });
+      expect(find.byType(ChoiceChip), findsNothing);
+      expect(find.text('All languages • 2 loaded'), findsOneWidget);
+      expect(find.text('Load more English'), findsOneWidget);
+      expect(find.text('Load more Indonesian'), findsOneWidget);
+      expect(find.text('Load more Spanish LA'), findsOneWidget);
+    },
+  );
 
   testWidgets('groups >5 variants start collapsed and render safely at 320dp', (
     tester,
@@ -208,6 +220,8 @@ void main() {
     await tester.tap(find.text('Chapter 62'));
     await tester.pumpAndSettle();
 
+    expect(find.text('English (EN) · 4'), findsOneWidget);
+    expect(find.text('Indonesian (ID) · 3'), findsOneWidget);
     expect(find.text('Chapter 62 Variant 1'), findsOneWidget);
     expect(tester.takeException(), isNull);
   });
@@ -314,24 +328,14 @@ void main() {
     ];
 
     await tester.pumpWidget(
-      wrapSheet(
-        content: makeContent(chapters, sourceId: 'mangafire'),
-        initialLanguageKey: 'en',
-      ),
+      wrapSheet(content: makeContent(chapters, sourceId: 'mangafire')),
     );
     await tester.pumpAndSettle();
 
+    expect(find.byType(ChoiceChip), findsNothing);
     await tester.tap(find.text('Load more English'));
     await tester.pumpAndSettle();
-    expect(find.text('Retry load more'), findsOneWidget);
-
-    await tester.tap(find.text('Indonesian  1'));
-    await tester.pumpAndSettle();
-    expect(find.text('Retry load more'), findsNothing);
+    expect(find.text('Retry English'), findsOneWidget);
     expect(find.text('Load more Indonesian'), findsOneWidget);
-
-    await tester.tap(find.text('English  1'));
-    await tester.pumpAndSettle();
-    expect(find.text('Retry load more'), findsOneWidget);
   });
 }
