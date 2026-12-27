@@ -2829,6 +2829,62 @@ class AppLocalizationsId extends AppLocalizations {
   String get languageLabel => 'Bahasa';
 
   @override
+  String get originalLanguageLabel => 'Bahasa asli';
+
+  @override
+  String get volumesLabel => 'Volume';
+
+  @override
+  String chaptersLoadedCount(int count) {
+    return '$count dimuat';
+  }
+
+  @override
+  String chaptersLoadedOfTotal(int loaded, int total) {
+    return '$loaded / $total dimuat';
+  }
+
+  @override
+  String loadMoreLanguagesCount(int count) {
+    return 'Muat lebih banyak ($count bahasa)';
+  }
+
+  @override
+  String retryLanguagesCount(int count) {
+    return 'Coba lagi ($count bahasa)';
+  }
+
+  @override
+  String retryLanguage(String language) {
+    return 'Coba lagi $language';
+  }
+
+  @override
+  String loadMoreFailedLanguages(String languages) {
+    return 'Gagal: $languages';
+  }
+
+  @override
+  String singleLanguageLoadedMoreAvailable(String language, int count) {
+    return '$language dimuat • $count bahasa lain tersedia';
+  }
+
+  @override
+  String partialLanguagesLoaded(int loaded, int total, int count) {
+    return '$loaded/$total bahasa • $count dimuat';
+  }
+
+  @override
+  String allLanguagesLoaded(int count) {
+    return 'Semua bahasa • $count dimuat';
+  }
+
+  @override
+  String singleLanguageLoaded(String language, int count) {
+    return '$language • $count dimuat';
+  }
+
+  @override
   String get categoryLabel => 'Kategori';
 
   @override

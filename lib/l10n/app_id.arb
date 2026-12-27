@@ -1269,6 +1269,103 @@
   "artistsLabel": "Artis",
   "excludeArtistsLabel": "Kecualikan Artis",
   "languageLabel": "Bahasa",
+  "originalLanguageLabel": "Bahasa asli",
+  "volumesLabel": "Volume",
+  "chaptersLoadedCount": "{count} dimuat",
+  "@chaptersLoadedCount": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "chaptersLoadedOfTotal": "{loaded} / {total} dimuat",
+  "@chaptersLoadedOfTotal": {
+    "placeholders": {
+      "loaded": {
+        "type": "int"
+      },
+      "total": {
+        "type": "int"
+      }
+    }
+  },
+  "loadMoreLanguagesCount": "Muat lebih banyak ({count} bahasa)",
+  "@loadMoreLanguagesCount": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "retryLanguagesCount": "Coba lagi ({count} bahasa)",
+  "@retryLanguagesCount": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "retryLanguage": "Coba lagi {language}",
+  "@retryLanguage": {
+    "placeholders": {
+      "language": {
+        "type": "String"
+      }
+    }
+  },
+  "loadMoreFailedLanguages": "Gagal: {languages}",
+  "@loadMoreFailedLanguages": {
+    "placeholders": {
+      "languages": {
+        "type": "String"
+      }
+    }
+  },
+  "singleLanguageLoadedMoreAvailable": "{language} dimuat • {count} bahasa lain tersedia",
+  "@singleLanguageLoadedMoreAvailable": {
+    "placeholders": {
+      "language": {
+        "type": "String"
+      },
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "partialLanguagesLoaded": "{loaded}/{total} bahasa • {count} dimuat",
+  "@partialLanguagesLoaded": {
+    "placeholders": {
+      "loaded": {
+        "type": "int"
+      },
+      "total": {
+        "type": "int"
+      },
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "allLanguagesLoaded": "Semua bahasa • {count} dimuat",
+  "@allLanguagesLoaded": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "singleLanguageLoaded": "{language} • {count} dimuat",
+  "@singleLanguageLoaded": {
+    "placeholders": {
+      "language": {
+        "type": "String"
+      },
+      "count": {
+        "type": "int"
+      }
+    }
+  },
   "categoryLabel": "Kategori",
   "hours": "{count}j",
   "@hours": {

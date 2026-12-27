@@ -20,6 +20,7 @@ class DetailContentView extends StatelessWidget {
     this.pageNumber,
     this.imageHeaders,
     this.blurOverlay,
+    this.bottomPadding = 0,
   });
 
   final ScrollController scrollController;
@@ -34,6 +35,7 @@ class DetailContentView extends StatelessWidget {
   final VoidCallback onGoOnline;
   final List<Widget> appBarActions;
   final List<Widget> sections;
+  final double bottomPadding;
 
   @override
   Widget build(BuildContext context) {
@@ -151,7 +153,7 @@ class DetailContentView extends StatelessWidget {
                       horizontal,
                       16,
                       horizontal,
-                      16,
+                      16 + bottomPadding,
                     ),
                     sliver: SliverList(
                       delegate: SliverChildBuilderDelegate(

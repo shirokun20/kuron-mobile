@@ -33,8 +33,10 @@ class ChapterListBottomSheet extends StatefulWidget {
 }
 
 class _ChapterListBottomSheetState extends State<ChapterListBottomSheet> {
+  static const int _loadMoreConcurrency = 2;
+
   late final List<Chapter> _chapters;
-  String? _loadingLanguageKey;
+  bool _isLoadingMore = false;
   final Map<String, String> _loadMoreErrorsByLanguage = {};
   final Set<String> _fullyLoadedLanguages = {};
   final Map<String, int> _nextPageByLanguage = {};
@@ -101,6 +103,20 @@ class _ChapterListBottomSheetState extends State<ChapterListBottomSheet> {
     final singleLane = chapterLanguages.lanes.length == 1
         ? chapterLanguages.lanes.first
         : null;
+    final unloadedAdvertisedCount = advertisedKeys
+        .where(
+          (key) =>
+              !loadedLaneByKey.containsKey(key) &&
+              !_fullyLoadedLanguages.contains(key) &&
+              !widget.detailCubit.isChapterLaneFullyLoaded(
+                sourceId: widget.content.sourceId,
+                languageKey: key,
+                scanGroup: widget.initialScanGroup,
+              ),
+        )
+        .length;
+    final totalKnownLanguages =
+        chapterLanguages.lanes.length + unloadedAdvertisedCount;
 
     return DraggableScrollableSheet(
       initialChildSize: 0.7,
@@ -161,10 +177,45 @@ class _ChapterListBottomSheetState extends State<ChapterListBottomSheet> {
                                 maxLines: 1,
                                 overflow: TextOverflow.ellipsis,
                               ),
-                              if (hasMultipleLanes) ...[
+                              if (hasMultipleLanes &&
+                                  unloadedAdvertisedCount > 0) ...[
                                 const SizedBox(height: 2),
                                 Text(
-                                  'All languages • $loadedCount loaded',
+                                  l10n.partialLanguagesLoaded(
+                                    chapterLanguages.lanes.length,
+                                    totalKnownLanguages,
+                                    loadedCount,
+                                  ),
+                                  style: TextStyleConst.bodySmall.copyWith(
+                                    color: Theme.of(context)
+                                        .colorScheme
+                                        .onSurfaceVariant,
+                                    fontWeight: FontWeight.w500,
+                                  ),
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                ),
+                              ] else if (hasMultipleLanes) ...[
+                                const SizedBox(height: 2),
+                                Text(
+                                  l10n.allLanguagesLoaded(loadedCount),
+                                  style: TextStyleConst.bodySmall.copyWith(
+                                    color: Theme.of(context)
+                                        .colorScheme
+                                        .onSurfaceVariant,
+                                    fontWeight: FontWeight.w500,
+                                  ),
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                ),
+                              ] else if (singleLane != null &&
+                                  unloadedAdvertisedCount > 0) ...[
+                                const SizedBox(height: 2),
+                                Text(
+                                  l10n.singleLanguageLoadedMoreAvailable(
+                                    singleLane.label,
+                                    unloadedAdvertisedCount,
+                                  ),
                                   style: TextStyleConst.bodySmall.copyWith(
                                     color: Theme.of(context)
                                         .colorScheme
@@ -177,7 +228,10 @@ class _ChapterListBottomSheetState extends State<ChapterListBottomSheet> {
                               ] else if (singleLane != null) ...[
                                 const SizedBox(height: 2),
                                 Text(
-                                  '${singleLane.label} • $loadedCount loaded',
+                                  l10n.singleLanguageLoaded(
+                                    singleLane.label,
+                                    loadedCount,
+                                  ),
                                   style: TextStyleConst.bodySmall.copyWith(
                                     color: Theme.of(context)
                                         .colorScheme
@@ -315,12 +369,15 @@ class _ChapterListBottomSheetState extends State<ChapterListBottomSheet> {
                                   '')
                             : '';
                         final subtitleParts = [
+                          if (showLanguageBadges && langCode != null) langCode,
                           if (isExternal && externalHost.isNotEmpty)
                             AppLocalizations.of(context)!
                                 .externalChapterBadge(externalHost),
                           ?uploader,
                         ];
                         final hasScanGroup = uploader != null;
+                        final hasInlineLang =
+                            showLanguageBadges && langCode != null;
                         final badgeText = group.numberLabel ?? '$displayIndex';
                         return AnimatedContainer(
                           duration: const Duration(milliseconds: 160),
@@ -494,25 +551,8 @@ class _ChapterListBottomSheetState extends State<ChapterListBottomSheet> {
                                         crossAxisAlignment:
                                             CrossAxisAlignment.start,
                                         children: [
-                                          if ((showLanguageBadges &&
-                                                  langCode != null) ||
-                                              isRaw) ...[
-                                            Wrap(
-                                              spacing: 6,
-                                              runSpacing: 4,
-                                              crossAxisAlignment:
-                                                  WrapCrossAlignment.center,
-                                              children: [
-                                                if (showLanguageBadges &&
-                                                    langCode != null)
-                                                  ChapterLanguageBadge(
-                                                    code: langCode,
-                                                    compact: true,
-                                                  ),
-                                                if (isRaw)
-                                                  const ChapterRawBadge(),
-                                              ],
-                                            ),
+                                          if (isRaw) ...[
+                                            const ChapterRawBadge(),
                                             const SizedBox(height: 3),
                                           ],
                                           Text(
@@ -540,6 +580,8 @@ class _ChapterListBottomSheetState extends State<ChapterListBottomSheet> {
                                                 Icon(
                                                   hasScanGroup
                                                       ? Icons.groups_2_outlined
+                                                      : hasInlineLang
+                                                      ? Icons.language
                                                       : Icons.schedule,
                                                   size: 13,
                                                   color: Theme.of(context)
@@ -624,33 +666,31 @@ class _ChapterListBottomSheetState extends State<ChapterListBottomSheet> {
                   if (eligibleLoadMoreLanes.isNotEmpty)
                     Padding(
                       padding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
-                      child: eligibleLoadMoreLanes.length == 1
-                          ? SizedBox(
-                              width: double.infinity,
-                              child: _buildLoadMoreButton(
-                                context,
-                                lane: eligibleLoadMoreLanes.first,
-                                l10n: l10n,
+                      child: Column(
+                        mainAxisSize: MainAxisSize.min,
+                        crossAxisAlignment: CrossAxisAlignment.stretch,
+                        children: [
+                          _buildUnifiedLoadMoreButton(
+                            context,
+                            lanes: eligibleLoadMoreLanes,
+                            l10n: l10n,
+                          ),
+                          if (_loadMoreErrorsByLanguage.isNotEmpty) ...[
+                            const SizedBox(height: 6),
+                            Text(
+                              l10n.loadMoreFailedLanguages(
+                                _loadMoreErrorsByLanguage.values.join(', '),
                               ),
-                            )
-                          : ConstrainedBox(
-                              constraints: const BoxConstraints(maxHeight: 132),
-                              child: SingleChildScrollView(
-                                child: Wrap(
-                                  spacing: 8,
-                                  runSpacing: 8,
-                                  alignment: WrapAlignment.center,
-                                  children: [
-                                    for (final lane in eligibleLoadMoreLanes)
-                                      _buildLoadMoreButton(
-                                        context,
-                                        lane: lane,
-                                        l10n: l10n,
-                                      ),
-                                  ],
-                                ),
+                              style: TextStyleConst.bodySmall.copyWith(
+                                color: Theme.of(context).colorScheme.error,
                               ),
+                              textAlign: TextAlign.center,
+                              maxLines: 2,
+                              overflow: TextOverflow.ellipsis,
                             ),
+                          ],
+                        ],
+                      ),
                     ),
                 ],
               ),
@@ -661,30 +701,43 @@ class _ChapterListBottomSheetState extends State<ChapterListBottomSheet> {
     );
   }
 
-  Widget _buildLoadMoreButton(
+  Widget _buildUnifiedLoadMoreButton(
     BuildContext context, {
-    required ChapterLanguageLane lane,
+    required List<ChapterLanguageLane> lanes,
     required AppLocalizations l10n,
   }) {
-    final isLoadingThis = _loadingLanguageKey == lane.key;
-    final isAnyLoading = _loadingLanguageKey != null;
+    final failedCount = _loadMoreErrorsByLanguage.length;
+    final label = _isLoadingMore
+        ? l10n.loading
+        : failedCount > 0
+        ? (failedCount == 1
+              ? l10n.retryLanguage(_loadMoreErrorsByLanguage.values.first)
+              : l10n.retryLanguagesCount(failedCount))
+        : (lanes.length == 1
+              ? l10n.loadMoreChapters(lanes.first.label)
+              : l10n.loadMoreLanguagesCount(lanes.length));
+
+    final targetLanes = failedCount > 0
+        ? [
+            for (final lane in lanes)
+              if (_loadMoreErrorsByLanguage.containsKey(lane.key)) lane,
+          ]
+        : lanes;
+
     return FilledButton.tonalIcon(
-      onPressed: isAnyLoading ? null : () => _loadMoreChapters(lane.key),
-      icon: isLoadingThis
+      onPressed: _isLoadingMore
+          ? null
+          : () => _loadMoreAllEligibleLanes(
+              targetLanes.isNotEmpty ? targetLanes : lanes,
+            ),
+      icon: _isLoadingMore
           ? const SizedBox(
               width: 16,
               height: DesignTokens.spaceLg,
               child: CircularProgressIndicator(strokeWidth: 2),
             )
-          : const Icon(Icons.expand_more),
-      label: Text(
-        isLoadingThis
-            ? l10n.loading
-            : _loadMoreErrorsByLanguage[lane.key] ??
-                  l10n.loadMoreChapters(lane.label),
-        maxLines: 1,
-        overflow: TextOverflow.ellipsis,
-      ),
+          : Icon(failedCount > 0 ? Icons.refresh : Icons.expand_more),
+      label: Text(label, maxLines: 1, overflow: TextOverflow.ellipsis),
     );
   }
 
@@ -711,6 +764,13 @@ class _ChapterListBottomSheetState extends State<ChapterListBottomSheet> {
 
   bool _canLoadMore(String? key) {
     if (key == null || _fullyLoadedLanguages.contains(key)) return false;
+    if (widget.detailCubit.isChapterLaneFullyLoaded(
+      sourceId: widget.content.sourceId,
+      languageKey: key,
+      scanGroup: widget.initialScanGroup,
+    )) {
+      return false;
+    }
     // Only MangaFire paginates volumes (30/page); other sources return all at once.
     if (widget.initialScanGroup == 'Volume' &&
         widget.content.sourceId != 'mangafire') {
@@ -720,47 +780,82 @@ class _ChapterListBottomSheetState extends State<ChapterListBottomSheet> {
         widget.content.sourceId == 'mangafire';
   }
 
-  Future<void> _loadMoreChapters(String languageKey) async {
-    if (_loadingLanguageKey != null) return;
+  Future<void> _loadMoreAllEligibleLanes(
+    List<ChapterLanguageLane> lanes,
+  ) async {
+    if (_isLoadingMore || lanes.isEmpty) return;
     setState(() {
-      _loadingLanguageKey = languageKey;
-      _loadMoreErrorsByLanguage.remove(languageKey);
+      _isLoadingMore = true;
+      for (final lane in lanes) {
+        _loadMoreErrorsByLanguage.remove(lane.key);
+      }
     });
 
-    try {
-      final result = await widget.detailCubit.loadMoreChaptersForBottomSheet(
-        contentId: widget.content.id,
-        sourceId: widget.content.sourceId,
-        languageKey: languageKey,
-        currentChapters: _chapters,
-        scanGroup: widget.initialScanGroup,
-        page: _nextPageByLanguage[languageKey],
-      );
+    final snapshot = List<Chapter>.unmodifiable(_chapters);
+    final seenIds = _chapters.map((c) => c.id).toSet();
+    final newlyLoaded = <Chapter>[];
+    final completedKeys = <String>[];
+    var nextIndex = 0;
 
-      if (!mounted) return;
-      setState(() {
-        _chapters.addAll(result.newChapters);
-        _nextPageByLanguage[languageKey] = result.nextPage;
-        if (result.isFullyLoaded) {
-          _fullyLoadedLanguages.add(languageKey);
+    Future<void> worker() async {
+      while (mounted && nextIndex < lanes.length) {
+        final lane = lanes[nextIndex++];
+        try {
+          final result = await widget.detailCubit
+              .loadMoreChaptersForBottomSheet(
+                contentId: widget.content.id,
+                sourceId: widget.content.sourceId,
+                languageKey: lane.key,
+                currentChapters: snapshot,
+                scanGroup: widget.initialScanGroup,
+                page: _nextPageByLanguage[lane.key],
+              );
+          if (!mounted) return;
+          _nextPageByLanguage[lane.key] = result.nextPage;
+          if (result.isFullyLoaded) {
+            completedKeys.add(lane.key);
+          }
+          for (final chapter in result.newChapters) {
+            if (seenIds.add(chapter.id)) {
+              newlyLoaded.add(chapter);
+            }
+          }
+        } catch (_) {
+          if (mounted) {
+            _loadMoreErrorsByLanguage[lane.key] = _languageLabel(lane.key);
+          }
         }
-      });
-      widget.detailCubit.setAllChapters(
-        _chapters,
-        sourceId: widget.content.sourceId,
-        language: languageKey,
-        scanGroup: widget.initialScanGroup,
-      );
-    } catch (_) {
-      if (mounted) {
+      }
+    }
+
+    try {
+      final workerCount = lanes.length < _loadMoreConcurrency
+          ? lanes.length
+          : _loadMoreConcurrency;
+      await Future.wait([for (var i = 0; i < workerCount; i++) worker()]);
+      if (!mounted) return;
+      if (newlyLoaded.isNotEmpty) {
         setState(() {
-          _loadMoreErrorsByLanguage[languageKey] =
-              'Retry ${_languageLabel(languageKey)}';
+          _chapters.addAll(newlyLoaded);
         });
+        widget.detailCubit.setAllChapters(
+          _chapters,
+          sourceId: widget.content.sourceId,
+          scanGroup: widget.initialScanGroup,
+        );
+      }
+      // Mark lanes complete only after rows are committed on a mounted sheet.
+      for (final key in completedKeys) {
+        _fullyLoadedLanguages.add(key);
+        widget.detailCubit.markChapterLaneFullyLoaded(
+          sourceId: widget.content.sourceId,
+          languageKey: key,
+          scanGroup: widget.initialScanGroup,
+        );
       }
     } finally {
       if (mounted) {
-        setState(() => _loadingLanguageKey = null);
+        setState(() => _isLoadingMore = false);
       }
     }
   }

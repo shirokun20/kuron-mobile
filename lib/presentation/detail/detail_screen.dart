@@ -1144,6 +1144,19 @@ class _DetailScreenState extends State<DetailScreen> {
         ),
       );
     }
+    final showContinueFab =
+        !state.videoState.videoLayout.isVideo &&
+        resolveChapterContinueTarget(
+              chapterHistory: state.chapterHistory,
+              chapters: content.chapters ?? const <Chapter>[],
+            ) !=
+            null;
+    final fabBottomPadding = showContinueFab
+        ? ChapterContinueFab.reservedBottomPadding(
+            MediaQuery.paddingOf(context).bottom,
+          )
+        : 0.0;
+
     // Wide screens (>900dp: tablet landscape, desktop/macOS) get the two-pane
     // layout: info rail left, chapters/related/comments right. The action
     // area holds the chapter section for chapter sources (right pane) or the
@@ -1177,6 +1190,7 @@ class _DetailScreenState extends State<DetailScreen> {
         pageNumber: headerUsesFirstPage ? 1 : null,
         imageHeaders: imageHeaders,
         blurOverlay: blurOverlay,
+        bottomPadding: fabBottomPadding,
         onBack: context.pop,
         onGoOnline: () => _showGoOnlineDialog(context),
         appBarActions: appBarActions,
@@ -1218,6 +1232,7 @@ class _DetailScreenState extends State<DetailScreen> {
       pageNumber: headerUsesFirstPage ? 1 : null,
       imageHeaders: imageHeaders,
       blurOverlay: blurOverlay,
+      bottomPadding: fabBottomPadding,
       onBack: context.pop,
       onGoOnline: () => _showGoOnlineDialog(context),
       appBarActions: appBarActions,
@@ -1387,20 +1402,43 @@ class _DetailScreenState extends State<DetailScreen> {
         ),
         icon: Icons.tag,
       ),
-      if (content.chapters != null && content.chapters!.isNotEmpty)
-        DetailMetadataItem(
-          label: l10n.chaptersTitle,
-          value: '${content.chapters!.length}',
-          icon: Icons.menu_book,
-        )
-      else if (content.pageCount > 0)
+      if (content.chapters != null && content.chapters!.isNotEmpty) ...[
+        () {
+          final isMangaFire = content.sourceId == 'mangafire';
+          final nonVolumeCount = isMangaFire
+              ? content.chapters!.where((c) => c.scanGroup != 'Volume').length
+              : content.chapters!.length;
+          final loadedCount = nonVolumeCount > 0
+              ? nonVolumeCount
+              : content.chapters!.length;
+          final isVolumesOnly = isMangaFire && nonVolumeCount == 0;
+          final label = isVolumesOnly ? l10n.volumesLabel : l10n.chaptersTitle;
+          final isMultiLaneSource =
+              content.sourceId == 'mangadex' || isMangaFire;
+          final totalCount = content.totalChapters;
+          final value = isVolumesOnly
+              ? '$loadedCount'
+              : (!isMultiLaneSource && totalCount != null && totalCount > 0)
+              ? (totalCount > loadedCount
+                    ? l10n.chaptersLoadedOfTotal(loadedCount, totalCount)
+                    : '$totalCount')
+              : l10n.chaptersLoadedCount(loadedCount);
+          return DetailMetadataItem(
+            label: label,
+            value: value,
+            icon: Icons.menu_book,
+          );
+        }(),
+      ] else if (content.pageCount > 0)
         DetailMetadataItem(
           label: l10n.pagesLabel,
           value: '${content.pageCount}',
           icon: Icons.menu_book,
         ),
       DetailMetadataItem(
-        label: l10n.languageLabel,
+        label: content.sourceId == 'mangadex'
+            ? l10n.originalLanguageLabel
+            : l10n.languageLabel,
         value: _resolveDisplayLanguage(content),
         icon: Icons.language,
       ),
@@ -1674,17 +1712,25 @@ class _DetailScreenState extends State<DetailScreen> {
     // Chapter-based sources should either show chapter list or an explicit
     // no-chapters message (without Read Now button).
     if (hasChaptersFeature) {
-      if (hasChapters || detailState.isChaptersLoading) {
-        return ListenableBuilder(
-          listenable: _mangaFireCoordinator,
-          builder: (context, _) {
+      return ListenableBuilder(
+        listenable: _mangaFireCoordinator,
+        builder: (context, _) {
+          final isLoadingLane =
+              content.sourceId == 'mangafire' &&
+              _mangaFireCoordinator.isLoadingLane;
+          final displayContent = _mangaFireCoordinator
+              .resolveChapterDisplayContent(content);
+          final safeDisplayContent = displayContent.copyWith(
+            chapters: displayContent.chapters ?? const <Chapter>[],
+          );
+          final hasVisibleChapters =
+              safeDisplayContent.chapters?.isNotEmpty == true;
+          final isChaptersLoading =
+              detailState.isChaptersLoading || isLoadingLane;
+
+          if (hasChapters || hasVisibleChapters || isChaptersLoading) {
             final chapterHistory =
                 detailState.chapterHistory ?? <String, History>{};
-            final displayContent = _mangaFireCoordinator
-                .resolveChapterDisplayContent(content);
-            final safeDisplayContent = displayContent.copyWith(
-              chapters: displayContent.chapters ?? const <Chapter>[],
-            );
             final availableLanguageKeys = content.sourceId == 'mangafire'
                 ? _mangaFireCoordinator.extractAvailableLanguageKeys(content)
                 : (() {
@@ -1719,9 +1765,7 @@ class _DetailScreenState extends State<DetailScreen> {
               isVolumeMode:
                   content.sourceId == 'mangafire' &&
                   _mangaFireCoordinator.selectedType == 'Volume',
-              isLoadingSelectedLanguage: content.sourceId == 'mangafire'
-                  ? _mangaFireCoordinator.isLoadingLane
-                  : detailState.isChaptersLoading,
+              isLoadingSelectedLanguage: isChaptersLoading,
               formatDate: _formatDate,
               formatLanguageLabel: _formatChapterLanguageLabel,
               onChapterTap: _detailCubit.openChapter,
@@ -1742,19 +1786,16 @@ class _DetailScreenState extends State<DetailScreen> {
                 );
               },
             );
-          },
-        );
-      }
-      if (detailState.chaptersError != null) {
-        return _buildChaptersErrorCard(detailState);
-      }
-      return ListenableBuilder(
-        listenable: _mangaFireCoordinator,
-        builder: (context, _) => _buildNoChaptersNotice(
-          isVolumeMode:
-              content.sourceId == 'mangafire' &&
-              _mangaFireCoordinator.selectedType == 'Volume',
-        ),
+          }
+          if (detailState.chaptersError != null) {
+            return _buildChaptersErrorCard(detailState);
+          }
+          return _buildNoChaptersNotice(
+            isVolumeMode:
+                content.sourceId == 'mangafire' &&
+                _mangaFireCoordinator.selectedType == 'Volume',
+          );
+        },
       );
     }
 

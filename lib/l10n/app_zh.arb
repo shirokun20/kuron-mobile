@@ -867,6 +867,103 @@
   "idLabel": "ID",
   "pagesLabel": "页数",
   "languageLabel": "语言",
+  "originalLanguageLabel": "原始语言",
+  "volumesLabel": "卷",
+  "chaptersLoadedCount": "已加载 {count} 章",
+  "@chaptersLoadedCount": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "chaptersLoadedOfTotal": "已加载 {loaded} / {total}",
+  "@chaptersLoadedOfTotal": {
+    "placeholders": {
+      "loaded": {
+        "type": "int"
+      },
+      "total": {
+        "type": "int"
+      }
+    }
+  },
+  "loadMoreLanguagesCount": "加载更多（{count} 种语言）",
+  "@loadMoreLanguagesCount": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "retryLanguagesCount": "重试（{count} 种语言）",
+  "@retryLanguagesCount": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "retryLanguage": "重试 {language}",
+  "@retryLanguage": {
+    "placeholders": {
+      "language": {
+        "type": "String"
+      }
+    }
+  },
+  "loadMoreFailedLanguages": "失败：{languages}",
+  "@loadMoreFailedLanguages": {
+    "placeholders": {
+      "languages": {
+        "type": "String"
+      }
+    }
+  },
+  "singleLanguageLoadedMoreAvailable": "已加载 {language} • 另有 {count} 种语言可用",
+  "@singleLanguageLoadedMoreAvailable": {
+    "placeholders": {
+      "language": {
+        "type": "String"
+      },
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "partialLanguagesLoaded": "{loaded}/{total} 种语言 • 已加载 {count}",
+  "@partialLanguagesLoaded": {
+    "placeholders": {
+      "loaded": {
+        "type": "int"
+      },
+      "total": {
+        "type": "int"
+      },
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "allLanguagesLoaded": "所有语言 • 已加载 {count}",
+  "@allLanguagesLoaded": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "singleLanguageLoaded": "{language} • 已加载 {count}",
+  "@singleLanguageLoaded": {
+    "placeholders": {
+      "language": {
+        "type": "String"
+      },
+      "count": {
+        "type": "int"
+      }
+    }
+  },
   "artistLabel": "画师：{name}",
   "charactersLabel": "角色",
   "parodiesLabel": "原作",

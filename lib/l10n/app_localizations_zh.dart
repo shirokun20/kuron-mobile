@@ -2731,6 +2731,62 @@ class AppLocalizationsZh extends AppLocalizations {
   String get languageLabel => '语言';
 
   @override
+  String get originalLanguageLabel => '原始语言';
+
+  @override
+  String get volumesLabel => '卷';
+
+  @override
+  String chaptersLoadedCount(int count) {
+    return '已加载 $count 章';
+  }
+
+  @override
+  String chaptersLoadedOfTotal(int loaded, int total) {
+    return '已加载 $loaded / $total';
+  }
+
+  @override
+  String loadMoreLanguagesCount(int count) {
+    return '加载更多（$count 种语言）';
+  }
+
+  @override
+  String retryLanguagesCount(int count) {
+    return '重试（$count 种语言）';
+  }
+
+  @override
+  String retryLanguage(String language) {
+    return '重试 $language';
+  }
+
+  @override
+  String loadMoreFailedLanguages(String languages) {
+    return '失败：$languages';
+  }
+
+  @override
+  String singleLanguageLoadedMoreAvailable(String language, int count) {
+    return '已加载 $language • 另有 $count 种语言可用';
+  }
+
+  @override
+  String partialLanguagesLoaded(int loaded, int total, int count) {
+    return '$loaded/$total 种语言 • 已加载 $count';
+  }
+
+  @override
+  String allLanguagesLoaded(int count) {
+    return '所有语言 • 已加载 $count';
+  }
+
+  @override
+  String singleLanguageLoaded(String language, int count) {
+    return '$language • 已加载 $count';
+  }
+
+  @override
   String get categoryLabel => '分类';
 
   @override

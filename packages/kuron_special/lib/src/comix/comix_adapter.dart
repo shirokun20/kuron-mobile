@@ -78,6 +78,11 @@ class ComixAdapter implements GenericAdapter {
   final ComixAltHostFallbackInterceptor? altHostFallback;
   final MangafireApiClient? mangafireApiClient;
   final Dio _dio;
+  // Bounded FIFO cache of MangaFire (hid, group, language) lanes that
+  // fetchAllChaptersOrVolumes already retrieved through last_page.
+  final Set<String> _fullyLoadedMangafireLanes = <String>{};
+  final Map<String, int> _mangafireLaneGenerations = <String, int>{};
+  static const int _maxFullyLoadedMangafireLanes = 200;
 
   /// Discovers active Comix mirror origins via the configured `comix.name`
   /// hub discovery client (cached & bounded; returns fallback mirrors on
@@ -1727,14 +1732,53 @@ class ComixAdapter implements GenericAdapter {
     final apiClient = mangafireApiClient;
     if (apiClient != null) {
       final hid = _extractMangafireHid(slug);
-      final apiItems = await apiClient.fetchAllChaptersOrVolumes(
+      final effectiveLanguage = (language != null && language.isNotEmpty)
+          ? language
+          : 'en';
+      final itemGroup = isVolume ? volumeGroup : chapterGroup;
+      final laneKey = '$hid|$itemGroup|${effectiveLanguage.toLowerCase()}';
+      if (targetPage > 1 && _fullyLoadedMangafireLanes.contains(laneKey)) {
+        return const <Chapter>[];
+      }
+      final laneGeneration = targetPage == 1
+          ? ((_mangafireLaneGenerations[laneKey] ?? 0) + 1)
+          : (_mangafireLaneGenerations[laneKey] ?? 0);
+      if (targetPage == 1) {
+        // Clear any stale completion flag and bump the per-lane generation so
+        // an older concurrent walk cannot repopulate completion after a reset.
+        _mangafireLaneGenerations[laneKey] = laneGeneration;
+        if (_mangafireLaneGenerations.length > _maxFullyLoadedMangafireLanes) {
+          _mangafireLaneGenerations.remove(
+            _mangafireLaneGenerations.keys.first,
+          );
+        }
+        _fullyLoadedMangafireLanes.remove(laneKey);
+      }
+      final apiResult = await apiClient.fetchAllChaptersOrVolumesWithStatus(
         hid: hid,
         isVolume: isVolume,
-        language: (language != null && language.isNotEmpty) ? language : 'en',
+        language: effectiveLanguage,
         limit: 200,
         cancelToken: cancelToken,
       );
+      final apiItems = apiResult.items;
       if (apiItems != null) {
+        if (apiItems.isEmpty && !apiResult.isComplete) {
+          throw StateError(
+            'Incomplete MangaFire response for $laneKey (empty page with more expected)',
+          );
+        }
+        // Only cache completion for committed page-1 walks; page > 1 completion
+        // is tracked by DetailCubit after the bottom sheet commits those rows.
+        if (targetPage == 1 &&
+            apiResult.isComplete &&
+            (_mangafireLaneGenerations[laneKey] ?? 0) == laneGeneration) {
+          _fullyLoadedMangafireLanes.add(laneKey);
+          if (_fullyLoadedMangafireLanes.length >
+              _maxFullyLoadedMangafireLanes) {
+            _fullyLoadedMangafireLanes.remove(_fullyLoadedMangafireLanes.first);
+          }
+        }
         return _buildMangafireChapters(
           apiItems,
           slug: slug,

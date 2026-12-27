@@ -205,6 +205,26 @@ class MangafireApiClient {
     int maxPages = 50,
     CancelToken? cancelToken,
   }) async {
+    final result = await fetchAllChaptersOrVolumesWithStatus(
+      hid: hid,
+      isVolume: isVolume,
+      language: language,
+      limit: limit,
+      maxPages: maxPages,
+      cancelToken: cancelToken,
+    );
+    return result.items;
+  }
+
+  Future<({List<Map<String, dynamic>>? items, bool isComplete})>
+  fetchAllChaptersOrVolumesWithStatus({
+    required String hid,
+    required bool isVolume,
+    required String language,
+    int limit = 200,
+    int maxPages = 50,
+    CancelToken? cancelToken,
+  }) async {
     final safeLimit = limit.clamp(1, 200);
     final safeMaxPages = maxPages.clamp(1, _maxPagesCeiling);
     final endpoint = isVolume
@@ -213,9 +233,13 @@ class MangafireApiClient {
 
     final out = <Map<String, dynamic>>[];
     var page = 1;
+    var pagesFetched = 0;
     var lastPage = 1;
+    var hasValidLastPage = false;
+    var isComplete = false;
 
-    while (page <= lastPage && page <= safeMaxPages) {
+    while (pagesFetched < safeMaxPages &&
+        (!hasValidLastPage || page <= lastPage)) {
       final response = await getJson(
         endpoint,
         queryParameters: {
@@ -227,35 +251,64 @@ class MangafireApiClient {
         },
         cancelToken: cancelToken,
       );
-      if (response == null) return page == 1 ? null : out;
+      if (response == null) {
+        return (items: pagesFetched == 0 ? null : out, isComplete: false);
+      }
 
+      pagesFetched++;
       final data = response['data'];
-      if (data is List) {
-        for (final entry in data) {
-          if (entry is Map<String, dynamic>) {
-            out.add(entry);
-          } else if (entry is Map) {
-            out.add(Map<String, dynamic>.from(entry));
-          }
+      if (data is! List) {
+        // Malformed payload — do not cache as complete.
+        return (items: pagesFetched == 1 ? null : out, isComplete: false);
+      }
+      for (final entry in data) {
+        if (entry is Map<String, dynamic>) {
+          out.add(entry);
+        } else if (entry is Map) {
+          out.add(Map<String, dynamic>.from(entry));
         }
       }
 
+      bool? hasMore;
       final meta = response['meta'];
       if (meta is Map) {
-        final reportedLast = meta['last_page'];
-        if (reportedLast is num) {
-          lastPage = reportedLast.toInt();
-        } else if (reportedLast is String) {
-          lastPage = int.tryParse(reportedLast) ?? lastPage;
+        final rawHasMore = meta['has_more'];
+        if (rawHasMore is bool) {
+          hasMore = rawHasMore;
         }
-        if (meta['has_more'] == false) break;
+        final reportedLast = meta['last_page'];
+        int? parsedLast;
+        if (reportedLast is num) {
+          parsedLast = reportedLast.toInt();
+        } else if (reportedLast is String) {
+          parsedLast = int.tryParse(reportedLast);
+        }
+        if (parsedLast != null && parsedLast >= 1) {
+          lastPage = parsedLast;
+          hasValidLastPage = true;
+        }
       }
 
-      if (data is! List || data.isEmpty) break;
+      if (hasMore == false) {
+        if (!hasValidLastPage || page >= lastPage) {
+          isComplete = true;
+        }
+        break;
+      }
+      if (data.isEmpty) {
+        if (hasMore != true && (!hasValidLastPage || page >= lastPage)) {
+          isComplete = true;
+        }
+        break;
+      }
+      if (hasValidLastPage && page >= lastPage && hasMore != true) {
+        isComplete = true;
+        break;
+      }
       page++;
     }
 
-    return out;
+    return (items: out, isComplete: isComplete);
   }
 
   Future<Map<String, dynamic>?> fetchPages({

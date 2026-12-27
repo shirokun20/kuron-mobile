@@ -783,6 +783,7 @@ class _DetailChapterSectionState extends State<DetailChapterSection> {
                                   '')
                             : '';
                         final subtitleParts = [
+                          if (showLanguageBadges && langCode != null) langCode,
                           if (isExternal && externalHost.isNotEmpty)
                             AppLocalizations.of(context)!
                                 .externalChapterBadge(externalHost),
@@ -946,25 +947,8 @@ class _DetailChapterSectionState extends State<DetailChapterSection> {
                                         crossAxisAlignment:
                                             CrossAxisAlignment.start,
                                         children: [
-                                          if ((showLanguageBadges &&
-                                                  langCode != null) ||
-                                              isRaw) ...[
-                                            Wrap(
-                                              spacing: 6,
-                                              runSpacing: 4,
-                                              crossAxisAlignment:
-                                                  WrapCrossAlignment.center,
-                                              children: [
-                                                if (showLanguageBadges &&
-                                                    langCode != null)
-                                                  ChapterLanguageBadge(
-                                                    code: langCode,
-                                                    compact: true,
-                                                  ),
-                                                if (isRaw)
-                                                  const ChapterRawBadge(),
-                                              ],
-                                            ),
+                                          if (isRaw) ...[
+                                            const ChapterRawBadge(),
                                             const SizedBox(height: 3),
                                           ],
                                           Text(

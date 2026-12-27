@@ -34,6 +34,7 @@ class DetailWideView extends StatefulWidget {
     this.pageNumber,
     this.imageHeaders,
     this.blurOverlay,
+    this.bottomPadding = 0,
   });
 
   /// Breakpoint shared with the persistent sidebar rule (>900dp).
@@ -59,6 +60,7 @@ class DetailWideView extends StatefulWidget {
   final List<Widget> appBarActions;
   final List<Widget> infoWidgets;
   final List<Widget> contentWidgets;
+  final double bottomPadding;
 
   @override
   State<DetailWideView> createState() => _DetailWideViewState();
@@ -172,7 +174,12 @@ class _DetailWideViewState extends State<DetailWideView> {
                 Expanded(
                   child: SingleChildScrollView(
                     controller: widget.rightScrollController,
-                    padding: const EdgeInsets.all(24),
+                    padding: EdgeInsets.fromLTRB(
+                      24,
+                      24,
+                      24,
+                      24 + widget.bottomPadding,
+                    ),
                     child: Align(
                       alignment: Alignment.topLeft,
                       child: ConstrainedBox(

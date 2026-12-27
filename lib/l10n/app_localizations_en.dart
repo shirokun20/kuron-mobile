@@ -2815,6 +2815,62 @@ class AppLocalizationsEn extends AppLocalizations {
   String get languageLabel => 'Language';
 
   @override
+  String get originalLanguageLabel => 'Original language';
+
+  @override
+  String get volumesLabel => 'Volumes';
+
+  @override
+  String chaptersLoadedCount(int count) {
+    return '$count loaded';
+  }
+
+  @override
+  String chaptersLoadedOfTotal(int loaded, int total) {
+    return '$loaded / $total loaded';
+  }
+
+  @override
+  String loadMoreLanguagesCount(int count) {
+    return 'Load more ($count languages)';
+  }
+
+  @override
+  String retryLanguagesCount(int count) {
+    return 'Retry ($count languages)';
+  }
+
+  @override
+  String retryLanguage(String language) {
+    return 'Retry $language';
+  }
+
+  @override
+  String loadMoreFailedLanguages(String languages) {
+    return 'Failed: $languages';
+  }
+
+  @override
+  String singleLanguageLoadedMoreAvailable(String language, int count) {
+    return '$language loaded • $count more available';
+  }
+
+  @override
+  String partialLanguagesLoaded(int loaded, int total, int count) {
+    return '$loaded/$total languages • $count loaded';
+  }
+
+  @override
+  String allLanguagesLoaded(int count) {
+    return 'All languages • $count loaded';
+  }
+
+  @override
+  String singleLanguageLoaded(String language, int count) {
+    return '$language • $count loaded';
+  }
+
+  @override
   String get categoryLabel => 'Category';
 
   @override

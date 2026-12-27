@@ -8,11 +8,43 @@ class DetailMangaFireCoordinator extends ChangeNotifier {
 
   final DetailCubit _detailCubit;
 
+  static const int maxPrefetchLanguages = 6;
+  static const int _maxQueuedLaneDrains = 8;
+  static const int _maxTotalDrains = 24;
+
   String _selectedType = 'Chapter';
   bool _isLoadingLane = false;
+  bool _disposed = false;
+  int _selectionGeneration = 0;
+  int _drainsInSelection = 0;
+  String? _activeLaneKey;
+  final List<({Content content, String languageKey, String scanGroup})>
+  _pendingQueue = [];
 
   String get selectedType => _selectedType;
   bool get isLoadingLane => _isLoadingLane;
+
+  @override
+  void dispose() {
+    _disposed = true;
+    _pendingQueue.clear();
+    _activeLaneKey = null;
+    super.dispose();
+  }
+
+  void _safeNotify() {
+    if (!_disposed) {
+      notifyListeners();
+    }
+  }
+
+  Content _latestContent(Content fallback) {
+    final state = _detailCubit.state;
+    if (state is DetailLoaded && state.content.id == fallback.id) {
+      return state.content;
+    }
+    return fallback;
+  }
 
   List<String> extractAvailableLanguageKeys(Content content) {
     final metadataKeys = content.tags
@@ -52,8 +84,9 @@ class DetailMangaFireCoordinator extends ChangeNotifier {
       return 'en';
     }
 
-    final contentLanguage =
-        ChapterLanguagePresenter.normalize(content.language);
+    final contentLanguage = ChapterLanguagePresenter.normalize(
+      content.language,
+    );
     if (availableKeys.contains(contentLanguage)) {
       return contentLanguage;
     }
@@ -74,45 +107,159 @@ class DetailMangaFireCoordinator extends ChangeNotifier {
         false;
   }
 
+  void _enqueuePending({
+    required Content content,
+    required String languageKey,
+    required String scanGroup,
+  }) {
+    final requestKey = '$scanGroup:$languageKey';
+    if (_activeLaneKey == requestKey) return;
+    _pendingQueue.removeWhere(
+      (item) => '${item.scanGroup}:${item.languageKey}' == requestKey,
+    );
+    if (_pendingQueue.length >= _maxQueuedLaneDrains) {
+      _pendingQueue.removeAt(0);
+    }
+    _pendingQueue.add((
+      content: content,
+      languageKey: languageKey,
+      scanGroup: scanGroup,
+    ));
+  }
+
   Future<void> loadLaneIfNeeded({
     required Content content,
     required String languageKey,
     required String scanGroup,
   }) async {
-    if (_isLoadingLane ||
-        hasLoadedLane(
-          content: content,
-          languageKey: languageKey,
-          scanGroup: scanGroup,
-        )) {
+    if (_disposed) return;
+
+    if (hasLoadedLane(
+      content: content,
+      languageKey: languageKey,
+      scanGroup: scanGroup,
+    )) {
+      return;
+    }
+
+    if (_isLoadingLane) {
+      // Queue distinct lane requests instead of dropping them silently
+      // when the user switches Chapters <-> Volumes mid-fetch.
+      _enqueuePending(
+        content: content,
+        languageKey: languageKey,
+        scanGroup: scanGroup,
+      );
       return;
     }
 
     _isLoadingLane = true;
-    notifyListeners();
+    var nextRequest = (
+      content: content,
+      languageKey: languageKey,
+      scanGroup: scanGroup,
+    );
+    var totalDrains = 0;
+    _drainsInSelection = 0;
     try {
-      await _detailCubit.loadChapterLane(
-        language: languageKey,
-        scanGroup: scanGroup,
-      );
+      while (!_disposed &&
+          _drainsInSelection < _maxQueuedLaneDrains &&
+          totalDrains < _maxTotalDrains) {
+        _drainsInSelection++;
+        totalDrains++;
+        final current = nextRequest;
+        final currentContent = totalDrains == 1
+            ? current.content
+            : _latestContent(current.content);
+        if (hasLoadedLane(
+          content: currentContent,
+          languageKey: current.languageKey,
+          scanGroup: current.scanGroup,
+        )) {
+          if (_pendingQueue.isEmpty) break;
+          nextRequest = _pendingQueue.removeAt(0);
+          continue;
+        }
+
+        _activeLaneKey = '${current.scanGroup}:${current.languageKey}';
+        _safeNotify();
+        await _detailCubit.loadChapterLane(
+          language: current.languageKey,
+          scanGroup: current.scanGroup,
+        );
+
+        if (_pendingQueue.isEmpty) break;
+        nextRequest = _pendingQueue.removeAt(0);
+      }
     } finally {
+      _activeLaneKey = null;
+      _pendingQueue.clear();
       _isLoadingLane = false;
-      notifyListeners();
+      _safeNotify();
     }
   }
 
   Future<void> onTypeSelected(Content content, String scanGroup) async {
     _selectedType = scanGroup;
-    notifyListeners();
-    final languageKey = resolveSelectedLanguage(content);
-    if (languageKey == null) {
+    final selectionGeneration = ++_selectionGeneration;
+    _drainsInSelection = 0;
+    // Discard stale queued lanes from the previous tab selection.
+    _pendingQueue.clear();
+    _safeNotify();
+
+    final availableKeys = extractAvailableLanguageKeys(content)
+        .where((key) => key.isNotEmpty && key != unknownChapterLanguageKey)
+        .toList();
+    if (availableKeys.isEmpty) {
+      final fallback = resolveSelectedLanguage(content);
+      if (fallback != null) {
+        await loadLaneIfNeeded(
+          content: content,
+          languageKey: fallback,
+          scanGroup: scanGroup,
+        );
+      }
       return;
     }
-    await loadLaneIfNeeded(
-      content: content,
-      languageKey: languageKey,
-      scanGroup: scanGroup,
-    );
+
+    final primary = resolveSelectedLanguage(content);
+    final orderedKeys = <String>[
+      if (primary != null &&
+          primary.isNotEmpty &&
+          primary != unknownChapterLanguageKey)
+        primary,
+      for (final key in availableKeys)
+        if (key != primary) key,
+    ].take(maxPrefetchLanguages).toList(growable: false);
+
+    if (_isLoadingLane) {
+      // Preserve the full bounded ordered selection behind the in-flight fetch.
+      for (final languageKey in orderedKeys) {
+        if (hasLoadedLane(
+          content: content,
+          languageKey: languageKey,
+          scanGroup: scanGroup,
+        )) {
+          continue;
+        }
+        _enqueuePending(
+          content: content,
+          languageKey: languageKey,
+          scanGroup: scanGroup,
+        );
+      }
+      return;
+    }
+
+    for (final languageKey in orderedKeys) {
+      if (_disposed || selectionGeneration != _selectionGeneration) return;
+      final latest = _latestContent(content);
+      await loadLaneIfNeeded(
+        content: latest,
+        languageKey: languageKey,
+        scanGroup: scanGroup,
+      );
+    }
   }
 
   Content resolveChapterDisplayContent(Content content) {
@@ -125,8 +272,9 @@ class DetailMangaFireCoordinator extends ChangeNotifier {
     }
 
     return content.copyWith(
-      chapters:
-          content.chapters!.where((c) => c.scanGroup == _selectedType).toList(),
+      chapters: content.chapters!
+          .where((c) => c.scanGroup == _selectedType)
+          .toList(),
     );
   }
 }

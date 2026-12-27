@@ -1124,5 +1124,100 @@ void main() {
       expect(result.isFullyLoaded, isFalse);
       expect(result.nextPage, 3);
     });
+
+    test('bounded multi-language initial fetch loads EN and ID separately on mangadex', () async {
+      final detailContent = content(sourceId: 'mangadex').copyWith(
+        id: 'md-1',
+        chapters: const [],
+        tags: const [
+          Tag(id: 1, name: 'id', type: 'available_language', count: 0),
+          Tag(id: 2, name: 'en', type: 'available_language', count: 0),
+        ],
+      );
+      when(() => getContentDetailUseCase(any()))
+          .thenAnswer((_) async => detailContent);
+      when(() => getContentChaptersUseCase(any())).thenAnswer((inv) async {
+        final params =
+            inv.positionalArguments.first as GetContentChaptersParams;
+        if (params.language == 'en') {
+          return const [
+            Chapter(
+              id: 'en-1',
+              title: 'Chapter 1 EN',
+              url: '/en-1',
+              language: 'en',
+            ),
+          ];
+        }
+        return const [
+          Chapter(
+            id: 'id-1',
+            title: 'Chapter 1 ID',
+            url: '/id-1',
+            language: 'id',
+          ),
+        ];
+      });
+
+      await cubit.loadContentDetail('md-1', sourceId: 'mangadex');
+      await Future<void>.delayed(const Duration(milliseconds: 30));
+
+      final loaded = cubit.state as DetailLoaded;
+      final ids = loaded.content.chapters!.map((c) => c.id).toSet();
+      expect(ids, containsAll(['en-1', 'id-1']));
+    });
+
+    test('stale initial chapter load does not overwrite newer loadChapterLane result', () async {
+      final initialCompleter = Completer<List<Chapter>>();
+      final detailContent = content(sourceId: 'mangafire').copyWith(
+        id: 'mf-1',
+        chapters: const [],
+        tags: const [
+          Tag(
+            id: 1,
+            name: 'en',
+            type: '__mangafire_chapter_language',
+            count: 0,
+          ),
+        ],
+      );
+      when(() => getContentDetailUseCase(any()))
+          .thenAnswer((_) async => detailContent);
+      when(() => getContentChaptersUseCase(any())).thenAnswer((inv) {
+        final params =
+            inv.positionalArguments.first as GetContentChaptersParams;
+        if (params.scanGroup == 'Volume') {
+          return Future.value(const [
+            Chapter(
+              id: 'vol-1',
+              title: 'Volume 1',
+              url: '/vol-1',
+              language: 'en',
+              scanGroup: 'Volume',
+            ),
+          ]);
+        }
+        return initialCompleter.future;
+      });
+
+      await cubit.loadContentDetail('mf-1', sourceId: 'mangafire');
+      await Future<void>.delayed(Duration.zero);
+
+      await cubit.loadChapterLane(language: 'en', scanGroup: 'Volume');
+      // Late initial response must be dropped by _chapterLaneGeneration guard.
+      initialCompleter.complete(const [
+        Chapter(
+          id: 'ch-old',
+          title: 'Old Chapter',
+          url: '/ch-old',
+          language: 'en',
+          scanGroup: 'Chapter',
+        ),
+      ]);
+      await Future<void>.delayed(const Duration(milliseconds: 20));
+
+      final loaded = cubit.state as DetailLoaded;
+      expect(loaded.content.chapters!.map((c) => c.id), ['vol-1']);
+    });
   });
 }

@@ -1793,6 +1793,103 @@
   "artistsLabel": "Artists",
   "excludeArtistsLabel": "Exclude Artists",
   "languageLabel": "Language",
+  "originalLanguageLabel": "Original language",
+  "volumesLabel": "Volumes",
+  "chaptersLoadedCount": "{count} loaded",
+  "@chaptersLoadedCount": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "chaptersLoadedOfTotal": "{loaded} / {total} loaded",
+  "@chaptersLoadedOfTotal": {
+    "placeholders": {
+      "loaded": {
+        "type": "int"
+      },
+      "total": {
+        "type": "int"
+      }
+    }
+  },
+  "loadMoreLanguagesCount": "Load more ({count} languages)",
+  "@loadMoreLanguagesCount": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "retryLanguagesCount": "Retry ({count} languages)",
+  "@retryLanguagesCount": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "retryLanguage": "Retry {language}",
+  "@retryLanguage": {
+    "placeholders": {
+      "language": {
+        "type": "String"
+      }
+    }
+  },
+  "loadMoreFailedLanguages": "Failed: {languages}",
+  "@loadMoreFailedLanguages": {
+    "placeholders": {
+      "languages": {
+        "type": "String"
+      }
+    }
+  },
+  "singleLanguageLoadedMoreAvailable": "{language} loaded • {count} more available",
+  "@singleLanguageLoadedMoreAvailable": {
+    "placeholders": {
+      "language": {
+        "type": "String"
+      },
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "partialLanguagesLoaded": "{loaded}/{total} languages • {count} loaded",
+  "@partialLanguagesLoaded": {
+    "placeholders": {
+      "loaded": {
+        "type": "int"
+      },
+      "total": {
+        "type": "int"
+      },
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "allLanguagesLoaded": "All languages • {count} loaded",
+  "@allLanguagesLoaded": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "singleLanguageLoaded": "{language} • {count} loaded",
+  "@singleLanguageLoaded": {
+    "placeholders": {
+      "language": {
+        "type": "String"
+      },
+      "count": {
+        "type": "int"
+      }
+    }
+  },
   "categoryLabel": "Category",
   "hours": "{count}h",
   "@hours": {

@@ -34,6 +34,13 @@ void main() {
     when(() => mockDetailCubit.state).thenReturn(DetailInitial());
     when(() => mockDetailCubit.isFeatureEnabled(any(), any()))
         .thenReturn(false);
+    when(
+      () => mockDetailCubit.isChapterLaneFullyLoaded(
+        sourceId: any(named: 'sourceId'),
+        languageKey: any(named: 'languageKey'),
+        scanGroup: any(named: 'scanGroup'),
+      ),
+    ).thenReturn(false);
     when(() => mockDetailCubit.openChapter(any())).thenAnswer((_) async {});
     when(
       () => mockDetailCubit.resolveLanguageLabel(
@@ -72,6 +79,7 @@ void main() {
   Widget wrapSheet({
     required Content content,
     List<String>? availableLanguageKeys,
+    String? initialScanGroup,
     double width = 400,
   }) => MaterialApp(
     localizationsDelegates: const [
@@ -86,6 +94,7 @@ void main() {
         body: ChapterListBottomSheet(
           content: content,
           detailCubit: mockDetailCubit,
+          initialScanGroup: initialScanGroup,
           availableLanguageKeys: availableLanguageKeys,
         ),
       ),
@@ -143,7 +152,7 @@ void main() {
       expect(find.text('EN'), findsNothing);
       expect(find.text('ID'), findsNothing);
 
-      // Scroll to the single-variant Chapter 61 row which keeps its EN pill.
+      // Scroll to the single-variant Chapter 61 row which shows EN inline in subtitle.
       await tester.scrollUntilVisible(
         find.text('Chapter 61'),
         150,
@@ -156,7 +165,7 @@ void main() {
   );
 
   testWidgets(
-    'unified All mode shows Load more buttons for all eligible lanes',
+    'unified All mode shows ONE unified Load more button with count and partial language subtitle',
     (tester) async {
       final chapters = [
         const Chapter(
@@ -182,10 +191,65 @@ void main() {
       await tester.pumpAndSettle();
 
       expect(find.byType(ChoiceChip), findsNothing);
-      expect(find.text('All languages • 2 loaded'), findsOneWidget);
-      expect(find.text('Load more English'), findsOneWidget);
-      expect(find.text('Load more Indonesian'), findsOneWidget);
-      expect(find.text('Load more Spanish LA'), findsOneWidget);
+      expect(find.text('2/3 languages • 2 loaded'), findsOneWidget);
+      expect(find.text('Load more (3 languages)'), findsOneWidget);
+      expect(find.text('Load more English'), findsNothing);
+      expect(find.text('Load more Indonesian'), findsNothing);
+      expect(find.text('Load more Spanish LA'), findsNothing);
+    },
+  );
+
+  testWidgets(
+    'single loaded lane with unloaded advertised languages does not look EN-only',
+    (tester) async {
+      final chapters = [
+        const Chapter(
+          id: 'en-1',
+          title: 'Vol 1',
+          url: '/en-1',
+          language: 'en',
+          scanGroup: 'Volume',
+        ),
+      ];
+
+      await tester.pumpWidget(
+        wrapSheet(
+          content: makeContent(chapters, sourceId: 'mangafire'),
+          initialScanGroup: 'Volume',
+          availableLanguageKeys: const ['en', 'es-la', 'ja'],
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      expect(find.text('English loaded • 2 more available'), findsOneWidget);
+      expect(find.text('English • 1 loaded'), findsNothing);
+    },
+  );
+
+  testWidgets(
+    'hides Load more button when all eligible lanes are already fully loaded',
+    (tester) async {
+      when(
+        () => mockDetailCubit.isChapterLaneFullyLoaded(
+          sourceId: 'mangafire',
+          languageKey: any(named: 'languageKey'),
+          scanGroup: any(named: 'scanGroup'),
+        ),
+      ).thenReturn(true);
+
+      final chapters = [
+        const Chapter(id: 'en-1', title: 'Vol 1', url: '/en-1', language: 'en'),
+      ];
+
+      await tester.pumpWidget(
+        wrapSheet(
+          content: makeContent(chapters, sourceId: 'mangafire'),
+          availableLanguageKeys: const ['en'],
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      expect(find.byType(FilledButton), findsNothing);
     },
   );
 
@@ -311,6 +375,19 @@ void main() {
         page: any(named: 'page'),
       ),
     ).thenThrow(Exception('boom'));
+    when(
+      () => mockDetailCubit.loadMoreChaptersForBottomSheet(
+        contentId: any(named: 'contentId'),
+        sourceId: any(named: 'sourceId'),
+        languageKey: 'id',
+        currentChapters: any(named: 'currentChapters'),
+        scanGroup: any(named: 'scanGroup'),
+        page: any(named: 'page'),
+      ),
+    ).thenAnswer(
+      (_) async =>
+          (newChapters: const <Chapter>[], isFullyLoaded: true, nextPage: 2),
+    );
 
     final chapters = [
       const Chapter(
@@ -333,9 +410,9 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(find.byType(ChoiceChip), findsNothing);
-    await tester.tap(find.text('Load more English'));
+    await tester.tap(find.text('Load more (2 languages)'));
     await tester.pumpAndSettle();
     expect(find.text('Retry English'), findsOneWidget);
-    expect(find.text('Load more Indonesian'), findsOneWidget);
+    expect(find.text('Failed: English'), findsOneWidget);
   });
 }

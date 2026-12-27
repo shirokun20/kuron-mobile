@@ -5031,6 +5031,78 @@ abstract class AppLocalizations {
   /// **'Language'**
   String get languageLabel;
 
+  /// No description provided for @originalLanguageLabel.
+  ///
+  /// In en, this message translates to:
+  /// **'Original language'**
+  String get originalLanguageLabel;
+
+  /// No description provided for @volumesLabel.
+  ///
+  /// In en, this message translates to:
+  /// **'Volumes'**
+  String get volumesLabel;
+
+  /// No description provided for @chaptersLoadedCount.
+  ///
+  /// In en, this message translates to:
+  /// **'{count} loaded'**
+  String chaptersLoadedCount(int count);
+
+  /// No description provided for @chaptersLoadedOfTotal.
+  ///
+  /// In en, this message translates to:
+  /// **'{loaded} / {total} loaded'**
+  String chaptersLoadedOfTotal(int loaded, int total);
+
+  /// No description provided for @loadMoreLanguagesCount.
+  ///
+  /// In en, this message translates to:
+  /// **'Load more ({count} languages)'**
+  String loadMoreLanguagesCount(int count);
+
+  /// No description provided for @retryLanguagesCount.
+  ///
+  /// In en, this message translates to:
+  /// **'Retry ({count} languages)'**
+  String retryLanguagesCount(int count);
+
+  /// No description provided for @retryLanguage.
+  ///
+  /// In en, this message translates to:
+  /// **'Retry {language}'**
+  String retryLanguage(String language);
+
+  /// No description provided for @loadMoreFailedLanguages.
+  ///
+  /// In en, this message translates to:
+  /// **'Failed: {languages}'**
+  String loadMoreFailedLanguages(String languages);
+
+  /// No description provided for @singleLanguageLoadedMoreAvailable.
+  ///
+  /// In en, this message translates to:
+  /// **'{language} loaded • {count} more available'**
+  String singleLanguageLoadedMoreAvailable(String language, int count);
+
+  /// No description provided for @partialLanguagesLoaded.
+  ///
+  /// In en, this message translates to:
+  /// **'{loaded}/{total} languages • {count} loaded'**
+  String partialLanguagesLoaded(int loaded, int total, int count);
+
+  /// No description provided for @allLanguagesLoaded.
+  ///
+  /// In en, this message translates to:
+  /// **'All languages • {count} loaded'**
+  String allLanguagesLoaded(int count);
+
+  /// No description provided for @singleLanguageLoaded.
+  ///
+  /// In en, this message translates to:
+  /// **'{language} • {count} loaded'**
+  String singleLanguageLoaded(String language, int count);
+
   /// No description provided for @categoryLabel.
   ///
   /// In en, this message translates to:

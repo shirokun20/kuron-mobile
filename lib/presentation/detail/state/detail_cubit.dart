@@ -196,10 +196,16 @@ class DetailCubit extends BaseCubit<DetailState> {
   final VisibleReaderLauncher _visibleReaderLauncher;
   final bool Function(String sourceId)? _isSourceDisabled;
 
+  static const int _maxInitialLanguageLanes = 6;
+  static const int _initialLaneConcurrency = 2;
+
   String? _lastSourceId;
   int _loadGeneration = 0;
   int _chapterLaneGeneration = 0;
   int _episodeResolveGeneration = 0;
+  // Tracks (sourceId, scanGroup, language) lanes known to be completely loaded
+  // (e.g. MangaFire api/v2 fetchAllChaptersOrVolumes returned through last_page).
+  final Set<String> _fullyLoadedChapterLanes = <String>{};
   // Chapter languages requested by the search filter that led here
   // (MangaDex `availableTranslatedLanguage[]`). Applied to the initial
   // chapter load; English fallback is preserved by the lane presenter
@@ -339,6 +345,53 @@ class DetailCubit extends BaseCubit<DetailState> {
   static int resolveMangaFirePageLimitForTesting(String? scanGroup) =>
       scanGroup == 'Volume' ? 30 : 20;
 
+  bool isMangaFireV2Api() {
+    final cfg = _remoteConfigService?.getRawConfig('mangafire');
+    final detailEndpoint =
+        (cfg?['api'] as Map?)?['endpoints']?['detail']?.toString() ?? '';
+    return detailEndpoint.startsWith('/api/v2/titles/');
+  }
+
+  String _laneCompletionKey({
+    required String sourceId,
+    required String languageKey,
+    String? scanGroup,
+  }) {
+    final normalizedGroup = (scanGroup != null && scanGroup.isNotEmpty)
+        ? scanGroup
+        : 'Chapter';
+    final normalizedLang = ChapterLanguagePresenter.normalize(languageKey);
+    return '$sourceId:$normalizedGroup:$normalizedLang';
+  }
+
+  bool isChapterLaneFullyLoaded({
+    required String sourceId,
+    required String languageKey,
+    String? scanGroup,
+  }) {
+    return _fullyLoadedChapterLanes.contains(
+      _laneCompletionKey(
+        sourceId: sourceId,
+        languageKey: languageKey,
+        scanGroup: scanGroup,
+      ),
+    );
+  }
+
+  void markChapterLaneFullyLoaded({
+    required String sourceId,
+    required String languageKey,
+    String? scanGroup,
+  }) {
+    _fullyLoadedChapterLanes.add(
+      _laneCompletionKey(
+        sourceId: sourceId,
+        languageKey: languageKey,
+        scanGroup: scanGroup,
+      ),
+    );
+  }
+
   int resolveChapterPageLimit(String sourceId, {String? scanGroup}) {
     if (sourceId == 'mangafire') {
       return resolveMangaFirePageLimitForTesting(scanGroup);
@@ -390,7 +443,11 @@ class DetailCubit extends BaseCubit<DetailState> {
     final nextChapters = next
         .where((chapter) => existingIds.add(chapter.id))
         .toList(growable: false);
-    final isFullyLoaded = isPageSource ? next.isEmpty : next.length < limit;
+    final isFullyLoaded = isPageSource
+        ? (next.isEmpty || (isMangaFireV2Api() && nextChapters.isEmpty))
+        : next.length < limit;
+    // Completion is committed by the caller after it checks mounted/active
+    // state and merges the rows, so dismissing mid-fetch never hides Load more.
     return (
       newChapters: nextChapters,
       isFullyLoaded: isFullyLoaded,
@@ -475,6 +532,7 @@ class DetailCubit extends BaseCubit<DetailState> {
       requestedLanguages,
     );
     _allChaptersByLang.clear();
+    _fullyLoadedChapterLanes.clear();
     try {
       logInfo('Loading content detail for ID: $contentId');
       emit(const DetailLoading());
@@ -884,6 +942,46 @@ class DetailCubit extends BaseCubit<DetailState> {
     }
   }
 
+  List<String> _resolveInitialAdvertisedLanguages(
+    Content content, {
+    List<String>? requested,
+  }) {
+    final tagType = content.sourceId == 'mangafire'
+        ? '__mangafire_chapter_language'
+        : (content.sourceId == 'mangadex' ? 'available_language' : null);
+    if (tagType == null) return const [];
+
+    // MangaDex supports multi-language `translatedLanguage[]` in a single call
+    // when the user explicitly narrowed via search filter.
+    if (content.sourceId == 'mangadex' &&
+        requested != null &&
+        requested.isNotEmpty) {
+      return const [];
+    }
+
+    final sourceKeys = (requested != null && requested.isNotEmpty)
+        ? requested
+        : content.tags.where((t) => t.type == tagType).map((t) => t.name);
+
+    final unique = <String>{};
+    for (final raw in sourceKeys) {
+      final normalized = ChapterLanguagePresenter.normalize(raw);
+      if (normalized.isNotEmpty && normalized != unknownChapterLanguageKey) {
+        unique.add(normalized);
+      }
+    }
+    if (unique.length < 2) return const [];
+
+    // Prioritize EN and ID first so English is never starved behind another
+    // high-volume language in a flat offset feed.
+    final prioritized = <String>[
+      if (unique.remove('en')) 'en',
+      if (unique.remove('id')) 'id',
+      ...(unique.toList()..sort()),
+    ];
+    return prioritized.take(_maxInitialLanguageLanes).toList(growable: false);
+  }
+
   Future<void> _loadInitialChapters(
     String contentId, {
     required String sourceId,
@@ -891,22 +989,93 @@ class DetailCubit extends BaseCubit<DetailState> {
     List<String>? languages,
     int? generation,
   }) async {
+    final laneGeneration = _chapterLaneGeneration;
     final currentState = state;
     if (currentState is! DetailLoaded) {
       return;
     }
 
     try {
-      final incoming = await _getContentChaptersUseCase(
-        GetContentChaptersParams(
-          contentId: ContentId(contentId),
-          sourceId: sourceId,
-          language: language,
-          languages: languages,
-        ),
+      final advertisedMultiLangs = _resolveInitialAdvertisedLanguages(
+        currentState.content,
+        requested: languages,
       );
 
-      if (isClosed || (generation != null && generation != _loadGeneration)) {
+      List<Chapter> incoming;
+      if (advertisedMultiLangs.length >= 2) {
+        final collected = <Chapter>[];
+        Object? firstError;
+        StackTrace? firstStack;
+        var successCount = 0;
+        var nextIndex = 0;
+
+        Future<void> worker() async {
+          while (true) {
+            if (isClosed ||
+                (generation != null && generation != _loadGeneration) ||
+                laneGeneration != _chapterLaneGeneration) {
+              return;
+            }
+            if (nextIndex >= advertisedMultiLangs.length) return;
+            final lang = advertisedMultiLangs[nextIndex++];
+            try {
+              final laneChapters = await _getContentChaptersUseCase(
+                GetContentChaptersParams(
+                  contentId: ContentId(contentId),
+                  sourceId: sourceId,
+                  language: lang,
+                  scanGroup: sourceId == 'mangafire' ? 'Chapter' : null,
+                ),
+              );
+              if (isClosed ||
+                  (generation != null && generation != _loadGeneration) ||
+                  laneGeneration != _chapterLaneGeneration) {
+                return;
+              }
+              successCount++;
+              final mergedSoFar = mergeChaptersById(collected, laneChapters);
+              collected
+                ..clear()
+                ..addAll(mergedSoFar);
+            } catch (e, st) {
+              firstError ??= e;
+              firstStack ??= st;
+            }
+          }
+        }
+
+        final workerCount =
+            advertisedMultiLangs.length < _initialLaneConcurrency
+            ? advertisedMultiLangs.length
+            : _initialLaneConcurrency;
+        await Future.wait([for (var i = 0; i < workerCount; i++) worker()]);
+
+        if (isClosed ||
+            (generation != null && generation != _loadGeneration) ||
+            laneGeneration != _chapterLaneGeneration) {
+          return;
+        }
+        if (successCount == 0 && firstError != null) {
+          Error.throwWithStackTrace(
+            firstError!,
+            firstStack ?? StackTrace.current,
+          );
+        }
+        incoming = collected;
+      } else {
+        incoming = await _getContentChaptersUseCase(
+          GetContentChaptersParams(
+            contentId: ContentId(contentId),
+            sourceId: sourceId,
+            language: language,
+            languages: languages,
+          ),
+        );
+      }
+
+      if (isClosed ||
+          (generation != null && generation != _loadGeneration) ||
+          laneGeneration != _chapterLaneGeneration) {
         return;
       }
 
@@ -915,11 +1084,14 @@ class DetailCubit extends BaseCubit<DetailState> {
         return;
       }
 
-      final resolvedChapters = incoming.isEmpty
+      final mergedChapters = incoming.isEmpty
           ? (latestState.content.chapters ?? const <Chapter>[])
-          : incoming;
+          : mergeChaptersById(
+              latestState.content.chapters ?? const <Chapter>[],
+              incoming,
+            );
       final effectiveVideoChapters =
-          latestState.videoState.videoLayout.isVideo && resolvedChapters.isEmpty
+          latestState.videoState.videoLayout.isVideo && mergedChapters.isEmpty
           ? [
               Chapter(
                 id: latestState.content.id,
@@ -927,7 +1099,7 @@ class DetailCubit extends BaseCubit<DetailState> {
                 url: latestState.content.url ?? '',
               ),
             ]
-          : resolvedChapters;
+          : mergedChapters;
       final updatedVideoState =
           latestState.videoState.videoLayout.isVideo &&
               latestState.videoState.selectedEpisodeId == null &&
@@ -947,7 +1119,7 @@ class DetailCubit extends BaseCubit<DetailState> {
           content: latestState.content.copyWith(
             chapters: incoming.isEmpty
                 ? latestState.content.chapters
-                : incoming,
+                : mergedChapters,
           ),
           isChaptersLoading: false,
           clearChaptersError: true,
@@ -962,7 +1134,9 @@ class DetailCubit extends BaseCubit<DetailState> {
       // streams resolved for the pre-Play quality picker.
       _maybeAutoResolveSingleVideo(effectiveVideoChapters);
     } catch (e, stackTrace) {
-      if (isClosed || (generation != null && generation != _loadGeneration)) {
+      if (isClosed ||
+          (generation != null && generation != _loadGeneration) ||
+          laneGeneration != _chapterLaneGeneration) {
         return;
       }
       handleError(e, stackTrace, 'load initial chapters');

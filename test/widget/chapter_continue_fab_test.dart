@@ -81,18 +81,33 @@ void main() {
     );
   });
 
-  testWidgets('tap and drag still fire the callback', (tester) async {
+  testWidgets('quick drag ignores scroll; long-press drag moves and clamps', (
+    tester,
+  ) async {
     var taps = 0;
     await _pumpFab(tester, ChapterContinueMode.resume, onTap: () => taps++);
 
     final pill = find.text('Continue from chapter 1');
+    final initialPos = tester.getTopLeft(pill);
+
+    // Quick vertical drag (simulating a scroll) must NOT move the FAB.
+    await tester.drag(pill, const Offset(0, -180));
+    await tester.pump(const Duration(milliseconds: 16));
+    expect(tester.getTopLeft(pill), initialPos);
+
     await tester.tap(pill);
     await tester.pump(const Duration(milliseconds: 16));
     expect(taps, 1);
 
-    // Drag far past the edges — must clamp, not throw, and stay tappable.
-    await tester.drag(pill, const Offset(-4000, -4000));
+    // Long-press drag DOES move the FAB and clamps cleanly within bounds.
+    final gesture = await tester.startGesture(tester.getCenter(pill));
+    await tester.pump(const Duration(milliseconds: 600));
+    await gesture.moveBy(const Offset(-4000, -4000));
     await tester.pump(const Duration(milliseconds: 16));
+    await gesture.up();
+    await tester.pump(const Duration(milliseconds: 16));
+    expect(tester.getTopLeft(pill), isNot(equals(initialPos)));
+
     await tester.tap(pill, warnIfMissed: false);
     await tester.pump(const Duration(milliseconds: 16));
     expect(taps, 2);

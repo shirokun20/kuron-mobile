@@ -168,6 +168,10 @@ class ChapterContinueFab extends StatefulWidget {
     required this.onTap,
   });
 
+  /// Bottom scroll padding to keep bottom content (e.g. Tags) clear of the FAB.
+  static double reservedBottomPadding(double bottomInset) =>
+      _fabHeight + 24 + bottomInset;
+
   final ChapterContinueTarget target;
   final VoidCallback onTap;
 
@@ -177,6 +181,7 @@ class ChapterContinueFab extends StatefulWidget {
 
 class _ChapterContinueFabState extends State<ChapterContinueFab> {
   Offset? _position;
+  Offset? _dragStartPosition;
 
   Offset _clamp(Offset position, BoxConstraints constraints, EdgeInsets inset) {
     final minLeft = 8.0;
@@ -219,13 +224,27 @@ class _ChapterContinueFabState extends State<ChapterContinueFab> {
               top: position.dy,
               child: GestureDetector(
                 onTap: widget.onTap,
-                onPanUpdate: (details) => setState(
-                  () => _position = _clamp(
-                    position + details.delta,
-                    constraints,
-                    inset,
-                  ),
-                ),
+                // Require long-press before dragging so vertical scrolling
+                // never accidentally repositions the FAB mid-screen.
+                onLongPressStart: (_) {
+                  _dragStartPosition = position;
+                },
+                onLongPressMoveUpdate: (details) {
+                  final start = _dragStartPosition ?? position;
+                  setState(
+                    () => _position = _clamp(
+                      start + details.offsetFromOrigin,
+                      constraints,
+                      inset,
+                    ),
+                  );
+                },
+                onLongPressEnd: (_) {
+                  _dragStartPosition = null;
+                },
+                onLongPressCancel: () {
+                  _dragStartPosition = null;
+                },
                 child: DecoratedBox(
                   decoration: BoxDecoration(
                     borderRadius: BorderRadius.circular(18),
