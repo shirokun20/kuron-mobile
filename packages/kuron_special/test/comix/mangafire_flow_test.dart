@@ -518,6 +518,21 @@ void main() {
       },
     );
 
+    test('v2 volumes do not relabel English items when requested language has no match', () async {
+      payload = {
+        'data': [
+          {'id': 'en_vol_1', 'number': 1, 'language': 'en'},
+        ],
+      };
+      final volumes = await adapter.fetchChapters(
+        'dkw',
+        v2Config,
+        language: 'es-la',
+        scanGroup: 'Volume',
+      );
+      expect(volumes, isEmpty);
+    });
+
     test(
       'v2 chapters enable rendered DOM fallback for non-English languages',
       () async {

@@ -1971,7 +1971,7 @@ class ComixAdapter implements GenericAdapter {
         isMangafire: isMangafire,
       ),
       extraAllowedHosts: _resolveAllowedHosts(rawConfig),
-      buildScript: (pass, _) => buildApiCaptureScript(
+      buildScript: (pass, reject) => buildApiCaptureScript(
         payloadKey: isVolume
             ? (targetPage > 1
                   ? '__mfVolumesPayload_p$targetPage'
@@ -1980,6 +1980,7 @@ class ComixAdapter implements GenericAdapter {
                   ? '__mfChaptersPayload_p$targetPage'
                   : '__mfChaptersPayload'),
         passPayloadName: pass,
+        rejectName: reject,
         captureTestJs: 'parsed && ((Array.isArray(parsed.items) && (parsed.items.length === 0 || typeof parsed.items[0].number === "number")) || (Array.isArray(parsed.data) && (parsed.data.length === 0 || typeof parsed.data[0].number === "number")))',
         apiPathMarker: isVolume ? '/volumes' : '/chapters',
         targetPage: targetPage,
@@ -2028,9 +2029,7 @@ class ComixAdapter implements GenericAdapter {
               c.chapter.language!.toLowerCase() == lang,
         )
         .toList();
-    final filtered = (isVolume && filteredByLang.isEmpty && items.isNotEmpty)
-        ? items
-        : filteredByLang;
+    final filtered = filteredByLang;
     filtered.sort((a, b) => b.chapter.number.compareTo(a.chapter.number));
     final itemGroup = isVolume ? volumeGroup : chapterGroup;
     final urlSegment = isVolume ? 'volume' : 'chapter';

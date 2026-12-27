@@ -203,6 +203,10 @@ class DetailCubit extends BaseCubit<DetailState> {
   int _loadGeneration = 0;
   int _chapterLaneGeneration = 0;
   int _episodeResolveGeneration = 0;
+  // Serializes WebView-backed MangaFire chapter/volume fetches so a tab
+  // switch (Chapters <-> Volumes) never spawns a second headless WebView
+  // while the previous request is still active.
+  Future<void>? _mangafireInFlight;
   // Tracks (sourceId, scanGroup, language) lanes known to be completely loaded
   // (e.g. MangaFire api/v2 fetchAllChaptersOrVolumes returned through last_page).
   final Set<String> _fullyLoadedChapterLanes = <String>{};
@@ -427,7 +431,7 @@ class DetailCubit extends BaseCubit<DetailState> {
         .length;
     final isPageSource = sourceId == 'mangafire';
     final requestPage = page ?? (loadedForLang ~/ limit) + 1;
-    final next = await _getContentChaptersUseCase(
+    final next = await _runSerializedChapterFetch(
       GetContentChaptersParams(
         contentId: ContentId(contentId),
         sourceId: sourceId,
@@ -866,6 +870,44 @@ class DetailCubit extends BaseCubit<DetailState> {
     }
   }
 
+  Future<List<Chapter>> _runSerializedChapterFetch(
+    GetContentChaptersParams params, {
+    bool Function()? isStale,
+  }) {
+    if (params.sourceId != 'mangafire') {
+      return _getContentChaptersUseCase(params);
+    }
+    final previous = _mangafireInFlight;
+    final completer = Completer<List<Chapter>>();
+    final current = completer.future;
+    // Track completion without retaining errors on the tail future.
+    final tail = current.then<void>((_) {}, onError: (_) {});
+    _mangafireInFlight = tail;
+
+    () async {
+      if (previous != null) {
+        await previous;
+      }
+      if (isClosed || (isStale?.call() ?? false)) {
+        completer.complete(const <Chapter>[]);
+        if (identical(_mangafireInFlight, tail)) {
+          _mangafireInFlight = null;
+        }
+        return;
+      }
+      try {
+        completer.complete(await _getContentChaptersUseCase(params));
+      } catch (e, st) {
+        completer.completeError(e, st);
+      } finally {
+        if (identical(_mangafireInFlight, tail)) {
+          _mangafireInFlight = null;
+        }
+      }
+    }();
+    return current;
+  }
+
   Future<void> loadChapterLane({
     required String language,
     required String scanGroup,
@@ -890,7 +932,7 @@ class DetailCubit extends BaseCubit<DetailState> {
     );
 
     try {
-      final incoming = await _getContentChaptersUseCase(
+      final incoming = await _runSerializedChapterFetch(
         GetContentChaptersParams(
           contentId: ContentId(currentState.content.id),
           sourceId: currentState.content.sourceId,
@@ -898,6 +940,7 @@ class DetailCubit extends BaseCubit<DetailState> {
           scanGroup: scanGroup,
           page: page,
         ),
+        isStale: () => laneGeneration != _chapterLaneGeneration,
       );
       if (isClosed || laneGeneration != _chapterLaneGeneration) {
         return;
@@ -1007,6 +1050,7 @@ class DetailCubit extends BaseCubit<DetailState> {
         Object? firstError;
         StackTrace? firstStack;
         var successCount = 0;
+        var emittedInitial = false;
         var nextIndex = 0;
 
         Future<void> worker() async {
@@ -1019,13 +1063,16 @@ class DetailCubit extends BaseCubit<DetailState> {
             if (nextIndex >= advertisedMultiLangs.length) return;
             final lang = advertisedMultiLangs[nextIndex++];
             try {
-              final laneChapters = await _getContentChaptersUseCase(
+              final laneChapters = await _runSerializedChapterFetch(
                 GetContentChaptersParams(
                   contentId: ContentId(contentId),
                   sourceId: sourceId,
                   language: lang,
                   scanGroup: sourceId == 'mangafire' ? 'Chapter' : null,
                 ),
+                isStale: () =>
+                    (generation != null && generation != _loadGeneration) ||
+                    laneGeneration != _chapterLaneGeneration,
               );
               if (isClosed ||
                   (generation != null && generation != _loadGeneration) ||
@@ -1037,6 +1084,31 @@ class DetailCubit extends BaseCubit<DetailState> {
               collected
                 ..clear()
                 ..addAll(mergedSoFar);
+
+              // Emit progressively as soon as any lane returns chapters so the
+              // Chapters tab unblocks immediately instead of waiting for every
+              // advertised language lane to settle.
+              if (collected.isNotEmpty) {
+                final latestState = state;
+                if (latestState is! DetailLoaded) return;
+                final mergedChapters = mergeChaptersById(
+                  latestState.content.chapters ?? const <Chapter>[],
+                  collected,
+                );
+                emittedInitial = true;
+                emit(
+                  latestState.copyWith(
+                    content: latestState.content.copyWith(
+                      chapters: mergedChapters,
+                    ),
+                    isChaptersLoading: false,
+                    clearChaptersError: true,
+                    clearChaptersChallengeUrl: true,
+                    clearChaptersChallengeUserAgent: true,
+                    lastUpdated: DateTime.now(),
+                  ),
+                );
+              }
             } catch (e, st) {
               firstError ??= e;
               firstStack ??= st;
@@ -1044,10 +1116,14 @@ class DetailCubit extends BaseCubit<DetailState> {
           }
         }
 
-        final workerCount =
-            advertisedMultiLangs.length < _initialLaneConcurrency
-            ? advertisedMultiLangs.length
+        // Run MangaFire WebView lanes strictly sequentially so two headless
+        // WebViews never contend on the same SPA/cookie state.
+        final maxConcurrency = sourceId == 'mangafire'
+            ? 1
             : _initialLaneConcurrency;
+        final workerCount = advertisedMultiLangs.length < maxConcurrency
+            ? advertisedMultiLangs.length
+            : maxConcurrency;
         await Future.wait([for (var i = 0; i < workerCount; i++) worker()]);
 
         if (isClosed ||
@@ -1061,15 +1137,22 @@ class DetailCubit extends BaseCubit<DetailState> {
             firstStack ?? StackTrace.current,
           );
         }
+        if (emittedInitial) {
+          _maybeAutoResolveSingleVideo(collected);
+          return;
+        }
         incoming = collected;
       } else {
-        incoming = await _getContentChaptersUseCase(
+        incoming = await _runSerializedChapterFetch(
           GetContentChaptersParams(
             contentId: ContentId(contentId),
             sourceId: sourceId,
             language: language,
             languages: languages,
           ),
+          isStale: () =>
+              (generation != null && generation != _loadGeneration) ||
+              laneGeneration != _chapterLaneGeneration,
         );
       }
 

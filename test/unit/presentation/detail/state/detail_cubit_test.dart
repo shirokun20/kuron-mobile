@@ -1203,8 +1203,12 @@ void main() {
       await cubit.loadContentDetail('mf-1', sourceId: 'mangafire');
       await Future<void>.delayed(Duration.zero);
 
-      await cubit.loadChapterLane(language: 'en', scanGroup: 'Volume');
-      // Late initial response must be dropped by _chapterLaneGeneration guard.
+      final volumeFuture = cubit.loadChapterLane(
+        language: 'en',
+        scanGroup: 'Volume',
+      );
+      // Late initial response must be dropped by _chapterLaneGeneration guard,
+      // and Volume waits for the active MangaFire fetch to finish first.
       initialCompleter.complete(const [
         Chapter(
           id: 'ch-old',
@@ -1214,10 +1218,306 @@ void main() {
           scanGroup: 'Chapter',
         ),
       ]);
+      await volumeFuture;
       await Future<void>.delayed(const Duration(milliseconds: 20));
 
       final loaded = cubit.state as DetailLoaded;
       expect(loaded.content.chapters!.map((c) => c.id), ['vol-1']);
     });
+
+    test('mangafire multi-lang initial fetch runs sequentially and emits first lane immediately', () async {
+      final enGate = Completer<List<Chapter>>();
+      final jaGate = Completer<List<Chapter>>();
+      var activeCalls = 0;
+      var maxConcurrentCalls = 0;
+      final callOrder = <String?>[];
+      final detailContent = content(sourceId: 'mangafire').copyWith(
+        id: 'mf-seq',
+        chapters: const [],
+        tags: const [
+          Tag(
+            id: 1,
+            name: 'ja',
+            type: '__mangafire_chapter_language',
+            count: 0,
+          ),
+          Tag(
+            id: 2,
+            name: 'en',
+            type: '__mangafire_chapter_language',
+            count: 0,
+          ),
+        ],
+      );
+      when(() => getContentDetailUseCase(any()))
+          .thenAnswer((_) async => detailContent);
+      when(() => getContentChaptersUseCase(any())).thenAnswer((inv) async {
+        final params =
+            inv.positionalArguments.first as GetContentChaptersParams;
+        callOrder.add(params.language);
+        activeCalls++;
+        if (activeCalls > maxConcurrentCalls) {
+          maxConcurrentCalls = activeCalls;
+        }
+        try {
+          if (params.language == 'en') return await enGate.future;
+          return await jaGate.future;
+        } finally {
+          activeCalls--;
+        }
+      });
+
+      await cubit.loadContentDetail('mf-seq', sourceId: 'mangafire');
+      await Future<void>.delayed(Duration.zero);
+
+      expect(callOrder, ['en']);
+      expect(maxConcurrentCalls, 1);
+
+      enGate.complete(const [
+        Chapter(
+          id: 'en-1',
+          title: 'Chapter 1 EN',
+          url: '/en-1',
+          language: 'en',
+          scanGroup: 'Chapter',
+        ),
+      ]);
+      await Future<void>.delayed(const Duration(milliseconds: 20));
+
+      final afterFirstLane = cubit.state as DetailLoaded;
+      expect(afterFirstLane.isChaptersLoading, isFalse);
+      expect(afterFirstLane.content.chapters!.map((c) => c.id), ['en-1']);
+      expect(callOrder, ['en', 'ja']);
+      expect(maxConcurrentCalls, 1);
+
+      jaGate.complete(const [
+        Chapter(
+          id: 'ja-1',
+          title: 'Chapter 1 JA',
+          url: '/ja-1',
+          language: 'ja',
+          scanGroup: 'Chapter',
+        ),
+      ]);
+      await Future<void>.delayed(const Duration(milliseconds: 20));
+
+      final afterSecondLane = cubit.state as DetailLoaded;
+      expect(afterSecondLane.isChaptersLoading, isFalse);
+      expect(afterSecondLane.content.chapters!.map((c) => c.id).toSet(), {
+        'en-1',
+        'ja-1',
+      });
+      expect(maxConcurrentCalls, 1);
+    });
+
+    test('mangafire tab switch after progressive first lane serializes handoff and drops later initial lane', () async {
+      final enGate = Completer<List<Chapter>>();
+      final jaGate = Completer<List<Chapter>>();
+      var activeCalls = 0;
+      var maxConcurrentCalls = 0;
+      final callOrder = <String>[];
+      final detailContent = content(sourceId: 'mangafire').copyWith(
+        id: 'mf-switch',
+        chapters: const [],
+        tags: const [
+          Tag(
+            id: 1,
+            name: 'ja',
+            type: '__mangafire_chapter_language',
+            count: 0,
+          ),
+          Tag(
+            id: 2,
+            name: 'en',
+            type: '__mangafire_chapter_language',
+            count: 0,
+          ),
+        ],
+      );
+      when(() => getContentDetailUseCase(any()))
+          .thenAnswer((_) async => detailContent);
+      when(() => getContentChaptersUseCase(any())).thenAnswer((inv) async {
+        final params =
+            inv.positionalArguments.first as GetContentChaptersParams;
+        callOrder.add('${params.scanGroup}:${params.language}');
+        activeCalls++;
+        if (activeCalls > maxConcurrentCalls) {
+          maxConcurrentCalls = activeCalls;
+        }
+        try {
+          if (params.scanGroup == 'Volume') {
+            return const [
+              Chapter(
+                id: 'vol-en-1',
+                title: 'Volume 1',
+                url: '/vol-1',
+                language: 'en',
+                scanGroup: 'Volume',
+              ),
+            ];
+          }
+          if (params.language == 'en') return await enGate.future;
+          return await jaGate.future;
+        } finally {
+          activeCalls--;
+        }
+      });
+
+      await cubit.loadContentDetail('mf-switch', sourceId: 'mangafire');
+      await Future<void>.delayed(Duration.zero);
+
+      enGate.complete(const [
+        Chapter(
+          id: 'ch-en-1',
+          title: 'Chapter 1 EN',
+          url: '/en-1',
+          language: 'en',
+          scanGroup: 'Chapter',
+        ),
+      ]);
+      await Future<void>.delayed(const Duration(milliseconds: 20));
+      expect(callOrder, ['Chapter:en', 'Chapter:ja']);
+
+      // Switch to Volumes while Chapter:ja is still active.
+      final volumeFuture = cubit.loadChapterLane(
+        language: 'en',
+        scanGroup: 'Volume',
+      );
+      await Future<void>.delayed(Duration.zero);
+      // Volume must wait for Chapter:ja to finish instead of overlapping.
+      expect(callOrder, ['Chapter:en', 'Chapter:ja']);
+      expect(maxConcurrentCalls, 1);
+
+      jaGate.complete(const [
+        Chapter(
+          id: 'ch-ja-late',
+          title: 'Late Chapter JA',
+          url: '/ja-late',
+          language: 'ja',
+          scanGroup: 'Chapter',
+        ),
+      ]);
+      await volumeFuture;
+      await Future<void>.delayed(const Duration(milliseconds: 20));
+
+      final loaded = cubit.state as DetailLoaded;
+      expect(loaded.isChaptersLoading, isFalse);
+      expect(callOrder, ['Chapter:en', 'Chapter:ja', 'Volume:en']);
+      expect(maxConcurrentCalls, 1);
+      expect(
+        loaded.content.chapters!.map((c) => c.id),
+        isNot(contains('ch-ja-late')),
+      );
+      expect(loaded.content.chapters!.map((c) => c.id), contains('vol-en-1'));
+    });
+
+    test(
+      'mangafire bottom-sheet load more waits for pending second initial lane',
+      () async {
+        final enGate = Completer<List<Chapter>>();
+        final jaGate = Completer<List<Chapter>>();
+        var activeCalls = 0;
+        var maxConcurrentCalls = 0;
+        final callOrder = <String>[];
+        final detailContent = content(sourceId: 'mangafire').copyWith(
+          id: 'mf-sheet',
+          chapters: const [],
+          tags: const [
+            Tag(
+              id: 1,
+              name: 'ja',
+              type: '__mangafire_chapter_language',
+              count: 0,
+            ),
+            Tag(
+              id: 2,
+              name: 'en',
+              type: '__mangafire_chapter_language',
+              count: 0,
+            ),
+          ],
+        );
+        when(() => getContentDetailUseCase(any()))
+            .thenAnswer((_) async => detailContent);
+        when(() => getContentChaptersUseCase(any())).thenAnswer((inv) async {
+          final params =
+              inv.positionalArguments.first as GetContentChaptersParams;
+          callOrder.add(
+            '${params.scanGroup}:${params.language}:p${params.page ?? 1}',
+          );
+          activeCalls++;
+          if (activeCalls > maxConcurrentCalls) {
+            maxConcurrentCalls = activeCalls;
+          }
+          try {
+            if (params.page == 2) {
+              return const [
+                Chapter(
+                  id: 'en-p2',
+                  title: 'Chapter 2 EN',
+                  url: '/en-2',
+                  language: 'en',
+                  scanGroup: 'Chapter',
+                ),
+              ];
+            }
+            if (params.language == 'en') return await enGate.future;
+            return await jaGate.future;
+          } finally {
+            activeCalls--;
+          }
+        });
+
+        await cubit.loadContentDetail('mf-sheet', sourceId: 'mangafire');
+        await Future<void>.delayed(Duration.zero);
+
+        enGate.complete(const [
+          Chapter(
+            id: 'en-p1',
+            title: 'Chapter 1 EN',
+            url: '/en-1',
+            language: 'en',
+            scanGroup: 'Chapter',
+          ),
+        ]);
+        await Future<void>.delayed(const Duration(milliseconds: 20));
+        expect(callOrder, ['Chapter:en:p1', 'Chapter:ja:p1']);
+
+        // Trigger bottom-sheet Load More while Chapter:ja:p1 is still active.
+        final loadMoreFuture = cubit.loadMoreChaptersForBottomSheet(
+          contentId: 'mf-sheet',
+          sourceId: 'mangafire',
+          languageKey: 'en',
+          currentChapters: const [
+            Chapter(
+              id: 'en-p1',
+              title: 'Chapter 1 EN',
+              url: '/en-1',
+              language: 'en',
+              scanGroup: 'Chapter',
+            ),
+          ],
+          scanGroup: 'Chapter',
+          page: 2,
+        );
+        await Future<void>.delayed(Duration.zero);
+        expect(callOrder, ['Chapter:en:p1', 'Chapter:ja:p1']);
+        expect(maxConcurrentCalls, 1);
+
+        jaGate.complete(const [
+          Chapter(
+            id: 'ja-p1',
+            title: 'Chapter 1 JA',
+            url: '/ja-1',
+            language: 'ja',
+            scanGroup: 'Chapter',
+          ),
+        ]);
+        final result = await loadMoreFuture;
+        expect(callOrder, ['Chapter:en:p1', 'Chapter:ja:p1', 'Chapter:en:p2']);
+        expect(maxConcurrentCalls, 1);
+        expect(result.newChapters.map((c) => c.id), ['en-p2']);
+      },
+    );
   });
 }

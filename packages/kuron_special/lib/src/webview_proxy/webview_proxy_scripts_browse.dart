@@ -346,6 +346,7 @@ String buildApiCaptureScript({
   required String payloadKey,
   required String passPayloadName,
   required String captureTestJs,
+  String? rejectName,
   String apiPathMarker = '',
   int? targetPage,
   String? targetLanguage,
@@ -353,6 +354,9 @@ String buildApiCaptureScript({
 }) {
   final targetPageNum = targetPage ?? 1;
   final targetLang = (targetLanguage ?? '').trim().toLowerCase();
+  final rejectMissingLangJs = rejectName != null
+      ? "if (typeof window.$rejectName === 'function') window.$rejectName(new Error('Language option not available: ' + targetLanguage));"
+      : '';
   final isVolumesMarker = apiPathMarker.contains('volumes');
   final needsTimer =
       targetPageNum > 1 || isVolumesMarker || targetLang.isNotEmpty;
@@ -360,10 +364,23 @@ String buildApiCaptureScript({
       ? '''
     let pageAttempts = 0;
     let langAttempts = 0;
+    let langOpenAttempts = 0;
+    let langOptionsSeenAttempts = 0;
+    let langClicked = false;
+    let langWaitAfterClickAttempts = 0;
+    let langBtnMissingAttempts = 0;
+    let langMatched = false;
     const pageTimer = setInterval(() => {
         pageAttempts++;
-        if (window[payloadKey] || pageAttempts > 200) {
+        if (window[payloadKey]) {
             clearInterval(pageTimer);
+            return;
+        }
+        if (pageAttempts > 200) {
+            clearInterval(pageTimer);
+            if (targetLanguage && targetLanguage !== 'all' && !langMatched) {
+                $rejectMissingLangJs
+            }
             return;
         }
         try {
@@ -379,8 +396,14 @@ String buildApiCaptureScript({
             if (targetLanguage && targetLanguage !== 'all') {
                 const langBtn = document.querySelector('button[aria-label^="Language:"]');
                 if (!langBtn) {
+                    langBtnMissingAttempts++;
+                    if (langBtnMissingAttempts >= 80) {
+                        clearInterval(pageTimer);
+                        $rejectMissingLangJs
+                    }
                     return;
                 }
+                langBtnMissingAttempts = 0;
                 const langNames = {
                     en: 'english', ja: 'japanese', ko: 'korean', zh: 'chinese',
                     es: 'spanish', 'es-la': 'spanish (la)', fr: 'french',
@@ -397,35 +420,55 @@ String buildApiCaptureScript({
                     ? currentLabel === 'spanish (la)' || currentLabel === 'spanish (latam)'
                     : currentLabel === wantedName;
                 if (!labelMatches) {
-                    if (langAttempts < 12) {
-                        langAttempts++;
-                        const dropdownRoot = langBtn.closest('.dropdown');
-                        const options = Array.from(document.querySelectorAll(
-                            '[role="listbox"] [role="option"], [role="listbox"] button, [role="listbox"] li, .dropdown__menu button, .dropdown__menu a, .dropdown__menu li, .dropdown__item'
-                        )).concat(
-                            dropdownRoot
-                                ? Array.from(dropdownRoot.querySelectorAll('button:not(.dropdown__toggle), a, li, [role="option"]'))
-                                : []
-                        );
-                        if (options.length) {
-                            const match = options.find(opt => {
-                                const txt = opt.textContent.trim().toLowerCase();
-                                const flag = opt.querySelector('img.flag')?.getAttribute('src')?.match(/\\/([a-z]{2})\\.png/)?.[1];
-                                const flagMap = {gb: 'en', us: 'en', jp: 'ja', kr: 'ko', cn: 'zh', mx: 'es-la', br: 'pt-br', vn: 'vi', ua: 'uk'};
-                                const code = flag ? (flagMap[flag] || flag) : '';
-                                return code === targetLanguage || txt === wantedName || (targetLanguage === 'es-la' && txt === 'spanish (latam)');
-                            });
-                            if (match) {
-                                match.click();
-                                return;
-                            }
-                        } else if (langBtn.getAttribute('aria-expanded') !== 'true') {
-                            langBtn.click();
+                    if (langClicked) {
+                        langWaitAfterClickAttempts++;
+                        if (langWaitAfterClickAttempts >= 40) {
+                            clearInterval(pageTimer);
+                            $rejectMissingLangJs
+                        }
+                        return;
+                    }
+                    const dropdownRoot = langBtn.closest('.dropdown');
+                    const options = Array.from(document.querySelectorAll(
+                        '[role="listbox"] [role="option"], [role="listbox"] button, [role="listbox"] li, .dropdown__menu button, .dropdown__menu a, .dropdown__menu li, .dropdown__item'
+                    )).concat(
+                        dropdownRoot
+                            ? Array.from(dropdownRoot.querySelectorAll('button:not(.dropdown__toggle), a, li, [role="option"]'))
+                            : []
+                    );
+                    if (options.length) {
+                        const match = options.find(opt => {
+                            const txt = opt.textContent.trim().toLowerCase();
+                            const flag = opt.querySelector('img.flag')?.getAttribute('src')?.match(/\\/([a-z]{2})\\.png/)?.[1];
+                            const flagMap = {gb: 'en', us: 'en', jp: 'ja', kr: 'ko', cn: 'zh', mx: 'es-la', br: 'pt-br', vn: 'vi', ua: 'uk'};
+                            const code = flag ? (flagMap[flag] || flag) : '';
+                            return code === targetLanguage || txt === wantedName || (targetLanguage === 'es-la' && txt === 'spanish (latam)');
+                        });
+                        if (match) {
+                            langClicked = true;
+                            match.click();
                             return;
                         }
+                        langOptionsSeenAttempts++;
+                        if (langOptionsSeenAttempts >= 40) {
+                            clearInterval(pageTimer);
+                            $rejectMissingLangJs
+                        }
+                        return;
+                    }
+                    langAttempts++;
+                    if (langAttempts >= 40) {
+                        clearInterval(pageTimer);
+                        $rejectMissingLangJs
+                        return;
+                    }
+                    if (langBtn.getAttribute('aria-expanded') !== 'true' && langOpenAttempts < 12) {
+                        langOpenAttempts++;
+                        langBtn.click();
                     }
                     return;
                 }
+                langMatched = true;
             }
             if (targetPage <= 1) {
                 if (!apiPathMarker.includes('volumes') && (!targetLanguage || targetLanguage === 'all' || langAttempts >= 6)) {
