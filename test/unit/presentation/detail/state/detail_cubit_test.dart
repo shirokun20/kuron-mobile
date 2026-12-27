@@ -4,6 +4,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:kuron_core/kuron_core.dart';
 import 'package:logger/logger.dart';
 import 'package:mocktail/mocktail.dart';
+import 'package:nhasixapp/core/config/remote_config_service.dart';
 import 'package:nhasixapp/core/config/source_video_profile_resolver.dart';
 import 'package:nhasixapp/core/models/image_metadata.dart';
 import 'package:nhasixapp/core/services/image_metadata_service.dart';
@@ -18,6 +19,8 @@ import 'package:nhasixapp/domain/usecases/content/get_chapter_images_usecase.dar
 import 'package:nhasixapp/domain/usecases/favorites/favorites_usecases.dart';
 import 'package:nhasixapp/domain/usecases/history/watch_progress_usecases.dart';
 import 'package:nhasixapp/presentation/detail/state/detail_cubit.dart';
+
+class _MockRemoteConfigService extends Mock implements RemoteConfigService {}
 
 class _MockGetContentDetailUseCase extends Mock
     implements GetContentDetailUseCase {}
@@ -1123,6 +1126,64 @@ void main() {
       expect(result.newChapters, isEmpty);
       expect(result.isFullyLoaded, isFalse);
       expect(result.nextPage, 3);
+    });
+
+    test('loadMoreChaptersForBottomSheet does not mark v2 partial page 1 complete on duplicate refetch', () async {
+      final remoteConfig = _MockRemoteConfigService();
+      when(() => remoteConfig.getRawConfig('mangafire')).thenReturn({
+        'api': {
+          'endpoints': {'detail': '/api/v2/titles/{id}'},
+        },
+      });
+      final v2Cubit = DetailCubit(
+        getContentDetailUseCase: getContentDetailUseCase,
+        getRelatedContentUseCase: getRelatedContentUseCase,
+        getContentChaptersUseCase: getContentChaptersUseCase,
+        addToFavoritesUseCase: addToFavoritesUseCase,
+        removeFromFavoritesUseCase: removeFromFavoritesUseCase,
+        userDataRepository: userDataRepository,
+        imageMetadataService: imageMetadataService,
+        contentSourceRegistry: registry,
+        offlineContentManager: offlineContentManager,
+        remoteConfigService: remoteConfig,
+        logger: Logger(level: Level.off),
+      );
+      addTearDown(v2Cubit.close);
+
+      final existingJa = List.generate(
+        17,
+        (i) => Chapter(
+          id: 'ja-${i + 1}',
+          title: 'Chapter ${68 - i}',
+          url: '/ja-${i + 1}',
+          language: 'ja',
+          scanGroup: 'Chapter',
+        ),
+      );
+      when(() => getContentChaptersUseCase(any()))
+          .thenAnswer((_) async => existingJa);
+
+      final page1Result = await v2Cubit.loadMoreChaptersForBottomSheet(
+        contentId: 'w1q37',
+        sourceId: 'mangafire',
+        languageKey: 'ja',
+        currentChapters: existingJa,
+        scanGroup: 'Chapter',
+      );
+      expect(page1Result.newChapters, isEmpty);
+      expect(page1Result.isFullyLoaded, isFalse);
+      expect(page1Result.nextPage, 2);
+
+      final page2Result = await v2Cubit.loadMoreChaptersForBottomSheet(
+        contentId: 'w1q37',
+        sourceId: 'mangafire',
+        languageKey: 'ja',
+        currentChapters: existingJa,
+        scanGroup: 'Chapter',
+        page: page1Result.nextPage,
+      );
+      expect(page2Result.newChapters, isEmpty);
+      expect(page2Result.isFullyLoaded, isTrue);
     });
 
     test('bounded multi-language initial fetch loads EN and ID separately on mangadex', () async {

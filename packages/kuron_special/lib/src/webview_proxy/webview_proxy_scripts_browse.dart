@@ -366,6 +366,11 @@ String buildApiCaptureScript({
   final paginationTriggerJs = needsTimer
       ? '''
     let pageAttempts = 0;
+    let totalAttempts = 0;
+    let pageClickAttempts = 0;
+    let nextClickAttempt = 0;
+    let pageNavPending = false;
+    let lastNavPage = null;
     let langAttempts = 0;
     let langOpenAttempts = 0;
     let langOptionsSeenAttempts = 0;
@@ -374,12 +379,13 @@ String buildApiCaptureScript({
     let langBtnMissingAttempts = 0;
     let langMatched = false;
     const pageTimer = setInterval(() => {
+        totalAttempts++;
         pageAttempts++;
         if (window[payloadKey]) {
             clearInterval(pageTimer);
             return;
         }
-        if (pageAttempts > 200) {
+        if (totalAttempts > 200) {
             clearInterval(pageTimer);
             if (targetLanguage && targetLanguage !== 'all' && !langMatched) {
                 $rejectMissingLangJs
@@ -392,6 +398,11 @@ String buildApiCaptureScript({
                     .find(el => el.textContent.trim().toLowerCase() === 'volumes');
                 const isVolActive = volTab && (volTab.classList.contains('section-tabs__item--active') || volTab.getAttribute('aria-selected') === 'true');
                 if (volTab && !isVolActive) {
+                    pageAttempts = 0;
+                    pageClickAttempts = 0;
+                    nextClickAttempt = 0;
+                    pageNavPending = false;
+                    lastNavPage = null;
                     volTab.click();
                     return;
                 }
@@ -399,6 +410,7 @@ String buildApiCaptureScript({
             if (targetLanguage && targetLanguage !== 'all') {
                 const langBtn = document.querySelector('button[aria-label^="Language:"]');
                 if (!langBtn) {
+                    langMatched = false;
                     const h1Text = (document.querySelector('h1')?.textContent || '').trim().toLowerCase();
                     if (h1Text === 'title not found') {
                         clearInterval(pageTimer);
@@ -429,6 +441,7 @@ String buildApiCaptureScript({
                     ? currentLabel === 'spanish (la)' || currentLabel === 'spanish (latam)'
                     : currentLabel === wantedName;
                 if (!labelMatches) {
+                    langMatched = false;
                     if (langClicked) {
                         langWaitAfterClickAttempts++;
                         if (langWaitAfterClickAttempts >= 40) {
@@ -454,6 +467,18 @@ String buildApiCaptureScript({
                             return code === targetLanguage || txt === wantedName || (targetLanguage === 'es-la' && txt === 'spanish (latam)');
                         });
                         if (match) {
+                            const preSel = apiPathMarker.includes('volumes')
+                                ? '.chapters__panel a[href*="/volume/"], a.volume-card[href*="/volume/"]'
+                                : '.chapters__list a.chapter__num[href]';
+                            const preIds = Array.from(document.querySelectorAll(preSel)).map(el => {
+                                try {
+                                    const u = new URL(el.href, location.origin);
+                                    return u.pathname.split('/')[4] || '';
+                                } catch (e) {
+                                    return '';
+                                }
+                            }).filter(Boolean);
+                            if (preIds.length) window['__mfPreSwitchIds_' + payloadKey] = preIds;
                             langClicked = true;
                             match.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, cancelable: true }));
                             return;
@@ -477,8 +502,16 @@ String buildApiCaptureScript({
                     }
                     return;
                 }
-                langMatched = true;
+                if (!langMatched) {
+                    langMatched = true;
+                    pageAttempts = 0;
+                    pageClickAttempts = 0;
+                    nextClickAttempt = 0;
+                    pageNavPending = false;
+                    lastNavPage = null;
+                }
             }
+            const isLangReady = !targetLanguage || targetLanguage === 'all' || langMatched;
             if (targetPage <= 1) {
                 if (!apiPathMarker.includes('volumes') && (!targetLanguage || targetLanguage === 'all' || langAttempts >= 6)) {
                     clearInterval(pageTimer);
@@ -489,16 +522,28 @@ String buildApiCaptureScript({
             if (chapterButtons.length) {
                 const current = Array.from(chapterButtons).find(
                     button => button.classList.contains('control--primary'));
-                const curNum = Number(current?.textContent) || 1;
-                if (curNum === targetPage) {
+                const explicitCur = current ? Number(current.textContent) : NaN;
+                const hasExplicitCurrent = Number.isFinite(explicitCur) && explicitCur > 0;
+                const curNum = hasExplicitCurrent ? explicitCur : 1;
+                if (hasExplicitCurrent && curNum === targetPage) {
                     clearInterval(pageTimer);
                     return;
+                }
+                if (pageNavPending && lastNavPage !== null && hasExplicitCurrent && curNum !== lastNavPage) {
+                    pageNavPending = false;
+                    lastNavPage = null;
+                    pageAttempts = 0;
                 }
                 const next = Array.from(chapterButtons).find(
                     button => Number(button.textContent) === targetPage);
                 if (next && !next.disabled) {
-                    clearInterval(pageTimer);
-                    next.click();
+                    if (pageClickAttempts < 5 && pageAttempts >= nextClickAttempt) {
+                        pageClickAttempts++;
+                        nextClickAttempt = pageAttempts + 8;
+                        pageNavPending = true;
+                        lastNavPage = curNum;
+                        next.click();
+                    }
                     return;
                 }
                 const arrowSel = curNum < targetPage
@@ -507,10 +552,12 @@ String buildApiCaptureScript({
                 const arrowBtn = document.querySelector('.chapters ' + arrowSel) ||
                     document.querySelector(arrowSel);
                 if (arrowBtn && !arrowBtn.disabled) {
+                    pageNavPending = true;
+                    lastNavPage = curNum;
                     arrowBtn.click();
                     return;
                 }
-                if (curNum < targetPage && (!arrowBtn || arrowBtn.disabled)) {
+                if (isLangReady && curNum < targetPage && (!arrowBtn || arrowBtn.disabled) && !pageNavPending && pageAttempts >= 20) {
                     clearInterval(pageTimer);
                     window[payloadKey] = JSON.stringify({data: []});
                     window.$passPayloadName(window[payloadKey]);
@@ -518,7 +565,7 @@ String buildApiCaptureScript({
                 return;
             }
             const hasList = Boolean(document.querySelector('.chapters__list a.chapter__num[href], a.volume-card[href*="/volume/"], a[href*="/volume/"]'));
-            if (hasList && pageAttempts >= 6) {
+            if (isLangReady && hasList && !pageNavPending && pageAttempts >= 20) {
                 clearInterval(pageTimer);
                 window[payloadKey] = JSON.stringify({data: []});
                 window.$passPayloadName(window[payloadKey]);
@@ -604,6 +651,7 @@ String buildApiCaptureScript({
             let ok = false;
             try { ok = ($captureTestJs); } catch (e) { ok = false; }
             if (ok && isPageMatch(parsed, rawUrl) && isLanguageMatch(rawUrl)) {
+                delete window['__mfPreSwitchIds_' + payloadKey];
                 window[payloadKey] = JSON.stringify(parsed);
                 window.$passPayloadName(window[payloadKey]);
                 return true;

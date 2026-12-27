@@ -938,4 +938,966 @@ console.log(JSON.stringify({ captured, rejected, cleared, ticks }));
       expect(meta['hasNext'], isTrue);
     },
   );
+
+  test(
+    'page 2 waits past tick 6 after langMatched before emitting empty',
+    () async {
+      final script = buildApiCaptureScript(
+        payloadKey: '__mfPage2WaitAfterLang',
+        passPayloadName: 'passPayload',
+        captureTestJs:
+            'parsed && Array.isArray(parsed.data) && parsed.data.length > 0',
+        apiPathMarker: '/chapters',
+        targetPage: 2,
+        targetLanguage: 'es-la',
+        renderedPayloadJs: mangaFireRenderedChaptersJs,
+      );
+      final dir = await Directory.systemTemp.createTemp('mf_p2_wait_lang');
+      final scriptFile = File('${dir.path}/script.js');
+      await scriptFile.writeAsString(script);
+      final runnerFile = File('${dir.path}/run.js');
+      await runnerFile.writeAsString(r'''
+const fs = require('fs');
+const vm = require('vm');
+const script = fs.readFileSync(process.argv[2], 'utf8');
+let tick = 0;
+let capturedPayload = null;
+let currentPage = 1;
+const intervals = [];
+const langBtn = {
+  closest: () => null,
+  getAttribute: (k) => (k === 'aria-label' ? 'Language: Spanish (LATAM)' : 'false'),
+  click: () => {},
+};
+const sandbox = {
+  URL,
+  console,
+  location: { origin: 'https://mangafire.to', pathname: '/title/w1q37' },
+  document: {
+    querySelector: (s) => {
+      if (s === 'button[aria-label^="Language:"]') return langBtn;
+      if (s === '.chapters__list') {
+        return {
+          querySelectorAll: (sel) =>
+            sel === 'a.chapter__num[href]'
+              ? [{
+                  href: 'https://mangafire.to/title/w1q37/chapter/es_p' + currentPage,
+                  querySelector: (qs) => {
+                    if (qs === '.chapter__label') return { textContent: 'Chapter ' + (currentPage === 1 ? 37 : 17) };
+                    if (qs === '.chapter__name') return { textContent: 'Ch' };
+                    if (qs === 'img.flag') return { getAttribute: () => '/flags/mx.png' };
+                    return null;
+                  },
+                }]
+              : [],
+        };
+      }
+      if (s === '.chapters .pagination__page.control--primary') {
+        if (tick < 10) return null;
+        return { textContent: String(currentPage) };
+      }
+      if (s.includes('a.chapter__num[href]')) {
+        return { href: 'https://mangafire.to/title/w1q37/chapter/es_p' + currentPage };
+      }
+      return null;
+    },
+    querySelectorAll: (s) => {
+      if (s.includes('button.pagination__page') && tick >= 10) {
+        return [1, 2].map((n) => ({
+          textContent: String(n),
+          disabled: false,
+          classList: { contains: (c) => c === 'control--primary' && n === currentPage },
+          click: () => { currentPage = n; },
+        }));
+      }
+      if (s.includes('a.chapter__num[href]')) return [{}];
+      return [];
+    },
+  },
+  setInterval: (fn) => { intervals.push(fn); return intervals.length; },
+  clearInterval: () => {},
+  XMLHttpRequest: function () {},
+  window: {
+    location: { origin: 'https://mangafire.to', pathname: '/title/w1q37' },
+    XMLHttpRequest: function () {},
+    fetch: () => Promise.reject(new Error('offline')),
+    passPayload: (raw) => { capturedPayload = JSON.parse(raw); },
+  },
+};
+sandbox.window.XMLHttpRequest.prototype = { open: () => {}, send: () => {} };
+vm.createContext(sandbox);
+for (tick = 0; tick < 20 && !capturedPayload; tick++) {
+  vm.runInContext(script, sandbox);
+  intervals.forEach((fn) => fn());
+}
+console.log(JSON.stringify({ currentPage, payload: capturedPayload }));
+''');
+      try {
+        final result = await Process.run('node', [
+          runnerFile.path,
+          scriptFile.path,
+        ]);
+        expect(result.exitCode, 0, reason: 'node failed: ${result.stderr}');
+        final out = jsonDecode(result.stdout as String) as Map<String, dynamic>;
+        expect(out['currentPage'], 2);
+        final data =
+            (out['payload'] as Map<String, dynamic>)['data'] as List<dynamic>;
+        expect((data.single as Map<String, dynamic>)['id'], 'es_p2');
+      } finally {
+        await dir.delete(recursive: true);
+      }
+    },
+  );
+
+  test(
+    'page 2 retries clicking pager button when first click does not advance',
+    () async {
+      final script = buildApiCaptureScript(
+        payloadKey: '__mfPage2RetryClick',
+        passPayloadName: 'passPayload',
+        captureTestJs:
+            'parsed && Array.isArray(parsed.data) && parsed.data.length > 0',
+        apiPathMarker: '/chapters',
+        targetPage: 2,
+        targetLanguage: 'en',
+        renderedPayloadJs: mangaFireRenderedChaptersJs,
+      );
+      final dir = await Directory.systemTemp.createTemp('mf_p2_retry_click');
+      final scriptFile = File('${dir.path}/script.js');
+      await scriptFile.writeAsString(script);
+      final runnerFile = File('${dir.path}/run.js');
+      await runnerFile.writeAsString(r'''
+const fs = require('fs');
+const vm = require('vm');
+const script = fs.readFileSync(process.argv[2], 'utf8');
+let clicks = 0;
+let currentPage = 1;
+let cleared = 0;
+const intervals = [];
+const langBtn = {
+  closest: () => null,
+  getAttribute: (k) => (k === 'aria-label' ? 'Language: English' : 'false'),
+  click: () => {},
+};
+const sandbox = {
+  URL,
+  console,
+  location: { origin: 'https://mangafire.to', pathname: '/title/w1q37' },
+  document: {
+    querySelector: (s) => {
+      if (s === 'button[aria-label^="Language:"]') return langBtn;
+      if (s === '.chapters .pagination__page.control--primary') {
+        return { textContent: String(currentPage) };
+      }
+      return null;
+    },
+    querySelectorAll: (s) => {
+      if (s.includes('button.pagination__page')) {
+        return [1, 2].map((n) => ({
+          textContent: String(n),
+          disabled: false,
+          classList: { contains: (c) => c === 'control--primary' && n === currentPage },
+          click: () => {
+            if (n === 2) {
+              clicks++;
+              if (clicks >= 2) currentPage = 2;
+            }
+          },
+        }));
+      }
+      return [];
+    },
+  },
+  setInterval: (fn) => { intervals.push(fn); return intervals.length; },
+  clearInterval: () => { cleared++; },
+  XMLHttpRequest: function () {},
+  window: {
+    location: { origin: 'https://mangafire.to', pathname: '/title/w1q37' },
+    XMLHttpRequest: function () {},
+    fetch: () => Promise.reject(new Error('offline')),
+    passPayload: () => {},
+  },
+};
+sandbox.window.XMLHttpRequest.prototype = { open: () => {}, send: () => {} };
+vm.createContext(sandbox);
+vm.runInContext(script, sandbox);
+for (let tick = 0; tick < 15 && cleared === 0; tick++) {
+  intervals.forEach((fn) => fn());
+}
+console.log(JSON.stringify({ clicks, currentPage, cleared }));
+''');
+      try {
+        final result = await Process.run('node', [
+          runnerFile.path,
+          scriptFile.path,
+        ]);
+        expect(result.exitCode, 0, reason: 'node failed: ${result.stderr}');
+        final out = jsonDecode(result.stdout as String) as Map<String, dynamic>;
+        expect(out['clicks'], 2);
+        expect(out['currentPage'], 2);
+        expect(out['cleared'], greaterThan(0));
+      } finally {
+        await dir.delete(recursive: true);
+      }
+    },
+  );
+
+  test(
+    'volumes DOM waits past stale English cards after language label switches',
+    () async {
+      final script = buildApiCaptureScript(
+        payloadKey: '__mfVolumesStaleDom',
+        passPayloadName: 'passPayload',
+        captureTestJs:
+            'parsed && Array.isArray(parsed.data) && parsed.data.length > 0',
+        apiPathMarker: '/volumes',
+        targetPage: 1,
+        targetLanguage: 'es-la',
+        renderedPayloadJs: mangaFireRenderedVolumesJs,
+      );
+      final dir = await Directory.systemTemp.createTemp('mf_vol_stale_dom');
+      final scriptFile = File('${dir.path}/script.js');
+      await scriptFile.writeAsString(script);
+      final runnerFile = File('${dir.path}/run.js');
+      await runnerFile.writeAsString(r'''
+const fs = require('fs');
+const vm = require('vm');
+const script = fs.readFileSync(process.argv[2], 'utf8');
+let tick = 0;
+let capturedPayload = null;
+const intervals = [];
+const langBtn = {
+  closest: () => null,
+  getAttribute: (k) => (k === 'aria-label' ? 'Language: Spanish (LATAM)' : 'false'),
+  click: () => {},
+};
+const sandbox = {
+  URL,
+  console,
+  location: { origin: 'https://mangafire.to', pathname: '/title/w1q37' },
+  document: {
+    querySelector: (s) => (s === 'button[aria-label^="Language:"]' ? langBtn : null),
+    querySelectorAll: (s) => {
+      if (s.includes('volume-card')) {
+        if (tick < 3) {
+          return [{
+            href: 'https://mangafire.to/title/w1q37/volume/stale_en',
+            textContent: 'Volume 6',
+            querySelector: () => ({ getAttribute: () => '/flags/gb.png' }),
+          }];
+        }
+        return [{
+          href: 'https://mangafire.to/title/w1q37/volume/es_vol_6',
+          textContent: 'Volume 6',
+          querySelector: () => null,
+        }];
+      }
+      return [];
+    },
+  },
+  setInterval: (fn) => { intervals.push(fn); return intervals.length; },
+  clearInterval: () => {},
+  XMLHttpRequest: function () {},
+  window: {
+    location: { origin: 'https://mangafire.to', pathname: '/title/w1q37' },
+    XMLHttpRequest: function () {},
+    fetch: () => Promise.reject(new Error('offline')),
+    passPayload: (raw) => { capturedPayload = JSON.parse(raw); },
+  },
+};
+sandbox.window.XMLHttpRequest.prototype = { open: () => {}, send: () => {} };
+vm.createContext(sandbox);
+for (tick = 0; tick < 6 && !capturedPayload; tick++) {
+  vm.runInContext(script, sandbox);
+  intervals.forEach((fn) => fn());
+}
+console.log(JSON.stringify({ payload: capturedPayload }));
+''');
+      try {
+        final result = await Process.run('node', [
+          runnerFile.path,
+          scriptFile.path,
+        ]);
+        expect(result.exitCode, 0, reason: 'node failed: ${result.stderr}');
+        final out = jsonDecode(result.stdout as String) as Map<String, dynamic>;
+        final data =
+            (out['payload'] as Map<String, dynamic>)['data'] as List<dynamic>;
+        expect((data.single as Map<String, dynamic>)['id'], 'es_vol_6');
+        expect((data.single as Map<String, dynamic>)['language'], isNull);
+      } finally {
+        await dir.delete(recursive: true);
+      }
+    },
+  );
+
+  test('page 2 resets pageAttempts on language rematch and does not emit empty during transient pager absence after click', () async {
+    final script = buildApiCaptureScript(
+      payloadKey: '__mfPage2RematchAndAbsentPager',
+      passPayloadName: 'passPayload',
+      captureTestJs:
+          'parsed && Array.isArray(parsed.data) && parsed.data.length > 0',
+      apiPathMarker: '/chapters',
+      targetPage: 2,
+      targetLanguage: 'es-la',
+      renderedPayloadJs: mangaFireRenderedChaptersJs,
+    );
+    final dir = await Directory.systemTemp.createTemp('mf_p2_rematch');
+    final scriptFile = File('${dir.path}/script.js');
+    await scriptFile.writeAsString(script);
+    final runnerFile = File('${dir.path}/run.js');
+    await runnerFile.writeAsString(r'''
+const fs = require('fs');
+const vm = require('vm');
+const script = fs.readFileSync(process.argv[2], 'utf8');
+let tick = 0;
+let currentPage = 1;
+let label = 'Spanish (LATAM)';
+let capturedPayload = null;
+const intervals = [];
+const langBtn = {
+  closest: () => null,
+  getAttribute: (k) => (k === 'aria-label' ? 'Language: ' + label : 'false'),
+  click: () => {},
+};
+const sandbox = {
+  URL,
+  console,
+  location: { origin: 'https://mangafire.to', pathname: '/title/w1q37' },
+  document: {
+    querySelector: (s) => {
+      if (s === 'button[aria-label^="Language:"]') return langBtn;
+      if (s === '.chapters__list') {
+        return {
+          querySelectorAll: (sel) =>
+            sel === 'a.chapter__num[href]'
+              ? [{
+                  href: 'https://mangafire.to/title/w1q37/chapter/es_p' + currentPage,
+                  querySelector: (qs) => {
+                    if (qs === '.chapter__label') return { textContent: 'Chapter ' + (currentPage === 1 ? 37 : 17) };
+                    if (qs === '.chapter__name') return { textContent: 'Ch' };
+                    if (qs === 'img.flag') return { getAttribute: () => '/flags/mx.png' };
+                    return null;
+                  },
+                }]
+              : [],
+        };
+      }
+      if (s === '.chapters .pagination__page.control--primary') {
+        if (tick < 30 || (tick >= 32 && tick <= 55)) return null;
+        return { textContent: String(currentPage) };
+      }
+      if (s.includes('a.chapter__num[href]')) {
+        return { href: 'https://mangafire.to/title/w1q37/chapter/es_p' + currentPage };
+      }
+      return null;
+    },
+    querySelectorAll: (s) => {
+      if (s.includes('button.pagination__page')) {
+        // Absent during initial rematch (ticks 0..29) and temporarily absent
+        // after the click at tick 30 (ticks 32..55).
+        if (tick < 30 || (tick >= 32 && tick <= 55)) return [];
+        return [1, 2].map((n) => ({
+          textContent: String(n),
+          disabled: false,
+          classList: { contains: (c) => c === 'control--primary' && n === currentPage },
+          click: () => {
+            if (n === 2) {
+              // Simulate delayed page update appearing after pager re-mounts.
+            }
+          },
+        }));
+      }
+      return [];
+    },
+  },
+  setInterval: (fn) => { intervals.push(fn); return intervals.length; },
+  clearInterval: () => {},
+  XMLHttpRequest: function () {},
+  window: {
+    location: { origin: 'https://mangafire.to', pathname: '/title/w1q37' },
+    XMLHttpRequest: function () {},
+    fetch: () => Promise.reject(new Error('offline')),
+    passPayload: (raw) => { capturedPayload = JSON.parse(raw); },
+  },
+};
+sandbox.window.XMLHttpRequest.prototype = { open: () => {}, send: () => {} };
+vm.createContext(sandbox);
+vm.runInContext(script, sandbox);
+for (tick = 0; tick < 60 && !capturedPayload; tick++) {
+  if (tick === 15) label = 'English';
+  if (tick === 16) label = 'Spanish (LATAM)';
+  if (tick === 56) currentPage = 2;
+  if (tick >= 56) vm.runInContext(script, sandbox);
+  intervals.forEach((fn) => fn());
+}
+console.log(JSON.stringify({ currentPage, payload: capturedPayload }));
+''');
+    try {
+      final result = await Process.run('node', [
+        runnerFile.path,
+        scriptFile.path,
+      ]);
+      expect(result.exitCode, 0, reason: 'node failed: ${result.stderr}');
+      final out = jsonDecode(result.stdout as String) as Map<String, dynamic>;
+      expect(out['currentPage'], 2);
+      final data =
+          (out['payload'] as Map<String, dynamic>)['data'] as List<dynamic>;
+      expect((data.single as Map<String, dynamic>)['id'], 'es_p2');
+    } finally {
+      await dir.delete(recursive: true);
+    }
+  });
+
+  test(
+    'volumes DOM waits past stale flagless English cards after language switch',
+    () async {
+      final script = buildApiCaptureScript(
+        payloadKey: '__mfVolumesStaleFlagless',
+        passPayloadName: 'passPayload',
+        captureTestJs:
+            'parsed && Array.isArray(parsed.data) && parsed.data.length > 0',
+        apiPathMarker: '/volumes',
+        targetPage: 1,
+        targetLanguage: 'es-la',
+        renderedPayloadJs: mangaFireRenderedVolumesJs,
+      );
+      final dir = await Directory.systemTemp.createTemp(
+        'mf_vol_stale_flagless',
+      );
+      final scriptFile = File('${dir.path}/script.js');
+      await scriptFile.writeAsString(script);
+      final runnerFile = File('${dir.path}/run.js');
+      await runnerFile.writeAsString(r'''
+const fs = require('fs');
+const vm = require('vm');
+const script = fs.readFileSync(process.argv[2], 'utf8');
+let tick = 0;
+let selected = 'English';
+let capturedPayload = null;
+const intervals = [];
+const langBtn = {
+  closest: () => null,
+  getAttribute: (k) => (k === 'aria-label' ? 'Language: ' + selected : 'true'),
+  click: () => {},
+};
+const sandbox = {
+  URL,
+  console,
+  MouseEvent: function (type, init) {
+    this.type = type;
+    Object.assign(this, init);
+  },
+  location: { origin: 'https://mangafire.to', pathname: '/title/w1q37' },
+  document: {
+    querySelector: (s) => (s === 'button[aria-label^="Language:"]' ? langBtn : null),
+    querySelectorAll: (s) => {
+      if (s.includes('[role="listbox"] [role="option"]')) {
+        return [{
+          textContent: 'Spanish (LATAM)',
+          querySelector: () => null,
+          dispatchEvent: (e) => {
+            if (e && e.type === 'mousedown') selected = 'Spanish (LATAM)';
+          },
+        }];
+      }
+      if (s.includes('volume-card')) {
+        // Both before and after switching, cards are flagless (language: null).
+        // Keep stale English id until tick 4, then swap to real es-la id.
+        if (tick < 4) {
+          return [{
+            href: 'https://mangafire.to/title/w1q37/volume/stale_en_flagless',
+            textContent: 'Volume 6',
+            querySelector: () => null,
+          }];
+        }
+        return [{
+          href: 'https://mangafire.to/title/w1q37/volume/es_vol_6_flagless',
+          textContent: 'Volume 6',
+          querySelector: () => null,
+        }];
+      }
+      return [];
+    },
+  },
+  setInterval: (fn) => { intervals.push(fn); return intervals.length; },
+  clearInterval: () => {},
+  XMLHttpRequest: function () {},
+  window: {
+    location: { origin: 'https://mangafire.to', pathname: '/title/w1q37' },
+    XMLHttpRequest: function () {},
+    fetch: () => Promise.reject(new Error('offline')),
+    passPayload: (raw) => { capturedPayload = JSON.parse(raw); },
+  },
+};
+sandbox.window.XMLHttpRequest.prototype = { open: () => {}, send: () => {} };
+vm.createContext(sandbox);
+for (tick = 0; tick < 7 && !capturedPayload; tick++) {
+  vm.runInContext(script, sandbox);
+  intervals.forEach((fn) => fn());
+}
+console.log(JSON.stringify({ selected, payload: capturedPayload }));
+''');
+      try {
+        final result = await Process.run('node', [
+          runnerFile.path,
+          scriptFile.path,
+        ]);
+        expect(result.exitCode, 0, reason: 'node failed: ${result.stderr}');
+        final out = jsonDecode(result.stdout as String) as Map<String, dynamic>;
+        expect(out['selected'], 'Spanish (LATAM)');
+        final data =
+            (out['payload'] as Map<String, dynamic>)['data'] as List<dynamic>;
+        expect(
+          (data.single as Map<String, dynamic>)['id'],
+          'es_vol_6_flagless',
+        );
+        expect((data.single as Map<String, dynamic>)['language'], isNull);
+      } finally {
+        await dir.delete(recursive: true);
+      }
+    },
+  );
+
+  test('page 2 holds through temporarily disabled pager after click and remounted language button', () async {
+    final script = buildApiCaptureScript(
+      payloadKey: '__mfPage2DisabledAndRemount',
+      passPayloadName: 'passPayload',
+      captureTestJs:
+          'parsed && Array.isArray(parsed.data) && parsed.data.length > 0',
+      apiPathMarker: '/chapters',
+      targetPage: 2,
+      targetLanguage: 'es-la',
+      renderedPayloadJs: mangaFireRenderedChaptersJs,
+    );
+    final dir = await Directory.systemTemp.createTemp('mf_p2_disabled_remount');
+    final scriptFile = File('${dir.path}/script.js');
+    await scriptFile.writeAsString(script);
+    final runnerFile = File('${dir.path}/run.js');
+    await runnerFile.writeAsString(r'''
+const fs = require('fs');
+const vm = require('vm');
+const script = fs.readFileSync(process.argv[2], 'utf8');
+let tick = 0;
+let currentPage = 1;
+let capturedPayload = null;
+const intervals = [];
+const langBtn = {
+  closest: () => null,
+  getAttribute: (k) => (k === 'aria-label' ? 'Language: Spanish (LATAM)' : 'false'),
+  click: () => {},
+};
+const sandbox = {
+  URL,
+  console,
+  location: { origin: 'https://mangafire.to', pathname: '/title/w1q37' },
+  document: {
+    querySelector: (s) => {
+      if (s === 'button[aria-label^="Language:"]') {
+        return tick === 15 ? null : langBtn;
+      }
+      if (s === '.chapters__list') {
+        return {
+          querySelectorAll: (sel) =>
+            sel === 'a.chapter__num[href]'
+              ? [{
+                  href: 'https://mangafire.to/title/w1q37/chapter/es_p' + currentPage,
+                  querySelector: (qs) => {
+                    if (qs === '.chapter__label') return { textContent: 'Chapter ' + (currentPage === 1 ? 37 : 17) };
+                    if (qs === '.chapter__name') return { textContent: 'Ch' };
+                    if (qs === 'img.flag') return { getAttribute: () => '/flags/mx.png' };
+                    return null;
+                  },
+                }]
+              : [],
+        };
+      }
+      if (s === '.chapters .pagination__page.control--primary') {
+        if (tick < 25) return null;
+        return { textContent: String(currentPage) };
+      }
+      if (s.includes('button[aria-label="Next page"]')) {
+        return { disabled: true, click: () => {} };
+      }
+      if (s.includes('a.chapter__num[href]')) {
+        return { href: 'https://mangafire.to/title/w1q37/chapter/es_p' + currentPage };
+      }
+      return null;
+    },
+    querySelectorAll: (s) => {
+      if (s.includes('button.pagination__page')) {
+        if (tick < 25) return [];
+        // At tick 25, button 2 is enabled and clicked; ticks 26..50 pager stays visible but disabled.
+        const isDisabled = tick >= 26 && tick <= 50;
+        return [1, 2].map((n) => ({
+          textContent: String(n),
+          disabled: isDisabled,
+          classList: { contains: (c) => c === 'control--primary' && n === currentPage },
+          click: () => {},
+        }));
+      }
+      return [];
+    },
+  },
+  setInterval: (fn) => { intervals.push(fn); return intervals.length; },
+  clearInterval: () => {},
+  XMLHttpRequest: function () {},
+  window: {
+    location: { origin: 'https://mangafire.to', pathname: '/title/w1q37' },
+    XMLHttpRequest: function () {},
+    fetch: () => Promise.reject(new Error('offline')),
+    passPayload: (raw) => { capturedPayload = JSON.parse(raw); },
+  },
+};
+sandbox.window.XMLHttpRequest.prototype = { open: () => {}, send: () => {} };
+vm.createContext(sandbox);
+vm.runInContext(script, sandbox);
+for (tick = 0; tick < 55 && !capturedPayload; tick++) {
+  if (tick === 51) currentPage = 2;
+  if (tick >= 51) vm.runInContext(script, sandbox);
+  intervals.forEach((fn) => fn());
+}
+console.log(JSON.stringify({ currentPage, payload: capturedPayload }));
+''');
+    try {
+      final result = await Process.run('node', [
+        runnerFile.path,
+        scriptFile.path,
+      ]);
+      expect(result.exitCode, 0, reason: 'node failed: ${result.stderr}');
+      final out = jsonDecode(result.stdout as String) as Map<String, dynamic>;
+      expect(out['currentPage'], 2);
+      final data =
+          (out['payload'] as Map<String, dynamic>)['data'] as List<dynamic>;
+      expect((data.single as Map<String, dynamic>)['id'], 'es_p2');
+    } finally {
+      await dir.delete(recursive: true);
+    }
+  });
+
+  test('volumes DOM rejects partial stale flagless render with overlapping id and ignores other tab ids', () async {
+    final script = buildApiCaptureScript(
+      payloadKey: '__mfVolumesPartialStaleOverlap',
+      passPayloadName: 'passPayload',
+      captureTestJs:
+          'parsed && Array.isArray(parsed.data) && parsed.data.length > 0',
+      apiPathMarker: '/volumes',
+      targetPage: 1,
+      targetLanguage: 'es-la',
+      renderedPayloadJs: mangaFireRenderedVolumesJs,
+    );
+    final dir = await Directory.systemTemp.createTemp('mf_vol_partial_overlap');
+    final scriptFile = File('${dir.path}/script.js');
+    await scriptFile.writeAsString(script);
+    final runnerFile = File('${dir.path}/run.js');
+    await runnerFile.writeAsString(r'''
+const fs = require('fs');
+const vm = require('vm');
+const script = fs.readFileSync(process.argv[2], 'utf8');
+let tick = 0;
+let selected = 'English';
+let capturedPayload = null;
+const intervals = [];
+const langBtn = {
+  closest: () => null,
+  getAttribute: (k) => (k === 'aria-label' ? 'Language: ' + selected : 'true'),
+  click: () => {},
+};
+const sandbox = {
+  URL,
+  console,
+  MouseEvent: function (type, init) {
+    this.type = type;
+    Object.assign(this, init);
+  },
+  location: { origin: 'https://mangafire.to', pathname: '/title/w1q37' },
+  document: {
+    querySelector: (s) => (s === 'button[aria-label^="Language:"]' ? langBtn : null),
+    querySelectorAll: (s) => {
+      if (s.includes('[role="listbox"] [role="option"]')) {
+        return [{
+          textContent: 'Spanish (LATAM)',
+          querySelector: () => null,
+          dispatchEvent: (e) => {
+            if (e && e.type === 'mousedown') selected = 'Spanish (LATAM)';
+          },
+        }];
+      }
+      if (s.includes('volume-card')) {
+        if (tick < 2) {
+          return [
+            {
+              href: 'https://mangafire.to/title/w1q37/volume/stale_en_1',
+              textContent: 'Volume 6',
+              querySelector: () => null,
+            },
+            {
+              href: 'https://mangafire.to/title/w1q37/volume/stale_en_2',
+              textContent: 'Volume 5',
+              querySelector: () => null,
+            },
+          ];
+        }
+        if (tick < 4) {
+          // Partial stale render: only one old id remains.
+          return [{
+            href: 'https://mangafire.to/title/w1q37/volume/stale_en_2',
+            textContent: 'Volume 5',
+            querySelector: () => null,
+          }];
+        }
+        return [{
+          href: 'https://mangafire.to/title/w1q37/volume/es_vol_6_fresh',
+          textContent: 'Volume 6',
+          querySelector: () => null,
+        }];
+      }
+      return [];
+    },
+  },
+  setInterval: (fn) => { intervals.push(fn); return intervals.length; },
+  clearInterval: () => {},
+  XMLHttpRequest: function () {},
+  window: {
+    location: { origin: 'https://mangafire.to', pathname: '/title/w1q37' },
+    XMLHttpRequest: function () {},
+    fetch: () => Promise.reject(new Error('offline')),
+    passPayload: (raw) => { capturedPayload = JSON.parse(raw); },
+  },
+};
+sandbox.window.XMLHttpRequest.prototype = { open: () => {}, send: () => {} };
+vm.createContext(sandbox);
+for (tick = 0; tick < 7 && !capturedPayload; tick++) {
+  vm.runInContext(script, sandbox);
+  intervals.forEach((fn) => fn());
+}
+console.log(JSON.stringify({ selected, payload: capturedPayload }));
+''');
+    try {
+      final result = await Process.run('node', [
+        runnerFile.path,
+        scriptFile.path,
+      ]);
+      expect(result.exitCode, 0, reason: 'node failed: ${result.stderr}');
+      final out = jsonDecode(result.stdout as String) as Map<String, dynamic>;
+      expect(out['selected'], 'Spanish (LATAM)');
+      final data =
+          (out['payload'] as Map<String, dynamic>)['data'] as List<dynamic>;
+      expect((data.single as Map<String, dynamic>)['id'], 'es_vol_6_fresh');
+    } finally {
+      await dir.delete(recursive: true);
+    }
+  });
+
+  test('page 6 holds through asynchronous Next page transition when arrow disables in flight', () async {
+    final script = buildApiCaptureScript(
+      payloadKey: '__mfPage6AsyncNext',
+      passPayloadName: 'passPayload',
+      captureTestJs:
+          'parsed && Array.isArray(parsed.data) && parsed.data.length > 0',
+      apiPathMarker: '/chapters',
+      targetPage: 6,
+      targetLanguage: 'en',
+      renderedPayloadJs: mangaFireRenderedChaptersJs,
+    );
+    final dir = await Directory.systemTemp.createTemp('mf_p6_async_next');
+    final scriptFile = File('${dir.path}/script.js');
+    await scriptFile.writeAsString(script);
+    final runnerFile = File('${dir.path}/run.js');
+    await runnerFile.writeAsString(r'''
+const fs = require('fs');
+const vm = require('vm');
+const script = fs.readFileSync(process.argv[2], 'utf8');
+let tick = 0;
+let currentPage = 5;
+let arrowClicked = false;
+let capturedPayload = null;
+const intervals = [];
+const langBtn = {
+  closest: () => null,
+  getAttribute: (k) => (k === 'aria-label' ? 'Language: English' : 'false'),
+  click: () => {},
+};
+const sandbox = {
+  URL,
+  console,
+  location: { origin: 'https://mangafire.to', pathname: '/title/dkw' },
+  document: {
+    querySelector: (s) => {
+      if (s === 'button[aria-label^="Language:"]') return langBtn;
+      if (s === '.chapters__list') {
+        return {
+          querySelectorAll: (sel) =>
+            sel === 'a.chapter__num[href]'
+              ? [{
+                  href: 'https://mangafire.to/title/dkw/chapter/ch_p' + currentPage,
+                  querySelector: (qs) => {
+                    if (qs === '.chapter__label') return { textContent: 'Chapter ' + (100 - currentPage) };
+                    if (qs === '.chapter__name') return { textContent: 'Ch' };
+                    if (qs === 'img.flag') return { getAttribute: () => '/flags/gb.png' };
+                    return null;
+                  },
+                }]
+              : [],
+        };
+      }
+      if (s === '.chapters .pagination__page.control--primary') {
+        return { textContent: String(currentPage) };
+      }
+      if (s.includes('button[aria-label="Next page"]')) {
+        return {
+          disabled: arrowClicked && currentPage < 6,
+          click: () => { arrowClicked = true; },
+        };
+      }
+      if (s.includes('a.chapter__num[href]')) {
+        return { href: 'https://mangafire.to/title/dkw/chapter/ch_p' + currentPage };
+      }
+      return null;
+    },
+    querySelectorAll: (s) => {
+      if (s.includes('button.pagination__page')) {
+        const pages = currentPage < 6 ? [1, 2, 3, 4, 5] : [2, 3, 4, 5, 6];
+        // Temporarily drop active marker while arrow transition is in flight (ticks 2..25).
+        const hideActive = arrowClicked && currentPage < 6 && tick >= 2 && tick <= 25;
+        return pages.map((n) => ({
+          textContent: String(n),
+          disabled: false,
+          classList: { contains: (c) => c === 'control--primary' && !hideActive && n === currentPage },
+          click: () => {},
+        }));
+      }
+      return [];
+    },
+  },
+  setInterval: (fn) => { intervals.push(fn); return intervals.length; },
+  clearInterval: () => {},
+  XMLHttpRequest: function () {},
+  window: {
+    location: { origin: 'https://mangafire.to', pathname: '/title/dkw' },
+    XMLHttpRequest: function () {},
+    fetch: () => Promise.reject(new Error('offline')),
+    passPayload: (raw) => { capturedPayload = JSON.parse(raw); },
+  },
+};
+sandbox.window.XMLHttpRequest.prototype = { open: () => {}, send: () => {} };
+vm.createContext(sandbox);
+vm.runInContext(script, sandbox);
+for (tick = 0; tick < 30 && !capturedPayload; tick++) {
+  if (tick === 26) currentPage = 6;
+  if (tick >= 26) vm.runInContext(script, sandbox);
+  intervals.forEach((fn) => fn());
+}
+console.log(JSON.stringify({ arrowClicked, currentPage, payload: capturedPayload }));
+''');
+    try {
+      final result = await Process.run('node', [
+        runnerFile.path,
+        scriptFile.path,
+      ]);
+      expect(result.exitCode, 0, reason: 'node failed: ${result.stderr}');
+      final out = jsonDecode(result.stdout as String) as Map<String, dynamic>;
+      expect(out['arrowClicked'], isTrue);
+      expect(out['currentPage'], 6);
+      final data =
+          (out['payload'] as Map<String, dynamic>)['data'] as List<dynamic>;
+      expect((data.single as Map<String, dynamic>)['id'], 'ch_p6');
+    } finally {
+      await dir.delete(recursive: true);
+    }
+  });
+
+  test('requesting page 7 of a 6-page list emits empty after arrow advances to page 6', () async {
+    final script = buildApiCaptureScript(
+      payloadKey: '__mfPage7BeyondLast',
+      passPayloadName: 'passPayload',
+      captureTestJs: 'parsed && Array.isArray(parsed.data) && (parsed.data.length === 0 || typeof parsed.data[0].number === "number")',
+      apiPathMarker: '/chapters',
+      targetPage: 7,
+      targetLanguage: 'en',
+      renderedPayloadJs: mangaFireRenderedChaptersJs,
+    );
+    final dir = await Directory.systemTemp.createTemp('mf_p7_beyond_last');
+    final scriptFile = File('${dir.path}/script.js');
+    await scriptFile.writeAsString(script);
+    final runnerFile = File('${dir.path}/run.js');
+    await runnerFile.writeAsString(r'''
+const fs = require('fs');
+const vm = require('vm');
+const script = fs.readFileSync(process.argv[2], 'utf8');
+let tick = 0;
+let currentPage = 5;
+let capturedPayload = null;
+const intervals = [];
+const langBtn = {
+  closest: () => null,
+  getAttribute: (k) => (k === 'aria-label' ? 'Language: English' : 'false'),
+  click: () => {},
+};
+const sandbox = {
+  URL,
+  console,
+  location: { origin: 'https://mangafire.to', pathname: '/title/dkw' },
+  document: {
+    querySelector: (s) => {
+      if (s === 'button[aria-label^="Language:"]') return langBtn;
+      if (s === '.chapters .pagination__page.control--primary') {
+        return { textContent: String(currentPage) };
+      }
+      if (s.includes('button[aria-label="Next page"]')) {
+        return {
+          disabled: currentPage >= 6,
+          click: () => { if (currentPage < 6) currentPage++; },
+        };
+      }
+      if (s.includes('a.chapter__num[href]')) {
+        return { href: 'https://mangafire.to/title/dkw/chapter/ch_p' + currentPage };
+      }
+      return null;
+    },
+    querySelectorAll: (s) => {
+      if (s.includes('button.pagination__page')) {
+        const pages = currentPage < 6 ? [1, 2, 3, 4, 5] : [2, 3, 4, 5, 6];
+        return pages.map((n) => ({
+          textContent: String(n),
+          disabled: false,
+          classList: { contains: (c) => c === 'control--primary' && n === currentPage },
+          click: () => {},
+        }));
+      }
+      return [];
+    },
+  },
+  setInterval: (fn) => { intervals.push(fn); return intervals.length; },
+  clearInterval: () => {},
+  XMLHttpRequest: function () {},
+  window: {
+    location: { origin: 'https://mangafire.to', pathname: '/title/dkw' },
+    XMLHttpRequest: function () {},
+    fetch: () => Promise.reject(new Error('offline')),
+    passPayload: (raw) => { capturedPayload = JSON.parse(raw); },
+  },
+};
+sandbox.window.XMLHttpRequest.prototype = { open: () => {}, send: () => {} };
+vm.createContext(sandbox);
+vm.runInContext(script, sandbox);
+for (tick = 0; tick < 30 && !capturedPayload; tick++) {
+  intervals.forEach((fn) => fn());
+}
+console.log(JSON.stringify({ currentPage, payload: capturedPayload }));
+''');
+    try {
+      final result = await Process.run('node', [
+        runnerFile.path,
+        scriptFile.path,
+      ]);
+      expect(result.exitCode, 0, reason: 'node failed: ${result.stderr}');
+      final out = jsonDecode(result.stdout as String) as Map<String, dynamic>;
+      expect(out['currentPage'], 6);
+      final payload = out['payload'] as Map<String, dynamic>?;
+      expect(payload, isNotNull);
+      expect(payload!['data'], isEmpty);
+    } finally {
+      await dir.delete(recursive: true);
+    }
+  });
 }

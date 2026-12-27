@@ -219,7 +219,17 @@ const mangaFireRenderedChaptersJs = r'''
             const name = link.querySelector('.chapter__name')?.textContent?.trim() || '';
             return [{id: parts[4], number, language, name}];
         });
-        if (data.length) capture({data});
+        const preIds = (typeof payloadKey === 'string' && typeof window !== 'undefined')
+            ? window['__mfPreSwitchIds_' + payloadKey]
+            : null;
+        const preIdSet = Array.isArray(preIds) && preIds.length ? new Set(preIds) : null;
+        const isStaleSnapshot = Boolean(preIdSet && data.some(item => preIdSet.has(item.id)));
+        const hasMismatchedLang =
+            typeof targetLanguage === 'string' &&
+            targetLanguage &&
+            targetLanguage !== 'all' &&
+            data.some(item => item.language && item.language !== targetLanguage);
+        if (data.length && !hasMismatchedLang && !isStaleSnapshot) capture({data});
     }
 })();
 ''';
@@ -265,7 +275,17 @@ const mangaFireRenderedVolumesJs = r'''
             const language = flag ? (languages[flag] || flag) : null;
             return [{id: parts[4], number, language, name: ''}];
         });
-        if (data.length) capture({data});
+        const preIds = (typeof payloadKey === 'string' && typeof window !== 'undefined')
+            ? window['__mfPreSwitchIds_' + payloadKey]
+            : null;
+        const preIdSet = Array.isArray(preIds) && preIds.length ? new Set(preIds) : null;
+        const isStaleSnapshot = Boolean(preIdSet && data.some(item => preIdSet.has(item.id)));
+        const hasMismatchedLang =
+            typeof targetLanguage === 'string' &&
+            targetLanguage &&
+            targetLanguage !== 'all' &&
+            data.some(item => item.language && item.language !== targetLanguage);
+        if (data.length && !hasMismatchedLang && !isStaleSnapshot) capture({data});
     }
 })();
 ''';

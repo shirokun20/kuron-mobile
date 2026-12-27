@@ -448,7 +448,8 @@ class DetailCubit extends BaseCubit<DetailState> {
         .where((chapter) => existingIds.add(chapter.id))
         .toList(growable: false);
     final isFullyLoaded = isPageSource
-        ? (next.isEmpty || (isMangaFireV2Api() && nextChapters.isEmpty))
+        ? (next.isEmpty ||
+              (isMangaFireV2Api() && requestPage > 1 && nextChapters.isEmpty))
         : next.length < limit;
     // Completion is committed by the caller after it checks mounted/active
     // state and merges the rows, so dismissing mid-fetch never hides Load more.
