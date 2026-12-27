@@ -156,6 +156,10 @@ void main() {
       expect(out['captured'], isTrue);
       expect(out['activeTab'], 'Volumes');
       expect(out['selectedLanguageLabel'], 'Spanish (LATAM)');
+      expect(out['optionClickCalls'], 0);
+      expect(out['mousedownEvents'], [
+        {'text': 'Spanish (LATAM)', 'bubbles': true, 'cancelable': true},
+      ]);
       final data =
           (out['payload'] as Map<String, dynamic>)['data'] as List<dynamic>;
       final first = data.single as Map<String, dynamic>;
@@ -361,17 +365,21 @@ const options = [
   {
     textContent: 'Spanish (LATAM)',
     querySelector: () => null,
-    click: () => clicked.push('latam'),
+    dispatchEvent: (e) => { if (e && e.type === 'mousedown') clicked.push('latam'); },
   },
   {
     textContent: 'Spanish',
     querySelector: () => null,
-    click: () => clicked.push('es'),
+    dispatchEvent: (e) => { if (e && e.type === 'mousedown') clicked.push('es'); },
   },
 ];
 const sandbox = {
   URL,
   console,
+  MouseEvent: function (type, init) {
+    this.type = type;
+    Object.assign(this, init);
+  },
   location: { origin: 'https://mangafire.to' },
   document: {
     querySelector: (s) => {
@@ -522,14 +530,18 @@ const langBtn = {
   getAttribute: (k) => (k === 'aria-label' ? 'Language: ' + selected : String(expanded)),
   click: () => { expanded = true; },
 };
-const makeOpt = (text, src, onClick) => ({
+const makeOpt = (text, src, onMouseDown) => ({
   textContent: text,
   querySelector: (s) => (s === 'img.flag' ? { getAttribute: () => src } : null),
-  click: onClick,
+  dispatchEvent: (e) => { if (e && e.type === 'mousedown') onMouseDown(); },
 });
 const sandbox = {
   URL,
   console,
+  MouseEvent: function (type, init) {
+    this.type = type;
+    Object.assign(this, init);
+  },
   location: { origin: 'https://mangafire.to' },
   document: {
     querySelector: (s) => (s === 'button[aria-label^="Language:"]' ? langBtn : null),
@@ -696,14 +708,18 @@ const langBtn = {
   getAttribute: (k) => (k === 'aria-label' ? 'Language: ' + selected : 'true'),
   click: () => {},
 };
-const makeOpt = (text, src, onClick) => ({
+const makeOpt = (text, src, onMouseDown) => ({
   textContent: text,
   querySelector: (s) => (s === 'img.flag' ? { getAttribute: () => src } : null),
-  click: onClick,
+  dispatchEvent: (e) => { if (e && e.type === 'mousedown') onMouseDown(); },
 });
 const sandbox = {
   URL,
   console,
+  MouseEvent: function (type, init) {
+    this.type = type;
+    Object.assign(this, init);
+  },
   location: { origin: 'https://mangafire.to' },
   document: {
     querySelector: (s) => (s === 'button[aria-label^="Language:"]' ? langBtn : null),
@@ -826,6 +842,74 @@ console.log(JSON.stringify({ captured, rejected, cleared, ticks }));
       expect(out['rejected'], contains('es-la'));
       expect(out['cleared'], greaterThan(0));
       expect(out['ticks'], lessThanOrEqualTo(80));
+    } finally {
+      await dir.delete(recursive: true);
+    }
+  });
+
+  test('404 Title not found page rejects with Title not found instead of missing language', () async {
+    final script = buildApiCaptureScript(
+      payloadKey: '__mfTitleNotFoundPayload',
+      passPayloadName: 'passPayload',
+      rejectName: 'rejectPayload',
+      captureTestJs:
+          'parsed && Array.isArray(parsed.data) && parsed.data.length > 0',
+      apiPathMarker: '/chapters',
+      targetPage: 1,
+      targetLanguage: 'en',
+    );
+    final dir = await Directory.systemTemp.createTemp('mf_title_not_found');
+    final scriptFile = File('${dir.path}/script.js');
+    await scriptFile.writeAsString(script);
+    final runnerFile = File('${dir.path}/run.js');
+    await runnerFile.writeAsString(r'''
+const fs = require('fs');
+const vm = require('vm');
+const script = fs.readFileSync(process.argv[2], 'utf8');
+let captured = false;
+let rejected = null;
+let cleared = 0;
+const intervals = [];
+const sandbox = {
+  URL,
+  console,
+  location: { origin: 'https://mangafire.to' },
+  document: {
+    querySelector: (s) => (s === 'h1' ? { textContent: '  Title Not Found  ' } : null),
+    querySelectorAll: () => [],
+  },
+  setInterval: (fn) => { intervals.push(fn); return intervals.length; },
+  clearInterval: () => { cleared++; },
+  XMLHttpRequest: function () {},
+  window: {
+    location: { origin: 'https://mangafire.to' },
+    XMLHttpRequest: function () {},
+    fetch: () => Promise.reject(new Error('offline')),
+    passPayload: () => { captured = true; },
+    rejectPayload: (e) => { rejected = String(e && e.message || e); },
+  },
+};
+sandbox.window.XMLHttpRequest.prototype = { open: () => {}, send: () => {} };
+vm.createContext(sandbox);
+vm.runInContext(script, sandbox);
+let ticks = 0;
+for (; ticks < 10 && !captured && !rejected; ticks++) {
+  intervals.forEach((fn) => fn());
+}
+console.log(JSON.stringify({ captured, rejected, cleared, ticks }));
+''');
+    try {
+      final result = await Process.run('node', [
+        runnerFile.path,
+        scriptFile.path,
+      ]);
+      expect(result.exitCode, 0, reason: 'node failed: ${result.stderr}');
+      final out = jsonDecode(result.stdout as String) as Map<String, dynamic>;
+      expect(out['captured'], isFalse);
+      expect(out['rejected'], 'Title not found');
+      expect(out['rejected'], isNot(contains('Language option not available')));
+      expect(out['cleared'], greaterThan(0));
+      expect(out['ticks'], 1);
     } finally {
       await dir.delete(recursive: true);
     }

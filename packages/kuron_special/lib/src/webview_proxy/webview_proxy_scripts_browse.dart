@@ -357,6 +357,9 @@ String buildApiCaptureScript({
   final rejectMissingLangJs = rejectName != null
       ? "if (typeof window.$rejectName === 'function') window.$rejectName(new Error('Language option not available: ' + targetLanguage));"
       : '';
+  final rejectTitleNotFoundJs = rejectName != null
+      ? "if (typeof window.$rejectName === 'function') window.$rejectName(new Error('Title not found'));"
+      : '';
   final isVolumesMarker = apiPathMarker.contains('volumes');
   final needsTimer =
       targetPageNum > 1 || isVolumesMarker || targetLang.isNotEmpty;
@@ -396,6 +399,12 @@ String buildApiCaptureScript({
             if (targetLanguage && targetLanguage !== 'all') {
                 const langBtn = document.querySelector('button[aria-label^="Language:"]');
                 if (!langBtn) {
+                    const h1Text = (document.querySelector('h1')?.textContent || '').trim().toLowerCase();
+                    if (h1Text === 'title not found') {
+                        clearInterval(pageTimer);
+                        $rejectTitleNotFoundJs
+                        return;
+                    }
                     langBtnMissingAttempts++;
                     if (langBtnMissingAttempts >= 80) {
                         clearInterval(pageTimer);
@@ -430,7 +439,7 @@ String buildApiCaptureScript({
                     }
                     const dropdownRoot = langBtn.closest('.dropdown');
                     const options = Array.from(document.querySelectorAll(
-                        '[role="listbox"] [role="option"], [role="listbox"] button, [role="listbox"] li, .dropdown__menu button, .dropdown__menu a, .dropdown__menu li, .dropdown__item'
+                        '[role="listbox"] [role="option"], [role="listbox"] button, [role="listbox"] li, .dropdown__menu button, .dropdown__menu a, .dropdown__menu li, .dropdown__item, .dropdown__option'
                     )).concat(
                         dropdownRoot
                             ? Array.from(dropdownRoot.querySelectorAll('button:not(.dropdown__toggle), a, li, [role="option"]'))
@@ -446,7 +455,7 @@ String buildApiCaptureScript({
                         });
                         if (match) {
                             langClicked = true;
-                            match.click();
+                            match.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, cancelable: true }));
                             return;
                         }
                         langOptionsSeenAttempts++;

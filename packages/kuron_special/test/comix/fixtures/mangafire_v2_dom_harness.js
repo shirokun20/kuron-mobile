@@ -28,6 +28,12 @@ function makeElement(opts = {}) {
     click: () => {
       if (typeof opts.onClick === 'function') opts.onClick();
     },
+    dispatchEvent: (event) => {
+      if (event && event.type === 'mousedown' && typeof opts.onMouseDown === 'function') {
+        opts.onMouseDown(event);
+      }
+      return true;
+    },
   };
 }
 
@@ -35,6 +41,8 @@ let captured = false;
 let capturedPayload = null;
 let volumeTabClicks = 0;
 let nextPageClicks = 0;
+let optionClickCalls = 0;
+const mousedownEvents = [];
 let currentPage = 1;
 let activeTab = 'Chapters';
 let currentTick = 0;
@@ -322,24 +330,40 @@ function buildScenarioDom() {
         ? [
             makeElement({
               textContent: 'English',
-              attrs: { role: 'option' },
+              classes: ['dropdown__option'],
               qs: (s) =>
                 s === 'img.flag'
                   ? makeElement({ attrs: { src: 'https://flagcdn.com/w40/gb.png' } })
                   : null,
               onClick: () => {
+                optionClickCalls++;
+              },
+              onMouseDown: (e) => {
+                mousedownEvents.push({
+                  text: 'English',
+                  bubbles: e.bubbles,
+                  cancelable: e.cancelable,
+                });
                 selectedLanguageLabel = 'English';
                 langDropdownOpen = false;
               },
             }),
             makeElement({
               textContent: 'Spanish (LATAM)',
-              attrs: { role: 'option' },
+              classes: ['dropdown__option'],
               qs: (s) =>
                 s === 'img.flag'
                   ? makeElement({ attrs: { src: 'https://flagcdn.com/w40/mx.png' } })
                   : null,
               onClick: () => {
+                optionClickCalls++;
+              },
+              onMouseDown: (e) => {
+                mousedownEvents.push({
+                  text: 'Spanish (LATAM)',
+                  bubbles: e.bubbles,
+                  cancelable: e.cancelable,
+                });
                 selectedLanguageLabel = 'Spanish (LATAM)';
                 langDropdownOpen = false;
               },
@@ -369,7 +393,7 @@ function buildScenarioDom() {
       },
       querySelectorAll: (sel) => {
         if (sel === '.section-tabs__item') return tabs();
-        if (sel.includes('[role="listbox"] [role="option"]')) return langOptions();
+        if (sel.includes('.dropdown__option')) return langOptions();
         if (sel.includes('volume-card')) return volumeCards();
         return [];
       },
@@ -456,6 +480,10 @@ const sandbox = {
   document: dom,
   location: dom.location,
   XMLHttpRequest: windowObj.XMLHttpRequest,
+  MouseEvent: function (type, init) {
+    this.type = type;
+    Object.assign(this, init);
+  },
   URL,
   setInterval: (fn, ms) => {
     const id = intervals.length + 1;
@@ -485,6 +513,8 @@ console.log(
     payload: capturedPayload,
     volumeTabClicks,
     nextPageClicks,
+    optionClickCalls,
+    mousedownEvents,
     currentPage,
     activeTab,
     selectedLanguageLabel,
