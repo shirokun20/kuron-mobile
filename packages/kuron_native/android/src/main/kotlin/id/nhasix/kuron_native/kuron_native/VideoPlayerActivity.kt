@@ -95,6 +95,10 @@ import java.util.concurrent.TimeUnit
 class VideoPlayerActivity : AppCompatActivity() {
 
     companion object {
+        /** Dedicated diagnostic-lane caps (see counter fields). */
+        const val MAX_CONSOLE_DIAGNOSTICS = 12
+        const val MAX_SUBFRAME_DIAGNOSTICS = 12
+
         const val EXTRA_URL = "extra_url"
         const val EXTRA_REFERER = "extra_referer"
         const val EXTRA_TITLE = "extra_title"
@@ -2637,6 +2641,49 @@ class VideoPlayerActivity : AppCompatActivity() {
     private var diagnosticSessionToken: Long = -1L
 
     /**
+     * Dedicated per-Activity caps for the high-volume diagnostic
+     * lanes (console text, subframe/subresource errors) so a storm
+     * on those lanes cannot exhaust the shared 48-event session
+     * budget ahead of launch/navigation/main-frame errors. Counters
+     * live on the instance (= one diagnostic session) and only
+     * advance while collection is active for this session.
+     */
+    private val consoleDiagnosticCount =
+        java.util.concurrent.atomic.AtomicInteger(0)
+    private val subframeDiagnosticCount =
+        java.util.concurrent.atomic.AtomicInteger(0)
+    private val consoleSeenKeys = mutableSetOf<String>()
+    private val subframeSeenKeys = mutableSetOf<String>()
+
+    /**
+     * Counted admission for the high-volume diagnostic lanes: the
+     * opt-in gate and local dedupe run BEFORE the cap counter
+     * advances, so disabled collection and repeat storms never
+     * consume cap slots (Codex round 2). The seen-set is only a
+     * dedupe optimization — the counter is the hard bound; clearing
+     * it at capacity cannot emit more than [cap] events.
+     */
+    private fun tryAdmitCountedDiagnostic(
+        seen: MutableSet<String>,
+        counter: java.util.concurrent.atomic.AtomicInteger,
+        cap: Int,
+        key: String,
+    ): Boolean {
+        if (!VideoDiagnosticDispatcher.isCollectionActiveFor(
+                diagnosticOwnerId, diagnosticSessionToken,
+            )
+        ) {
+            return false
+        }
+        synchronized(seen) {
+            if (key in seen) return false
+            if (seen.size >= 64) seen.clear()
+            seen.add(key)
+        }
+        return counter.incrementAndGet() <= cap
+    }
+
+    /**
      * Launching engine owner id from the intent (value only), or null
      * when missing/unknown — null fails closed everywhere (collection,
      * ad counting, and delivery all reject).
@@ -3902,23 +3949,67 @@ class VideoPlayerActivity : AppCompatActivity() {
                         error?.description ?: "Failed to load web page",
                         Toast.LENGTH_SHORT,
                     ).show()
+                } else {
+                    // Subframe/subresource failure (e.g. the nhplayer
+                    // iframe document under a wrapper shell): typed
+                    // fields only, observation only — never toasts,
+                    // never alters loading. Dedupe per host+code AND a
+                    // dedicated cap so subresource storms cannot eat
+                    // the shared 48-event session budget.
+                    val host = VideoDiagnosticSanitizer.hostOf(request?.url?.toString())
+                    val code = error?.errorCode ?: 0
+                    if (!tryAdmitCountedDiagnostic(
+                            subframeSeenKeys,
+                            subframeDiagnosticCount,
+                            MAX_SUBFRAME_DIAGNOSTICS,
+                            "$code|$host",
+                        )
+                    ) {
+                        return
+                    }
+                    emitDiagnostic("subframe-error", "$code|$host") {
+                        mapOf<String, Any?>(
+                            "errorCode" to code,
+                            "host" to host,
+                        )
+                    }
                 }
             }
 
             // Item #227 — main-frame HTTP errors only, so favicon/subresource
             // 404s cannot spam the bounded log. Observation only.
+            // Subframe HTTP errors (the nhplayer iframe document itself)
+            // get their own deduped event so a wrapper shell that
+            // finished cleanly while its iframe 403'd is still visible.
             override fun onReceivedHttpError(
                 view: WebView?,
                 request: WebResourceRequest?,
                 errorResponse: WebResourceResponse?,
             ) {
                 super.onReceivedHttpError(view, request, errorResponse)
+                val status = errorResponse?.statusCode ?: 0
                 if (request?.isForMainFrame == true) {
-                    val status = errorResponse?.statusCode ?: 0
                     emitDiagnostic("http-error") {
                         mapOf<String, Any?>(
                             "statusCode" to status,
                             "host" to VideoDiagnosticSanitizer.hostOf(request.url?.toString()),
+                        )
+                    }
+                } else {
+                    val host = VideoDiagnosticSanitizer.hostOf(request?.url?.toString())
+                    if (!tryAdmitCountedDiagnostic(
+                            subframeSeenKeys,
+                            subframeDiagnosticCount,
+                            MAX_SUBFRAME_DIAGNOSTICS,
+                            "$status|$host",
+                        )
+                    ) {
+                        return
+                    }
+                    emitDiagnostic("subframe-http-error", "$status|$host") {
+                        mapOf<String, Any?>(
+                            "statusCode" to status,
+                            "host" to host,
                         )
                     }
                 }
@@ -4060,6 +4151,73 @@ class VideoPlayerActivity : AppCompatActivity() {
             }
         }
         wv.webChromeClient = object : WebChromeClient() {
+            // Structured-only page-console diagnostics: ERROR/WARNING
+            // only, gated BEFORE the message text is read, and the
+            // payload never carries free text at all — only level,
+            // strict source host, line, and allow-listed classifiers
+            // (JS error class / net-error code / HTTP status) derived
+            // from the text inside the gate-checked lambda. Returning
+            // true also keeps Chromium's own logcat copy of the raw
+            // message out of the device log. Observation only.
+            override fun onConsoleMessage(
+                consoleMessage: android.webkit.ConsoleMessage?,
+            ): Boolean {
+                val level = consoleMessage?.messageLevel()
+                if (level != android.webkit.ConsoleMessage.MessageLevel.ERROR &&
+                    level != android.webkit.ConsoleMessage.MessageLevel.WARNING
+                ) {
+                    return true
+                }
+                if (consoleMessage == null ||
+                    !VideoDiagnosticDispatcher.isCollectionActiveFor(
+                        diagnosticOwnerId, diagnosticSessionToken,
+                    )
+                ) {
+                    return true
+                }
+                val classifiers = VideoDiagnosticSanitizer.consoleClassifiersOf(
+                    consoleMessage.message(),
+                )
+                val levelLabel = if (
+                    level == android.webkit.ConsoleMessage.MessageLevel.ERROR
+                ) {
+                    "error"
+                } else {
+                    "warning"
+                }
+                val sourceHost = VideoDiagnosticSanitizer.hostOf(
+                    consoleMessage.sourceId(),
+                )
+                val line = consoleMessage.lineNumber().coerceAtLeast(0)
+                // Dedicated cap, counted only after gate+dedupe:
+                // console storms must not starve the shared session
+                // budget (launch/nav/errors come first).
+                val dedupeKey =
+                    "$sourceHost|$levelLabel|${classifiers.errorClass}|" +
+                        "${classifiers.netError}|${classifiers.httpStatus}"
+                if (!tryAdmitCountedDiagnostic(
+                        consoleSeenKeys,
+                        consoleDiagnosticCount,
+                        MAX_CONSOLE_DIAGNOSTICS,
+                        dedupeKey,
+                    )
+                ) {
+                    return true
+                }
+                emitDiagnostic("console-message", dedupeKey) {
+                    mapOf<String, Any?>(
+                        "level" to levelLabel,
+                        "sourceHost" to sourceHost,
+                        "line" to line,
+                        "errorClass" to classifiers.errorClass,
+                        "netError" to classifiers.netError,
+                        "httpStatus" to classifiers.httpStatus,
+                        "sourceId" to (VideoDiagnosticSanitizer.tokenOf(playlistSourceId) ?: "video"),
+                    )
+                }
+                return true
+            }
+
             // Popunders blocked: with no window to attach, `window.open`
             // returns null and its fallback `location.href` overwrite is
             // caught by the main-frame allow-list above.

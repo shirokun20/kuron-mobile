@@ -14,9 +14,12 @@ import 'package:nhasixapp/domain/value_objects/source_video_layout.dart';
 import 'package:nhasixapp/l10n/app_localizations.dart';
 import 'package:nhasixapp/presentation/downloads/state/download_bloc.dart';
 import 'package:nhasixapp/presentation/pages/main/widgets/main_grid_card.dart';
+import 'package:nhasixapp/presentation/widgets/ambient_cover_stage.dart';
 
 class _MockDownloadBloc extends MockBloc<DownloadEvent, DownloadBlocState>
     implements DownloadBloc {}
+
+class _MockSource extends Mock implements ContentSource {}
 
 Content _content({String? coverUrl, List<String> imageUrls = const []}) {
   return Content(
@@ -227,6 +230,45 @@ void main() {
       content: _content().copyWith(language: 'indonesian'),
     );
     expect(find.byKey(const Key('mainGridFooter')), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
+
+  // Mitaku regression pin: a card first built before bypass seeding
+  // froze headerless (same id/url on the fresh emit never re-resolved),
+  // so its cover kept failing 403. Rebuild with identical content
+  // after seeding must deliver the clearance headers to the stage.
+  testWidgets('headers re-resolve on identity-equal rebuild', (tester) async {
+    final source = _MockSource();
+    when(() => source.id).thenReturn('test');
+    when(
+      () => source.getImageDownloadHeaders(
+        imageUrl: any(named: 'imageUrl'),
+        cookies: any(named: 'cookies'),
+      ),
+    ).thenReturn({'Referer': 'https://example.invalid/'});
+    getIt<ContentSourceRegistry>().register(source);
+
+    await pumpCard(tester);
+    var stage = tester.widget<AmbientCoverStage>(
+      find.byType(AmbientCoverStage),
+    );
+    expect(stage.httpHeaders, isNot(contains('Cookie')));
+
+    when(
+      () => source.getImageDownloadHeaders(
+        imageUrl: any(named: 'imageUrl'),
+        cookies: any(named: 'cookies'),
+      ),
+    ).thenReturn({
+      'Referer': 'https://example.invalid/',
+      'Cookie': 'cf_clearance=seeded',
+      'User-Agent': 'WebViewUA',
+    });
+    await pumpCard(tester);
+
+    stage = tester.widget<AmbientCoverStage>(find.byType(AmbientCoverStage));
+    expect(stage.httpHeaders?['Cookie'], contains('cf_clearance=seeded'));
+    expect(stage.httpHeaders?['User-Agent'], 'WebViewUA');
     expect(tester.takeException(), isNull);
   });
 

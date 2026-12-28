@@ -170,6 +170,65 @@ object VideoDiagnosticSanitizer {
     /** Count of sensitive header keys present (values never inspected). */
     fun sensitiveHeaderKeyCount(keys: Collection<String>): Int =
         keys.count { it.trim().lowercase() in SENSITIVE_HEADER_KEYS }
+
+    // Console classification (Item: Anihentai nhplayer diagnostics).
+    // STRUCTURED-ONLY by design (Codex rounds 1-3): page JS text is
+    // attacker-influenced and redaction-by-regex always leaves a
+    // bypass shape (bare `Basic <b64>`, JSON dumps, ...), so NO
+    // free text is ever persisted — only allow-listed classifier
+    // tokens extracted from it: JS error class, Chromium net-error
+    // code, and a 3-digit HTTP status. The raw message never leaves
+    // the caller's gate-checked lambda.
+    private val CONSOLE_ERROR_CLASS = Regex(
+        "\\b(TypeError|ReferenceError|SyntaxError|RangeError|EvalError|URIError|AggregateError)\\b",
+    )
+    private val CONSOLE_NET_ERROR = Regex("\\b(ERR_[A-Z][A-Z0-9_]{2,40})\\b")
+    private val CONSOLE_HTTP_STATUS = Regex("\\b([1-5][0-9]{2})\\b")
+
+    // Fixed Chromium net-error allowlist (Codex round 4): a bare
+    // ERR_ shape is caller-controlled (`ERR_<base64>` smuggles text),
+    // so only these exact codes may persist. Mirrored in Dart.
+    private val CONSOLE_NET_ERRORS = setOf(
+        "ERR_ABORTED", "ERR_ACCESS_DENIED", "ERR_ADDRESS_UNREACHABLE",
+        "ERR_BLOCKED_BY_CLIENT", "ERR_BLOCKED_BY_RESPONSE",
+        "ERR_CACHE_MISS", "ERR_CERT_AUTHORITY_INVALID",
+        "ERR_CERT_COMMON_NAME_INVALID", "ERR_CERT_DATE_INVALID",
+        "ERR_CERT_REVOKED", "ERR_CONNECTION_CLOSED",
+        "ERR_CONNECTION_REFUSED", "ERR_CONNECTION_RESET",
+        "ERR_DISK_FULL", "ERR_EMPTY_RESPONSE", "ERR_FAILED",
+        "ERR_FILE_NOT_FOUND", "ERR_HTTP2_PROTOCOL_ERROR",
+        "ERR_INET_DISCONNECTED", "ERR_INSUFFICIENT_RESOURCES",
+        "ERR_INTERNET_DISCONNECTED", "ERR_INVALID_RESPONSE",
+        "ERR_NAME_NOT_RESOLVED", "ERR_NETWORK_CHANGED",
+        "ERR_PROXY_CONNECTION_FAILED", "ERR_SSL_CLIENT_AUTH_CERT_NEEDED",
+        "ERR_SSL_PROTOCOL_ERROR", "ERR_TIMED_OUT",
+        "ERR_TOO_MANY_REDIRECTS", "ERR_TUNNEL_CONNECTION_FAILED",
+        "ERR_UNEXPECTED_PROXY_AUTH",
+    )
+
+    /** Allow-listed console classifiers; empty = no signal matched. */
+    data class ConsoleClassifiers(
+        val errorClass: String?,
+        val netError: String?,
+        val httpStatus: Int,
+    )
+
+    fun consoleClassifiersOf(raw: String?): ConsoleClassifiers {
+        if (raw.isNullOrBlank()) return ConsoleClassifiers(null, null, 0)
+        val errorClass = CONSOLE_ERROR_CLASS.find(raw)
+            ?.groupValues?.get(1)
+            ?.let { tokenOf(it) }
+        val netError = CONSOLE_NET_ERROR.find(raw)
+            ?.groupValues?.get(1)
+            ?.takeIf { it in CONSOLE_NET_ERRORS }
+            ?.let { tokenOf(it) }
+        val httpStatus = CONSOLE_HTTP_STATUS.find(raw)
+            ?.groupValues?.get(1)
+            ?.toIntOrNull()
+            ?.takeIf { it in 100..599 }
+            ?: 0
+        return ConsoleClassifiers(errorClass, netError, httpStatus)
+    }
 }
 
 /**

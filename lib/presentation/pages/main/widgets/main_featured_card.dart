@@ -87,12 +87,10 @@ class _MainFeaturedCardState extends State<MainFeaturedCard> {
   @override
   void didUpdateWidget(MainFeaturedCard oldWidget) {
     super.didUpdateWidget(oldWidget);
-    if (oldWidget.content.id != widget.content.id ||
-        oldWidget.content.sourceId != widget.content.sourceId ||
-        oldWidget.content.coverUrl != widget.content.coverUrl ||
-        oldWidget.content.imageUrls != widget.content.imageUrls) {
-      _resolveDeps();
-    }
+    // Re-resolve image headers on every update (cheap synchronous
+    // cache read): a card built before bypass seeding froze
+    // headerless on identity-equal emits and kept failing 403.
+    _resolveDeps();
     if (oldWidget.content.id != widget.content.id ||
         oldWidget.content.sourceId != widget.content.sourceId) {
       _resolveFutures();

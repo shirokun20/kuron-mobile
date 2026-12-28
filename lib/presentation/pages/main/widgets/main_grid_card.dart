@@ -97,13 +97,14 @@ class _MainGridCardState extends State<MainGridCard> {
   @override
   void didUpdateWidget(MainGridCard oldWidget) {
     super.didUpdateWidget(oldWidget);
-    if (oldWidget.content.id != widget.content.id ||
-        oldWidget.content.sourceId != widget.content.sourceId ||
-        oldWidget.content.coverUrl != widget.content.coverUrl ||
-        oldWidget.content.imageUrls != widget.content.imageUrls ||
-        oldWidget.contentSourceRegistry != widget.contentSourceRegistry) {
-      _resolveHeaders();
-    }
+    // Header resolution is a cheap synchronous cache read — re-resolve
+    // on EVERY update, not only on identity changes. A card first
+    // built from cached content before bypass seeding completed froze
+    // headerless forever (same id/url on the fresh emit), so its cover
+    // kept failing 403 with the broken-image icon. AmbientCoverStage
+    // already bumps/evicts on header changes, so a newly seeded
+    // cf_clearance/UA now reaches recycled cards on the next rebuild.
+    _resolveHeaders();
     if (oldWidget.content.id != widget.content.id ||
         oldWidget.content.sourceId != widget.content.sourceId ||
         oldWidget.videoLayout != widget.videoLayout) {

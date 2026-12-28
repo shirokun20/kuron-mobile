@@ -42,6 +42,10 @@ class GenericHttpSource implements ContentSource {
   final Logger _logger;
   final BypassCookieProvider? _bypassCookieProvider;
   final BypassUaProvider? _bypassUaProvider;
+  // Hosts already warned about for a bypass-cookie miss in
+  // getImageDownloadHeaders (bounded: cleared when full). Sanitized
+  // diagnostics only — host + presence booleans, never URLs/values.
+  final Set<String> _bypassMissLoggedHosts = <String>{};
   late final GenericAdapter _detailAdapter;
 
   // Cached values from config
@@ -787,8 +791,11 @@ class GenericHttpSource implements ContentSource {
     }
 
     // Cloudflare bypass cookie for generic bypass sources (mangaforfree, beauty, etc.)
+    final imageHost = Uri.tryParse(imageUrl)?.host ?? '';
+    String? resolvedBypassCookie;
     if (_bypassCookieProvider != null) {
       final bypassCookie = _bypassCookieProvider.call(imageUrl);
+      resolvedBypassCookie = bypassCookie;
       if (bypassCookie != null && bypassCookie.isNotEmpty) {
         final existing = headers['Cookie'];
         if (existing == null || existing.isEmpty) {
@@ -796,19 +803,40 @@ class GenericHttpSource implements ContentSource {
         } else if (!existing.contains(bypassCookie.split('=').first)) {
           headers['Cookie'] = '$existing; $bypassCookie';
         }
-        _logger.d('$_id: added bypass Cookie header for $imageUrl');
+        _logger.d('$_id: added bypass Cookie header for host=$imageHost');
       }
     }
     // Bypass UA must WIN over any config/default UA — cf_clearance is
     // UA-bound (clearance + mismatched UA = 403, live-proven on
     // mangaforfree). Only a caller-supplied exact WebView UA could override,
     // and none exists on the image path.
+    String? resolvedBypassUa;
     if (_bypassUaProvider != null) {
       final bypassUa = _bypassUaProvider.call(imageUrl);
+      resolvedBypassUa = bypassUa;
       if (bypassUa != null && bypassUa.isNotEmpty) {
         headers['User-Agent'] = bypassUa;
-        _logger.d('$_id: using bypass User-Agent for $imageUrl');
+        _logger.d('$_id: using bypass User-Agent for host=$imageHost');
       }
+    }
+    // Sanitized miss diagnostic: a bypass-wired source resolving image
+    // headers WITHOUT the clearance cookie is the Mitaku broken-cover
+    // signature (seed never populated / HTML never challenged). Warn
+    // once per host per source instance; host + booleans only.
+    // Bounded without cycling: at capacity, stop warning (never
+    // clear-and-rewarn in a loop).
+    if (_bypassCookieProvider != null &&
+        (resolvedBypassCookie == null || resolvedBypassCookie.isEmpty) &&
+        !headers.containsKey('Cookie') &&
+        imageHost.isNotEmpty &&
+        !_bypassMissLoggedHosts.contains(imageHost) &&
+        _bypassMissLoggedHosts.length < 32) {
+      _bypassMissLoggedHosts.add(imageHost);
+      _logger.w(
+        '$_id: image bypass cookie miss host=$imageHost '
+        'hasBypassUa=${resolvedBypassUa != null && resolvedBypassUa.isNotEmpty} '
+        'headerKeys=${headers.keys.join(',')}',
+      );
     }
 
     if (_id == 'hitomi') {

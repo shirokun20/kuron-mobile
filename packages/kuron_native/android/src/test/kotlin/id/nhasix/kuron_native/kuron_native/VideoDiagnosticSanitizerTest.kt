@@ -110,6 +110,103 @@ class VideoDiagnosticSanitizerTest {
     }
 
     @Test
+    fun consoleClassifiersExtractStatusClassAndNetErrorOnly() {
+        // Structured-only (Codex rounds 1-3): no free text persists —
+        // only allow-listed classifier tokens are ever emitted.
+        var c = VideoDiagnosticSanitizer.consoleClassifiersOf(
+            "Failed to load resource: https://www.nhplayer.com/v/abc123?token=SECRET&sig=xyz (403)",
+        )
+        assertEquals(403, c.httpStatus)
+        assertNull(c.errorClass)
+        assertNull(c.netError)
+        assertFalse(c.toString().contains("SECRET"))
+
+        c = VideoDiagnosticSanitizer.consoleClassifiersOf(
+            "Uncaught TypeError: x is not a function",
+        )
+        assertEquals("typeerror", c.errorClass)
+
+        c = VideoDiagnosticSanitizer.consoleClassifiersOf(
+            "Uncaught ReferenceError: Plyr is not defined",
+        )
+        assertEquals("referenceerror", c.errorClass)
+
+        c = VideoDiagnosticSanitizer.consoleClassifiersOf(
+            "net::ERR_NAME_NOT_RESOLVED",
+        )
+        assertEquals("err_name_not_resolved", c.netError)
+    }
+
+    @Test
+    fun consoleClassifiersNeverEmitCredentialMaterial() {
+        // Bare Basic/Bearer values, cookie strings and JSON dumps
+        // contribute NO persisted field at all.
+        val payloads = listOf(
+            "Request rejected Basic ZGVtbzpsZXRtZWlu",
+            "Authorization: Bearer short-secret failed",
+            "boom cookie: a=1; cf_clearance=TOPSECRET; other=LEAKME end",
+            """{"headers":{"Authorization":"Bearer abc123","Cookie":"cf_clearance=TOPSECRET"}}""",
+            "header Bearer abcdef123456 rejected",
+            "done cookie=cf_clearance=SECRETVALUE session: abc123",
+        )
+        for (payload in payloads) {
+            val c = VideoDiagnosticSanitizer.consoleClassifiersOf(payload)
+            val blob = "${c.errorClass}|${c.netError}|${c.httpStatus}"
+            assertFalse(blob.contains("ZGVtbzpsZXRtZWlu"), payload)
+            assertFalse(blob.contains("short-secret"), payload)
+            assertFalse(blob.contains("TOPSECRET"), payload)
+            assertFalse(blob.contains("LEAKME"), payload)
+            assertFalse(blob.contains("SECRETVALUE"), payload)
+            assertFalse(blob.contains("abcdef123456"), payload)
+        }
+        // The Codex round-3 repro carries no classifier signal at all.
+        val bare = VideoDiagnosticSanitizer.consoleClassifiersOf(
+            "Request rejected Basic ZGVtbzpsZXRtZWlu",
+        )
+        assertEquals(VideoDiagnosticSanitizer.ConsoleClassifiers(null, null, 0), bare)
+    }
+
+    @Test
+    fun consoleClassifiersRejectSyntheticErrTokens() {
+        // Codex round 4: ERR_ shape alone is caller-controlled.
+        val synthetic = VideoDiagnosticSanitizer.consoleClassifiersOf(
+            "Authorization: Bearer ERR_ZGVTDZPSZXRZZWLU",
+        )
+        assertNull(synthetic.netError)
+        assertFalse(synthetic.toString().contains("ZGVTDZP"))
+        // Real codes in the fixed allowlist still pass.
+        assertEquals(
+            "err_connection_reset",
+            VideoDiagnosticSanitizer.consoleClassifiersOf(
+                "net::ERR_CONNECTION_RESET",
+            ).netError,
+        )
+        assertEquals(
+            "err_name_not_resolved",
+            VideoDiagnosticSanitizer.consoleClassifiersOf(
+                "net::ERR_NAME_NOT_RESOLVED",
+            ).netError,
+        )
+    }
+
+    @Test
+    fun consoleClassifiersBlankInputsAreEmpty() {
+        val empty = VideoDiagnosticSanitizer.ConsoleClassifiers(null, null, 0)
+        assertEquals(empty, VideoDiagnosticSanitizer.consoleClassifiersOf(null))
+        assertEquals(empty, VideoDiagnosticSanitizer.consoleClassifiersOf("   "))
+        assertEquals(empty, VideoDiagnosticSanitizer.consoleClassifiersOf("\n\t "))
+        // Out-of-range 3-digit numbers never become an HTTP status.
+        assertEquals(
+            0,
+            VideoDiagnosticSanitizer.consoleClassifiersOf("error 999 and 12").httpStatus,
+        )
+        assertEquals(
+            404,
+            VideoDiagnosticSanitizer.consoleClassifiersOf("GET x 404 (Not Found)").httpStatus,
+        )
+    }
+
+    @Test
     fun sinkGuardDropsStaleCapturesAfterReplaceAndDetach() {
         val guard = VideoDiagnosticSinkGuard<Any>()
         val sinkA = Any()

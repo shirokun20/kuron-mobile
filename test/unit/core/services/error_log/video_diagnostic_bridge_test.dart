@@ -260,6 +260,103 @@ void main() {
       expect(recorded.single['sourceId'], 'somesource');
     });
 
+    test(
+      'console-message records structured classifiers only, no free text',
+      () async {
+        await bridge.handleEvent({
+          'event': 'console-message',
+          'level': 'error',
+          'sourceId': 'anihentai',
+          'sourceHost': 'www.nhplayer.com',
+          'host': 'anihentai.com?token=SECRET',
+          'line': 42,
+          'httpStatus': 403,
+          'errorClass': 'TypeError',
+          'netError': 'ERR_NAME_NOT_RESOLVED',
+          // Attacker-controlled extras a structured payload must
+          // never persist (Codex rounds 1-3):
+          'message': 'Request rejected Basic ZGVtbzpsZXRtZWlu cookie=cf_clearance=TOPSECRET',
+          'url': 'https://www.nhplayer.com/v/x?token=SECRET',
+        });
+        expect(recorded, hasLength(1));
+        final message = recorded.single['message'].toString();
+        expect(message, contains('level=error'));
+        expect(message, contains('sourceHost=www.nhplayer.com'));
+        expect(message, contains('line=42'));
+        expect(message, contains('httpStatus=403'));
+        expect(message, contains('errorClass=typeerror'));
+        expect(message, contains('netError=err_name_not_resolved'));
+        expect(message, isNot(contains('SECRET')));
+        expect(message, isNot(contains('ZGVtbzpsZXRtZWlu')));
+        expect(message, isNot(contains('message=')));
+        expect(recorded.single['sourceId'], 'anihentai');
+        expect(recorded.single['feature'], 'video.webpage.console-message');
+        // Structured dedupe: identical classifiers collapse.
+        await bridge.handleEvent({
+          'event': 'console-message',
+          'level': 'error',
+          'sourceId': 'anihentai',
+          'sourceHost': 'www.nhplayer.com',
+          'line': 7,
+          'httpStatus': 403,
+          'errorClass': 'TypeError',
+          'netError': 'ERR_NAME_NOT_RESOLVED',
+        });
+        expect(recorded, hasLength(1));
+      },
+    );
+
+    test('console-message drops synthetic ERR_ tokens (round 4)', () async {
+      await bridge.handleEvent({
+        'event': 'console-message',
+        'level': 'error',
+        'sourceHost': 'www.nhplayer.com',
+        'line': 1,
+        'netError': 'ERR_ZGVTDZPSZXRZZWLU',
+        'errorClass': 'err_zgvtdzpszxrzzwlu',
+      });
+      expect(recorded, hasLength(1));
+      final message = recorded.single['message'].toString();
+      expect(message, isNot(contains('ZGVTDZP')));
+      expect(message, isNot(contains('zgvtdzp')));
+      expect(message, isNot(contains('netError')));
+      expect(message, isNot(contains('errorClass')));
+    });
+
+    test('console-message drops malformed classifier values', () async {
+      await bridge.handleEvent({
+        'event': 'console-message',
+        'level': 'bogus-level',
+        'sourceHost': 'www.nhplayer.com',
+        'line': -5,
+        'httpStatus': 9999,
+        'errorClass': 'x=SECRET<bad>',
+        'netError': 'bad/token?x=1',
+      });
+      expect(recorded, hasLength(1));
+      final message = recorded.single['message'].toString();
+      expect(message, contains('level=other'));
+      expect(message, isNot(contains('SECRET')));
+      expect(message, isNot(contains('httpStatus')));
+      expect(message, isNot(contains('errorClass')));
+      expect(message, isNot(contains('netError')));
+    });
+
+    test('subframe-http-error records status and mainFrame=false', () async {
+      await bridge.handleEvent({
+        'event': 'subframe-http-error',
+        'statusCode': 403,
+        'host': 'www.nhplayer.com',
+      });
+      expect(recorded, hasLength(1));
+      final message = recorded.single['message'].toString();
+      expect(message, contains('status=403'));
+      expect(message, contains('host=www.nhplayer.com'));
+      expect(message, contains('mainFrame=false'));
+      expect(recorded.single['statusCode'], 403);
+      expect(recorded.single['feature'], 'video.webpage.subframe-http-error');
+    });
+
     test('duplicate events are suppressed within a session', () async {
       final event = {'event': 'page-finished', 'host': 'cdn.example.com'};
       await bridge.handleEvent(event);

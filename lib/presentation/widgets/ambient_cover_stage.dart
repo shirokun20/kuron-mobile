@@ -188,6 +188,9 @@ class _AmbientCoverStageState extends State<AmbientCoverStage> {
       url,
       headers: widget.httpHeaders,
       cache: true,
+      // Suppress the provider's URL-bearing print() on load failure;
+      // the Image errorBuilder surfaces the sanitized fallback.
+      printError: false,
       cacheKey: ProgressiveImageWidget.buildSafeDiskCacheKey(
         url,
         headers: widget.httpHeaders,

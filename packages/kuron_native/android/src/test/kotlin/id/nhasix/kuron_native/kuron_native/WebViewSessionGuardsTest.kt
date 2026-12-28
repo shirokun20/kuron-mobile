@@ -11,6 +11,44 @@ import kotlin.test.assertTrue
 internal class WebViewSessionGuardsTest {
 
     @Test
+    fun `denied navigation before first commit finishes with error`() {
+        // Lagoonscans blank-screen repro: deny fired before any page
+        // finished -> surface recoverable error, do not hang blank.
+        assertTrue(
+            WebViewActivity.shouldFinishOnDeniedNavigation(
+                hasCommittedPage = false,
+                hasFinishedResult = false,
+            ),
+        )
+    }
+
+    @Test
+    fun `denied navigation after commit keeps current page`() {
+        assertFalse(
+            WebViewActivity.shouldFinishOnDeniedNavigation(
+                hasCommittedPage = true,
+                hasFinishedResult = false,
+            ),
+        )
+    }
+
+    @Test
+    fun `denied navigation never finishes twice`() {
+        assertFalse(
+            WebViewActivity.shouldFinishOnDeniedNavigation(
+                hasCommittedPage = false,
+                hasFinishedResult = true,
+            ),
+        )
+        assertFalse(
+            WebViewActivity.shouldFinishOnDeniedNavigation(
+                hasCommittedPage = true,
+                hasFinishedResult = true,
+            ),
+        )
+    }
+
+    @Test
     fun `same host is trusted`() {
         assertTrue(
             WebViewActivity.isTrustedSessionUrl(

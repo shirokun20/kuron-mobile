@@ -325,7 +325,69 @@ class VideoDiagnosticBridge {
     'ssl-error',
     'source-switch',
     'ad-block-summary',
+    'console-message',
+    'subframe-error',
+    'subframe-http-error',
   };
+
+  static const Set<String> consoleLevels = {'error', 'warning'};
+
+  /// Fixed classifier allowlists mirrored from the Kotlin sanitizer
+  /// (Codex round 4): shape-validated tokens are still
+  /// caller-controlled (`ERR_<base64>`), so membership decides.
+  static const Set<String> consoleErrorClasses = {
+    'typeerror',
+    'referenceerror',
+    'syntaxerror',
+    'rangeerror',
+    'evalerror',
+    'urierror',
+    'aggregateerror',
+  };
+
+  static const Set<String> consoleNetErrors = {
+    'err_aborted',
+    'err_access_denied',
+    'err_address_unreachable',
+    'err_blocked_by_client',
+    'err_blocked_by_response',
+    'err_cache_miss',
+    'err_cert_authority_invalid',
+    'err_cert_common_name_invalid',
+    'err_cert_date_invalid',
+    'err_cert_revoked',
+    'err_connection_closed',
+    'err_connection_refused',
+    'err_connection_reset',
+    'err_disk_full',
+    'err_empty_response',
+    'err_failed',
+    'err_file_not_found',
+    'err_http2_protocol_error',
+    'err_inet_disconnected',
+    'err_insufficient_resources',
+    'err_internet_disconnected',
+    'err_invalid_response',
+    'err_name_not_resolved',
+    'err_network_changed',
+    'err_proxy_connection_failed',
+    'err_ssl_client_auth_cert_needed',
+    'err_ssl_protocol_error',
+    'err_timed_out',
+    'err_too_many_redirects',
+    'err_tunnel_connection_failed',
+    'err_unexpected_proxy_auth',
+  };
+
+  static String sanitizeConsoleErrorClass(String? raw) {
+    final value = VideoDiagnosticSanitizer.sanitizeToken(raw);
+    return consoleErrorClasses.contains(value) ? value : '';
+  }
+
+  static String sanitizeConsoleNetError(String? raw) {
+    final value = VideoDiagnosticSanitizer.sanitizeToken(raw);
+    return consoleNetErrors.contains(value) ? value : '';
+  }
 
   static const Set<String> knownReasons = {
     'outside-web-allowed-hosts',
@@ -585,6 +647,50 @@ class VideoDiagnosticBridge {
             'kind=${VideoDiagnosticSanitizer.sanitizeKind(_string(raw['kind']))}',
           );
           _addPart(parts, 'host', host);
+        case 'console-message':
+          // Structured-only (Codex rounds 1-3): no free text field is
+          // read or persisted — only allow-listed classifier tokens
+          // re-validated here — so no console payload shape (bare
+          // Basic credentials, JSON dumps, cookie strings, ...) can
+          // reach ErrorLog.
+          final level = _string(raw['level'])?.toLowerCase();
+          parts.add(
+            'level=${level != null && consoleLevels.contains(level) ? level : 'other'}',
+          );
+          _addPart(
+            parts,
+            'sourceHost',
+            VideoDiagnosticSanitizer.sanitizeConfigHost(
+              _string(raw['sourceHost']),
+            ),
+          );
+          parts.add('line=${_count(raw['line'])}');
+          _addPart(
+            parts,
+            'errorClass',
+            sanitizeConsoleErrorClass(_string(raw['errorClass'])),
+          );
+          _addPart(
+            parts,
+            'netError',
+            sanitizeConsoleNetError(_string(raw['netError'])),
+          );
+          final httpStatus = _int(raw['httpStatus']);
+          if (httpStatus != null && httpStatus >= 100 && httpStatus <= 599) {
+            parts.add('httpStatus=$httpStatus');
+          }
+        case 'subframe-http-error':
+          final status = _int(raw['statusCode']);
+          statusCode = (status != null && status >= 100 && status <= 599)
+              ? status
+              : null;
+          parts.add('status=$status');
+          _addPart(parts, 'host', host);
+          parts.add('mainFrame=false');
+        case 'subframe-error':
+          parts.add('errorCode=${_int(raw['errorCode'])}');
+          _addPart(parts, 'host', host);
+          parts.add('mainFrame=false');
         case 'ad-block-summary':
           parts.add('blockedCount=${_count(raw['blockedCount'])}');
           parts.add('extraAdHostsCount=${_count(raw['extraAdHostsCount'])}');
@@ -889,9 +995,29 @@ class VideoDiagnosticBridge {
             : host;
         return '${knownReasons.contains(reason) ? reason : 'blocked'}|$tail';
       case 'http-error':
+      case 'subframe-http-error':
         return '${_int(raw['statusCode'])}|$host';
       case 'received-error':
+      case 'subframe-error':
         return '${_int(raw['errorCode'])}|$host';
+      case 'console-message':
+        final level = _string(raw['level'])?.toLowerCase();
+        final levelLabel = level != null && consoleLevels.contains(level)
+            ? level
+            : 'other';
+        final sourceHost = VideoDiagnosticSanitizer.sanitizeConfigHost(
+          _string(raw['sourceHost']),
+        );
+        final errorClass = sanitizeConsoleErrorClass(
+          _string(raw['errorClass']),
+        );
+        final netError = sanitizeConsoleNetError(_string(raw['netError']));
+        final httpStatus = _int(raw['httpStatus']);
+        final statusLabel =
+            httpStatus != null && httpStatus >= 100 && httpStatus <= 599
+            ? '$httpStatus'
+            : '';
+        return '$levelLabel|$sourceHost|$errorClass|$netError|$statusLabel';
       case 'ssl-error':
         return '${_int(raw['primaryError'])}|$host';
       case 'source-switch':

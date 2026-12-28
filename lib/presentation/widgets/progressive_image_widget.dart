@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
@@ -14,6 +15,7 @@ import 'package:nhasixapp/core/constants/design_tokens.dart';
 
 import '../../core/constants/text_style_const.dart';
 import '../../l10n/app_localizations.dart';
+import '../../core/services/error_log/error_log.dart';
 import '../../core/services/image_cache_service.dart';
 import '../../core/services/local_image_preloader.dart';
 import '../../core/utils/performance_monitor.dart';
@@ -165,6 +167,38 @@ class ProgressiveImageWidget extends StatefulWidget {
 
 class _ProgressiveImageWidgetState extends State<ProgressiveImageWidget> {
   static final Logger _logger = getIt<Logger>();
+
+  /// Hosts already diagnosed for a network image load failure
+  /// (bounded: cleared when full). Sanitized fields only — host +
+  /// header presence, never the URL/path/query or header values.
+  static final Set<String> _loggedNetworkFailures = <String>{};
+
+  void _noteNetworkImageFailure(String url) {
+    final host = Uri.tryParse(url)?.host ?? '';
+    final headers = widget.httpHeaders;
+    final hasCookie =
+        headers?.keys.any((k) => k.toLowerCase() == 'cookie') ?? false;
+    // Key excludes volatile headerCount (churn would cycle the set);
+    // at capacity, STOP recording (no clear-and-cycle) so these
+    // diagnostics can never evict the bounded ErrorLog FIFO.
+    final key = '$host|$hasCookie';
+    if (_loggedNetworkFailures.contains(key)) return;
+    if (_loggedNetworkFailures.length >= 24) return;
+    _loggedNetworkFailures.add(key);
+    final message =
+        'image load failed host=$host hasCookie=$hasCookie '
+        'headerCount=${headers?.length ?? 0}';
+    _logger.w(message);
+    unawaited(
+      ErrorLog.record(
+        sourceId: 'image',
+        feature: 'image.load-failed',
+        message: message,
+        urlPath: host.isEmpty ? null : host,
+      ),
+    );
+  }
+
   static const int _maxPathCacheSize = 500;
   static const int _maxThumbnailModeCacheSize = 200;
   static final Map<String, String?> _pathCache = {};
@@ -709,11 +743,9 @@ class _ProgressiveImageWidgetState extends State<ProgressiveImageWidget> {
             return widget.placeholder ?? _buildPlaceholder();
           }
           if (snapshot.hasError || snapshot.data == null) {
-            if (kDebugMode) {
-              _logger.e(
-                '❌ Error loading GIF as static image: ${snapshot.error}',
-              );
-            }
+            // Sanitized diagnostic only — never the raw error (its
+            // text carries the full URL).
+            _noteNetworkImageFailure(primaryUrl);
             if (fallbackUrl != null) {
               return _buildNetworkImage(forceUrl: fallbackUrl);
             }
@@ -753,6 +785,9 @@ class _ProgressiveImageWidgetState extends State<ProgressiveImageWidget> {
     Widget imageWidget = ExtendedImage.network(
       primaryUrl,
       cache: true,
+      // The provider prints URL-bearing exceptions by default; our
+      // sanitized _noteNetworkImageFailure is the only diagnostic.
+      printError: false,
       cacheKey: _networkCacheKey(urlToHash: primaryUrl),
       cacheMaxAge: const Duration(days: 14),
       gaplessPlayback: true,
@@ -767,17 +802,12 @@ class _ProgressiveImageWidgetState extends State<ProgressiveImageWidget> {
           case LoadState.loading:
             return widget.placeholder ?? _buildPlaceholder();
           case LoadState.failed:
-            if (kDebugMode) {
-              _logger.w('Network image load failed for $primaryUrl');
-            }
+            _noteNetworkImageFailure(primaryUrl);
 
-            // If primary fails and we have a fallback URL, retry with fallback
+            // If primary fails and we have a fallback URL, retry with
+            // fallback (no URL-bearing log: the sanitized note above
+            // is the only failure diagnostic).
             if (fallbackUrl != null) {
-              if (kDebugMode) {
-                _logger.w(
-                  '🔄 Falling back to secondary network URL: $fallbackUrl',
-                );
-              }
               return _buildNetworkImage(forceUrl: fallbackUrl);
             }
 
@@ -818,19 +848,11 @@ class _ProgressiveImageWidgetState extends State<ProgressiveImageWidget> {
 
         final file = snapshot.data;
         if (snapshot.hasError || file == null) {
-          if (kDebugMode) {
-            _logger.e(
-              'Static network decode fallback failed for $url: ${snapshot.error}',
-            );
-          }
+          // Sanitized diagnostic only — never the raw error or URL.
+          _noteNetworkImageFailure(url);
           return widget.errorWidget ?? _buildErrorWidget();
         }
 
-        if (kDebugMode) {
-          _logger.d(
-            'Using static network decode fallback for $url: ${file.path}',
-          );
-        }
         return _buildImageFile(file.path);
       },
     );
@@ -941,7 +963,9 @@ class _ProgressiveReaderImageWidgetState
       _logger.i(
         '🖼️ READER IMAGE DEBUG: Resolving contentId: ${widget.contentId}, pageNumber: ${widget.pageNumber}',
       );
-      _logger.d('🌐 Network URL: ${widget.networkUrl}');
+      _logger.d(
+        '🌐 Network host: ${Uri.tryParse(widget.networkUrl.split('|').first)?.host ?? ''}',
+      );
     }
 
     // Check for fallback URLs separated by pipe

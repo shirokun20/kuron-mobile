@@ -691,6 +691,7 @@ class WebViewSessionAdapter {
           cancelToken: cancelToken,
         );
       }
+      _logWebViewResultError(result, targetUrl);
       return null;
     } catch (e) {
       if (e is DioException && e.type == DioExceptionType.cancel) rethrow;
@@ -830,6 +831,18 @@ class WebViewSessionAdapter {
           reason: 'webview_dom_user_cancelled',
         );
       }
+      _logWebViewResultError(result, url);
+      // NAVIGATION_DENIED propagates as a typed exception so the
+      // repository records the failure instead of misreporting an
+      // empty chapter. SSL_UNTRUSTED deliberately keeps the legacy
+      // null contract (fail-closed drop; existing tests pin it) —
+      // only the deny-before-commit code changes behavior.
+      if (result?['errorCode'] == 'NAVIGATION_DENIED') {
+        throw DioException(
+          requestOptions: RequestOptions(path: url),
+          error: 'NAVIGATION_DENIED',
+        );
+      }
       return null;
     }
     final usedSslFallback = result['usedSslFallback'] as bool? ?? false;
@@ -853,6 +866,20 @@ class WebViewSessionAdapter {
       return null;
     }
     return result['pageFinishedScriptResult'] as String?;
+  }
+
+  /// Surfaces a fail-closed WebView result error (e.g.
+  /// `NAVIGATION_DENIED` from WebViewActivity) that would otherwise be
+  /// discarded as a bare null. Code + host only — the forwarded
+  /// errorMessage is never logged (defense in depth).
+  void _logWebViewResultError(Map<String, dynamic>? result, String url) {
+    final code = result?['errorCode'];
+    if (code is String && code.isNotEmpty) {
+      _logger.w(
+        'WebView session ended errorCode=$code '
+        'host=${Uri.tryParse(url)?.host ?? ''}',
+      );
+    }
   }
 
   /// Reads the HTML file captured by the WebView. evaluateJavascript returns

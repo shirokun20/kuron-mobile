@@ -112,6 +112,18 @@ class WebViewActivity : AppCompatActivity() {
         const val RESULT_ERROR_CODE = "result_error_code"
         const val RESULT_ERROR_MESSAGE = "result_error_message"
         const val ERROR_SSL_UNTRUSTED = "SSL_UNTRUSTED"
+        const val ERROR_NAVIGATION_DENIED = "NAVIGATION_DENIED"
+
+        // True when a denied main-frame navigation must surface as a
+        // recoverable ERROR result instead of leaving a permanently
+        // blank WebView: nothing has committed yet (no page finished)
+        // and no result was decided. Once a page has committed, a
+        // denied divert keeps the current page (deny in place) — the
+        // user still sees content and can navigate back. Pure; tested.
+        internal fun shouldFinishOnDeniedNavigation(
+            hasCommittedPage: Boolean,
+            hasFinishedResult: Boolean,
+        ): Boolean = !hasCommittedPage && !hasFinishedResult
 
         // Bounds for the Binder-thread capture path (Finding #9): a page
         // that matches many request patterns must not grow memory without
@@ -399,6 +411,9 @@ class WebViewActivity : AppCompatActivity() {
     @Volatile
     private var hasFinishedResult = false
     private var usedSslFallback = false
+    // True after the first main-frame onPageFinished. Gates the
+    // deny-before-commit error finish (shouldFinishOnDeniedNavigation).
+    private var hasCommittedPage = false
     private var pageFinishedScriptResult: String? = null
     private var capturedPageHtmlPath: String? = null
     // Binder-thread capture; capped + synchronized (see collector).
@@ -760,8 +775,33 @@ class WebViewActivity : AppCompatActivity() {
                 startPolling(view)
             }
 
+            // Actual visible-commit signal (Codex round 3): fires only
+            // when a main-frame page actually commits and becomes
+            // visible — unlike onPageStarted (any navigation attempt)
+            // or onPageFinished (also fires for blank/error documents).
+            // Only a trusted-domain (or exact CF challenge host)
+            // commit counts; everything else stays uncommitted so a
+            // denied divert before any visible page still finishes
+            // with the recoverable error result.
+            override fun onPageCommitVisible(view: WebView?, url: String?) {
+                super.onPageCommitVisible(view, url)
+                if (isTrustedSessionUrl(url, sessionTargetHost) ||
+                    isCloudflareChallengeUrl(url)
+                ) {
+                    hasCommittedPage = true
+                }
+                android.util.Log.d(
+                    "KuronNative",
+                    "WV commit-visible host=${VideoDiagnosticSanitizer.hostOf(url)} committed=$hasCommittedPage",
+                )
+            }
+
             override fun onPageFinished(view: WebView?, url: String?) {
                 super.onPageFinished(view, url)
+                android.util.Log.d(
+                    "KuronNative",
+                    "WV page-finished host=${VideoDiagnosticSanitizer.hostOf(url)} committed=$hasCommittedPage",
+                )
                 // SSO Check on Finish
                 if (checkSsoRedirect(url)) return
                 
@@ -814,9 +854,41 @@ class WebViewActivity : AppCompatActivity() {
                 }
             }
 
+            // Sanitized load diagnostics (host + numeric codes only —
+            // never full URLs, descriptions or query data). These were
+            // previously invisible: HTTP/load failures left only a
+            // blank WebView with no trace in any device log.
+            override fun onReceivedHttpError(
+                view: WebView?,
+                request: WebResourceRequest?,
+                errorResponse: WebResourceResponse?,
+            ) {
+                super.onReceivedHttpError(view, request, errorResponse)
+                android.util.Log.w(
+                    "KuronNative",
+                    "WV http-error host=${VideoDiagnosticSanitizer.hostOf(request?.url?.toString())} " +
+                        "status=${errorResponse?.statusCode ?: 0} " +
+                        "mainFrame=${request?.isForMainFrame == true}",
+                )
+            }
+
+            override fun onReceivedError(
+                view: WebView?,
+                request: WebResourceRequest?,
+                error: android.webkit.WebResourceError?,
+            ) {
+                super.onReceivedError(view, request, error)
+                android.util.Log.w(
+                    "KuronNative",
+                    "WV load-error host=${VideoDiagnosticSanitizer.hostOf(request?.url?.toString())} " +
+                        "code=${error?.errorCode ?: 0} " +
+                        "mainFrame=${request?.isForMainFrame == true}",
+                )
+            }
+
             override fun onReceivedSslError(view: WebView?, handler: SslErrorHandler?, error: SslError?) {
                 val primaryError = error?.primaryError ?: "unknown"
-                android.util.Log.w("KuronNative", "SSL error: type=$primaryError url=${error?.url}")
+                android.util.Log.w("KuronNative", "SSL error: type=$primaryError host=${VideoDiagnosticSanitizer.hostOf(error?.url)}")
                 // Fail closed: an untrusted certificate must never be
                 // bypassed. Cancel the load and finish with a recoverable SSL
                 // error so the Dart side surfaces it instead of trusting any
@@ -968,18 +1040,62 @@ class WebViewActivity : AppCompatActivity() {
                     bypassSession,
                 )
                 if (action == BypassNavigationAction.DENY_IN_PLACE) {
+                    val deniedHost = VideoDiagnosticSanitizer.hostOf(url)
                     android.util.Log.w(
                         "KuronNative",
-                        "Denying foreign navigation in WebView session: " +
-                            (request?.url?.host ?: "unknown"),
+                        "WV deny-in-place host=${deniedHost ?: "unknown"} " +
+                            "committed=$hasCommittedPage readerSession=$isReaderSession",
                     )
+                    // Denied before anything committed = permanently
+                    // blank screen (the Lagoonscans report). Surface a
+                    // recoverable error result instead so Dart shows a
+                    // failure, not a dark void. After a commit the
+                    // current page stays put (deny in place).
+                    if (shouldFinishOnDeniedNavigation(
+                            hasCommittedPage,
+                            hasFinishedResult,
+                        )
+                    ) {
+                        finishNavigationDenied(deniedHost)
+                    }
                     return true
                 }
                 return super.shouldOverrideUrlLoading(view, request)
             }
         }
         
+        android.util.Log.i(
+            "KuronNative",
+            "WV load host=${VideoDiagnosticSanitizer.hostOf(url)} " +
+                "readerSession=$isReaderSession",
+        )
         webView.loadUrl(url)
+    }
+
+    /**
+     * Fail-closed error finish for a main-frame navigation denied
+     * before any page committed (see [shouldFinishOnDeniedNavigation]):
+     * mirrors the SSL-error path so Dart surfaces a recoverable error
+     * (errorCode forwarded by the plugin) instead of a blank WebView.
+     * Host-only message — never the denied URL.
+     */
+    private fun finishNavigationDenied(host: String?) {
+        if (hasFinishedResult) return
+        hasFinishedResult = true
+        cancelPolling()
+        captureCollector.finished = true
+        android.util.Log.w(
+            "KuronNative",
+            "WV finish-navigation-denied host=${host ?: "unknown"}",
+        )
+        val resultIntent = Intent()
+        resultIntent.putExtra(RESULT_ERROR_CODE, ERROR_NAVIGATION_DENIED)
+        resultIntent.putExtra(
+            RESULT_ERROR_MESSAGE,
+            "Navigation denied before page load (host=${host ?: "unknown"}).",
+        )
+        setResult(Activity.RESULT_CANCELED, resultIntent)
+        finish()
     }
     
     private fun getDomainFromUrl(url: String): String {
