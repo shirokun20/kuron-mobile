@@ -3,6 +3,7 @@ package id.nhasix.kuron_native.kuron_native
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
+import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
 internal class VideoPlayerEmbedWrapperTest {
@@ -227,6 +228,279 @@ internal class VideoPlayerEmbedWrapperTest {
             VideoPlayerActivity.shouldExposeWebSourcesBridge(
                 "https://example.com/page",
             ),
+        )
+    }
+
+    @Test
+    fun `anihentai episode pages load bridge-free and shim-free`() {
+        // Item 327 Part 2: mode="page" episode URLs (apex/www, the
+        // source's /episodes/{id}/ pattern) get no KuronWebBridge and
+        // no popunder/scanner DOM injection.
+        for (url in listOf(
+            "https://anihentai.com/episodes/ep-1/",
+            "https://anihentai.com/episodes/ep-1",
+            "https://www.anihentai.com/episodes/some-title-42/",
+            "https://anihentai.com:443/episodes/ep-1/",
+            "https://ANIHENTAI.COM/episodes/ep-1/",
+            "https://anihentai.com/episodes/ep-1/?ref=home",
+            "  https://anihentai.com/episodes/ep-1/  ",
+            // Chromium serializes non-ASCII slugs percent-encoded in
+            // callbacks; the encoded form must match identically.
+            "https://anihentai.com/episodes/caf%C3%A9/",
+            // Chromium normalizes dot segments before loading, so the
+            // classifier normalizes identically (round-2 review).
+            "https://anihentai.com/episodes/./ep-1/",
+            "https://anihentai.com/episodes/../episodes/ep-1/",
+            "https://anihentai.com/foo/../episodes/ep-1/",
+            // Encoded dot segments are dot segments to Chromium too.
+            "https://anihentai.com/episodes/%2e/ep-1/",
+            "https://anihentai.com/episodes/%2E%2e/episodes/ep-1/",
+            "https://anihentai.com/episodes/.%2e/episodes/ep-1/",
+        )) {
+            assertTrue(
+                VideoPlayerActivity.isAniHentaiEpisodePageUrl(url),
+                "must recognize $url",
+            )
+            assertTrue(
+                VideoPlayerActivity.isBridgeFreePageUrl(url),
+                "must be bridge-free: $url",
+            )
+            assertFalse(
+                VideoPlayerActivity.shouldExposeWebSourcesBridge(url),
+                "bridge must stay unexposed for $url",
+            )
+            assertFalse(
+                VideoPlayerActivity.shouldInjectDomShims(url),
+                "no DOM shims may inject into $url",
+            )
+        }
+    }
+
+    @Test
+    fun `anihentai lookalikes and other paths stay bridged`() {
+        // Host-boundary hygiene: no substring/suffix matching, https
+        // only, no userinfo, default port only, exactly one plain
+        // segment after /episodes/.
+        for (url in listOf(
+            "http://anihentai.com/episodes/ep-1/",
+            "https://evil-anihentai.com/episodes/ep-1/",
+            "https://anihentai.com.evil.com/episodes/ep-1/",
+            "https://sub.anihentai.com/episodes/ep-1/",
+            "https://anihentai.com@evil.com/episodes/ep-1/",
+            "https://user@anihentai.com/episodes/ep-1/",
+            "https://anihentai.com:8443/episodes/ep-1/",
+            "https://anihentai.com./episodes/ep-1/",
+            "https://anihentai.com/episodes",
+            "https://anihentai.com/episodes/",
+            "https://anihentai.com/episodes//ep-1/",
+            "https://anihentai.com/episodes/ep-1//",
+            "https://anihentai.com/episodes/ep-1/extra/",
+            "https://anihentai.com/episodes/./",
+            "https://anihentai.com/episodes/../",
+            "https://anihentai.com/episodes/../videos/ep-1/",
+            "https://anihentai.com/episodes/ep-1/../",
+            "https://anihentai.com/episodes/.%2e/videos/ep-1/",
+            "https://anihentai.com/episodes/%2e./ep-1/",
+            "https://anihentai.com/episodes/%252e/ep-1/",
+            "https://anihentai.com/episodes/%2e%2e/",
+            "https://anihentai.com/episodes/a%2fb/",
+            "https://anihentai.com/episodes/a%252fb/",
+            "https://anihentai.com/episodes/a%zzb/",
+            "https://anihentai.com/episodes/a%2/",
+            "https://anihentai.com/episodes/%ff/",
+            "https://anihentai.com/episodes/a b/",
+            "https://anihentai.com/videos/ep-1/",
+            "https://anihentai.com/episode/ep-1/",
+            "https://example.com/episodes/ep-1/",
+            "https://player.abyssplayer.com/embed/a",
+        )) {
+            assertFalse(
+                VideoPlayerActivity.isAniHentaiEpisodePageUrl(url),
+                "must not recognize $url",
+            )
+            assertTrue(
+                VideoPlayerActivity.shouldExposeWebSourcesBridge(url),
+                "bridge must stay exposed for $url",
+            )
+            assertTrue(
+                VideoPlayerActivity.shouldInjectDomShims(url),
+                "legacy DOM shims must stay enabled for $url",
+            )
+        }
+        // Nhplayer bridge-free behavior is unchanged.
+        assertTrue(
+            VideoPlayerActivity.isBridgeFreePageUrl(
+                "https://nhplayer.com/v/abc123/",
+            ),
+        )
+        assertFalse(
+            VideoPlayerActivity.isBridgeFreePageUrl(
+                "https://example.com/page",
+            ),
+        )
+        // Unknown page keeps legacy injection.
+        assertTrue(VideoPlayerActivity.shouldInjectDomShims(null))
+    }
+
+    @Test
+    fun `injection gate requires both finished and active pages injectable`() {
+        val episode = "https://anihentai.com/episodes/ep-1/"
+        val normal = "https://example.com/page"
+        val abyss = "https://player.abyssplayer.com/embed/a"
+        // Finish callback for the old page racing a committed episode
+        // document must not inject into the episode page.
+        assertFalse(
+            VideoPlayerActivity.shouldInjectDomShimsFor(normal, episode),
+        )
+        assertFalse(
+            VideoPlayerActivity.shouldInjectDomShimsFor(episode, episode),
+        )
+        assertFalse(
+            VideoPlayerActivity.shouldInjectDomShimsFor(episode, normal),
+        )
+        assertTrue(
+            VideoPlayerActivity.shouldInjectDomShimsFor(normal, normal),
+        )
+        assertTrue(
+            VideoPlayerActivity.shouldInjectDomShimsFor(abyss, abyss),
+        )
+        assertTrue(
+            VideoPlayerActivity.shouldInjectDomShimsFor(null, normal),
+        )
+    }
+
+    @Test
+    fun `webview recreates at anihentai bridge-free boundaries`() {
+        val episode = "https://anihentai.com/episodes/ep-1/"
+        val normal = "https://example.com/page"
+        // Entry into a bridge-free episode page recreates (fresh
+        // history, bridge removed before load).
+        assertTrue(
+            VideoPlayerActivity.shouldRecreateWebViewForLoad(null, episode),
+        )
+        // Exit from a bridge-free episode page to a bridged load also
+        // recreates (Back can never restore the bridge-free page).
+        assertTrue(
+            VideoPlayerActivity.shouldRecreateWebViewForLoad(
+                null, normal, previousBridgeFree = true,
+            ),
+        )
+        assertTrue(
+            VideoPlayerActivity.shouldRecreateWebViewForLoad(
+                null, episode, previousBridgeFree = true,
+            ),
+        )
+        // Normal -> normal still keeps the instance.
+        assertFalse(
+            VideoPlayerActivity.shouldRecreateWebViewForLoad(
+                null, normal, previousBridgeFree = false,
+            ),
+        )
+    }
+
+    @Test
+    fun `omitted config UA resolves to null so captured default UA is kept`() {
+        // Item 327 Part 2 / Item #242 Fix A: with no User-Agent in the
+        // config or entry headers, resolveWebUserAgent returns null and
+        // the caller restores the default UA captured at WebView
+        // creation (pre-existing "; wv" strip at capture aside) — no
+        // fake desktop/Windows UA is ever forced for anihentai.com.
+        assertNull(
+            VideoPlayerActivity.resolveWebUserAgent(
+                emptyMap(), emptyMap(), requiresBypass = false,
+                bypassUserAgent = null,
+            ),
+        )
+        assertNull(
+            VideoPlayerActivity.resolveWebUserAgent(
+                emptyMap(), emptyMap(), requiresBypass = true,
+                bypassUserAgent = null,
+            ),
+        )
+    }
+
+    @Test
+    fun `cross-policy main-frame navigation is blocked at the bridge boundary`() {
+        val episode = "https://anihentai.com/episodes/ep-1/"
+        val episodeWww = "https://www.anihentai.com/episodes/ep-2/"
+        val normal = "https://anihentai.com/videos/ep-1/"
+        val abyss = "https://player.abyssplayer.com/embed/a"
+        // Bridged session reaching a bridge-free page (redirect or
+        // link): blocked before commit so the bridge cannot leak in.
+        assertTrue(
+            VideoPlayerActivity.shouldBlockCrossPolicyNavigation(
+                currentBridgeFree = false,
+                inWrapperSession = false,
+                targetUrl = episode,
+            ),
+        )
+        // Bridge-free episode session reaching a bridged page: blocked
+        // so the scanner-less page cannot silently lose its bridge,
+        // and Back history can only ever hold one policy per session.
+        assertTrue(
+            VideoPlayerActivity.shouldBlockCrossPolicyNavigation(
+                currentBridgeFree = true,
+                inWrapperSession = false,
+                targetUrl = normal,
+            ),
+        )
+        assertTrue(
+            VideoPlayerActivity.shouldBlockCrossPolicyNavigation(
+                currentBridgeFree = true,
+                inWrapperSession = false,
+                targetUrl = abyss,
+            ),
+        )
+        // Same-policy transitions pass (episode -> episode incl. the
+        // apex/www canonical hop; bridged -> bridged incl. abyss).
+        assertFalse(
+            VideoPlayerActivity.shouldBlockCrossPolicyNavigation(
+                currentBridgeFree = true,
+                inWrapperSession = false,
+                targetUrl = episodeWww,
+            ),
+        )
+        assertFalse(
+            VideoPlayerActivity.shouldBlockCrossPolicyNavigation(
+                currentBridgeFree = false,
+                inWrapperSession = false,
+                targetUrl = abyss,
+            ),
+        )
+        // Nhplayer wrapper shell sessions are exempt: the shell base
+        // URL is not bridge-free and its iframe navs are subframes.
+        assertFalse(
+            VideoPlayerActivity.shouldBlockCrossPolicyNavigation(
+                currentBridgeFree = true,
+                inWrapperSession = true,
+                targetUrl = normal,
+            ),
+        )
+    }
+
+    @Test
+    fun `main-frame POST navigations are refused before any redirect chain`() {
+        // Method-preserving 307/308 after a same-policy POST would
+        // cross the bridge boundary inside the redirect chain, past
+        // both pre-commit gates — so the initial POST itself is
+        // refused (main-frame only; subresource POSTs untouched).
+        assertTrue(
+            VideoPlayerActivity.shouldBlockMainFrameNonGetNavigation(true, "POST"),
+        )
+        assertTrue(
+            VideoPlayerActivity.shouldBlockMainFrameNonGetNavigation(true, "post"),
+        )
+        assertFalse(
+            VideoPlayerActivity.shouldBlockMainFrameNonGetNavigation(true, "GET"),
+        )
+        assertFalse(
+            VideoPlayerActivity.shouldBlockMainFrameNonGetNavigation(true, "HEAD"),
+        )
+        assertFalse(
+            VideoPlayerActivity.shouldBlockMainFrameNonGetNavigation(true, null),
+        )
+        assertFalse(
+            VideoPlayerActivity.shouldBlockMainFrameNonGetNavigation(false, "POST"),
         )
     }
 

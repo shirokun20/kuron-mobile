@@ -1106,13 +1106,213 @@ class VideoPlayerActivity : AppCompatActivity() {
         }
 
         /**
+         * True only for parsed `https://anihentai.com/episodes/<id>`
+         * page URLs (apex or `www` host exactly — no substring/suffix
+         * matching, so `evil-anihentai.com`, `anihentai.com.evil.com`,
+         * plain `http`, and userinfo-spoofed authorities all fail). The
+         * path is exactly one non-empty segment after `/episodes/`
+         * (the source's own `/episodes/{id}/` chapter pattern) with one
+         * optional trailing slash; dot segments and encoded
+         * ambiguity (`\`, controls, encoded separators/dots after one
+         * strict percent-decode) are rejected, mirroring
+         * [isNhPlayerEmbedUrl] hygiene. Pure.
+         *
+         * Item 327 Part 2: `mode="page"` opens this real episode page,
+         * which plays natively in a plain browser — so it must load like
+         * one: no KuronWebBridge and no Kuron DOM injection (popunder
+         * shim / sources scanner). Native stream sniffing in
+         * `shouldInterceptRequest` is interface-independent and keeps
+         * working; nothing here forges fingerprints or bypasses the
+         * site's own protections.
+         */
+        internal fun isAniHentaiEpisodePageUrl(url: String): Boolean {
+            val uri = runCatching { java.net.URI(url.trim()) }.getOrNull() ?: return false
+            if (uri.scheme?.lowercase() != "https") return false
+            if (uri.userInfo != null) return false
+            if (uri.port != -1 && uri.port != 443) return false
+            val host = uri.host?.lowercase().orEmpty()
+            if (host != "anihentai.com" && host != "www.anihentai.com") return false
+            val path = uri.rawPath.orEmpty()
+            // Round-2 review: Chromium normalizes dot segments before
+            // loading, so a dispatch URL like /episodes/./<id>/ would
+            // commit as an episode page while the raw classifier said
+            // bridged. Classify the SAME normalized segment list
+            // Chromium loads ("." dropped, ".." pops, one trailing
+            // slash ignored; empty segments preserved so "//" still
+            // rejects exactly like the nhplayer matcher).
+            val segments = normalizedPathSegments(path) ?: return false
+            if (segments.size != 2 || segments[0] != "episodes") return false
+            val id = segments[1]
+            if (id.isEmpty()) return false
+            // Chromium serializes callback URLs percent-encoded (a
+            // non-ASCII slug arrives as UTF-8 %XX), so the raw segment
+            // is validated AFTER one strict percent-decode: encoded
+            // separators/dots ("%2f", "%2e%2e") and double-encoding
+            // ("%252f" decodes to a literal %) still reject, while a
+            // legitimate encoded slug matches at dispatch AND callback.
+            val decoded = decodeUriPathSegmentOnce(id) ?: return false
+            if (decoded.isEmpty() || decoded == "." || decoded == "..") return false
+            if (decoded.any { it == '/' || it == '\\' || it == '%' || it.code < 0x20 || it.code == 0x7F }) {
+                return false
+            }
+            return true
+        }
+
+        /**
+         * One strict percent-decode pass over a raw URI path segment:
+         * malformed `%` escapes and non-UTF-8 byte sequences return
+         * null instead of a lossy replacement. `+` stays literal (path
+         * semantics, not form encoding). Pure.
+         */
+        internal fun decodeUriPathSegmentOnce(segment: String): String? {
+            val bytes = java.io.ByteArrayOutputStream(segment.length)
+            var i = 0
+            while (i < segment.length) {
+                val c = segment[i]
+                if (c == '%') {
+                    if (i + 2 >= segment.length) return null
+                    val hi = Character.digit(segment[i + 1], 16)
+                    val lo = Character.digit(segment[i + 2], 16)
+                    if (hi < 0 || lo < 0) return null
+                    bytes.write((hi shl 4) or lo)
+                    i += 3
+                } else {
+                    // Raw char (ASCII from a parsed URI; any non-ASCII
+                    // rides as its UTF-8 bytes so the strict decode
+                    // below round-trips it unchanged).
+                    val encoded = c.toString()
+                        .toByteArray(java.nio.charset.StandardCharsets.UTF_8)
+                    bytes.write(encoded, 0, encoded.size)
+                    i++
+                }
+            }
+            return runCatching {
+                java.nio.charset.StandardCharsets.UTF_8.newDecoder()
+                    .onMalformedInput(java.nio.charset.CodingErrorAction.REPORT)
+                    .onUnmappableCharacter(java.nio.charset.CodingErrorAction.REPORT)
+                    .decode(java.nio.ByteBuffer.wrap(bytes.toByteArray()))
+                    .toString()
+            }.getOrNull()
+        }
+
+        /**
+         * Bridge-free loads: nhplayer wrapper embeds and anihentai.com
+         * episode pages (Part 2). Every other load — abyssplayer embeds
+         * included — keeps the legacy bridged behavior untouched. Pure.
+         */
+        internal fun isBridgeFreePageUrl(url: String): Boolean =
+            isNhPlayerEmbedUrl(url) || isAniHentaiEpisodePageUrl(url)
+
+        /**
+         * Whether Kuron DOM shims (popunder neutralize + sources
+         * scanner) may be injected into the page at [url]: never into
+         * an anihentai.com episode page, which must stay clean like a
+         * plain browser load. Null (unknown page) keeps the legacy
+         * injection. Pure.
+         */
+        internal fun shouldInjectDomShims(url: String?): Boolean =
+            url == null || !isAniHentaiEpisodePageUrl(url)
+
+        /**
+         * Normalized path segments for [path]: split on `/`, drop
+         * `.`, pop on `..` (above-root pops are dropped, as Chromium
+         * does), ignore exactly one trailing slash, and preserve
+         * empty segments (so `//` stays distinguishable). Null when
+         * [path] is not absolute. Pure.
+         */
+        internal fun normalizedPathSegments(path: String): List<String>? {
+            if (!path.startsWith("/")) return null
+            val parts = path.split('/').toMutableList()
+            // parts[0] is "" before the leading slash; a single
+            // trailing "" is the one ignored trailing slash.
+            if (parts.size > 1 && parts.last().isEmpty()) parts.removeAt(parts.lastIndex)
+            val stack = mutableListOf<String>()
+            for (i in 1 until parts.size) {
+                // Round-3 review: Chromium also treats percent-encoded
+                // forms as dot segments ("%2e", ".%2e", "%2e.", "%2e%2e",
+                // any case), so normalization must recognize them too.
+                when {
+                    isSingleDotSegment(parts[i]) -> Unit
+                    isDoubleDotSegment(parts[i]) ->
+                        if (stack.isNotEmpty()) stack.removeAt(stack.lastIndex)
+                    else -> stack.add(parts[i])
+                }
+            }
+            return stack
+        }
+
+        /** `.` or its percent-encoded form `%2e` (any case). */
+        private fun isSingleDotSegment(segment: String): Boolean =
+            segment == "." || segment.equals("%2e", ignoreCase = true)
+
+        /** `..` or any percent-encoded form of it (any case). */
+        private fun isDoubleDotSegment(segment: String): Boolean =
+            segment == ".." ||
+                segment.equals("%2e%2e", ignoreCase = true) ||
+                segment.equals(".%2e", ignoreCase = true) ||
+                segment.equals("%2e.", ignoreCase = true)
+
+        /**
+         * Injection gate for `onPageFinished`: BOTH the finished URL
+         * and the currently active page must be injectable. The
+         * active-document check fences the race where a finish
+         * callback for the previous page lands after an in-page
+         * navigation already committed an episode document into the
+         * same WebView. Pure.
+         */
+        internal fun shouldInjectDomShimsFor(pageUrl: String?, activeUrl: String?): Boolean =
+            shouldInjectDomShims(pageUrl) && shouldInjectDomShims(activeUrl)
+
+        /**
+         * Bridge-policy boundary for in-page/main-frame navigation
+         * (round-1 review): the bridge is attached/removed only at
+         * dispatch, so a cross-policy navigation (redirect, link
+         * click, Back commit) inside the same WebView session would
+         * inherit the wrong policy. Such transitions are BLOCKED in
+         * `shouldOverrideUrlLoading` — same-policy navigations
+         * (episode -> episode, bridged -> bridged) pass; nhplayer
+         * iframe navigations are subframes and never reach the
+         * main-frame gate, and the wrapper shell itself is exempt via
+         * [inWrapperSession]. Pure.
+         */
+        internal fun shouldBlockCrossPolicyNavigation(
+            currentBridgeFree: Boolean,
+            inWrapperSession: Boolean,
+            targetUrl: String,
+        ): Boolean {
+            if (inWrapperSession) return false
+            return isBridgeFreePageUrl(targetUrl) != currentBridgeFree
+        }
+
+        /**
+         * Round-4 review: main-frame POST navigations are refused at
+         * the initial request. A same-policy POST followed by a
+         * method-preserving 307/308 crosses the bridge boundary
+         * inside the redirect chain — Android intercepts only the
+         * first chain URL and never calls shouldOverrideUrlLoading
+         * for POST — so the class is closed before its first
+         * request. This player WebView has no supported main-frame
+         * form-POST flow (embeds navigate by GET links/redirects);
+         * subresource POSTs (XHR/fetch/beacon) are untouched. Pure.
+         */
+        internal fun shouldBlockMainFrameNonGetNavigation(
+            isForMainFrame: Boolean,
+            method: String?,
+        ): Boolean =
+            isForMainFrame && method != null &&
+                !method.equals("GET", ignoreCase = true) &&
+                !method.equals("HEAD", ignoreCase = true)
+
+        /**
          * Whether the KuronWebBridge JavascriptInterface may stay exposed
-         * for a load: never for the nhplayer wrapper, whose script-enabled
-         * sandboxed document (and descendants) must not reach the native
-         * source scanner. Pure.
+         * for a load: never for bridge-free loads ([isBridgeFreePageUrl])
+         * — the nhplayer wrapper, whose script-enabled sandboxed
+         * document (and descendants) must not reach the native source
+         * scanner, and the anihentai.com episode page, which must not
+         * receive Kuron JS at all. Pure.
          */
         internal fun shouldExposeWebSourcesBridge(url: String): Boolean =
-            !isNhPlayerEmbedUrl(url)
+            !isBridgeFreePageUrl(url)
 
         /**
          * Reported main-frame URL to keep as the active page after
@@ -1172,17 +1372,21 @@ class VideoPlayerActivity : AppCompatActivity() {
          * True when the reused WebView must be recreated before this
          * load: every nhplayer wrapper dispatch (fresh history per
          * embed, so Back can never restore a different embed under
-         * stale URL/referer metadata) and every exit from a wrapper
-         * session to a bridged load (so Back can never restore the
-         * bridge-free wrapper document). `clearHistory()` alone is not
-         * enough — Chromium retains the last committed entry. Normal
-         * to normal loads keep the instance and its history. Pure.
+         * stale URL/referer metadata), every bridge-free dispatch
+         * (anihentai.com episode page, Part 2), and every exit from a
+         * wrapper/bridge-free session to a bridged load (so Back can
+         * never restore the bridge-free document). `clearHistory()`
+         * alone is not enough — Chromium retains the last committed
+         * entry. Normal to normal loads keep instance and history.
+         * Pure.
          */
         internal fun shouldRecreateWebViewForLoad(
             previousWrapperBaseUrl: String?,
             targetUrl: String,
+            previousBridgeFree: Boolean = false,
         ): Boolean =
-            previousWrapperBaseUrl != null || !shouldExposeWebSourcesBridge(targetUrl)
+            previousWrapperBaseUrl != null || previousBridgeFree ||
+                !shouldExposeWebSourcesBridge(targetUrl)
 
         /**
          * Fence for queued scanner work: a result captured under an older
@@ -1604,6 +1808,11 @@ class VideoPlayerActivity : AppCompatActivity() {
     // null for any other load. Doubles as the preserve-missing-Referer
     // signal for handoff of candidates sniffed from that wrapper.
     private var activeNhPlayerWrapperBaseUrl: String? = null
+    // Item 327 Part 2 — last dispatched bridge-free load (nhplayer
+    // wrapper or anihentai.com episode page), or null for any bridged
+    // load. Feeds the exit boundary in shouldRecreateWebViewForLoad so
+    // leaving a bridge-free page for a bridged one also recreates.
+    private var activeBridgeFreePageUrl: String? = null
     private var webProgressBar: android.widget.ProgressBar? = null
     private var lastBlockedNavToastMs: Long = 0L
     private var customView: View? = null
@@ -1882,6 +2091,10 @@ class VideoPlayerActivity : AppCompatActivity() {
             if (!isCurrentScanCallback(scanGeneration, webScanGeneration, webView === sourceView)) {
                 return@Runnable
             }
+            // Item 327 Part 2 — a delayed pass must not inject into an
+            // anihentai.com episode page either (checked against the
+            // page current at fire time, not the dispatch URL).
+            if (!shouldInjectDomShims(activeWebPageUrl)) return@Runnable
             injectWebSourcesScanner(sourceView)
         }
         pendingSourceScans.add(task)
@@ -3730,7 +3943,12 @@ class VideoPlayerActivity : AppCompatActivity() {
         // crosses between bridge-free wrapper sessions and bridged
         // pages, and Back within a wrapper can only reach that embed.
         webScanGeneration++
-        if (shouldRecreateWebViewForLoad(activeNhPlayerWrapperBaseUrl, effectiveUrl)) {
+        if (shouldRecreateWebViewForLoad(
+                activeNhPlayerWrapperBaseUrl,
+                effectiveUrl,
+                previousBridgeFree = activeBridgeFreePageUrl != null,
+            )
+        ) {
             webView?.let { old ->
                 if (customView != null) {
                     old.webChromeClient?.onHideCustomView()
@@ -3901,12 +4119,66 @@ class VideoPlayerActivity : AppCompatActivity() {
                 // fires for the main frame only); a superseded client's
                 // late onPageStarted must not clear the new scope's store.
                 invalidateHandoffScope(handoffScope)
+                var rejectMismatchedStart = false
                 if (synchronized(handoffLock) { activeHandoffScope === handoffScope }) {
+                    // Round-2 review defense in depth: POST, history
+                    // (Back), and some JS navigations bypass
+                    // shouldOverrideUrlLoading, so a cross-policy
+                    // document can still COMMIT. Reject it at start —
+                    // before onPageFinished would inject anything —
+                    // by returning to the previous entry.
+                    // Wrapper sessions are exempt (shell base URL).
+                    if (pageUrl != null && isHttpUrl(pageUrl) &&
+                        shouldBlockCrossPolicyNavigation(
+                            currentBridgeFree = activeBridgeFreePageUrl != null,
+                            inWrapperSession = activeNhPlayerWrapperBaseUrl != null,
+                            targetUrl = pageUrl,
+                        )
+                    ) {
+                        rejectMismatchedStart = true
+                    }
                     wrapperAwarePageStartUrl(
                         reportedUrl = pageUrl,
                         currentUrl = activeWebPageUrl,
                         wrapperBaseUrl = activeNhPlayerWrapperBaseUrl,
                     )?.let { activeWebPageUrl = it }
+                    // Round-1 review fencing: an in-page main-frame
+                    // navigation (no new dispatch) must retire the
+                    // previous page's DOM work — pending delayed scans
+                    // and published web sources belong to the page that
+                    // produced them, and the picker must never click
+                    // stale [data-kuron-src] indexes into this page.
+                    webScanGeneration++
+                    cancelPendingSourceScans()
+                    if (webSources.isNotEmpty()) {
+                        webSources = emptyList()
+                        invalidateOptionsMenu()
+                        syncSourcesChip()
+                    }
+                }
+                if (rejectMismatchedStart) {
+                    emitDiagnostic("blocked-nav") {
+                        mapOf<String, Any?>(
+                            "host" to VideoDiagnosticSanitizer.hostOf(pageUrl),
+                            "reason" to "bridge-policy-boundary-start",
+                            "isRedirect" to false,
+                            "isForMainFrame" to true,
+                        )
+                    }
+                    view?.stopLoading()
+                    webProgressBar?.visibility = View.GONE
+                    // Walk back to the session-policy entry (history
+                    // walks terminate at the oldest entry). No
+                    // re-dispatch fallback: a dispatch URL whose
+                    // classifier disagrees with Chromium's would loop
+                    // through openWebFallback forever — stopping the
+                    // load and nudging the user is the loop-free exit.
+                    if (view?.canGoBack() == true) {
+                        view.goBack()
+                    } else {
+                        showBlockedNavigationToast()
+                    }
+                    return
                 }
                 webProgressBar?.visibility = View.VISIBLE
                 emitDiagnostic("page-started") {
@@ -3921,10 +4193,16 @@ class VideoPlayerActivity : AppCompatActivity() {
                     mapOf("host" to VideoDiagnosticSanitizer.hostOf(pageUrl))
                 }
                 if (view !== null && view === webView) {
-                    injectPopunderShim(view)
-                    injectWebSourcesScanner(view)
-                    postSourceScan(800L, view)
-                    postSourceScan(2000L, view)
+                    // Item 327 Part 2 — anihentai.com episode pages stay
+                    // clean like a plain browser load: no popunder shim,
+                    // no sources scanner. Native handoff sniffing in
+                    // shouldInterceptRequest does not depend on either.
+                    if (shouldInjectDomShimsFor(pageUrl, activeWebPageUrl)) {
+                        injectPopunderShim(view)
+                        injectWebSourcesScanner(view)
+                        postSourceScan(800L, view)
+                        postSourceScan(2000L, view)
+                    }
                 }
             }
 
@@ -4055,9 +4333,55 @@ class VideoPlayerActivity : AppCompatActivity() {
                     noteAdBlocked()
                     return AdBlocker.createEmptyResponse()
                 }
+                val candidateUrl = request?.url?.toString()
+                // Round-4 review: refuse main-frame POST at the initial
+                // request (see shouldBlockMainFrameNonGetNavigation) so a 307/308
+                // method-preserving redirect cannot smuggle a
+                // cross-policy document past both pre-commit gates.
+                if (shouldBlockMainFrameNonGetNavigation(
+                        request?.isForMainFrame == true,
+                        request?.method,
+                    )
+                ) {
+                    emitDiagnostic("blocked-nav") {
+                        mapOf<String, Any?>(
+                            "host" to VideoDiagnosticSanitizer.hostOf(candidateUrl),
+                            "reason" to "main-frame-post",
+                            "isRedirect" to (request?.isRedirect ?: false),
+                            "isForMainFrame" to true,
+                        )
+                    }
+                    return AdBlocker.createEmptyResponse()
+                }
+                // Round-3 review pre-commit gate: shouldInterceptRequest
+                // runs BEFORE the main-frame document is served (and
+                // also covers POST main-frame requests that bypass
+                // shouldOverrideUrlLoading). A cross-policy main-frame
+                // document is refused with an empty response here so
+                // it never executes in this WebView; the
+                // onPageStarted rejection remains as backstop. The
+                // native handoff sniff below is unaffected for
+                // same-policy requests.
+                if (request?.isForMainFrame == true && candidateUrl != null &&
+                    isHttpUrl(candidateUrl) &&
+                    shouldBlockCrossPolicyNavigation(
+                        currentBridgeFree = activeBridgeFreePageUrl != null,
+                        inWrapperSession = activeNhPlayerWrapperBaseUrl != null,
+                        targetUrl = candidateUrl,
+                    )
+                ) {
+                    emitDiagnostic("blocked-nav") {
+                        mapOf<String, Any?>(
+                            "host" to VideoDiagnosticSanitizer.hostOf(candidateUrl),
+                            "reason" to "bridge-policy-boundary-intercept",
+                            "isRedirect" to request.isRedirect,
+                            "isForMainFrame" to true,
+                        )
+                    }
+                    return AdBlocker.createEmptyResponse()
+                }
                 // Item #246 / #283 — sniff a handoff candidate WITHOUT consuming
                 // the request (super below lets the page keep playing).
-                val candidateUrl = request?.url?.toString()
                 if (candidateUrl != null &&
                     nativeHandoffStreamKind(candidateUrl) != null
                 ) {
@@ -4119,6 +4443,31 @@ class VideoPlayerActivity : AppCompatActivity() {
                     // Blocked popunder/ad bounce: hide the spinner or it
                     // spins forever on a page that will never commit, and
                     // nudge once (throttled) instead of toasting per bounce.
+                    webProgressBar?.visibility = View.GONE
+                    showBlockedNavigationToast()
+                    return true
+                }
+                // Round-1 review: bridge policy flips only at dispatch
+                // (openWebFallback recreates the WebView). A same-session
+                // main-frame transition across that boundary (redirect
+                // chain, link click, Back commit) would inherit the
+                // wrong policy — block it before commit. Same-policy
+                // navigations and the nhplayer wrapper shell pass.
+                if (request.isForMainFrame &&
+                    shouldBlockCrossPolicyNavigation(
+                        currentBridgeFree = activeBridgeFreePageUrl != null,
+                        inWrapperSession = activeNhPlayerWrapperBaseUrl != null,
+                        targetUrl = target.toString(),
+                    )
+                ) {
+                    emitDiagnostic("blocked-nav") {
+                        mapOf<String, Any?>(
+                            "host" to VideoDiagnosticSanitizer.hostOf(target.toString()),
+                            "reason" to "bridge-policy-boundary",
+                            "isRedirect" to request.isRedirect,
+                            "isForMainFrame" to true,
+                        )
+                    }
                     webProgressBar?.visibility = View.GONE
                     showBlockedNavigationToast()
                     return true
@@ -4294,6 +4643,7 @@ class VideoPlayerActivity : AppCompatActivity() {
         // the logical embed target; every other load restores both.
         val exposeBridge = shouldExposeWebSourcesBridge(effectiveUrl)
         activeNhPlayerWrapperBaseUrl = null
+        activeBridgeFreePageUrl = effectiveUrl.takeIf { !exposeBridge }
         webSourcesBridge?.let { bridge ->
             if (exposeBridge) {
                 wv.addJavascriptInterface(bridge, "KuronWebBridge")
@@ -4789,18 +5139,28 @@ class VideoPlayerActivity : AppCompatActivity() {
             }
             options.add(label to { switchToSource(entry) })
         }
+        // Round-1 review: capture the scan generation + page this
+        // picker was built from; a navigation since then clears
+        // webSources and bumps the generation, fencing stale clicks.
+        val pickerScanGeneration = webScanGeneration
+        val pickerPageUrl = activeWebPageUrl
         for (webOpt in webSources) {
             if (activeWebPageUrl != null && webOpt.selected && checkedIndex < 0) {
                 checkedIndex = options.size
             }
             options.add(
                 webOpt.label to {
-                    val idx = webOpt.index
-                    webView?.evaluateJavascript(
-                        "(function(){var el=document.querySelector('[data-kuron-src=\"$idx\"]');if(el)el.click();})();",
-                        null,
-                    )
-                    webSources = webSources.map { it.copy(selected = it.index == idx) }
+                    if (webScanGeneration == pickerScanGeneration &&
+                        activeWebPageUrl == pickerPageUrl &&
+                        shouldInjectDomShims(activeWebPageUrl)
+                    ) {
+                        val idx = webOpt.index
+                        webView?.evaluateJavascript(
+                            "(function(){var el=document.querySelector('[data-kuron-src=\"$idx\"]');if(el)el.click();})();",
+                            null,
+                        )
+                        webSources = webSources.map { it.copy(selected = it.index == idx) }
+                    }
                 },
             )
         }
@@ -5254,8 +5614,26 @@ class VideoPlayerActivity : AppCompatActivity() {
             return
         }
         if (webView?.canGoBack() == true) {
-            webView?.goBack()
-            return
+            // Round-2 review: peek the Back target before committing
+            // it — history navigations bypass
+            // shouldOverrideUrlLoading. A cross-policy target never
+            // commits; fall through to exit instead. Unknown target
+            // (history unavailable) keeps the legacy goBack, and the
+            // onPageStarted defense remains as the backstop.
+            val backTargetUrl = runCatching {
+                val history = webView!!.copyBackForwardList()
+                history.getItemAtIndex(history.currentIndex - 1)?.url
+            }.getOrNull()
+            if (backTargetUrl == null ||
+                !shouldBlockCrossPolicyNavigation(
+                    currentBridgeFree = activeBridgeFreePageUrl != null,
+                    inWrapperSession = activeNhPlayerWrapperBaseUrl != null,
+                    targetUrl = backTargetUrl,
+                )
+            ) {
+                webView?.goBack()
+                return
+            }
         }
         @Suppress("DEPRECATION")
         super.onBackPressed()
