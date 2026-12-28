@@ -703,11 +703,17 @@ class VideoPlayerActivity : AppCompatActivity() {
         }
 
         /**
-         * True only for `abyssplayer` embed pages (`player.abyssplayer.com` /
+         * True for `abyssplayer` embed pages (`player.abyssplayer.com` /
          * `*.abyssplayer.com`), which bust out of their frame via a
          * `top.location == self.location` guard (a top-level load redirects
          * to `https://abyss.to/`). Wrapping the embed in a same-origin parent
          * page keeps `top !== self`, so the guard never fires.
+         *
+         * Also true for AniHentai's `nhplayer.com` embeds: live embedding
+         * wraps `https://nhplayer.com/v/<id>/` in a sandboxed, no-referrer
+         * iframe (Item 319), so top-level loading diverges from the real
+         * context. [buildEmbedIframeShell] mirrors that iframe for this
+         * host only; abyssplayer keeps its existing shell untouched.
          *
          * Every other embed (`morencius.com`, `vibuxer.com`, …) loads
          * normally with its chapter Referer — wrapping those in
@@ -715,6 +721,11 @@ class VideoPlayerActivity : AppCompatActivity() {
          * hosts validate against. Pure string logic — unit-testable.
          */
         internal fun shouldWrapEmbedInIframe(url: String): Boolean {
+            // Nhplayer first: its matcher trims, so a space-padded valid
+            // target wraps (and runs bridge-free) instead of falling
+            // through to a header-bearing direct load. The legacy abyss
+            // host parse below stays exactly as before.
+            if (isNhPlayerEmbedUrl(url)) return true
             // java.net.URI (not android.net.Uri): pure JVM, so unit tests
             // exercise the real parsing instead of Robolectric-less stubs.
             val host = runCatching {
@@ -723,6 +734,33 @@ class VideoPlayerActivity : AppCompatActivity() {
             if (host.isEmpty()) return false
             return host == "player.abyssplayer.com" ||
                 host.endsWith(".abyssplayer.com")
+        }
+
+        /**
+         * True only for parsed `https://nhplayer.com/v/<id>` embed URLs
+         * (apex or `www` host exactly — no substring/suffix matching, so
+         * `evil-nhplayer.com`, `nhplayer.com.evil.com`, plain `http`, and
+         * userinfo-spoofed authorities all fail). Pure.
+         */
+        internal fun isNhPlayerEmbedUrl(url: String): Boolean {
+            val uri = runCatching { java.net.URI(url.trim()) }.getOrNull() ?: return false
+            if (uri.scheme?.lowercase() != "https") return false
+            if (uri.userInfo != null) return false
+            if (uri.port != -1 && uri.port != 443) return false
+            val host = uri.host?.lowercase().orEmpty()
+            if (host != "nhplayer.com" && host != "www.nhplayer.com") return false
+            // Exactly `/v/<id>` with one optional trailing slash: reject
+            // empty/extra segments, dot segments, and encoded ambiguity
+            // (`%`, `\`, controls) Chromium would normalize differently.
+            val path = uri.rawPath.orEmpty()
+            if (!path.startsWith("/v/")) return false
+            var id = path.substring(3)
+            if (id.endsWith("/")) id = id.dropLast(1)
+            if (id.isEmpty() || id == "." || id == "..") return false
+            if (id.any { it == '/' || it == '\\' || it == '%' || it.code < 0x20 || it.code == 0x7F }) {
+                return false
+            }
+            return true
         }
 
         /** Origin (`scheme://host[:port]`) used as the wrapper shell base URL. */
@@ -818,14 +856,35 @@ class VideoPlayerActivity : AppCompatActivity() {
         }
 
         /**
-         * Full-viewport wrapper shell for a frame-busting embed. The iframe
-         * carries no `sandbox` attribute on purpose: sandboxed frames without
-         * `allow-same-origin` opaque their origin and break players that need
-         * storage/cookies, while `allow-scripts allow-same-origin` would
-         * re-enable `top.location` writes — defeating the wrap.
+         * Full-viewport wrapper shell for a frame-busting embed. The legacy
+         * (abyssplayer) iframe carries no `sandbox` attribute on purpose:
+         * sandboxed frames without `allow-same-origin` opaque their origin
+         * and break players that need storage/cookies, while
+         * `allow-scripts allow-same-origin` would re-enable `top.location`
+         * writes — defeating the wrap. The `nhplayer.com/v/...` branch
+         * instead mirrors AniHentai's live sandboxed, no-referrer iframe.
          */
         internal fun buildEmbedIframeShell(embedUrl: String): String {
             val src = escapeHtmlAttribute(embedUrl)
+            if (isNhPlayerEmbedUrl(embedUrl)) {
+                val nhSrc = escapeHtmlAttribute(embedUrl.trim())
+                // Mirror of AniHentai's live nhplayer iframe (Item 319):
+                // sandboxed, picture-in-picture/autoplay allowed, and
+                // `no-referrer` on both the shell meta policy and the
+                // iframe itself, so the wrapped load sends no Referer at
+                // all (the chapter origin must not ride cross-origin).
+                return "<!DOCTYPE html><html><head>" +
+                    "<meta name=\"viewport\" content=\"width=device-width,initial-scale=1\">" +
+                    "<meta name=\"referrer\" content=\"no-referrer\">" +
+                    "<style>html,body{margin:0;padding:0;height:100%;background:#000;overflow:hidden}" +
+                    "iframe{position:fixed;inset:0;width:100vw;height:100vh;border:0}</style>" +
+                    "</head><body>" +
+                    "<iframe referrerpolicy=\"no-referrer\" " +
+                    "sandbox=\"allow-scripts allow-same-origin allow-presentation\" " +
+                    "allow=\"fullscreen; picture-in-picture; autoplay\" allowfullscreen " +
+                    "src=\"$nhSrc\" frameborder=\"0\">" +
+                    "</iframe></body></html>"
+            }
             return "<!DOCTYPE html><html><head>" +
                 "<meta name=\"viewport\" content=\"width=device-width,initial-scale=1\">" +
                 "<meta name=\"referrer\" content=\"origin\">" +
@@ -1007,15 +1066,149 @@ class VideoPlayerActivity : AppCompatActivity() {
         }
 
         /**
+         * Dedicated shell base for the nhplayer wrapper. Guaranteed
+         * distinct from the nhplayer child origin, so the sandboxed
+         * script-enabled iframe never shares an origin with the shell
+         * (same-origin access would defeat the sandbox). Pure.
+         */
+        internal const val NHPLAYER_WRAPPER_BASE_URL = "https://id.nhasix.app/"
+
+        /**
          * Base URL for the iframe wrapper shell: the valid chapter
          * referer's origin when present (so the iframe's document
          * Referer, via the shell's `referrer=origin` policy, is the
          * chapter origin hotlink hosts validate), else the embed's own
-         * origin. Pure.
+         * origin. The nhplayer branch never uses the child origin (see
+         * [NHPLAYER_WRAPPER_BASE_URL]). Pure.
          */
         internal fun wrapperBaseUrl(url: String, referer: String?): String {
             val refOrigin = referer?.takeIf { isHttpUrl(it) }?.let { originOf(it) }.orEmpty()
+            if (isNhPlayerEmbedUrl(url)) {
+                val refHost = referer?.let {
+                    runCatching { java.net.URI(it.trim()).host?.lowercase() }.getOrNull()
+                }.orEmpty()
+                return if (
+                    refOrigin.isNotEmpty() &&
+                    refHost != "nhplayer.com" &&
+                    refHost != "www.nhplayer.com"
+                ) {
+                    refOrigin
+                } else {
+                    NHPLAYER_WRAPPER_BASE_URL
+                }
+            }
             return refOrigin.ifEmpty { originOf(url) }
+        }
+
+        /**
+         * Whether the KuronWebBridge JavascriptInterface may stay exposed
+         * for a load: never for the nhplayer wrapper, whose script-enabled
+         * sandboxed document (and descendants) must not reach the native
+         * source scanner. Pure.
+         */
+        internal fun shouldExposeWebSourcesBridge(url: String): Boolean =
+            !isNhPlayerEmbedUrl(url)
+
+        /**
+         * Reported main-frame URL to keep as the active page after
+         * `onPageStarted`. For a wrapper load Chromium reports the shell
+         * base URL, which must not replace the logical embed target
+         * ([wrapperBaseUrl] doubles as the synthetic-start marker);
+         * blank/non-HTTP reports keep the current URL. Pure.
+         */
+        internal fun wrapperAwarePageStartUrl(
+            reportedUrl: String?,
+            currentUrl: String?,
+            wrapperBaseUrl: String?,
+        ): String? {
+            if (reportedUrl.isNullOrBlank() || !isHttpUrl(reportedUrl)) return currentUrl
+            if (wrapperBaseUrl != null && isSameCanonicalRoot(reportedUrl, wrapperBaseUrl)) {
+                return currentUrl
+            }
+            return reportedUrl
+        }
+
+        /**
+         * True when both URLs denote the same canonical origin root:
+         * Chromium reports a `loadDataWithBaseURL` base in canonical GURL
+         * form (trailing slash added, host lowercased, default port
+         * elided), so raw string equality against the dispatched base is
+         * not enough. Pure.
+         */
+        internal fun isSameCanonicalRoot(urlA: String, urlB: String): Boolean {
+            // Explicit Locale.ROOT lowercasing (own key builder rather
+            // than the legacy `canonicalUrlKey`) so the comparison never
+            // depends on the default locale's casing rules.
+            fun rootKey(uri: java.net.URI): String? {
+                val scheme = uri.scheme?.lowercase(java.util.Locale.ROOT)
+                if (scheme != "http" && scheme != "https") return null
+                if (uri.userInfo != null) return null
+                val host = uri.host?.lowercase(java.util.Locale.ROOT)?.takeIf { it.isNotEmpty() }
+                    ?: return null
+                // Exactly the origin root: empty path or a single `/`
+                // (`//` is a distinct Chromium path, not the root).
+                val path = uri.rawPath.orEmpty()
+                if (path.isNotEmpty() && path != "/") return null
+                val port = uri.port
+                val isDefaultPort = (scheme == "http" && port == 80) ||
+                    (scheme == "https" && port == 443)
+                val portPart = if (port == -1 || isDefaultPort) "" else ":$port"
+                val query = uri.rawQuery?.let { "?$it" }.orEmpty()
+                return "$scheme://$host$portPart$query"
+            }
+            val uriA = runCatching { java.net.URI(urlA.trim()) }.getOrNull() ?: return false
+            val uriB = runCatching { java.net.URI(urlB.trim()) }.getOrNull() ?: return false
+            val keyA = rootKey(uriA) ?: return false
+            val keyB = rootKey(uriB) ?: return false
+            return keyA == keyB
+        }
+
+        /**
+         * True when the reused WebView must be recreated before this
+         * load: every nhplayer wrapper dispatch (fresh history per
+         * embed, so Back can never restore a different embed under
+         * stale URL/referer metadata) and every exit from a wrapper
+         * session to a bridged load (so Back can never restore the
+         * bridge-free wrapper document). `clearHistory()` alone is not
+         * enough — Chromium retains the last committed entry. Normal
+         * to normal loads keep the instance and its history. Pure.
+         */
+        internal fun shouldRecreateWebViewForLoad(
+            previousWrapperBaseUrl: String?,
+            targetUrl: String,
+        ): Boolean =
+            previousWrapperBaseUrl != null || !shouldExposeWebSourcesBridge(targetUrl)
+
+        /**
+         * Fence for queued scanner work: a result captured under an older
+         * load generation, or from a bridge instance since replaced by
+         * WebView recreation, must never publish into the current page's
+         * Sources UI. Pure.
+         */
+        internal fun isCurrentScanCallback(
+            capturedGeneration: Int,
+            currentGeneration: Int,
+            isCurrentBridge: Boolean,
+        ): Boolean = isCurrentBridge && capturedGeneration == currentGeneration
+
+        /**
+         * Referer for a native handoff probe/playback of a sniffed
+         * candidate: the observed request Referer when present. When
+         * [preserveMissingReferer] is set (nhplayer wrapper — its page
+         * loads no-referrer), a missing observed Referer stays missing
+         * instead of synthesizing one from page/fallback URLs; otherwise
+         * the legacy page-then-fallback synthesis applies. Pure.
+         */
+        internal fun resolveHandoffReferer(
+            candidateReferer: String?,
+            pageUrl: String?,
+            fallbackReferer: String?,
+            preserveMissingReferer: Boolean,
+        ): String? {
+            candidateReferer?.takeIf { it.isNotBlank() }?.let { return it }
+            if (preserveMissingReferer) return null
+            return pageUrl?.takeIf { it.isNotBlank() }
+                ?: fallbackReferer?.takeIf { it.isNotBlank() }
         }
 
         /** One sanitized header entry, or null when blank/injection-shaped. */
@@ -1393,6 +1586,19 @@ class VideoPlayerActivity : AppCompatActivity() {
     private var sourcesChip: android.widget.TextView? = null
     private var exoPlayer: ExoPlayer? = null
     private var webView: WebView? = null
+    // Item 320 — the sources-scanner bridge object, retained so wrapper
+    // loads can remove it (nhplayer must never reach it) and later loads
+    // on the reused WebView can re-add it. Null until first WebView creation.
+    private var webSourcesBridge: Any? = null
+    // Item 320 — scanner generation, bumped at every web load dispatch so
+    // queued results/scans from a previous load (or a destroyed WebView)
+    // are fenced out by isCurrentScanCallback.
+    @Volatile
+    private var webScanGeneration = 0
+    // Item 320 — shell base URL of the active nhplayer wrapper load, or
+    // null for any other load. Doubles as the preserve-missing-Referer
+    // signal for handoff of candidates sniffed from that wrapper.
+    private var activeNhPlayerWrapperBaseUrl: String? = null
     private var webProgressBar: android.widget.ProgressBar? = null
     private var lastBlockedNavToastMs: Long = 0L
     private var customView: View? = null
@@ -1662,11 +1868,16 @@ class VideoPlayerActivity : AppCompatActivity() {
     // into a dead WebView.
     private val pendingSourceScans = mutableSetOf<Runnable>()
 
-    private fun postSourceScan(delayMs: Long) {
+    private fun postSourceScan(delayMs: Long, sourceView: WebView?) {
+        val scanGeneration = webScanGeneration
         lateinit var task: Runnable
         task = Runnable {
             pendingSourceScans.remove(task)
-            if (activeWebPageUrl != null) injectWebSourcesScanner(webView)
+            if (activeWebPageUrl == null) return@Runnable
+            if (!isCurrentScanCallback(scanGeneration, webScanGeneration, webView === sourceView)) {
+                return@Runnable
+            }
+            injectWebSourcesScanner(sourceView)
         }
         pendingSourceScans.add(task)
         toolbarHandler.postDelayed(task, delayMs)
@@ -1915,9 +2126,12 @@ class VideoPlayerActivity : AppCompatActivity() {
         requestUrl: String = candidate.url,
         redirectsRemaining: Int = 3,
     ) {
-        val effectiveRef = candidate.referer?.takeIf { it.isNotBlank() }
-            ?: activeWebPageUrl
-            ?: fallbackReferer
+        val effectiveRef = resolveHandoffReferer(
+            candidateReferer = candidate.referer,
+            pageUrl = activeWebPageUrl,
+            fallbackReferer = fallbackReferer,
+            preserveMissingReferer = activeNhPlayerWrapperBaseUrl != null,
+        )
         val allowCookie = redirectsRemaining == 3 ||
             shouldKeepHandoffCredential(candidate.url, requestUrl)
         val cookie = if (allowCookie) {
@@ -2248,9 +2462,12 @@ class VideoPlayerActivity : AppCompatActivity() {
         val returnUrl = activeWebPageUrl
         val returnRef = activeWebPageReferer ?: fallbackReferer
         val returnHeaders = activeWebPageHeaders
-        val resolvedRef = candidate.referer?.takeIf { it.isNotBlank() }
-            ?: returnUrl
-            ?: returnRef
+        val resolvedRef = resolveHandoffReferer(
+            candidateReferer = candidate.referer,
+            pageUrl = returnUrl,
+            fallbackReferer = returnRef,
+            preserveMissingReferer = activeNhPlayerWrapperBaseUrl != null,
+        )
         val headers = buildHandoffHeaders(
             streamUrl = candidate.url,
             referer = resolvedRef,
@@ -3459,6 +3676,24 @@ class VideoPlayerActivity : AppCompatActivity() {
         activeWebPageHeaders = headers
         refreshQualityMenu()
 
+        // Item 320 — fence scanner work from any previous load, then
+        // recreate the WebView at nhplayer policy boundaries (see
+        // shouldRecreateWebViewForLoad) so no history entry ever
+        // crosses between bridge-free wrapper sessions and bridged
+        // pages, and Back within a wrapper can only reach that embed.
+        webScanGeneration++
+        if (shouldRecreateWebViewForLoad(activeNhPlayerWrapperBaseUrl, effectiveUrl)) {
+            webView?.let { old ->
+                if (customView != null) {
+                    old.webChromeClient?.onHideCustomView()
+                }
+                cancelPendingSourceScans()
+                root.removeView(old)
+                old.destroy()
+            }
+            webView = null
+        }
+
         val wv = webView ?: WebView(this).apply {
             layoutParams = FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT,
@@ -3467,21 +3702,30 @@ class VideoPlayerActivity : AppCompatActivity() {
             setBackgroundColor(Color.BLACK)
             CookieManager.getInstance().setAcceptCookie(true)
             CookieManager.getInstance().setAcceptThirdPartyCookies(this, true)
-            addJavascriptInterface(
-                object {
-                    @JavascriptInterface
-                    fun onSourcesScanned(json: String?) {
-                        val parsed = parseWebSourceOptions(json)
-                        runOnUiThread {
-                            if (activeWebPageUrl == null) return@runOnUiThread
-                            webSources = parsed
-                            invalidateOptionsMenu()
-                            syncSourcesChip()
+            val bridge = object {
+                @JavascriptInterface
+                fun onSourcesScanned(json: String?) {
+                    val scanGeneration = webScanGeneration
+                    val originBridge = this
+                    val parsed = parseWebSourceOptions(json)
+                    runOnUiThread {
+                        if (activeWebPageUrl == null) return@runOnUiThread
+                        if (!isCurrentScanCallback(
+                                scanGeneration,
+                                webScanGeneration,
+                                webSourcesBridge === originBridge,
+                            )
+                        ) {
+                            return@runOnUiThread
                         }
+                        webSources = parsed
+                        invalidateOptionsMenu()
+                        syncSourcesChip()
                     }
-                },
-                "KuronWebBridge",
-            )
+                }
+            }
+            webSourcesBridge = bridge
+            addJavascriptInterface(bridge, "KuronWebBridge")
             with(settings) {
                 javaScriptEnabled = true
                 domStorageEnabled = true
@@ -3609,11 +3853,12 @@ class VideoPlayerActivity : AppCompatActivity() {
                 // fires for the main frame only); a superseded client's
                 // late onPageStarted must not clear the new scope's store.
                 invalidateHandoffScope(handoffScope)
-                if (synchronized(handoffLock) { activeHandoffScope === handoffScope } &&
-                    !pageUrl.isNullOrBlank() &&
-                    isHttpUrl(pageUrl)
-                ) {
-                    activeWebPageUrl = pageUrl
+                if (synchronized(handoffLock) { activeHandoffScope === handoffScope }) {
+                    wrapperAwarePageStartUrl(
+                        reportedUrl = pageUrl,
+                        currentUrl = activeWebPageUrl,
+                        wrapperBaseUrl = activeNhPlayerWrapperBaseUrl,
+                    )?.let { activeWebPageUrl = it }
                 }
                 webProgressBar?.visibility = View.VISIBLE
                 emitDiagnostic("page-started") {
@@ -3627,10 +3872,12 @@ class VideoPlayerActivity : AppCompatActivity() {
                 emitDiagnostic("page-finished") {
                     mapOf("host" to VideoDiagnosticSanitizer.hostOf(pageUrl))
                 }
-                injectPopunderShim(view)
-                injectWebSourcesScanner(view)
-                postSourceScan(800L)
-                postSourceScan(2000L)
+                if (view !== null && view === webView) {
+                    injectPopunderShim(view)
+                    injectWebSourcesScanner(view)
+                    postSourceScan(800L, view)
+                    postSourceScan(2000L, view)
+                }
             }
 
             override fun onReceivedError(
@@ -3875,6 +4122,19 @@ class VideoPlayerActivity : AppCompatActivity() {
             }
         }
 
+        // Item 320 — nhplayer wrapper loads run bridge-free (the sandboxed
+        // script document must not reach KuronWebBridge) and remember
+        // their shell base so the synthetic main-frame start preserves
+        // the logical embed target; every other load restores both.
+        val exposeBridge = shouldExposeWebSourcesBridge(effectiveUrl)
+        activeNhPlayerWrapperBaseUrl = null
+        webSourcesBridge?.let { bridge ->
+            if (exposeBridge) {
+                wv.addJavascriptInterface(bridge, "KuronWebBridge")
+            } else {
+                wv.removeJavascriptInterface("KuronWebBridge")
+            }
+        }
         if (shouldWrapEmbedInIframe(effectiveUrl)) {
             // Frame-busting embed (LK21 `player.abyssplayer.com` redirects a
             // top-level load to `https://abyss.to/`): host it inside a
@@ -3884,8 +4144,14 @@ class VideoPlayerActivity : AppCompatActivity() {
             // applied WebView-wide), so the shell's `<meta name="referrer"
             // content="origin">` lets the iframe present the wrapper base
             // origin (chapter referer origin when valid, else the embed's
-            // own) as its Referer.
+            // own) as its Referer. Exception: `nhplayer.com/v/...` mirrors
+            // AniHentai's live no-referrer iframe — its shell carries
+            // `no-referrer` (meta + `referrerpolicy`) instead, so no
+            // cross-origin Referer rides the wrapped load.
             val baseUrl = wrapperBaseUrl(effectiveUrl, effectiveRef).ifEmpty { null }
+            if (isNhPlayerEmbedUrl(effectiveUrl)) {
+                activeNhPlayerWrapperBaseUrl = baseUrl
+            }
             wv.loadDataWithBaseURL(
                 baseUrl,
                 buildEmbedIframeShell(effectiveUrl),
