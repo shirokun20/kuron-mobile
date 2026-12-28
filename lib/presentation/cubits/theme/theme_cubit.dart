@@ -1,7 +1,6 @@
 import 'dart:async';
 
 import 'package:material_ui/material_ui.dart';
-import 'package:google_fonts/google_fonts.dart';
 
 import 'package:nhasixapp/presentation/cubits/base/base_cubit.dart';
 
@@ -97,13 +96,16 @@ class ThemeCubit extends BaseCubit<ThemeState> {
   }
 
   // Text theme using Playfair Display (headings) + Inter (body).
-  // NOTE (google_fonts 9): `*TextTheme()` helpers now use material_ui's
-  // TextTheme (distinct type from flutter's), so fonts are applied per
-  // TextStyle instead — TextStyle is shared via package:flutter/widgets.
-  TextTheme _googleFontsTextTheme([TextTheme? base]) {
+  // Both families are bundled offline via pubspec `fonts:` (#85) —
+  // no runtime google_fonts fetch, so airplane mode renders identically.
+  // NOTE: `*TextTheme()` helpers use material_ui's TextTheme (distinct
+  // type from flutter's), so fonts are applied per TextStyle instead —
+  // TextStyle is shared via package:flutter/widgets.
+  TextTheme _bundledFontsTextTheme([TextTheme? base]) {
     final b = base ?? ThemeData.light().textTheme;
     TextStyle? playfair(TextStyle? s) =>
-        s == null ? null : GoogleFonts.playfairDisplay(textStyle: s);
+        s?.copyWith(fontFamily: 'Playfair Display');
+    TextStyle? inter(TextStyle? s) => s?.copyWith(fontFamily: 'Inter');
     return b.copyWith(
       displayLarge: playfair(b.displayLarge),
       displayMedium: playfair(b.displayMedium),
@@ -111,15 +113,15 @@ class ThemeCubit extends BaseCubit<ThemeState> {
       headlineLarge: playfair(b.headlineLarge),
       headlineMedium: playfair(b.headlineMedium),
       headlineSmall: playfair(b.headlineSmall),
-      titleLarge: GoogleFonts.inter(textStyle: b.titleLarge),
-      titleMedium: GoogleFonts.inter(textStyle: b.titleMedium),
-      titleSmall: GoogleFonts.inter(textStyle: b.titleSmall),
-      bodyLarge: GoogleFonts.inter(textStyle: b.bodyLarge),
-      bodyMedium: GoogleFonts.inter(textStyle: b.bodyMedium),
-      bodySmall: GoogleFonts.inter(textStyle: b.bodySmall),
-      labelLarge: GoogleFonts.inter(textStyle: b.labelLarge),
-      labelMedium: GoogleFonts.inter(textStyle: b.labelMedium),
-      labelSmall: GoogleFonts.inter(textStyle: b.labelSmall),
+      titleLarge: inter(b.titleLarge),
+      titleMedium: inter(b.titleMedium),
+      titleSmall: inter(b.titleSmall),
+      bodyLarge: inter(b.bodyLarge),
+      bodyMedium: inter(b.bodyMedium),
+      bodySmall: inter(b.bodySmall),
+      labelLarge: inter(b.labelLarge),
+      labelMedium: inter(b.labelMedium),
+      labelSmall: inter(b.labelSmall),
     );
   }
 
@@ -128,7 +130,7 @@ class ThemeCubit extends BaseCubit<ThemeState> {
     return ThemeData(
       brightness: Brightness.light,
       useMaterial3: true,
-      textTheme: _googleFontsTextTheme(),
+      textTheme: _bundledFontsTextTheme(),
       extensions: const [KuronColors.light],
       colorScheme: const ColorScheme.light(
         primary: AppColors.lightCoral,
@@ -237,7 +239,7 @@ class ThemeCubit extends BaseCubit<ThemeState> {
     return ThemeData(
       brightness: Brightness.dark,
       useMaterial3: true,
-      textTheme: _googleFontsTextTheme(ThemeData.dark().textTheme),
+      textTheme: _bundledFontsTextTheme(ThemeData.dark().textTheme),
       extensions: const [KuronColors.dark],
       colorScheme: const ColorScheme.dark(
         primary: AppColors.brandCoral,
@@ -346,7 +348,7 @@ class ThemeCubit extends BaseCubit<ThemeState> {
     return ThemeData(
       brightness: Brightness.dark,
       useMaterial3: true,
-      textTheme: _googleFontsTextTheme(ThemeData.dark().textTheme),
+      textTheme: _bundledFontsTextTheme(ThemeData.dark().textTheme),
       extensions: const [KuronColors.amoled],
       colorScheme: const ColorScheme.dark(
         primary: AppColors.brandCoral,
@@ -455,7 +457,7 @@ class ThemeCubit extends BaseCubit<ThemeState> {
     return ThemeData(
       brightness: Brightness.dark,
       useMaterial3: true,
-      textTheme: _googleFontsTextTheme(ThemeData.dark().textTheme),
+      textTheme: _bundledFontsTextTheme(ThemeData.dark().textTheme),
       extensions: const [KuronColors.noteDark],
       colorScheme: const ColorScheme.dark(
         primary: Colors.white,
@@ -563,7 +565,7 @@ class ThemeCubit extends BaseCubit<ThemeState> {
     return ThemeData(
       brightness: Brightness.light,
       useMaterial3: true,
-      textTheme: _googleFontsTextTheme(ThemeData.light().textTheme),
+      textTheme: _bundledFontsTextTheme(ThemeData.light().textTheme),
       extensions: const [KuronColors.note],
       colorScheme: const ColorScheme.light(
         primary: AppColors.noteText,

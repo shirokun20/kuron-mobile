@@ -7033,6 +7033,18 @@ class AppLocalizationsZh extends AppLocalizations {
   }
 
   @override
+  String get sourceHealthReachable => '可访问';
+
+  @override
+  String get sourceHealthUnreachable => '无法访问';
+
+  @override
+  String get sourceHealthUnknown => '状态未知';
+
+  @override
+  String get sourceCfBypass => 'CF 绕过';
+
+  @override
   String get globalSearchTitle => '全局搜索';
 
   @override

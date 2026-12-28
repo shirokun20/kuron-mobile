@@ -413,7 +413,7 @@ Widget _buildInstalledSliverList(
                   horizontal: DesignTokens.spaceLg,
                   vertical: 2,
                 ),
-                leading: buildHealthDot(source, health, theme),
+                leading: buildHealthDot(source, health, theme, l10n),
                 title: Text(
                   source.displayName,
                   style: TextStyleConst.bodyMedium.copyWith(
@@ -441,6 +441,7 @@ Widget _buildInstalledSliverList(
                       category: category,
                       safety: safety,
                       isDisabled: isDisabled,
+                      requiresBypass: sourceInfo.requiresBypass,
                     ),
                     if (!isDisabled &&
                         hasUpdate &&
@@ -1355,11 +1356,18 @@ Color _shelfSafetyColor(ThemeData theme, SourceSafety safety) =>
     };
 
 /// Category + explicit safety badge row rendered on EVERY source row.
+///
+/// When [requiresBypass] is true (config `network.requiresBypass` /
+/// manifest `meta.requiresBypass`), a muted-warning CF-bypass pill is
+/// appended (#85) so the posture is visible in the list without opening
+/// the source. The pill is display-only text+icon, so it is exposed to
+/// assistive tech as plain text; no tap target is added.
 Widget _shelfBadgeRow(
   BuildContext context, {
   required SourceShelfCategory category,
   required SourceSafety safety,
   bool isDisabled = false,
+  bool requiresBypass = false,
 }) {
   final theme = Theme.of(context);
   final l10n = AppLocalizations.of(context)!;
@@ -1458,6 +1466,45 @@ Widget _shelfBadgeRow(
           ],
         ),
       ),
+      if (requiresBypass)
+        Container(
+          padding: const EdgeInsets.symmetric(
+            horizontal: DesignTokens.spaceSm,
+            vertical: 3,
+          ),
+          decoration: BoxDecoration(
+            color: AppColors.warning.withValues(alpha: 0.14),
+            borderRadius: BorderRadius.circular(DesignTokens.radiusFull),
+            border: Border.all(
+              color: AppColors.warning.withValues(alpha: 0.35),
+            ),
+          ),
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              const Icon(
+                Icons.shield_outlined,
+                size: 12,
+                color: AppColors.warning,
+              ),
+              const SizedBox(width: DesignTokens.spaceXs),
+              Flexible(
+                child: Text(
+                  l10n.sourceCfBypass,
+                  maxLines: 2,
+                  overflow: TextOverflow.ellipsis,
+                  // AppColors.warning (#D4A060) on the 14% tint is only
+                  // ~1.8:1 — well under WCAG AA for small text — so the
+                  // label uses onSurface; warning stays on icon/border.
+                  style: TextStyleConst.labelSmall.copyWith(
+                    color: theme.colorScheme.onSurface,
+                    fontWeight: FontWeight.w700,
+                  ),
+                ),
+              ),
+            ],
+          ),
+        ),
     ],
   );
 }
@@ -2157,6 +2204,8 @@ class _ManifestBrowserSheetContent extends StatelessWidget {
                                                     category: category,
                                                     safety: safety,
                                                     isDisabled: isDisabled,
+                                                    requiresBypass:
+                                                        entry.requiresBypass,
                                                   ),
                                                   _buildInlineRowAction(
                                                     context: ctx,

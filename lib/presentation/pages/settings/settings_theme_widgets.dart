@@ -248,24 +248,61 @@ Widget buildSettingsSheetHint(ThemeData theme, String text) {
 }
 
 // Build colored dot for source reachability status.
+//
+// Colors are the muted semantic AppColors tokens (#85) — never raw
+// Material hex. The dot is icon-only, so it carries an accessible
+// "<source>: <status>" label plus a Tooltip with the same status text.
 Widget buildHealthDot(
   ContentSource source,
   SourceHealthStatus health,
   ThemeData theme,
+  AppLocalizations l10n,
 ) {
-  Color color;
+  // Glyph contrast (WCAG 1.4.11, >=3:1 for status indicators): the raw
+  // muted tokens measure ~1.9:1 (success) on the light card surface, so
+  // in light themes glyphs darken 35% toward black (measured on
+  // lightCard #FCF7F0: success 4.65:1, error 6.95:1). On dark surfaces
+  // the raw tokens already pass (7.26:1 / 4.39:1 on #221E1C).
+  // Unknown uses solid onSurfaceVariant (#7A6A5F, 4.86:1 on lightCard)
+  // — the old 38%-alpha wash measured only ~1.6:1.
+  final isLight = theme.brightness == Brightness.light;
+  Color glyphColor(Color token) =>
+      isLight ? Color.lerp(token, Colors.black, 0.35)! : token;
+  final Color color;
+  final String statusLabel;
+  final IconData glyph;
   switch (health) {
     case SourceHealthStatus.reachable:
-      color = AppColors.success;
+      color = glyphColor(AppColors.success);
+      statusLabel = l10n.sourceHealthReachable;
+      glyph = Icons.check_circle;
     case SourceHealthStatus.unreachable:
-      color = theme.colorScheme.error;
+      color = glyphColor(AppColors.error);
+      statusLabel = l10n.sourceHealthUnreachable;
+      glyph = Icons.cancel;
     case SourceHealthStatus.unknown:
-      color = theme.colorScheme.onSurfaceVariant.withValues(alpha: 0.38);
+      color = theme.colorScheme.onSurfaceVariant;
+      statusLabel = l10n.sourceHealthUnknown;
+      glyph = Icons.radio_button_unchecked;
   }
-  return SizedBox(
-    width: 24,
-    height: 24,
-    child: Icon(Icons.circle, size: 12, color: color),
+  // Distinct glyph per status (never color-only). One announcement:
+  // the outer Semantics owns "<source>: <status>"; the visible Tooltip
+  // is excluded from semantics so it cannot duplicate the announcement.
+  // The long-press area is the full 48dp minimum target.
+  final fullLabel = '${source.displayName}: $statusLabel';
+  return Semantics(
+    label: fullLabel,
+    child: Tooltip(
+      message: fullLabel,
+      excludeFromSemantics: true,
+      child: SizedBox(
+        width: 48,
+        height: 48,
+        child: Center(
+          child: ExcludeSemantics(child: Icon(glyph, size: 16, color: color)),
+        ),
+      ),
+    ),
   );
 }
 

@@ -7236,6 +7236,18 @@ class AppLocalizationsEn extends AppLocalizations {
   }
 
   @override
+  String get sourceHealthReachable => 'Reachable';
+
+  @override
+  String get sourceHealthUnreachable => 'Unreachable';
+
+  @override
+  String get sourceHealthUnknown => 'Status unknown';
+
+  @override
+  String get sourceCfBypass => 'CF bypass';
+
+  @override
   String get globalSearchTitle => 'Global Search';
 
   @override

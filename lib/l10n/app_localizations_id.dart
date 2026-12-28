@@ -7262,6 +7262,18 @@ class AppLocalizationsId extends AppLocalizations {
   }
 
   @override
+  String get sourceHealthReachable => 'Dapat dijangkau';
+
+  @override
+  String get sourceHealthUnreachable => 'Tidak dapat dijangkau';
+
+  @override
+  String get sourceHealthUnknown => 'Status tidak diketahui';
+
+  @override
+  String get sourceCfBypass => 'Bypass CF';
+
+  @override
   String get globalSearchTitle => 'Pencarian Global';
 
   @override

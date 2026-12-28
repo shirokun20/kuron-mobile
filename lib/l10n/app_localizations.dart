@@ -12301,6 +12301,30 @@ abstract class AppLocalizations {
   /// **'{reachable}/{total} sources reachable'**
   String sourcesReachableCount(int reachable, int total);
 
+  /// No description provided for @sourceHealthReachable.
+  ///
+  /// In en, this message translates to:
+  /// **'Reachable'**
+  String get sourceHealthReachable;
+
+  /// No description provided for @sourceHealthUnreachable.
+  ///
+  /// In en, this message translates to:
+  /// **'Unreachable'**
+  String get sourceHealthUnreachable;
+
+  /// No description provided for @sourceHealthUnknown.
+  ///
+  /// In en, this message translates to:
+  /// **'Status unknown'**
+  String get sourceHealthUnknown;
+
+  /// No description provided for @sourceCfBypass.
+  ///
+  /// In en, this message translates to:
+  /// **'CF bypass'**
+  String get sourceCfBypass;
+
   /// No description provided for @globalSearchTitle.
   ///
   /// In en, this message translates to:
