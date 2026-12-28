@@ -2,10 +2,46 @@
 //
 // Guards issue #86: a bypass/rate-limit interceptor or header mutation on one
 // source's client must never leak into another source or the global client.
+import 'dart:async';
+import 'dart:typed_data';
+
 import 'package:dio/dio.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:logger/logger.dart';
 import 'package:nhasixapp/core/network/http_client_manager.dart';
+
+class _CaptureOutput extends LogOutput {
+  final List<String> lines = <String>[];
+
+  @override
+  void output(OutputEvent event) {
+    lines.addAll(event.lines);
+  }
+}
+
+class _FailingAdapter implements HttpClientAdapter {
+  @override
+  Future<ResponseBody> fetch(
+    RequestOptions options,
+    Stream<Uint8List>? requestStream,
+    Future<void>? cancelFuture,
+  ) async {
+    throw DioException(
+      requestOptions: options,
+      type: DioExceptionType.badResponse,
+      response: Response<void>(
+        requestOptions: options,
+        statusCode: 403,
+        headers: Headers.fromMap({
+          'cf-mitigated': ['challenge'],
+        }),
+      ),
+    );
+  }
+
+  @override
+  void close({bool force = false}) {}
+}
 
 class _TagInterceptor extends Interceptor {
   _TagInterceptor(this.tag);
@@ -30,25 +66,27 @@ void main() {
     final b = HttpClientManager.scopedClientForSource('source-b');
 
     // Same source ID returns the cached instance.
-    expect(identical(a, HttpClientManager.scopedClientForSource('source-a')),
-        isTrue);
+    expect(
+      identical(a, HttpClientManager.scopedClientForSource('source-a')),
+      isTrue,
+    );
     expect(identical(a, b), isFalse);
 
     // Headers are cloned per source.
     expect(a.options.headers['X-Source'], 'a');
     expect(b.options.headers.containsKey('X-Source'), isFalse);
-    expect(HttpClientManager.httpClient.options.headers
-        .containsKey('X-Source'), isFalse);
+    expect(
+      HttpClientManager.httpClient.options.headers.containsKey('X-Source'),
+      isFalse,
+    );
 
     // Interceptors are isolated per source.
-    expect(
-      a.interceptors.whereType<_TagInterceptor>().map((e) => e.tag),
-      ['a'],
-    );
+    expect(a.interceptors.whereType<_TagInterceptor>().map((e) => e.tag), [
+      'a',
+    ]);
     expect(b.interceptors.whereType<_TagInterceptor>(), isEmpty);
     expect(
-      HttpClientManager.httpClient.interceptors
-          .whereType<_TagInterceptor>(),
+      HttpClientManager.httpClient.interceptors.whereType<_TagInterceptor>(),
       isEmpty,
     );
   });
@@ -63,8 +101,7 @@ void main() {
     expect(b.options.headers.containsKey('X-Mutated'), isFalse);
     expect(b.interceptors.whereType<_TagInterceptor>(), isEmpty);
     expect(
-      HttpClientManager.httpClient.options.headers
-          .containsKey('X-Mutated'),
+      HttpClientManager.httpClient.options.headers.containsKey('X-Mutated'),
       isFalse,
     );
   });
@@ -134,5 +171,33 @@ void main() {
         ),
       ),
     );
+  });
+
+  test('HTTP error log is sanitized and admission-bounded', () async {
+    HttpClientManager.resetForTesting();
+    final capture = _CaptureOutput();
+    HttpClientManager.initializeHttpClient(
+      logger: Logger(
+        level: Level.all,
+        printer: SimplePrinter(printTime: false),
+        output: capture,
+      ),
+    );
+    final dio = HttpClientManager.httpClient;
+    dio.httpClientAdapter = _FailingAdapter();
+
+    const url = 'https://cdn.example.com/cover.jpg?token=SECRET';
+    await expectLater(dio.get(url), throwsA(isA<DioException>()));
+    await expectLater(dio.get(url), throwsA(isA<DioException>()));
+
+    final errors = capture.lines
+        .where((l) => l.contains('HTTP Error'))
+        .toList();
+    expect(errors, hasLength(1));
+    expect(errors.single, contains('status=403'));
+    for (final line in capture.lines) {
+      expect(line, isNot(contains('SECRET')));
+      expect(line, isNot(contains('cover.jpg')));
+    }
   });
 }

@@ -1,5 +1,7 @@
+import 'dart:convert';
 import 'dart:io';
 
+import 'package:crypto/crypto.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:image/image.dart' as img;
@@ -157,6 +159,88 @@ void main() {
 
       expect(file, isNotNull);
       expect(img.decodeImage(await file!.readAsBytes()), isNotNull);
+    });
+  });
+
+  group('ImageCacheService.buildSanitizedFetchFailureMessage', () {
+    test('carries host/status/cf-mitigated only, never url secrets', () {
+      final message = ImageCacheService.buildSanitizedFetchFailureMessage(
+        url: 'https://cdn.mitaku.net/cover.jpg?token=SECRET&v=2',
+        statusCode: 403,
+        cfMitigated: true,
+      );
+      expect(message, contains('host=cdn.mitaku.net'));
+      expect(message, contains('status=403'));
+      expect(message, contains('cfMitigated=true'));
+      expect(message, isNot(contains('SECRET')));
+      expect(message, isNot(contains('token')));
+      expect(message, isNot(contains('cover.jpg')));
+      expect(message, isNot(contains('?')));
+    });
+
+    test('missing/invalid status and host degrade safely', () {
+      final message = ImageCacheService.buildSanitizedFetchFailureMessage(
+        url: 'not a valid url',
+        statusCode: null,
+        cfMitigated: false,
+      );
+      expect(message, contains('host=unknown'));
+      expect(message, contains('status=none'));
+      expect(message, contains('cfMitigated=false'));
+      expect(message, isNot(contains('not a valid')));
+    });
+
+    test('credentialed static entries are partitioned by auth scope', () async {
+      final service = ImageCacheService();
+      const url = 'https://cdn.example.com/cover.jpg?token=SECRET';
+      const scopeA = 'aaaa1111bbbb2222';
+      const scopeB = 'cccc3333dddd4444';
+
+      await service.cacheImage(
+        url,
+        testPng(),
+        isStaticGif: true,
+        authScope: scopeA,
+      );
+      // Anonymous and differently-scoped lookups must miss...
+      expect(await service.getCachedImage(url, isStaticGif: true), isNull);
+      expect(
+        await service.getCachedImage(url, isStaticGif: true, authScope: scopeB),
+        isNull,
+      );
+      // ...while the matching scope hits.
+      expect(
+        await service.getCachedImage(url, isStaticGif: true, authScope: scopeA),
+        isNotNull,
+      );
+
+      // Anonymous entry is independent in the other direction too.
+      await service.cacheImage(url, testPng(), isStaticGif: true);
+      expect(await service.getCachedImage(url, isStaticGif: true), isNotNull);
+    });
+
+    test('static entries use versioned _static2 keys, never legacy', () async {
+      final service = ImageCacheService();
+      const url = 'https://cdn.example.com/versioned.jpg?token=SECRET';
+      await service.cacheImage(url, testPng(), isStaticGif: true);
+
+      final hash = sha256.convert(utf8.encode(url)).toString();
+      final imagesDir = Directory('${tempDir.path}/images');
+      expect(await File('${imagesDir.path}/${hash}_static2').exists(), isTrue);
+      // Legacy URL-only key (may hold clearance-fetched bytes) is
+      // orphaned unread.
+      expect(await File('${imagesDir.path}/${hash}_static').exists(), isFalse);
+    });
+
+    test('out-of-range status is dropped, never echoed', () {
+      final message = ImageCacheService.buildSanitizedFetchFailureMessage(
+        url: 'https://cdn.example.com/a.jpg?x=SECRET',
+        statusCode: 9999,
+        cfMitigated: false,
+      );
+      expect(message, contains('status=none'));
+      expect(message, isNot(contains('9999')));
+      expect(message, isNot(contains('SECRET')));
     });
   });
 }

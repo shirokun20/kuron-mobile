@@ -86,6 +86,17 @@ internal class VideoPlayerEmbedWrapperTest {
             shell.contains("<meta name=\"referrer\" content=\"no-referrer\">"),
             "no no-referrer meta: $shell",
         )
+        // Inline empty favicon in <head>: kills the cosmetic
+        // shell-origin /favicon.ico 404 (anihentai.com/favicon.ico).
+        assertTrue(
+            shell.contains("<link rel=\"icon\" href=\"data:,\">"),
+            "no inline favicon: $shell",
+        )
+        assertTrue(
+            shell.indexOf("<link rel=\"icon\"") <
+                shell.indexOf("</head>"),
+            "favicon link must be inside head: $shell",
+        )
         assertTrue(
             shell.contains(
                 "sandbox=\"allow-scripts allow-same-origin allow-presentation\"",

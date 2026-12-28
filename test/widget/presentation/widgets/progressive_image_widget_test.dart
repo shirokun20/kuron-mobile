@@ -85,61 +85,117 @@ void main() {
     });
   });
 
-  group(
-    'ProgressiveImageWidget.shouldUseStaticNetworkDecodeFallbackForTesting',
-    () {
-      test('returns true for webp URL', () {
+  group('ProgressiveImageWidget.shouldUseStaticNetworkDecodeFallbackForTesting', () {
+    test('returns true for webp URL', () {
+      expect(
+        ProgressiveImageWidget.shouldUseStaticNetworkDecodeFallbackForTesting(
+          'https://cdn.manga18.club/manga/title/cover/cover_thumb_2.webp',
+          isThumbnail: true,
+        ),
+        isTrue,
+      );
+    });
+
+    test('returns true for avif URL with query string', () {
+      expect(
+        ProgressiveImageWidget.shouldUseStaticNetworkDecodeFallbackForTesting(
+          'https://example.com/image.avif?token=123',
+          isThumbnail: true,
+        ),
+        isTrue,
+      );
+    });
+
+    test('returns false for jpeg URL', () {
+      expect(
+        ProgressiveImageWidget.shouldUseStaticNetworkDecodeFallbackForTesting(
+          'https://example.com/image.jpg',
+          isThumbnail: true,
+        ),
+        isFalse,
+      );
+    });
+
+    test('returns true for cookie-bearing jpeg (Mitaku cover)', () {
+      expect(
+        ProgressiveImageWidget.shouldUseStaticNetworkDecodeFallbackForTesting(
+          'https://mitaku.net/wp-content/uploads/cover.jpg',
+          isThumbnail: true,
+          headers: const {'Cookie': 'cf_clearance=present'},
+        ),
+        isTrue,
+      );
+    });
+
+    test('cookie key match is case-insensitive', () {
+      for (final key in const ['cookie', 'COOKIE', 'cOoKiE']) {
         expect(
           ProgressiveImageWidget.shouldUseStaticNetworkDecodeFallbackForTesting(
-            'https://cdn.manga18.club/manga/title/cover/cover_thumb_2.webp',
+            'https://example.com/image.jpeg?x=1',
             isThumbnail: true,
+            headers: {key: 'cf_clearance=present'},
           ),
           isTrue,
+          reason: key,
         );
-      });
+      }
+    });
 
-      test('returns true for avif URL with query string', () {
-        expect(
-          ProgressiveImageWidget.shouldUseStaticNetworkDecodeFallbackForTesting(
-            'https://example.com/image.avif?token=123',
-            isThumbnail: true,
-          ),
-          isTrue,
-        );
-      });
+    test('empty cookie value does not trigger fallback', () {
+      expect(
+        ProgressiveImageWidget.shouldUseStaticNetworkDecodeFallbackForTesting(
+          'https://example.com/image.jpg',
+          isThumbnail: true,
+          headers: const {'Cookie': '  '},
+        ),
+        isFalse,
+      );
+    });
 
-      test('returns false for jpeg URL', () {
-        expect(
-          ProgressiveImageWidget.shouldUseStaticNetworkDecodeFallbackForTesting(
-            'https://example.com/image.jpg',
-            isThumbnail: true,
-          ),
-          isFalse,
-        );
-      });
+    test('non-cookie headers do not trigger fallback for jpeg', () {
+      expect(
+        ProgressiveImageWidget.shouldUseStaticNetworkDecodeFallbackForTesting(
+          'https://example.com/image.png',
+          isThumbnail: true,
+          headers: const {'Referer': 'https://example.com/'},
+        ),
+        isFalse,
+      );
+    });
 
-      test('returns false for reader-like page image surface', () {
-        expect(
-          ProgressiveImageWidget.shouldUseStaticNetworkDecodeFallbackForTesting(
-            'https://images.hentainexus.com/v2/foo/001.webp',
-            pageNumber: 1,
-            isThumbnail: false,
-          ),
-          isFalse,
-        );
-      });
+    test('reader page surface stays excluded even with cookie', () {
+      expect(
+        ProgressiveImageWidget.shouldUseStaticNetworkDecodeFallbackForTesting(
+          'https://example.com/page001.jpg',
+          pageNumber: 1,
+          isThumbnail: false,
+          headers: const {'Cookie': 'cf_clearance=present'},
+        ),
+        isFalse,
+      );
+    });
 
-      test('returns false for malformed URL', () {
-        expect(
-          ProgressiveImageWidget.shouldUseStaticNetworkDecodeFallbackForTesting(
-            'not a valid url',
-            isThumbnail: true,
-          ),
-          isFalse,
-        );
-      });
-    },
-  );
+    test('returns false for reader-like page image surface', () {
+      expect(
+        ProgressiveImageWidget.shouldUseStaticNetworkDecodeFallbackForTesting(
+          'https://images.hentainexus.com/v2/foo/001.webp',
+          pageNumber: 1,
+          isThumbnail: false,
+        ),
+        isFalse,
+      );
+    });
+
+    test('returns false for malformed URL', () {
+      expect(
+        ProgressiveImageWidget.shouldUseStaticNetworkDecodeFallbackForTesting(
+          'not a valid url',
+          isThumbnail: true,
+        ),
+        isFalse,
+      );
+    });
+  });
 
   group('ProgressiveImageWidget.buildSafeDiskCacheKey', () {
     const url = 'https://cdn.example.com/a/b/cover.jpg?token=abc%20def';

@@ -152,10 +152,19 @@ class HttpClientManager {
           return;
         }
 
-        final message = (error.message?.trim().isNotEmpty ?? false)
-            ? error.message
-            : error.error?.toString() ?? 'Unknown Dio error';
-        _logger?.e('HTTP Error: $message ($target)');
+        // Sanitized + bounded: Dio error text embeds the request URI
+        // (path + query, possibly token-bearing) — log type + status
+        // only, once per (type|status|origin) shape, stop-at-cap so a
+        // failing source cannot flood the log.
+        final status = error.response?.statusCode;
+        if (_admitHttpErrorLog(
+          '${error.type.name}|${status ?? 'none'}|$target',
+        )) {
+          _logger?.e(
+            'HTTP Error type=${error.type.name} '
+            'status=${status ?? 'none'} ($target)',
+          );
+        }
         handler.next(error);
       },
       onRequest: (options, handler) {
@@ -362,27 +371,26 @@ class HttpClientManager {
       disposeScopedClient(sourceId);
     }
     _defaultInterceptor = null;
+    _loggedHttpErrors.clear();
     _httpClient?.close(force: true);
     _httpClient = null;
     _instance = null;
   }
 
-  static String _redactedTarget(Uri uri) {
-    final path = uri.path;
-    if (_isSensitivePath(path)) {
-      return '[redacted-sensitive-endpoint]';
-    }
+  /// Origin only (`scheme://host[:port]`): path and query (possibly
+  /// token-bearing) never reach any log line, debug-gated or not.
+  static String _redactedTarget(Uri uri) => uri.origin;
 
-    final query = uri.hasQuery ? '?${uri.query}' : '';
-    return '${uri.origin}$path$query';
-  }
+  // Bounded admission for the always-on HTTP error log line: one
+  // line per distinct (type|status|origin) shape, stop-at-cap (no
+  // clear-and-cycle, so a failure storm cannot churn the set).
+  static final Set<String> _loggedHttpErrors = <String>{};
+  static const int _maxLoggedHttpErrors = 48;
 
-  static bool _isSensitivePath(String path) {
-    final normalized = path.toLowerCase();
-    return normalized.contains('/auth/') ||
-        normalized.endsWith('/captcha') ||
-        normalized.endsWith('/pow') ||
-        normalized.endsWith('/user') ||
-        normalized.contains('/refresh');
+  static bool _admitHttpErrorLog(String key) {
+    if (_loggedHttpErrors.contains(key)) return false;
+    if (_loggedHttpErrors.length >= _maxLoggedHttpErrors) return false;
+    _loggedHttpErrors.add(key);
+    return true;
   }
 }

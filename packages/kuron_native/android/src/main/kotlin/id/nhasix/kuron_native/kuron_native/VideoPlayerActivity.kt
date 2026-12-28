@@ -878,6 +878,7 @@ class VideoPlayerActivity : AppCompatActivity() {
                 // iframe itself, so the wrapped load sends no Referer at
                 // all (the chapter origin must not ride cross-origin).
                 return "<!DOCTYPE html><html><head>" +
+                    "<link rel=\"icon\" href=\"data:,\">" +
                     "<meta name=\"viewport\" content=\"width=device-width,initial-scale=1\">" +
                     "<meta name=\"referrer\" content=\"no-referrer\">" +
                     "<style>html,body{margin:0;padding:0;height:100%;background:#000;overflow:hidden}" +
@@ -3997,19 +3998,26 @@ class VideoPlayerActivity : AppCompatActivity() {
                     }
                 } else {
                     val host = VideoDiagnosticSanitizer.hostOf(request?.url?.toString())
+                    // Basename only (no query/tokens): pins down which
+                    // exact nhplayer endpoint 403'd (player.php vs
+                    // player-core-v2.php vs track-play.php).
+                    val pathBasename = VideoDiagnosticSanitizer.nhPlayerEndpointBasenameOf(
+                        request?.url?.toString(),
+                    )
                     if (!tryAdmitCountedDiagnostic(
                             subframeSeenKeys,
                             subframeDiagnosticCount,
                             MAX_SUBFRAME_DIAGNOSTICS,
-                            "$status|$host",
+                            "$status|$host|$pathBasename",
                         )
                     ) {
                         return
                     }
-                    emitDiagnostic("subframe-http-error", "$status|$host") {
+                    emitDiagnostic("subframe-http-error", "$status|$host|$pathBasename") {
                         mapOf<String, Any?>(
                             "statusCode" to status,
                             "host" to host,
+                            "pathBasename" to pathBasename,
                         )
                     }
                 }

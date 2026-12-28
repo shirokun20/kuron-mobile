@@ -78,22 +78,78 @@ class ImageCacheService {
     );
   }
 
+  // Sanitized fetch-failure diagnostics (bounded, stop-at-cap):
+  // host + numeric status + cf-mitigated PRESENCE only. Raw URLs,
+  // query strings, cookie values and error text (all of which the
+  // DioException string carries) never reach the log.
+  static final Set<String> _loggedFetchFailures = <String>{};
+  static final RegExp _logHostRe = RegExp(
+    r'^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?(\.[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?)*$',
+  );
+
+  /// Strict host-only extraction for log lines (`unknown` when the
+  /// URL has no usable host) — path/query never survive.
+  static String _logHostOf(String url) {
+    final host = Uri.tryParse(url)?.host.toLowerCase() ?? '';
+    return host.length <= 253 && _logHostRe.hasMatch(host) ? host : 'unknown';
+  }
+
+  /// Pure builder for the sanitized message; [url] contributes its
+  /// host only (strict-parsed, `unknown` when unusable).
+  @visibleForTesting
+  static String buildSanitizedFetchFailureMessage({
+    required String url,
+    int? statusCode,
+    required bool cfMitigated,
+  }) {
+    final safeHost = _logHostOf(url);
+    final status = statusCode != null && statusCode >= 100 && statusCode <= 599
+        ? '$statusCode'
+        : 'none';
+    return 'image fetch failed host=$safeHost status=$status '
+        'cfMitigated=$cfMitigated';
+  }
+
+  static void _noteSanitizedFetchFailure(String url, DioException e) {
+    try {
+      if (!getIt.isRegistered<Logger>()) return;
+      final response = e.response;
+      final message = buildSanitizedFetchFailureMessage(
+        url: url,
+        statusCode: response?.statusCode,
+        cfMitigated: response?.headers['cf-mitigated']?.isNotEmpty ?? false,
+      );
+      if (_loggedFetchFailures.contains(message)) return;
+      if (_loggedFetchFailures.length >= 24) return;
+      _loggedFetchFailures.add(message);
+      getIt<Logger>().w(message);
+    } catch (_) {
+      // Diagnostics must never mask the real fetch failure.
+    }
+  }
+
   /// Fetches raw bytes for a remote image URL (throws on failure).
   static Future<Uint8List> _fetchNetworkBytes(
     String url, [
     Map<String, String>? headers,
   ]) async {
-    final response = await _resolveFetchClient().get<List<int>>(
-      url,
-      options: Options(
-        headers: headers,
-        responseType: ResponseType.bytes,
-        receiveTimeout: const Duration(seconds: 30),
-      ),
-    );
+    final Response<List<int>> response;
+    try {
+      response = await _resolveFetchClient().get<List<int>>(
+        url,
+        options: Options(
+          headers: headers,
+          responseType: ResponseType.bytes,
+          receiveTimeout: const Duration(seconds: 30),
+        ),
+      );
+    } on DioException catch (e) {
+      _noteSanitizedFetchFailure(url, e);
+      rethrow;
+    }
     final data = response.data;
     if (data == null || data.isEmpty) {
-      throw StateError('Empty response body for $url');
+      throw StateError('Empty response');
     }
     return data is Uint8List ? data : Uint8List.fromList(data);
   }
@@ -103,14 +159,22 @@ class ImageCacheService {
   Future<File?> getCachedImage(
     String imageUrl, {
     bool isStaticGif = false,
+    String? authScope,
   }) async {
     try {
-      final cacheKey = _generateCacheKey(imageUrl, isStaticGif: isStaticGif);
+      final cacheKey = _generateCacheKey(
+        imageUrl,
+        isStaticGif: isStaticGif,
+        authScope: authScope,
+      );
 
       // Check memory cache first
       final memoryData = _memoryCache[cacheKey];
       if (memoryData != null && !_isExpired(memoryData.cachedAt)) {
-        _logger.d('Image cache hit (memory): $imageUrl (static: $isStaticGif)');
+        _logger.d(
+          'Image cache hit (memory) host=${_logHostOf(imageUrl)} '
+          '(static: $isStaticGif)',
+        );
         return memoryData.file;
       }
 
@@ -132,20 +196,28 @@ class ImageCacheService {
           );
           _evictMemoryCacheIfNeeded();
 
-          _logger.d('Image cache hit (disk): $imageUrl (static: $isStaticGif)');
+          _logger.d(
+            'Image cache hit (disk) host=${_logHostOf(imageUrl)} '
+            '(static: $isStaticGif)',
+          );
           return cacheFile;
         } else {
           // Remove expired cache
           await cacheFile.delete();
           await _removeFromMetadata(cacheKey);
-          _logger.d('Removed expired image cache: $imageUrl');
+          _logger.d('Removed expired image cache host=${_logHostOf(imageUrl)}');
         }
       }
 
-      _logger.d('Image cache miss: $imageUrl (static: $isStaticGif)');
+      _logger.d(
+        'Image cache miss host=${_logHostOf(imageUrl)} (static: $isStaticGif)',
+      );
       return null;
     } catch (e) {
-      _logger.w('Error getting cached image for $imageUrl: $e');
+      _logger.w(
+        'Error getting cached image host=${_logHostOf(imageUrl)} '
+        'type=${e.runtimeType}',
+      );
       return null;
     }
   }
@@ -222,8 +294,16 @@ class ImageCacheService {
     bool isLocalFile = false,
   }) async {
     try {
+      // Cookie-bearing fetches use a header-fingerprinted `_auth`
+      // cache partition (see _generateCacheKey); local files never
+      // carry headers, so they stay in the anonymous namespace.
+      final authScope = isLocalFile ? null : _authScopeFor(headers);
       // 1. Check if we already have the static version cached
-      final cachedFile = await getCachedImage(source, isStaticGif: true);
+      final cachedFile = await getCachedImage(
+        source,
+        isStaticGif: true,
+        authScope: authScope,
+      );
       if (cachedFile != null) return cachedFile;
 
       // 2. Read the original bytes from local disk or network.
@@ -238,8 +318,17 @@ class ImageCacheService {
           ? decryptionSpec.decrypt(rawBytes)
           : rawBytes;
       if (decryptionSpec != null && !isLocalFile) {
-        await cacheImage(source, bytes, isStaticGif: true);
-        return await getCachedImage(source, isStaticGif: true);
+        await cacheImage(
+          source,
+          bytes,
+          isStaticGif: true,
+          authScope: authScope,
+        );
+        return await getCachedImage(
+          source,
+          isStaticGif: true,
+          authScope: authScope,
+        );
       }
 
       // 3. Android native fast-path: decode frame 0 straight to JPEG without
@@ -250,8 +339,17 @@ class ImageCacheService {
         localPath: isLocalFile ? source : null,
       );
       if (nativePreview != null) {
-        await cacheImage(source, nativePreview, isStaticGif: true);
-        return await getCachedImage(source, isStaticGif: true);
+        await cacheImage(
+          source,
+          nativePreview,
+          isStaticGif: true,
+          authScope: authScope,
+        );
+        return await getCachedImage(
+          source,
+          isStaticGif: true,
+          authScope: authScope,
+        );
       }
 
       // 4. Convert to a static JPG in isolate
@@ -259,12 +357,24 @@ class ImageCacheService {
       if (staticBytes == null) return null;
 
       // 5. Cache the result
-      await cacheImage(source, staticBytes, isStaticGif: true);
+      await cacheImage(
+        source,
+        staticBytes,
+        isStaticGif: true,
+        authScope: authScope,
+      );
 
       // 6. Return the newly cached file
-      return await getCachedImage(source, isStaticGif: true);
+      return await getCachedImage(
+        source,
+        isStaticGif: true,
+        authScope: authScope,
+      );
     } catch (e) {
-      _logger.e('Error processing static image preview: $e');
+      // Sanitized + bounded: the raw error text carries the full
+      // URL. Status/cf-mitigated were already logged at the fetch
+      // site; this adds one bounded (host|type) line per shape.
+      _noteSanitizedProcessFailure(source, e);
       return null;
     }
   }
@@ -328,9 +438,14 @@ class ImageCacheService {
     String imageUrl,
     List<int> imageData, {
     bool isStaticGif = false,
+    String? authScope,
   }) async {
     try {
-      final cacheKey = _generateCacheKey(imageUrl, isStaticGif: isStaticGif);
+      final cacheKey = _generateCacheKey(
+        imageUrl,
+        isStaticGif: isStaticGif,
+        authScope: authScope,
+      );
       final cacheDir = await _getCacheDirectory();
       final cacheFile = File('${cacheDir.path}/$cacheKey');
 
@@ -354,9 +469,14 @@ class ImageCacheService {
       // Clean up old entries if cache size exceeds limit
       await _cleanupIfNeeded();
 
-      _logger.d('Cached image: $imageUrl (${_formatBytes(fileSize)})');
+      _logger.d(
+        'Cached image host=${_logHostOf(imageUrl)} (${_formatBytes(fileSize)})',
+      );
     } catch (e) {
-      _logger.w('Error caching image for $imageUrl: $e');
+      _logger.w(
+        'Error caching image host=${_logHostOf(imageUrl)} '
+        'type=${e.runtimeType}',
+      );
     }
   }
 
@@ -447,12 +567,72 @@ class ImageCacheService {
     }
   }
 
-  // Generate cache key from URL
-  String _generateCacheKey(String url, {bool isStaticGif = false}) {
-    // Use SHA-256 hash of URL as cache key
+  // Generate cache key from URL. Static entries are VERSIONED
+  // (`_static2`): legacy `_static` entries — which may hold bytes
+  // fetched under bypass clearance — are orphaned unread. An
+  // [authScope] (fingerprint of the exact request headers, see
+  // [_authScopeFor]) further partitions credentialed fetches so
+  // bytes fetched under one clearance are never served to a
+  // request carrying different headers (and vice versa).
+  String _generateCacheKey(
+    String url, {
+    bool isStaticGif = false,
+    String? authScope,
+  }) {
     final bytes = utf8.encode(url);
     final hash = sha256.convert(bytes);
-    return isStaticGif ? '${hash}_static' : hash.toString();
+    final suffix = StringBuffer()
+      ..write(isStaticGif ? '_static2' : '')
+      ..write(authScope != null ? '_auth$authScope' : '');
+    return '$hash$suffix';
+  }
+
+  /// Mirrors the widget-side cookie-presence check: non-empty
+  /// `Cookie` value under a case-insensitive key. Values are never
+  /// read beyond emptiness.
+  static bool _hasCookieHeader(Map<String, String>? headers) =>
+      headers?.entries.any(
+        (e) => e.key.toLowerCase() == 'cookie' && e.value.trim().isNotEmpty,
+      ) ??
+      false;
+
+  /// Request-scope fingerprint for credentialed fetches: first 16
+  /// hex chars of sha256 over the normalized (sorted) header set.
+  /// Only the fingerprint is stored (in cache filenames); raw
+  /// header values — the clearance itself — never persist.
+  static String? _authScopeFor(Map<String, String>? headers) {
+    if (!_hasCookieHeader(headers)) return null;
+    final keys = headers!.keys.toList()..sort();
+    // Length-prefixed chunks: `keyLen:key=valueLen:value` joined by a
+    // newline can never collide across different header sets (a plain
+    // `k=v&k2=v2` join lets a Cookie containing `&`/`=` impersonate a
+    // separate header, merging two scopes into one cache partition).
+    final normalized = keys
+        .map((k) {
+          final v = headers[k] ?? '';
+          return '${k.length}:$k=${v.length}:$v';
+        })
+        .join('\n');
+    return sha256.convert(utf8.encode(normalized)).toString().substring(0, 16);
+  }
+
+  // Bounded process-failure diagnostics (stop-at-cap, like the
+  // fetch-failure notes): one line per (host|type) shape.
+  static final Set<String> _loggedProcessFailures = <String>{};
+
+  void _noteSanitizedProcessFailure(String source, Object e) {
+    try {
+      final key = '${_logHostOf(source)}|${e.runtimeType}';
+      if (_loggedProcessFailures.contains(key)) return;
+      if (_loggedProcessFailures.length >= 24) return;
+      _loggedProcessFailures.add(key);
+      _logger.e(
+        'image process failed host=${_logHostOf(source)} '
+        'type=${e.runtimeType}',
+      );
+    } catch (_) {
+      // Diagnostics must never mask the real failure.
+    }
   }
 
   // Get cache directory

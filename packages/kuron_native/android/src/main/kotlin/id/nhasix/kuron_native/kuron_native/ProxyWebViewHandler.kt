@@ -757,10 +757,15 @@ class ProxyWebViewHandler(
                     val host = safeLogHost(request?.url?.toString())
                     val statusCode = errorResponse?.statusCode ?: -1
                     val isMainFrame = request?.isForMainFrame ?: false
-                    if (canLogDiag("http:$host:$statusCode:$isMainFrame")) {
+                    // Basename only (no query/tokens): pins down which
+                    // exact nhplayer endpoint 403'd in logcat.
+                    val pathBasename = VideoDiagnosticSanitizer.nhPlayerEndpointBasenameOf(
+                        request?.url?.toString(),
+                    )
+                    if (canLogDiag("http:$host:$statusCode:$isMainFrame:$pathBasename")) {
                         android.util.Log.w(
                             TAG,
-                            "sniff http-error host=$host status=$statusCode mainFrame=$isMainFrame",
+                            "sniff http-error host=$host path=${pathBasename ?: "-"} status=$statusCode mainFrame=$isMainFrame",
                         )
                     }
                     if (earlyExitGate.tryEarlyExit(isMainFrame, statusCode)) {

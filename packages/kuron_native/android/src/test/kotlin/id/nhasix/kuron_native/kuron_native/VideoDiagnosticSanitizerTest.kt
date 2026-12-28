@@ -505,6 +505,100 @@ class VideoDiagnosticSanitizerTest {
     }
 
     @Test
+    fun nhPlayerEndpointBasenameOfExtractsKnownEndpointsOnly() {
+        // Query/fragment/userinfo never ride along.
+        assertEquals(
+            "player.php",
+            VideoDiagnosticSanitizer.nhPlayerEndpointBasenameOf(
+                "https://nhplayer.com/player.php?token=SECRET&id=1",
+            ),
+        )
+        assertEquals(
+            "player-core-v2.php",
+            VideoDiagnosticSanitizer.nhPlayerEndpointBasenameOf(
+                "https://www.nhplayer.com/a/b/player-core-v2.php?x=1#frag",
+            ),
+        )
+        assertEquals(
+            "track-play.php",
+            VideoDiagnosticSanitizer.nhPlayerEndpointBasenameOf(
+                "https://nhplayer.com/track-play.php",
+            ),
+        )
+        assertEquals(
+            "player.php",
+            VideoDiagnosticSanitizer.nhPlayerEndpointBasenameOf(
+                "https://user:pass@nhplayer.com/PLAYER.PHP?x=1",
+            ),
+        )
+    }
+
+    @Test
+    fun nhPlayerEndpointBasenameOfRejectsUnsafeShapes() {
+        // Host gate: known endpoint name on any other host is a
+        // potential path token — never echoed.
+        assertNull(
+            VideoDiagnosticSanitizer.nhPlayerEndpointBasenameOf(
+                "https://example.com/player.php",
+            ),
+        )
+        assertNull(
+            VideoDiagnosticSanitizer.nhPlayerEndpointBasenameOf(
+                "https://evil-nhplayer.com/player.php",
+            ),
+        )
+        assertNull(
+            VideoDiagnosticSanitizer.nhPlayerEndpointBasenameOf(
+                "https://nhplayer.com.evil.com/player.php",
+            ),
+        )
+        assertNull(
+            VideoDiagnosticSanitizer.nhPlayerEndpointBasenameOf(
+                "https://sub.nhplayer.com/player.php",
+            ),
+        )
+        // Endpoint gate: unknown path on nhplayer is not echoed.
+        assertNull(
+            VideoDiagnosticSanitizer.nhPlayerEndpointBasenameOf(
+                "https://nhplayer.com/unknown-endpoint.php",
+            ),
+        )
+        assertNull(
+            VideoDiagnosticSanitizer.nhPlayerEndpointBasenameOf(
+                "https://nhplayer.com/v/abc123/",
+            ),
+        )
+        // Root / trailing slash / dot segments.
+        assertNull(VideoDiagnosticSanitizer.nhPlayerEndpointBasenameOf("https://nhplayer.com/"))
+        assertNull(VideoDiagnosticSanitizer.nhPlayerEndpointBasenameOf("https://nhplayer.com"))
+        assertNull(VideoDiagnosticSanitizer.nhPlayerEndpointBasenameOf("https://nhplayer.com/.."))
+        // Encoded segments are rejected, never decoded into logs.
+        assertNull(
+            VideoDiagnosticSanitizer.nhPlayerEndpointBasenameOf(
+                "https://nhplayer.com/player%2ephp?x=1",
+            ),
+        )
+        // Encoded parent segments are discarded unlogged; the
+        // allowlisted basename itself is still safe to name.
+        assertEquals(
+            "player.php",
+            VideoDiagnosticSanitizer.nhPlayerEndpointBasenameOf(
+                "https://nhplayer.com/%2e%2e/player.php",
+            ),
+        )
+        // Non-http(s), hostless, blank and control-char inputs.
+        assertNull(VideoDiagnosticSanitizer.nhPlayerEndpointBasenameOf("ftp://nhplayer.com/player.php"))
+        assertNull(VideoDiagnosticSanitizer.nhPlayerEndpointBasenameOf("player.php?x=1"))
+        assertNull(VideoDiagnosticSanitizer.nhPlayerEndpointBasenameOf(""))
+        assertNull(VideoDiagnosticSanitizer.nhPlayerEndpointBasenameOf(null))
+        assertNull(
+            VideoDiagnosticSanitizer.nhPlayerEndpointBasenameOf(
+                "https://nhplayer.com/player.php\r\nX: y",
+            ),
+        )
+    }
+
+    @Test
     fun rateLimiterDedupeSetIsBounded() {
         val limiter = VideoDiagnosticRateLimiter(
             maxEventsPerSession = 1000,

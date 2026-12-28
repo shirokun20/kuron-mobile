@@ -103,11 +103,13 @@ class ProgressiveImageWidget extends StatefulWidget {
     String networkUrl, {
     int? pageNumber,
     bool isThumbnail = false,
+    Map<String, String>? headers,
   }) {
     return _ProgressiveImageWidgetState.shouldUseStaticNetworkDecodeFallback(
       networkUrl,
       pageNumber: pageNumber,
       isThumbnail: isThumbnail,
+      headers: headers,
     );
   }
 
@@ -173,11 +175,19 @@ class _ProgressiveImageWidgetState extends State<ProgressiveImageWidget> {
   /// header presence, never the URL/path/query or header values.
   static final Set<String> _loggedNetworkFailures = <String>{};
 
+  /// True when [headers] carries a non-empty `Cookie` entry
+  /// (case-insensitive key). Values are never inspected beyond
+  /// emptiness — the clearance itself must stay out of logs.
+  static bool _hasCookieHeader(Map<String, String>? headers) =>
+      headers?.entries.any(
+        (e) => e.key.toLowerCase() == 'cookie' && e.value.trim().isNotEmpty,
+      ) ??
+      false;
+
   void _noteNetworkImageFailure(String url) {
     final host = Uri.tryParse(url)?.host ?? '';
     final headers = widget.httpHeaders;
-    final hasCookie =
-        headers?.keys.any((k) => k.toLowerCase() == 'cookie') ?? false;
+    final hasCookie = _hasCookieHeader(headers);
     // Key excludes volatile headerCount (churn would cycle the set);
     // at capacity, STOP recording (no clear-and-cycle) so these
     // diagnostics can never evict the bounded ErrorLog FIFO.
@@ -523,6 +533,7 @@ class _ProgressiveImageWidgetState extends State<ProgressiveImageWidget> {
     String networkUrl, {
     int? pageNumber,
     required bool isThumbnail,
+    Map<String, String>? headers,
   }) {
     if (!isThumbnail && pageNumber != null) {
       return false;
@@ -531,6 +542,17 @@ class _ProgressiveImageWidgetState extends State<ProgressiveImageWidget> {
     final uri = Uri.tryParse(networkUrl);
     if (uri == null) {
       return false;
+    }
+
+    // Cookie-bearing requests carry WebView-minted bypass clearance
+    // (cf_clearance + UA) that ExtendedImage.network's raw dart:io
+    // HttpClient (BoringSSL HTTP/1.1) cannot present convincingly to
+    // Cloudflare Bot Management — route those through the Dio/Cronet
+    // static-decode fallback regardless of extension, so .jpg covers
+    // (Mitaku) recover too. Fallback-only: the primary load already
+    // failed, and the decode semaphore bounds concurrency.
+    if (_hasCookieHeader(headers)) {
+      return true;
     }
 
     final lowered = uri.path.toLowerCase();
@@ -815,6 +837,7 @@ class _ProgressiveImageWidgetState extends State<ProgressiveImageWidget> {
               primaryUrl,
               pageNumber: widget.pageNumber,
               isThumbnail: widget.isThumbnail,
+              headers: widget.httpHeaders,
             )) {
               return _buildStaticNetworkDecodeFallback(primaryUrl);
             }

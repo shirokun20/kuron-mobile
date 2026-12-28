@@ -159,6 +159,30 @@ abstract final class VideoDiagnosticSanitizer {
     return _tokenRe.hasMatch(value) ? value : '';
   }
 
+  static final RegExp _pathBasenameRe = RegExp(r'^[a-z0-9][a-z0-9._-]{0,63}$');
+
+  /// Known nhplayer endpoints whose basename may name the 403.
+  /// Arbitrary segments can be path tokens on other hosts, so
+  /// emission is gated to this exact endpoint set (plus the
+  /// nhplayer host gate at the bridge call sites; mirrors the
+  /// Kotlin `nhPlayerEndpointBasenameOf`).
+  static const Set<String> knownPathBasenames = {
+    'player.php',
+    'player-core-v2.php',
+    'track-play.php',
+  };
+
+  /// Sanitized path basename ONLY: lowercase, charset-validated,
+  /// and a known nhplayer endpoint; '' otherwise. Query strings,
+  /// `%`-encoded segments and path traversal shapes never match,
+  /// so tokens ride neither in nor out.
+  static String sanitizePathBasename(String? raw) {
+    if (raw == null || _hasControl(raw)) return '';
+    final value = raw.trim().toLowerCase();
+    if (!_pathBasenameRe.hasMatch(value)) return '';
+    return knownPathBasenames.contains(value) ? value : '';
+  }
+
   /// Header KEY names only, sensitive keys dropped, bounded count.
   static List<String> headerKeys(dynamic raw) {
     if (raw is! Iterable) return const [];
@@ -686,6 +710,7 @@ class VideoDiagnosticBridge {
               : null;
           parts.add('status=$status');
           _addPart(parts, 'host', host);
+          _addPart(parts, 'path', _gatedPathBasename(raw, host));
           parts.add('mainFrame=false');
         case 'subframe-error':
           parts.add('errorCode=${_int(raw['errorCode'])}');
@@ -995,8 +1020,12 @@ class VideoDiagnosticBridge {
             : host;
         return '${knownReasons.contains(reason) ? reason : 'blocked'}|$tail';
       case 'http-error':
-      case 'subframe-http-error':
         return '${_int(raw['statusCode'])}|$host';
+      case 'subframe-http-error':
+        // Basename in the key: distinct nhplayer endpoints that share
+        // host+status must not dedupe each other away.
+        return '${_int(raw['statusCode'])}|$host|'
+            '${_gatedPathBasename(raw, host)}';
       case 'received-error':
       case 'subframe-error':
         return '${_int(raw['errorCode'])}|$host';
@@ -1027,6 +1056,16 @@ class VideoDiagnosticBridge {
       default:
         return host;
     }
+  }
+
+  /// Basename emission gate (defense in depth over the Kotlin
+  /// allowlist): only known nhplayer endpoints on an exact
+  /// nhplayer host may be named in a persisted diagnostic.
+  static String _gatedPathBasename(Map<String, dynamic> raw, String host) {
+    if (host != 'nhplayer.com' && host != 'www.nhplayer.com') return '';
+    return VideoDiagnosticSanitizer.sanitizePathBasename(
+      _string(raw['pathBasename']),
+    );
   }
 
   static void _addPart(List<String> parts, String key, String value) {

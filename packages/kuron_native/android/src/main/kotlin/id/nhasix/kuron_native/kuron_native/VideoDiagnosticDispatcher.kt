@@ -102,6 +102,43 @@ object VideoDiagnosticSanitizer {
         return host
     }
 
+    // Known nhplayer endpoints whose basename may name the 403 in
+    // diagnostics. Arbitrary segments can be path tokens on other
+    // hosts, so emission is gated to this exact host+endpoint set
+    // (mirrored in the Dart bridge sanitizer).
+    private val NHPLAYER_HOSTS = setOf("nhplayer.com", "www.nhplayer.com")
+    private val NHPLAYER_ENDPOINT_BASENAMES = setOf(
+        "player.php", "player-core-v2.php", "track-play.php",
+    )
+
+    /**
+     * Known nhplayer endpoint basename (`player.php` /
+     * `player-core-v2.php` / `track-play.php`) from a strict
+     * HTTP(S) URL, or null. Same strict parse as [hostOf], plus:
+     * host must be exactly `nhplayer.com`/`www.nhplayer.com` and
+     * the last raw-path segment (lowercased) must be a known
+     * endpoint above. Query/fragment/userinfo are never inspected
+     * beyond the parse, encoded segments are rejected by the
+     * allowlist match (never decoded), and every other host/path
+     * yields null — an arbitrary segment is never echoed, since
+     * on other hosts it could be a secret-bearing path token.
+     */
+    fun nhPlayerEndpointBasenameOf(raw: String?): String? {
+        if (raw.isNullOrBlank() || hasControl(raw)) return null
+        val uri = runCatching { URI(raw.trim()) }.getOrNull() ?: return null
+        val scheme = uri.scheme?.lowercase().orEmpty()
+        if (scheme != "http" && scheme != "https") return null
+        val authority = uri.rawAuthority.orEmpty()
+        val hostPort = authority.substringAfterLast('@', authority)
+        if (hostPort.contains('%')) return null
+        val host = uri.host?.lowercase().orEmpty()
+        if (host.length > 253 || !STRICT_HOST.matches(host)) return null
+        if (host !in NHPLAYER_HOSTS) return null
+        val segment = uri.rawPath.orEmpty().substringAfterLast('/')
+            .lowercase()
+        return if (segment in NHPLAYER_ENDPOINT_BASENAMES) segment else null
+    }
+
     /**
      * Bare hostname config fields (`webBaseHost`, allow-list entries)
      * or an HTTP(S) URL (delegates to [hostOf]). Strict charset only:

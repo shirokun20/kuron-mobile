@@ -357,6 +357,89 @@ void main() {
       expect(recorded.single['feature'], 'video.webpage.subframe-http-error');
     });
 
+    test('subframe-http-error records sanitized path basename only', () async {
+      await bridge.handleEvent({
+        'event': 'subframe-http-error',
+        'statusCode': 403,
+        'host': 'nhplayer.com',
+        'pathBasename': 'Player-Core-V2.PHP',
+      });
+      expect(recorded, hasLength(1));
+      final message = recorded.single['message'].toString();
+      expect(message, contains('path=player-core-v2.php'));
+    });
+
+    test(
+      'subframe-http-error drops dirty pathBasename, keeps no token',
+      () async {
+        await bridge.handleEvent({
+          'event': 'subframe-http-error',
+          'statusCode': 403,
+          'host': 'nhplayer.com',
+          'pathBasename': '../../player.php?token=SECRET',
+        });
+        expect(recorded, hasLength(1));
+        final message = recorded.single['message'].toString();
+        expect(message, isNot(contains('path=')));
+        expect(message, isNot(contains('SECRET')));
+        expect(message, isNot(contains('..')));
+      },
+    );
+
+    test('subframe-http-error dedupe distinguishes endpoints', () async {
+      await bridge.handleEvent({
+        'event': 'subframe-http-error',
+        'statusCode': 403,
+        'host': 'nhplayer.com',
+        'pathBasename': 'player.php',
+      });
+      await bridge.handleEvent({
+        'event': 'subframe-http-error',
+        'statusCode': 403,
+        'host': 'nhplayer.com',
+        'pathBasename': 'track-play.php',
+      });
+      await bridge.handleEvent({
+        'event': 'subframe-http-error',
+        'statusCode': 403,
+        'host': 'nhplayer.com',
+        'pathBasename': 'player.php',
+      });
+      expect(recorded, hasLength(2));
+    });
+
+    test('sanitizePathBasename is charset-strict and lowercase', () {
+      expect(
+        VideoDiagnosticSanitizer.sanitizePathBasename('track-play.php'),
+        'track-play.php',
+      );
+      expect(
+        VideoDiagnosticSanitizer.sanitizePathBasename('PLAYER.PHP'),
+        'player.php',
+      );
+      expect(VideoDiagnosticSanitizer.sanitizePathBasename(''), '');
+      expect(VideoDiagnosticSanitizer.sanitizePathBasename(null), '');
+      expect(VideoDiagnosticSanitizer.sanitizePathBasename('a%2fb.php'), '');
+      expect(VideoDiagnosticSanitizer.sanitizePathBasename('a/b.php'), '');
+      expect(VideoDiagnosticSanitizer.sanitizePathBasename('-player.php'), '');
+      // Endpoint allowlist: shape-valid but unknown names drop.
+      expect(VideoDiagnosticSanitizer.sanitizePathBasename('unknown.php'), '');
+      expect(VideoDiagnosticSanitizer.sanitizePathBasename('player.php5'), '');
+    });
+
+    test('subframe-http-error basename gated to nhplayer hosts', () async {
+      await bridge.handleEvent({
+        'event': 'subframe-http-error',
+        'statusCode': 403,
+        'host': 'example.com',
+        'pathBasename': 'player.php',
+      });
+      expect(recorded, hasLength(1));
+      final message = recorded.single['message'].toString();
+      expect(message, isNot(contains('path=')));
+      expect(message, contains('host=example.com'));
+    });
+
     test('duplicate events are suppressed within a session', () async {
       final event = {'event': 'page-finished', 'host': 'cdn.example.com'};
       await bridge.handleEvent(event);
