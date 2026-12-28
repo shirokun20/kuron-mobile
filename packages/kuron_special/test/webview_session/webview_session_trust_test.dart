@@ -126,34 +126,38 @@ void main() {
     PersistCookieJar isolatedJar(String name) =>
         PersistCookieJar(storage: FileStorage('${tempDir.path}/$name'));
 
-    test('persists cookies when the finish URL matches the session domain',
-        () async {
-      final native = _FakeKuronNative();
-      native.result = {
-        'success': true,
-        'cookies': <String>['cf_clearance=trusted-value'],
-        'userAgent': 'ua',
-        'currentUrl': 'https://komiktap.info/cdn-cgi/challenge-platform',
-        'pageFinishedScriptResult': 'token',
-      };
-      final jar = isolatedJar('trusted');
-      final adapter = buildAdapter(native, jar);
+    test(
+      'persists cookies when the finish URL matches the session domain',
+      () async {
+        final native = _FakeKuronNative();
+        native.result = {
+          'success': true,
+          'cookies': <String>['cf_clearance=trusted-value'],
+          'userAgent': 'ua',
+          'currentUrl': 'https://komiktap.info/cdn-cgi/challenge-platform',
+          'pageFinishedScriptResult': 'token',
+        };
+        final jar = isolatedJar('trusted');
+        final adapter = buildAdapter(native, jar);
 
-      final token = await adapter.runInteractivePageScript(
-        url: 'https://komiktap.info/',
-        pageFinishedScript: 'script',
-      );
+        final token = await adapter.runInteractivePageScript(
+          url: 'https://komiktap.info/',
+          pageFinishedScript: 'script',
+        );
 
-      expect(token, 'token');
-      final saved =
-          await jar.loadForRequest(Uri.parse('https://komiktap.info/'));
-      expect(
-        saved.map((c) => '${c.name}=${c.value}'),
-        contains('cf_clearance=trusted-value'),
-      );
-    });
+        expect(token, 'token');
+        final saved = await jar.loadForRequest(
+          Uri.parse('https://komiktap.info/'),
+        );
+        expect(
+          saved.map((c) => '${c.name}=${c.value}'),
+          contains('cf_clearance=trusted-value'),
+        );
+      },
+    );
 
-    test('drops cookies harvested from an untrusted redirect', () async {
+    test('drops cookies AND script result harvested from an untrusted '
+        'redirect', () async {
       final native = _FakeKuronNative();
       native.result = {
         'success': true,
@@ -170,9 +174,13 @@ void main() {
         pageFinishedScript: 'script',
       );
 
-      expect(token, 'token');
-      final saved =
-          await jar.loadForRequest(Uri.parse('https://komiktap.info/'));
+      // F1 completion gate: output minted on a foreign origin is never
+      // returned as the target's content (previously only cookies were
+      // dropped while the script result still returned).
+      expect(token, isNull);
+      final saved = await jar.loadForRequest(
+        Uri.parse('https://komiktap.info/'),
+      );
       expect(saved, isEmpty);
     });
   });
@@ -204,8 +212,7 @@ void main() {
     PersistCookieJar isolatedJar(String name) =>
         PersistCookieJar(storage: FileStorage('${tempDir.path}/$name'));
 
-    test(
-        'runInteractivePageScript rejects SSL fallback: returns null and '
+    test('runInteractivePageScript rejects SSL fallback: returns null and '
         'persists no cookies', () async {
       final native = _FakeKuronNative();
       native.result = {
@@ -226,13 +233,13 @@ void main() {
 
       // The captured script result is untrusted — never returned.
       expect(token, isNull);
-      final saved =
-          await jar.loadForRequest(Uri.parse('https://komiktap.info/'));
+      final saved = await jar.loadForRequest(
+        Uri.parse('https://komiktap.info/'),
+      );
       expect(saved, isEmpty);
     });
 
-    test(
-        'runInteractivePageScript drops cancelled SSL sessions without '
+    test('runInteractivePageScript drops cancelled SSL sessions without '
         'persisting cookies', () async {
       final native = _FakeKuronNative();
       // Fail-closed Kotlin result: RESULT_CANCELED forwarded as success=false
@@ -251,13 +258,13 @@ void main() {
       );
 
       expect(token, isNull);
-      final saved =
-          await jar.loadForRequest(Uri.parse('https://komiktap.info/'));
+      final saved = await jar.loadForRequest(
+        Uri.parse('https://komiktap.info/'),
+      );
       expect(saved, isEmpty);
     });
 
-    test(
-        'requestWithBypass surfaces a recoverable error on SSL fallback and '
+    test('requestWithBypass surfaces a recoverable error on SSL fallback and '
         'persists no cookies', () async {
       final native = _FakeKuronNative();
       native.result = {
@@ -309,8 +316,9 @@ void main() {
       );
       // Only the initial challenge probe ran — no verify with untrusted creds.
       expect(dioCalls, 1);
-      final saved =
-          await jar.loadForRequest(Uri.parse('https://komiktap.info/page'));
+      final saved = await jar.loadForRequest(
+        Uri.parse('https://komiktap.info/page'),
+      );
       expect(saved, isEmpty);
     });
   });

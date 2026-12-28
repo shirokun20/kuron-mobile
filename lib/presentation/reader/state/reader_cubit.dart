@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:io';
 
+import 'package:flutter/foundation.dart' show visibleForTesting;
 import 'package:flutter/painting.dart';
 import 'package:cookie_jar/cookie_jar.dart';
 import 'package:dio/dio.dart';
@@ -28,6 +29,7 @@ import '../../../domain/entities/reader_settings_entity.dart';
 import '../../../domain/repositories/user_data_repository.dart';
 import '../../../core/utils/offline_content_manager.dart';
 import '../../../core/di/service_locator.dart';
+import '../../../core/di/webview_session_registry.dart';
 import '../../cubits/recommendations/recommendation_refresh_bus.dart';
 import '../../../core/utils/chapter_id_classifier.dart';
 import '../../../core/utils/reader_image_repair_utils.dart';
@@ -50,6 +52,13 @@ part 'reader_cubit_chapters.dart';
 part 'reader_cubit_settings.dart';
 part 'reader_cubit_repair.dart';
 
+/// Legacy instanceName registrations for factory-retained adapters
+/// (see ReaderCubit._legacyAdapterFor).
+const Map<String, String> _retainedFactoryAliases = {
+  'komiktap': 'komiktap',
+  'doujindesuv2': 'doujindesuv2',
+};
+
 typedef ReaderImageRepairResult = ({
   bool success,
   String reason,
@@ -61,6 +70,58 @@ typedef ReaderManualRepairContext = ({
   String sourcePageUrl,
   String? initialCookie,
 });
+
+/// Seeds the static image-header caches for every bypass-declaring source
+/// (cold-start bridge: a persisted `cf_clearance` in a source's cookie jar
+/// must reach `main_grid_card` / reader image widgets without first
+/// re-running a WebView bypass).
+///
+/// Resolution order per source is deliberate:
+/// 1. [legacyAdapterFor] — `cf_<sourceId>`-named adapters. These delegate
+///    to the registry with a custom `cookieJarKey` (e.g. `cf_hentairead`)
+///    and per-source mutators, so they must win; a bare
+///    `registry.get(sourceId)` would provision a SECOND session on the
+///    wrong jar and seed nothing useful.
+/// 2. [registryAdapterFor] — `WebViewSessionRegistry.get(sourceId)` for
+///    config-driven registry sources (e.g. Mitaku) that have no legacy
+///    `cf_<id>` registration. Merely checking `cf_<id>` silently skipped
+///    every registry-only source.
+///
+/// Bounded: one pass over the enabled configs, at most one seed per
+/// distinct adapter instance (identity-deduped — aliases can resolve to
+/// the same session), per-source failures isolated so one bad config or
+/// resolver cannot starve the rest.
+@visibleForTesting
+Future<void> seedBypassHeaderCaches({
+  required RemoteConfigService configService,
+  required WebViewSessionAdapter? Function(String sourceId) legacyAdapterFor,
+  required WebViewSessionAdapter? Function(String sourceId) registryAdapterFor,
+}) async {
+  final List<WebViewSessionAdapter> seeded = <WebViewSessionAdapter>[];
+  for (final cfg in configService.getAllSourceConfigs()) {
+    final sourceId = cfg.source;
+    try {
+      final raw = configService.getRawConfig(sourceId);
+      if (raw == null) continue;
+      final network = raw['network'];
+      if (network is! Map) continue;
+      final isBypass =
+          network['requiresBypass'] == true ||
+          (network['cloudflare'] is Map &&
+              (network['cloudflare'] as Map)['bypassEnabled'] == true);
+      if (!isBypass) continue;
+      final adapter =
+          legacyAdapterFor(sourceId) ?? registryAdapterFor(sourceId);
+      if (adapter == null) continue;
+      if (seeded.any((a) => identical(a, adapter))) continue;
+      seeded.add(adapter);
+      await adapter.seedBypassHeaderCacheFromJar();
+    } catch (_) {
+      // Per-source isolation: keep seeding the remaining sources.
+      continue;
+    }
+  }
+}
 
 class ReaderCubit extends BaseCubit<ReaderState> {
   static const String _ehentaiPartPrefix = '__ehpart__';
@@ -88,6 +149,7 @@ class ReaderCubit extends BaseCubit<ReaderState> {
     required super.logger,
     this.userDataRepository,
     this.notificationService,
+    this.webViewSessionRegistry,
     this.hlsDownloads = const HlsDownloadService(),
   }) : _logger = logger,
        super(initialState: const ReaderState());
@@ -120,6 +182,7 @@ class ReaderCubit extends BaseCubit<ReaderState> {
   final PersistCookieJar ehentaiCookieJar;
   final RemoteConfigService remoteConfigService;
   final NotificationService? notificationService;
+  final WebViewSessionRegistry? webViewSessionRegistry;
   final HlsDownloadService hlsDownloads;
   final UserDataRepository? userDataRepository;
   final Logger _logger;
@@ -585,6 +648,15 @@ class ReaderCubit extends BaseCubit<ReaderState> {
         }
       }
 
+      // First-render guarantee for preloaded remote images: await this
+      // source's header-cache seed before the Loaded emit builds image
+      // widgets. Non-fast-path loads already awaited network fetches
+      // (during which the background seed lands); the fast path has
+      // not. Bounded + error-swallowing inside the adapter seed.
+      if (shouldUseImagePreloaded && !isOfflineMode) {
+        await _awaitCurrentSourceSeed(sourceHint);
+      }
+
       if (isClosed) return;
       if (requestGeneration != _loadGeneration) return;
 
@@ -682,26 +754,79 @@ class ReaderCubit extends BaseCubit<ReaderState> {
     );
   }
 
+  /// The bypass adapter [sourceId] actually uses: legacy `cf_<id>`-
+  /// named registration first (custom cookieJarKey + mutators), then the
+  /// config-driven registry session.
+  WebViewSessionAdapter? _resolveBypassAdapterFor(String sourceId) {
+    final legacy = _legacyAdapterFor(sourceId);
+    if (legacy != null) return legacy;
+    final registry =
+        webViewSessionRegistry ??
+        (getIt.isRegistered<WebViewSessionRegistry>()
+            ? getIt<WebViewSessionRegistry>()
+            : null);
+    return registry?.get(sourceId);
+  }
+
+  /// Legacy resolutions that must win over a bare registry session:
+  /// `cf_<id>`-named registrations (custom cookieJarKey + mutators),
+  /// the Komiktap/DoujinDesu legacy alias registrations (their
+  /// factories retain the resolved instance for life, while the
+  /// installer invalidates registry entries on reinstall — a fresh
+  /// registry.get would provision a second adapter on the same jar),
+  /// and Crotpedia's DEFAULT-instance registration (its factory
+  /// resolves api.baseUrl itself and retains the instance).
+  WebViewSessionAdapter? _legacyAdapterFor(String sourceId) {
+    final instanceNames = <String>[
+      'cf_$sourceId',
+      if (_retainedFactoryAliases.containsKey(sourceId))
+        _retainedFactoryAliases[sourceId]!,
+    ];
+    for (final instanceName in instanceNames) {
+      if (getIt.isRegistered<WebViewSessionAdapter>(
+        instanceName: instanceName,
+      )) {
+        return getIt<WebViewSessionAdapter>(instanceName: instanceName);
+      }
+    }
+    if (sourceId == 'crotpedia' &&
+        getIt.isRegistered<WebViewSessionAdapter>()) {
+      return getIt<WebViewSessionAdapter>();
+    }
+    return null;
+  }
+
+  /// Awaits the seed for the chapter's own source only. Used on the
+  /// preloaded fast path, where the Loaded emit (and the first image
+  /// widgets) happen immediately — the background all-sources seed is
+  /// fire-and-forget and may not have landed yet. Bounded by the
+  /// adapter-side seed IO timeouts; a cache hit returns instantly.
+  Future<void> _awaitCurrentSourceSeed(String? sourceId) async {
+    if (sourceId == null || sourceId.isEmpty) return;
+    try {
+      await _resolveBypassAdapterFor(sourceId)?.seedBypassHeaderCacheFromJar();
+    } catch (_) {}
+  }
+
+  /// Test seam for the startup seeding wiring (DI + resolver order).
+  @visibleForTesting
+  Future<void> backgroundSeedBypassCachesForTest() =>
+      _backgroundSeedBypassCaches();
+
   Future<void> _backgroundSeedBypassCaches() async {
     try {
-      final configService = getIt<RemoteConfigService>();
-      for (final cfg in configService.getAllSourceConfigs()) {
-        final sourceId = cfg.source;
-        final raw = configService.getRawConfig(sourceId);
-        if (raw == null) continue;
-        final network = raw['network'] as Map<String, dynamic>?;
-        if (network == null) continue;
-        final cf = network['cloudflare'] as Map<String, dynamic>?;
-        final requiresBypass = network['requiresBypass'] == true;
-        final cloudflareBypass = cf?['bypassEnabled'] == true;
-        if (!requiresBypass && !cloudflareBypass) continue;
-        if (getIt.isRegistered<WebViewSessionAdapter>(
-          instanceName: 'cf_$sourceId',
-        )) {
-          await getIt<WebViewSessionAdapter>(instanceName: 'cf_$sourceId')
-              .seedBypassHeaderCacheFromJar();
-        }
-      }
+      await seedBypassHeaderCaches(
+        configService: remoteConfigService,
+        legacyAdapterFor: _legacyAdapterFor,
+        registryAdapterFor: (sourceId) {
+          final registry =
+              webViewSessionRegistry ??
+              (getIt.isRegistered<WebViewSessionRegistry>()
+                  ? getIt<WebViewSessionRegistry>()
+                  : null);
+          return registry?.get(sourceId);
+        },
+      );
     } catch (_) {}
   }
 

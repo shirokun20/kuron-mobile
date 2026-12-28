@@ -463,6 +463,7 @@ class WebViewSessionAdapter {
         );
         if (bypassResponse != null) {
           _logger.i('✅ Site protection bypassed without initial probe.');
+          await _awaitSeedImageHeaderCache(url, cancelToken);
           return bypassResponse;
         }
       }
@@ -496,7 +497,14 @@ class WebViewSessionAdapter {
         logger: _logger,
       );
       if (!shouldTriggerBypass(response) || !_config.bypassEnabled) {
-        unawaited(_seedImageHeaderCache(url));
+        // Awaited (not fire-and-forget): image-bearing callers render
+        // widgets immediately on return, and they read the static
+        // header caches synchronously — a pending seed left
+        // main_grid_card / reader images without cf_clearance + UA.
+        // _seedImageHeaderCache swallows its own errors and is a
+        // single bounded jar load, so this cannot fail the request
+        // or block the UI thread.
+        await _awaitSeedImageHeaderCache(url, cancelToken);
         return response;
       }
 
@@ -520,7 +528,7 @@ class WebViewSessionAdapter {
       }
 
       _logger.i('✅ Site protection bypassed. Using verified response.');
-      unawaited(_seedImageHeaderCache(url));
+      await _awaitSeedImageHeaderCache(url, cancelToken);
       return bypassResponse;
     } on DioException catch (e) {
       if (e.type == DioExceptionType.cancel) rethrow;
@@ -561,7 +569,7 @@ class WebViewSessionAdapter {
       }
 
       _logger.i('✅ Cloudflare bypassed. Using verified response.');
-      unawaited(_seedImageHeaderCache(url));
+      await _awaitSeedImageHeaderCache(url, cancelToken);
       return bypassResponse;
     }
   }
@@ -628,7 +636,20 @@ class WebViewSessionAdapter {
           usedSslFallback: usedSslFallback,
         );
 
-        if (bypassOptions.preferCapturedImageUrls) {
+        // F1 completion gate: captured content (image URLs / HTML / poll
+        // script) minted on a foreign origin must never be served as the
+        // session target's content. Untrusted harvests fall through to
+        // the Dio verify below, which fails closed. (Cookies are
+        // separately gated inside _persistBypassSession.)
+        final trustedHarvest = _hasStrictTrustedProvenance(result, targetUrl);
+        if (!trustedHarvest) {
+          _logger.w(
+            '🛡️ Dropping captured content from untrusted URL '
+            '${result['currentUrl']} (session target: $targetUrl)',
+          );
+        }
+
+        if (trustedHarvest && bypassOptions.preferCapturedImageUrls) {
           final capturedUrls = (result['capturedImageUrls'] as List<dynamic>?)
               ?.cast<String>()
               .where((u) => u.isNotEmpty)
@@ -648,7 +669,9 @@ class WebViewSessionAdapter {
 
         // 4. If WebView saved HTML to file and this source asked for it,
         // use it directly instead of re-verifying with Dio.
-        if (bypassOptions.preferCapturedHtml && _hasCapturedHtml(pageHtml)) {
+        if (trustedHarvest &&
+            bypassOptions.preferCapturedHtml &&
+            _hasCapturedHtml(pageHtml)) {
           final htmlContent = await _readCapturedHtml(pageHtml!);
           // A captured Anubis/CF wall is not content: fall through to the
           // Dio verify instead of serving the interstitial as the page.
@@ -692,11 +715,26 @@ class WebViewSessionAdapter {
       pageHtml != null && pageHtml.isNotEmpty && pageHtml.startsWith('/');
 
   /// F1 rebind guard for a native WebView result map. A missing `currentUrl`
-  /// (legacy result shape) is accepted — the Kotlin guard already filtered it;
-  /// a present but foreign `currentUrl` rejects the harvest.
+  /// (legacy result shape) is accepted for the COOKIE harvest only — the
+  /// Kotlin side gates cookie harvest on a trusted URL and always emits
+  /// `currentUrl` on real flows. A present but foreign `currentUrl`
+  /// rejects the harvest.
   bool _isTrustedHarvest(Map<String, dynamic> result, String targetUrl) {
     final currentUrl = result['currentUrl'] as String?;
     if (currentUrl == null || currentUrl.isEmpty) return true;
+    return isTrustedWebViewSessionUrl(currentUrl, targetUrl);
+  }
+
+  /// Strict provenance for CAPTURED CONTENT (image URLs, HTML, poll /
+  /// interactive script output): the harvest must carry a present,
+  /// trusted `currentUrl`. Missing provenance never serves content —
+  /// callers fall through to the Dio verify, which fails closed.
+  bool _hasStrictTrustedProvenance(
+    Map<String, dynamic> result,
+    String targetUrl,
+  ) {
+    final currentUrl = result['currentUrl'] as String?;
+    if (currentUrl == null || currentUrl.isEmpty) return false;
     return isTrustedWebViewSessionUrl(currentUrl, targetUrl);
   }
 
@@ -805,6 +843,15 @@ class WebViewSessionAdapter {
       return null;
     }
     await _persistBypassSession(result, url, usedSslFallback: usedSslFallback);
+    // F1 completion gate: script/DOM output minted on a foreign (or
+    // provenance-less) origin is never returned as this URL's content.
+    if (!_hasStrictTrustedProvenance(result, url)) {
+      _logger.w(
+        '🛡️ Dropping interactive script result from untrusted URL '
+        '${result['currentUrl']} (session target: $url)',
+      );
+      return null;
+    }
     return result['pageFinishedScriptResult'] as String?;
   }
 
@@ -964,11 +1011,83 @@ class WebViewSessionAdapter {
     }
   }
 
+  // Bounded seed work: a hung jar/storage read must never hang the
+  // (already successful) HTTP request it piggybacks on. Cancellation
+  // is re-checked between steps, so post-cancel work is at most one
+  // in-flight step (<= _seedIoTimeout).
+  static const Duration _seedIoTimeout = Duration(seconds: 2);
+  // Negative window PER HOST: when a host's jar holds no cf_clearance,
+  // re-checking it on every successful request is unbounded disk work.
+  // At most one jar probe per window per host; a later bypass
+  // repopulates the caches directly (_saveRawCookies), so the window
+  // cannot hide a freshly minted clearance for long.
+  static const Duration _seedNegativeWindow = Duration(seconds: 30);
+  final Map<String, DateTime> _seedNegativeUntilByHost = {};
+  // Single-flight PER HOST: concurrent successful requests to the same
+  // host share one seed; different hosts never suppress each other.
+  final Map<String, Future<void>> _seedFlightsByHost = {};
+  // Single-flight for the jar bridge itself, shared by both entry
+  // points (_seedImageHeaderCache and direct seedBypassHeaderCacheFromJar
+  // callers such as ReaderCubit) so they cannot race duplicate loads.
+  Future<void>? _seedFromJarFlight;
+
+  bool _seedNegativeActive(String host) {
+    final until = _seedNegativeUntilByHost[host];
+    if (until == null) return false;
+    if (DateTime.now().isBefore(until)) return true;
+    _seedNegativeUntilByHost.remove(host);
+    return false;
+  }
+
+  void _seedNegativeMark(String host) {
+    final now = DateTime.now();
+    _seedNegativeUntilByHost.removeWhere((_, until) => !now.isBefore(until));
+    if (_seedNegativeUntilByHost.length > 16) {
+      _seedNegativeUntilByHost.clear();
+    }
+    _seedNegativeUntilByHost[host] = now.add(_seedNegativeWindow);
+  }
+
   // Cold-start bridge: after app restart the static image-header caches are
   // empty even though the cookie jar still holds a valid cf_clearance.
   // Seed them from the jar so reader image requests (raw HttpClient, no
   // CookieManager interceptor) carry the clearance without re-running bypass.
-  Future<void> _seedImageHeaderCache(String url) async {
+
+  /// Awaits the shared per-host seed, but a caller cancellation wins the
+  /// race immediately (the shared seed itself is tokenless and bounded,
+  /// and keeps running for other callers joined to the same flight).
+  Future<void> _awaitSeedImageHeaderCache(
+    String url,
+    CancelToken? cancelToken,
+  ) async {
+    // Start (or join) the shared flight even when already cancelled —
+    // other callers may depend on it — but never make an
+    // already-cancelled caller wait for it.
+    final seed = _seedImageHeaderCache(url);
+    if (cancelToken == null) {
+      await seed;
+      return;
+    }
+    if (cancelToken.isCancelled) return;
+    await Future.any<void>([seed, cancelToken.whenCancel.then((_) {})]);
+  }
+
+  Future<void> _seedImageHeaderCache(String url) {
+    final host = Uri.tryParse(url)?.host ?? '';
+    if (host.isEmpty) return Future<void>.value();
+    final existing = _seedFlightsByHost[host];
+    if (existing != null) return existing;
+    late final Future<void> flight;
+    flight = _seedImageHeaderCacheInner(url).whenComplete(() {
+      if (identical(_seedFlightsByHost[host], flight)) {
+        _seedFlightsByHost.remove(host);
+      }
+    });
+    _seedFlightsByHost[host] = flight;
+    return flight;
+  }
+
+  Future<void> _seedImageHeaderCacheInner(String url) async {
     try {
       final host = Uri.parse(url).host;
       if (host.isEmpty) return;
@@ -976,14 +1095,21 @@ class WebViewSessionAdapter {
           _cachedUserAgents[_baseUrl] != null) {
         return;
       }
-      final cookies = await _cookieJar.loadForRequest(Uri.parse(url));
-      if (!cookies.any((c) => c.name == 'cf_clearance')) return;
-      final header = cookies.map((c) => '${c.name}=${c.value}').join('; ');
-      _cachedCookieHeaders[_baseUrl] = header;
-      _cachedCookieHeaders[host] = header;
+      if (_seedNegativeActive(host)) {
+        return;
+      }
+      // Single chokepoint: always seed through the jar-bridge flight
+      // (shared with direct seedBypassHeaderCacheFromJar callers), so
+      // both entry points can never read the same cold jar
+      // concurrently or race cache writes. The bridge keys caches by
+      // baseUrl; request-host misses additionally mark this host.
       await seedBypassHeaderCacheFromJar();
+      if (_cachedCookieHeaders[host] == null) {
+        _seedNegativeMark(host);
+      }
     } catch (_) {
-      // Best-effort; next successful bypass repopulates caches anyway.
+      // Best-effort (incl. seed timeouts); next successful bypass
+      // repopulates caches anyway.
     }
   }
 
@@ -991,12 +1117,35 @@ class WebViewSessionAdapter {
   /// this adapter's persisted cookie jar + UA. Callers (e.g. download/reader
   /// entry points) invoke it before building image headers so a valid
   /// cf_clearance survives an app restart without opening a WebView first.
-  Future<void> seedBypassHeaderCacheFromJar() async {
+  /// Tokenless by design: the shared flight must never inherit one
+  /// caller's cancellation and suppress seeding for joiners. Bounded
+  /// by per-step IO timeouts; callers needing cancellation race their
+  /// own await (see _awaitSeedImageHeaderCache).
+  Future<void> seedBypassHeaderCacheFromJar() {
+    final existing = _seedFromJarFlight;
+    if (existing != null) return existing;
+    late final Future<void> flight;
+    flight = _seedBypassHeaderCacheFromJarInner().whenComplete(() {
+      if (identical(_seedFromJarFlight, flight)) {
+        _seedFromJarFlight = null;
+      }
+    });
+    _seedFromJarFlight = flight;
+    return flight;
+  }
+
+  Future<void> _seedBypassHeaderCacheFromJarInner() async {
     try {
+      final uri = Uri.parse(_baseUrl);
+      // Negative window (shared with _seedImageHeaderCache): repeated
+      // cold misses (e.g. ReaderCubit's fast-path await on every
+      // preloaded open) must not re-probe jar+storage each time.
+      if (_seedNegativeActive(uri.host)) return;
       if (_cachedUserAgents[_baseUrl] == null ||
           _cachedUserAgents[_baseUrl]!.isEmpty) {
         final persistedUa = await _secureStorage
             .read(key: _uaKey)
+            .timeout(_seedIoTimeout, onTimeout: () => null)
             .catchError((_) => null);
         if (persistedUa != null && persistedUa.isNotEmpty) {
           _cachedUserAgents[_baseUrl] = persistedUa;
@@ -1009,9 +1158,14 @@ class WebViewSessionAdapter {
           _cachedCookieHeaders[_baseUrl]!.isNotEmpty) {
         return;
       }
-      final uri = Uri.parse(_baseUrl);
-      final cookies = await _cookieJar.loadForRequest(uri);
-      if (!cookies.any((c) => c.name == 'cf_clearance')) return;
+      final cookies = await _cookieJar
+          .loadForRequest(uri)
+          .timeout(_seedIoTimeout);
+      if (!cookies.any((c) => c.name == 'cf_clearance')) {
+        _seedNegativeMark(uri.host);
+        return;
+      }
+      _seedNegativeUntilByHost.remove(uri.host);
       final header = cookies.map((c) => '${c.name}=${c.value}').join('; ');
       _cachedCookieHeaders[_baseUrl] = header;
       _cachedCookieHeaders[uri.host] = header;

@@ -210,6 +210,74 @@ class WebViewActivity : AppCompatActivity() {
             }
         }
 
+        // The ONLY Cloudflare origin a main-frame navigation may enter:
+        // the exact challenge host (challenges.cloudflare.com). The
+        // cloudflare.com apex and every other subdomain (dash, www,
+        // account/login surfaces) stay denied — an attacker redirect must
+        // never land a credential-bearing session on a real Cloudflare
+        // login page. Lookalikes (challenges.cloudflare.com.evil.com,
+        // evilchallenges.cloudflare.com) never match the exact-host /
+        // dot-anchored-suffix comparison.
+        // Pure java.net.URI (no android.*) so plain JUnit can cover it.
+        internal fun isCloudflareChallengeUrl(url: String?): Boolean {
+            if (url.isNullOrBlank()) return false
+            return try {
+                val uri = java.net.URI(url.trim())
+                val scheme = uri.scheme?.lowercase()
+                if (scheme != "http" && scheme != "https") return false
+                val host = uri.host?.lowercase() ?: return false
+                host == "challenges.cloudflare.com"
+            } catch (_: Exception) {
+                false
+            }
+        }
+
+        // F1 main-frame decision for shouldOverrideUrlLoading. Pure; unit
+        // tested. There is deliberately NO open-externally outcome: a
+        // foreign main-frame navigation during a credential-bearing
+        // WebView session is denied in place (caller returns true and
+        // logs the host only). Firing ACTION_VIEW hijacked the user to
+        // the phone browser and left this WebView blank; explicit
+        // user-initiated external opens live outside this guard.
+        // - Non-main-frame and non-http(s) keep the previous behavior
+        //   (the caller falls through to super) — subframe challenge
+        //   iframes and external-scheme handling are untouched.
+        // - Same registrable domain as the session target: allowed.
+        // - Cloudflare challenge host: allowed ONLY for bypass sessions
+        //   ([bypassSession] — the caller passes it solely for explicit
+        //   non-reader sessions, i.e. `!isReaderSession`: bypass/login/
+        //   challenge flows). Reader sessions — filtered or not — deny
+        //   it like any foreign host, so a reader-page redirect can
+        //   never escape onto the challenge origin.
+        // - Everything else main-frame http(s): deny in place.
+        internal fun mainFrameNavigationAction(
+            url: String?,
+            sessionTargetHost: String?,
+            isMainFrame: Boolean,
+            bypassSession: Boolean,
+        ): BypassNavigationAction {
+            if (!isMainFrame) return BypassNavigationAction.ALLOW
+            val scheme = try {
+                url?.trim()?.let { java.net.URI(it).scheme?.lowercase() }
+            } catch (_: Exception) {
+                null
+            }
+            // Fail closed when the scheme cannot be determined (blank /
+            // unparseable main-frame URL). Recognized non-http(s)
+            // schemes keep the previous behavior untouched.
+            if (scheme == null) return BypassNavigationAction.DENY_IN_PLACE
+            if (scheme != "http" && scheme != "https") {
+                return BypassNavigationAction.ALLOW
+            }
+            if (isTrustedSessionUrl(url, sessionTargetHost)) {
+                return BypassNavigationAction.ALLOW
+            }
+            if (bypassSession && isCloudflareChallengeUrl(url)) {
+                return BypassNavigationAction.ALLOW
+            }
+            return BypassNavigationAction.DENY_IN_PLACE
+        }
+
         fun createIntent(
             context: Context, 
             url: String, 
@@ -499,16 +567,45 @@ class WebViewActivity : AppCompatActivity() {
             @android.webkit.JavascriptInterface
             fun sendToken(token: String) {
                 android.util.Log.d("KuronNative", "Caught token from JS interface (length=${token.length})")
-                // F1: any page loaded in this WebView can call the bridge, so
-                // ignore calls from origins outside the session target domain
-                // instead of harvesting their cookies into the session.
-                val bridgeUrl = webView.url
-                if (!isTrustedSessionUrl(bridgeUrl, sessionTargetHost)) {
-                    android.util.Log.w("KuronNative", "Ignoring sendToken from untrusted origin: $bridgeUrl")
-                    return
-                }
+                // @JavascriptInterface runs on a background binder thread:
+                // NEVER touch the WebView here (called off the UI thread
+                // it breaks). All WebView access happens inside
+                // runOnUiThread below.
                 runOnUiThread {
                     if (isDestroyed || isFinishing) return@runOnUiThread
+                    // F1: any frame loaded in this WebView can call the
+                    // bridge, so ignore calls while the TOP-level page is
+                    // outside the session target domain.
+                    val bridgeUrl = webView.url
+                    if (!isTrustedSessionUrl(bridgeUrl, sessionTargetHost)) {
+                        android.util.Log.w("KuronNative", "Ignoring sendToken from untrusted origin: $bridgeUrl")
+                        return@runOnUiThread
+                    }
+                    // Caller binding: @JavascriptInterface carries no
+                    // frame/origin identity, so a foreign subframe could
+                    // call sendToken while the TOP-level URL is trusted.
+                    // Bind the token to the main-frame document: a real
+                    // session token is long and must be present as an
+                    // exact storage/cookie value (or verbatim in the
+                    // main-frame HTML) of THAT document, and the top URL
+                    // must still be the dispatch URL. A subframe cannot
+                    // plant its token there, and short/empty/common
+                    // substrings never bind.
+                    val verifyScript = "(function(){try{var t=" +
+                        JSONObject.quote(token) +
+                        ";if(!t||t.length<16)return false;" +
+                        "for(var i=0;i<localStorage.length;i++){if(localStorage.getItem(localStorage.key(i))===t)return true}" +
+                        "for(var j=0;j<sessionStorage.length;j++){if(sessionStorage.getItem(sessionStorage.key(j))===t)return true}" +
+                        "var pairs=document.cookie.split(';');" +
+                        "for(var k=0;k<pairs.length;k++){var eq=pairs[k].indexOf('=');if(eq>0&&pairs[k].slice(eq+1).trim()===t)return true}" +
+                        "return document.documentElement.outerHTML.indexOf(t)>=0}catch(e){return false}})()"
+                    webView.evaluateJavascript(verifyScript) { verified ->
+                        if (isDestroyed || isFinishing) return@evaluateJavascript
+                        val bound = verified == "true" && webView.url == bridgeUrl
+                        if (!bound) {
+                            android.util.Log.w("KuronNative", "Ignoring sendToken not bound to main-frame document")
+                            return@evaluateJavascript
+                        }
                     // Manual finish path: stop the clearance poller like
                     // finishWithSuccess does.
                     cancelPolling()
@@ -538,6 +635,7 @@ class WebViewActivity : AppCompatActivity() {
                     )
                     setResult(android.app.Activity.RESULT_OK, resultIntent)
                     finish()
+                    }
                 }
             }
 
@@ -566,6 +664,11 @@ class WebViewActivity : AppCompatActivity() {
                             if (isDestroyed || isFinishing || !pollStarted) return
                             val target = view
                             if (target == null) return
+                            // Document identity at dispatch: the script
+                            // runs on this document; if the WebView
+                            // navigates before the callback lands, the
+                            // result cannot be bound to the new document.
+                            val dispatchedUrl = target.url ?: ""
                             target.evaluateJavascript(script) { result ->
                                 // Re-check after the bridge round-trip: the
                                 // activity may have been destroyed while the
@@ -577,7 +680,19 @@ class WebViewActivity : AppCompatActivity() {
                                 // and length are enough for diagnostics.
                                 val hasResult = result != null && result != "null" && result != "\"\"" && result.isNotBlank()
                                 android.util.Log.d("KuronNative", "evaluateJavascript polled (present=$hasResult, chars=${result?.length ?: 0})")
-                                if (hasResult) {
+                                // Completion guard: the poll script may
+                                // only finish the session from the target
+                                // domain or the exact CF challenge host.
+                                // A result minted on any other origin is
+                                // never harvested (cookies/HTML stay
+                                // fail-closed downstream as well).
+                                val pageUrl = target.url ?: ""
+                                val trustedPage = pageUrl == dispatchedUrl &&
+                                    (isTrustedSessionUrl(
+                                        dispatchedUrl,
+                                        sessionTargetHost,
+                                    ) || isCloudflareChallengeUrl(dispatchedUrl))
+                                if (hasResult && trustedPage) {
                                     android.util.Log.d("KuronNative", "Clearance found! Closing WebView.")
                                     cancelPolling()
                                     // Route through finishWithSuccess so the real page's
@@ -587,7 +702,11 @@ class WebViewActivity : AppCompatActivity() {
                                     // preferCapturedHtml with no pageHtml and fell back
                                     // to a Dio verify that fails CF fingerprinting.
                                     pageFinishedScriptResult = result
-                                    finishWithSuccess(target.url ?: sessionTargetHost ?: "")
+                                    // Single validated URL: pass the value
+                                    // checked above, never re-read
+                                    // target.url (it may have navigated
+                                    // again across the async gap).
+                                    finishWithSuccess(pageUrl)
                                 } else {
                                     handler.postDelayed(this, 1000)
                                 }
@@ -601,6 +720,9 @@ class WebViewActivity : AppCompatActivity() {
 
             override fun onPageStarted(view: WebView?, url: String?, favicon: Bitmap?) {
                 super.onPageStarted(view, url, favicon)
+                // Bind request capture to this document: URLs collected
+                // under a previous main-frame document never carry over.
+                captureCollector.clear()
                 // SSO Check on Start
                 if (checkSsoRedirect(url)) return
                 
@@ -743,6 +865,14 @@ class WebViewActivity : AppCompatActivity() {
                                 // F1: the page may have navigated away during the
                                 // delay — harvest only from the session domain.
                                 val sniffHarvestUrl = view.url ?: sessionTargetHost
+                                // Bind completion to the harvest document:
+                                // if the WebView navigated off-domain
+                                // during the settle delay, do not finish
+                                // (the sniffed token stays unexported).
+                                if (!isTrustedSessionUrl(sniffHarvestUrl, sessionTargetHost)) {
+                                    android.util.Log.w("KuronNative", "Dropping auth-sniff completion for untrusted URL: $sniffHarvestUrl")
+                                    return@postDelayed
+                                }
                                 val cookiesStr = if (isTrustedSessionUrl(sniffHarvestUrl, sessionTargetHost)) {
                                     cookieManager.getCookie(sniffHarvestUrl)?.split(";")?.filter { it.isNotBlank() }?.distinct()?.joinToString("; ") ?: ""
                                 } else {
@@ -819,28 +949,30 @@ class WebViewActivity : AppCompatActivity() {
                 val url = request?.url?.toString()
                 if (checkSsoRedirect(url)) return true
                 // F1: keep foreign origins out of this credential-bearing
-                // WebView. Only main-frame http(s) navigations are diverted;
-                // subframe navigations (e.g. Cloudflare challenge iframes)
-                // and non-http(s) schemes keep the previous behavior.
-                val isMainFrame = request?.isForMainFrame ?: true
-                val isHttp = request?.url?.scheme?.lowercase() == "http" ||
-                    request?.url?.scheme?.lowercase() == "https"
-                if (isMainFrame && isHttp && url != null &&
-                    !isTrustedSessionUrl(url, sessionTargetHost)
-                ) {
-                    if (readerFilteringActive(isReaderSession, contentHideSelectors)) {
-                        // Visible-reader ad boundary: deny the popup /
-                        // redirect in place (log host only, never the URL)
-                        // instead of yanking the user to an external browser.
-                        android.util.Log.w(
-                            "KuronNative",
-                            "Denying foreign navigation in filtered reader: " +
-                                (request?.url?.host ?: "unknown"),
-                        )
-                        return true
-                    }
-                    android.util.Log.w("KuronNative", "Blocking untrusted WebView navigation: $url")
-                    openUntrustedExternally(url)
+                // WebView. The pure decision (mainFrameNavigationAction)
+                // allows same-domain and — for bypass sessions only — the
+                // Cloudflare challenge domain; every other main-frame
+                // http(s) navigation is denied IN PLACE (log host only,
+                // never the URL). No ACTION_VIEW external hijack: it
+                // yanked the user to the phone browser and left this
+                // WebView blank (Lagoonscans). Subframe navigations and
+                // non-http(s) schemes keep the previous behavior.
+                // Explicit session intent: only non-reader sessions are
+                // bypass sessions. Filtered AND unfiltered reader
+                // sessions deny every foreign main-frame host.
+                val bypassSession = !isReaderSession
+                val action = mainFrameNavigationAction(
+                    url,
+                    sessionTargetHost,
+                    request?.isForMainFrame ?: true,
+                    bypassSession,
+                )
+                if (action == BypassNavigationAction.DENY_IN_PLACE) {
+                    android.util.Log.w(
+                        "KuronNative",
+                        "Denying foreign navigation in WebView session: " +
+                            (request?.url?.host ?: "unknown"),
+                    )
                     return true
                 }
                 return super.shouldOverrideUrlLoading(view, request)
@@ -856,14 +988,6 @@ class WebViewActivity : AppCompatActivity() {
             uri.host ?: url
         } catch (e: Exception) {
             url
-        }
-    }
-
-    private fun openUntrustedExternally(url: String) {
-        try {
-            startActivity(Intent(Intent.ACTION_VIEW, android.net.Uri.parse(url)))
-        } catch (_: Exception) {
-            android.util.Log.w("KuronNative", "No handler for untrusted URL, dropping navigation: $url")
         }
     }
 
@@ -920,13 +1044,38 @@ class WebViewActivity : AppCompatActivity() {
         }
 
         try {
+            // Document identity at dispatch (see poll guard): the
+            // extraction script runs on this document. The completion
+            // is bound to it only if the extraction's own reported URL
+            // agrees; a mismatch means a navigation intervened and the
+            // extraction's (foreign) identity wins the label, so the
+            // funnel below strips its payloads.
+            val dispatchedUrl = webView.url ?: fallbackCurrentUrl
             webView.evaluateJavascript(buildImageExtractionScript()) { rawResult ->
                 val extraction = parseImageExtractionResult(rawResult)
+                val validatedUrl = if (
+                    extraction.currentUrl == null ||
+                    extraction.currentUrl == dispatchedUrl
+                ) {
+                    dispatchedUrl
+                } else {
+                    extraction.currentUrl
+                }
+                val maySpoolHtml = isTrustedSessionUrl(
+                    validatedUrl,
+                    sessionTargetHost,
+                ) || isCloudflareChallengeUrl(validatedUrl)
                 // Capture HTML to file before finishing (avoids OOM in Intent)
-                if (capturedPageHtmlPath == null) {
+                if (capturedPageHtmlPath == null && maySpoolHtml) {
                     try {
                         webView.evaluateJavascript(buildHtmlCaptureScript()) { raw ->
-                            if (raw != null && shouldSpoolCapturedHtml(raw.length)) {
+                            // Callback-time document binding: the HTML
+                            // evaluation returns no URL of its own, so
+                            // spool only if the top document is still the
+                            // dispatched one at callback time.
+                            val spoolBound = validatedUrl == dispatchedUrl &&
+                                (webView.url ?: "") == dispatchedUrl
+                            if (spoolBound && raw != null && shouldSpoolCapturedHtml(raw.length)) {
                                 try {
                                     val htmlFile = java.io.File(cacheDir, "captured_${System.currentTimeMillis()}.html")
                                     htmlFile.writeText(raw)
@@ -939,7 +1088,7 @@ class WebViewActivity : AppCompatActivity() {
                                 )
                             }
                             completeWithSuccessResult(
-                                currentUrl = extraction.currentUrl ?: fallbackCurrentUrl,
+                                currentUrl = validatedUrl,
                                 resolvedImageUrl = extraction.imageUrl,
                                 resolvedImageUrls = extraction.imageUrls,
                                 domLinks = extraction.domLinks,
@@ -948,14 +1097,14 @@ class WebViewActivity : AppCompatActivity() {
                         }
                     } catch (_: Exception) {
                         completeWithSuccessResult(
-                            currentUrl = extraction.currentUrl ?: fallbackCurrentUrl,
+                            currentUrl = validatedUrl,
                             resolvedImageUrl = extraction.imageUrl,
                             capturedRequestUrl = null,
                         )
                     }
                 } else {
                     completeWithSuccessResult(
-                        currentUrl = extraction.currentUrl ?: fallbackCurrentUrl,
+                        currentUrl = validatedUrl,
                         resolvedImageUrl = extraction.imageUrl,
                         capturedRequestUrl = null,
                     )
@@ -990,6 +1139,20 @@ class WebViewActivity : AppCompatActivity() {
         }
         android.util.Log.d("KuronNative", "WebView Finishing. URL: $currentUrl")
         android.util.Log.d("KuronNative", "Cookies found: ${cookies?.split(";")?.size ?: 0} cookie(s)")
+
+        // F1 funnel: captured content (HTML spool, captured/DOM image
+        // URLs, DOM links) is exported ONLY when the completion's single
+        // labeled URL is the session domain or the exact CF challenge
+        // host. Every completion path (poll, sniff, captured-request,
+        // success-filter, SSO) funnels through here, so a foreign label
+        // strips payloads regardless of which trigger fired. Scalars
+        // (currentUrl/UA/cookies-empty) still exported for diagnostics;
+        // Dart additionally requires strict provenance to serve content.
+        val exportTrusted = isTrustedSessionUrl(currentUrl, sessionTargetHost) ||
+            isCloudflareChallengeUrl(currentUrl)
+        if (!exportTrusted) {
+            android.util.Log.w("KuronNative", "Stripping captured payloads for untrusted completion URL: $currentUrl")
+        }
         
         // Helper to get cookies for the base domain too if redirected
         // But getCookie(url) usually gets applicable cookies.
@@ -1026,19 +1189,25 @@ class WebViewActivity : AppCompatActivity() {
             resultIntent, "pageFinishedScriptResult", pageFinishedScriptResult, budget,
         )
 
-        // Pass saved HTML file path if available
-        putBudgetedString(resultIntent, RESULT_PAGE_HTML, capturedPageHtmlPath, budget)
+        // Pass saved HTML file path if available (trusted completions only)
+        putBudgetedString(
+            resultIntent,
+            RESULT_PAGE_HTML,
+            if (exportTrusted) capturedPageHtmlPath else null,
+            budget,
+        )
         // Pass captured image URLs (from shouldInterceptRequest, capped)
         putBudgetedStringList(
             resultIntent, RESULT_CAPTURED_IMAGE_URLS,
-            captureCollector.snapshot().ifEmpty { null }, budget,
+            if (exportTrusted) captureCollector.snapshot().ifEmpty { null } else null,
+            budget,
         )
 
-        if (resolvedImageUrls.isNotEmpty()) {
+        if (exportTrusted && resolvedImageUrls.isNotEmpty()) {
             putBudgetedStringList(
                 resultIntent, RESULT_RESOLVED_IMAGE_URLS, resolvedImageUrls, budget,
             )
-        } else {
+        } else if (exportTrusted) {
             putBudgetedStringList(
                 resultIntent,
                 RESULT_RESOLVED_IMAGE_URLS,
@@ -1047,15 +1216,20 @@ class WebViewActivity : AppCompatActivity() {
             )
         }
         putBudgetedStringList(
-            resultIntent, RESULT_DOM_LINKS, domLinks.ifEmpty { null }, budget,
+            resultIntent,
+            RESULT_DOM_LINKS,
+            if (exportTrusted) domLinks.ifEmpty { null } else null,
+            budget,
         )
         putBudgetedString(
             resultIntent, RESULT_RESOLVED_IMAGE_URL,
-            resolvedImageUrl?.ifBlank { null }, budget,
+            if (exportTrusted) resolvedImageUrl?.ifBlank { null } else null,
+            budget,
         )
         putBudgetedString(
             resultIntent, RESULT_CAPTURED_REQUEST_URL,
-            capturedRequestUrl?.ifBlank { null }, budget,
+            if (exportTrusted) capturedRequestUrl?.ifBlank { null } else null,
+            budget,
         )
         
         setResult(Activity.RESULT_OK, resultIntent)
@@ -1349,6 +1523,17 @@ class WebViewActivity : AppCompatActivity() {
         val imageUrls: List<String> = emptyList(),
         val domLinks: List<String> = emptyList(),
     )
+}
+
+/**
+ * Outcome of the F1 main-frame navigation guard in
+ * [WebViewActivity.mainFrameNavigationAction]. Deliberately has no
+ * open-externally variant: foreign navigations are denied in place.
+ * Top-level so JVM unit tests reference it directly.
+ */
+internal enum class BypassNavigationAction {
+    ALLOW,
+    DENY_IN_PLACE,
 }
 
 /**

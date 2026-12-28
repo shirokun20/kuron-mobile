@@ -630,6 +630,12 @@ void _setupDataSources() {
   // Crotpedia WebView Session Adapter
   // Replaces legacy CrotpediaCookieStore + CrotpediaAuthManager + CrotpediaSource.
   // Provides CF bypass + auth via WebViewSessionAdapter for multi-source arch.
+  // NOTE: intentionally NOT registry-backed — CrotpediaSourceFactory
+  // retains this instance for its lifetime, while the installer
+  // invalidates registry sessions on reinstall; a registry-backed
+  // adapter here would diverge (retained stale object vs fresh
+  // registry session on the same jar key). ReaderCubit resolves this
+  // default registration for 'crotpedia' seeding instead.
   getIt.registerLazySingleton<WebViewSessionAdapter>(() {
     final rawConfig =
         getIt<RemoteConfigService>().getRawConfig('crotpedia') ?? {};
@@ -2106,6 +2112,7 @@ void _setupCubits() {
       ehentaiCookieJar: getIt<PersistCookieJar>(),
       remoteConfigService: getIt<RemoteConfigService>(),
       notificationService: getIt<NotificationService>(),
+      webViewSessionRegistry: getIt<WebViewSessionRegistry>(),
       hlsDownloads: getIt<HlsDownloadService>(),
       logger: getIt<Logger>(),
     ),

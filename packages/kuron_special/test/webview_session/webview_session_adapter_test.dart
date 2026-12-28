@@ -52,9 +52,7 @@ void main() {
       final config = WebViewSessionConfig.fromJson({
         'network': {
           'requiresBypass': true,
-          'siteProtection': {
-            'autoCloseOnCookie': 'sucuri_cloudproxy_',
-          },
+          'siteProtection': {'autoCloseOnCookie': 'sucuri_cloudproxy_'},
         },
       });
 
@@ -158,8 +156,7 @@ void main() {
       return dio;
     }
 
-    test(
-        'usedSslFallback rejects the session: recoverable error, nothing '
+    test('usedSslFallback rejects the session: recoverable error, nothing '
         'persisted, untrusted cookies never sent', () async {
       var calls = 0;
       String? seenCookie;
@@ -227,8 +224,9 @@ void main() {
       expect(calls, 1);
       expect(seenCookie, isNull);
       // Untrusted cookies never reach the persistent jar.
-      final saved =
-          await jar.loadForRequest(Uri.parse('https://komiktap.info/page'));
+      final saved = await jar.loadForRequest(
+        Uri.parse('https://komiktap.info/page'),
+      );
       expect(saved, isEmpty);
     });
 
@@ -271,131 +269,144 @@ void main() {
       expect(saved, isEmpty);
     });
 
-    test('generic adapter ignores captured html and re-verifies with Dio',
-        () async {
-      var calls = 0;
-      final native = _FakeKuronNative();
-      final htmlFile = await writeCapturedHtml('<html>captured</html>');
-      native.result = {
-        'success': true,
-        'pageHtml': htmlFile.path,
-        'cookies': <String>[],
-        'userAgent': 'ua',
-      };
+    test(
+      'generic adapter ignores captured html and re-verifies with Dio',
+      () async {
+        var calls = 0;
+        final native = _FakeKuronNative();
+        final htmlFile = await writeCapturedHtml('<html>captured</html>');
+        native.result = {
+          'success': true,
+          'pageHtml': htmlFile.path,
+          'cookies': <String>[],
+          'userAgent': 'ua',
+        };
 
-      final dio = buildChallengeDio(callCount: () => ++calls);
-      final adapter = WebViewSessionAdapter(
-        dio: dio,
-        cookieJar: PersistCookieJar(),
-        config: const WebViewSessionConfig(
-          bypassEnabled: true,
-          autoCloseOnCookie: 'cf_clearance',
-        ),
-        baseUrl: 'https://example.com',
-        native: native,
-      );
+        final dio = buildChallengeDio(callCount: () => ++calls);
+        final adapter = WebViewSessionAdapter(
+          dio: dio,
+          cookieJar: PersistCookieJar(),
+          config: const WebViewSessionConfig(
+            bypassEnabled: true,
+            autoCloseOnCookie: 'cf_clearance',
+          ),
+          baseUrl: 'https://example.com',
+          native: native,
+        );
 
-      final response =
-          await adapter.requestWithBypass<String>('https://example.com/list');
+        final response = await adapter.requestWithBypass<String>(
+          'https://example.com/list',
+        );
 
-      expect(response.data, 'verified');
-      expect(calls, 2);
-      expect(native.lastAutoCloseOnCookie, 'cf_clearance');
-      expect(native.lastCaptureRequestPatterns, isNull);
-      expect(native.lastAllowRequestPatterns, isNull);
-      expect(native.lastClearCookies, isTrue);
-    });
+        expect(response.data, 'verified');
+        expect(calls, 2);
+        expect(native.lastAutoCloseOnCookie, 'cf_clearance');
+        expect(native.lastCaptureRequestPatterns, isNull);
+        expect(native.lastAllowRequestPatterns, isNull);
+        expect(native.lastClearCookies, isTrue);
+      },
+    );
 
-    test('hentairead adapter uses captured html for non-reader pages',
-        () async {
-      var calls = 0;
-      final native = _FakeKuronNative();
-      final htmlFile = await writeCapturedHtml('<html>captured</html>');
-      native.result = {
-        'success': true,
-        'pageHtml': htmlFile.path,
-        'cookies': <String>[],
-        'userAgent': 'ua',
-      };
+    test(
+      'hentairead adapter uses captured html for non-reader pages',
+      () async {
+        var calls = 0;
+        final native = _FakeKuronNative();
+        final htmlFile = await writeCapturedHtml('<html>captured</html>');
+        native.result = {
+          'success': true,
+          'pageHtml': htmlFile.path,
+          // Strict provenance: captured HTML is served only with a
+          // present, same-domain currentUrl (real Kotlin results always
+          // carry it).
+          'currentUrl': 'https://hentairead.com/hentai/',
+          'cookies': <String>[],
+          'userAgent': 'ua',
+        };
 
-      final dio = buildChallengeDio(callCount: () => ++calls);
-      final adapter = WebViewSessionAdapter(
-        dio: dio,
-        cookieJar: PersistCookieJar(),
-        config: const WebViewSessionConfig(bypassEnabled: true),
-        baseUrl: 'https://hentairead.com',
-        native: native,
-        bypassOptionsBuilder: (url, config) =>
-            WebViewReaderSourceFactory.buildBypassOptions(
-              url,
-              config,
-              readerPagePattern: '/english/p/',
-              captureHost: 'henread.xyz',
-              previewHost: 'hencover.xyz',
-            ),
-      );
+        final dio = buildChallengeDio(callCount: () => ++calls);
+        final adapter = WebViewSessionAdapter(
+          dio: dio,
+          cookieJar: PersistCookieJar(),
+          config: const WebViewSessionConfig(bypassEnabled: true),
+          baseUrl: 'https://hentairead.com',
+          native: native,
+          bypassOptionsBuilder: (url, config) =>
+              WebViewReaderSourceFactory.buildBypassOptions(
+                url,
+                config,
+                readerPagePattern: '/english/p/',
+                captureHost: 'henread.xyz',
+                previewHost: 'hencover.xyz',
+              ),
+        );
 
-      final response = await adapter
-          .requestWithBypass<String>('https://hentairead.com/hentai/');
+        final response = await adapter.requestWithBypass<String>(
+          'https://hentairead.com/hentai/',
+        );
 
-      expect(response.data, '<html>captured</html>');
-      expect(calls, 1);
-      expect(native.lastCaptureRequestPatterns, isNull);
-      expect(native.lastAllowRequestPatterns, isNull);
-    });
+        expect(response.data, '<html>captured</html>');
+        expect(calls, 1);
+        expect(native.lastCaptureRequestPatterns, isNull);
+        expect(native.lastAllowRequestPatterns, isNull);
+      },
+    );
 
-    test('hentairead reader bypass uses captured html and keeps auto-close',
-        () async {
-      var calls = 0;
-      final native = _FakeKuronNative();
-      final htmlFile = await writeCapturedHtml('<html>reader</html>');
-      native.result = {
-        'success': true,
-        'pageHtml': htmlFile.path,
-        'cookies': <String>[],
-        'userAgent': 'ua',
-      };
+    test(
+      'hentairead reader bypass uses captured html and keeps auto-close',
+      () async {
+        var calls = 0;
+        final native = _FakeKuronNative();
+        final htmlFile = await writeCapturedHtml('<html>reader</html>');
+        native.result = {
+          'success': true,
+          'pageHtml': htmlFile.path,
+          'currentUrl': 'https://hentairead.com/hentai/sample/english/p/1/',
+          'cookies': <String>[],
+          'userAgent': 'ua',
+        };
 
-      final dio = buildChallengeDio(callCount: () => ++calls);
-      final adapter = WebViewSessionAdapter(
-        dio: dio,
-        cookieJar: PersistCookieJar(),
-        config: const WebViewSessionConfig(
-          bypassEnabled: true,
-          autoCloseOnCookie: 'cf_clearance',
-        ),
-        baseUrl: 'https://hentairead.com',
-        native: native,
-        bypassOptionsBuilder: (url, config) =>
-            WebViewReaderSourceFactory.buildBypassOptions(
-              url,
-              config,
-              readerPagePattern: '/english/p/',
-              captureHost: 'henread.xyz',
-              previewHost: 'hencover.xyz',
-            ),
-      );
+        final dio = buildChallengeDio(callCount: () => ++calls);
+        final adapter = WebViewSessionAdapter(
+          dio: dio,
+          cookieJar: PersistCookieJar(),
+          config: const WebViewSessionConfig(
+            bypassEnabled: true,
+            autoCloseOnCookie: 'cf_clearance',
+          ),
+          baseUrl: 'https://hentairead.com',
+          native: native,
+          bypassOptionsBuilder: (url, config) =>
+              WebViewReaderSourceFactory.buildBypassOptions(
+                url,
+                config,
+                readerPagePattern: '/english/p/',
+                captureHost: 'henread.xyz',
+                previewHost: 'hencover.xyz',
+              ),
+        );
 
-      final response = await adapter.requestWithBypass<String>(
-        'https://hentairead.com/hentai/sample/english/p/1/',
-      );
+        final response = await adapter.requestWithBypass<String>(
+          'https://hentairead.com/hentai/sample/english/p/1/',
+        );
 
-      expect(response.data, '<html>reader</html>');
-      expect(calls, 1); // HTTP probe first, WebView only on 403 challenge
-      expect(native.lastAutoCloseOnCookie, 'cf_clearance');
-      // captureRequestPatterns deliberately unset — captured image URLs only
-      // hold the ~3 viewport lazy-load images; the chapterData script in the
-      // captured HTML has all of them.
-      expect(native.lastCaptureRequestPatterns, isNull);
-      expect(native.lastAllowRequestPatterns, contains('hentairead.com'));
-      // CF jsd oneshot challenge has no cf_clearance — pageFinishedScript
-      // polls title and auto-closes once the challenge resolves. Reader pages
-      // must ALSO wait for the chapterData payload before closing (title
-      // flips before <body> finishes parsing — closing early lost images).
-      expect(native.lastPageFinishedScript, isNotNull);
-      expect(native.lastPageFinishedScript, contains('just a moment'));
-      expect(native.lastPageFinishedScript, contains('chapterData'));
-    });
+        expect(response.data, '<html>reader</html>');
+        expect(calls, 1); // HTTP probe first, WebView only on 403 challenge
+        expect(native.lastAutoCloseOnCookie, 'cf_clearance');
+        // captureRequestPatterns deliberately unset — captured image URLs only
+        // hold the ~3 viewport lazy-load images; the chapterData script in the
+        // captured HTML has all of them.
+        expect(native.lastCaptureRequestPatterns, isNull);
+        expect(native.lastAllowRequestPatterns, contains('hentairead.com'));
+        // CF jsd oneshot challenge has no cf_clearance — pageFinishedScript
+        // polls title and auto-closes once the challenge resolves. Reader pages
+        // must ALSO wait for the chapterData payload before closing (title
+        // flips before <body> finishes parsing — closing early lost images).
+        expect(native.lastPageFinishedScript, isNotNull);
+        expect(native.lastPageFinishedScript, contains('just a moment'));
+        expect(native.lastPageFinishedScript, contains('chapterData'));
+      },
+    );
 
     test('non-reader page script does not wait for chapterData', () {
       final options = WebViewReaderSourceFactory.buildBypassOptions(
@@ -409,52 +420,55 @@ void main() {
       expect(options.pageFinishedScript, isNot(contains('chapterData')));
     });
 
-    test('hentairead reader bypass prefers captured html over image urls',
-        () async {
-      // Captured image URLs are only the ~3 viewport images (blob lazy-load
-      // scrolls to fetch the rest) — the captured HTML's chapterData script
-      // has ALL of them, so preferCapturedImageUrls is deliberately off and
-      // capturedImageUrls must be ignored.
-      var calls = 0;
-      final native = _FakeKuronNative();
-      final htmlFile = await writeCapturedHtml('<html>reader</html>');
-      native.result = {
-        'success': true,
-        'pageHtml': htmlFile.path,
-        'capturedImageUrls': <String>[
-          'https://henread.xyz/294075/87911/hr_0001.jpg',
-          'https://henread.xyz/294075/87911/hr_0002.jpg',
-        ],
-        'cookies': <String>[],
-        'userAgent': 'ua',
-      };
+    test(
+      'hentairead reader bypass prefers captured html over image urls',
+      () async {
+        // Captured image URLs are only the ~3 viewport images (blob lazy-load
+        // scrolls to fetch the rest) — the captured HTML's chapterData script
+        // has ALL of them, so preferCapturedImageUrls is deliberately off and
+        // capturedImageUrls must be ignored.
+        var calls = 0;
+        final native = _FakeKuronNative();
+        final htmlFile = await writeCapturedHtml('<html>reader</html>');
+        native.result = {
+          'success': true,
+          'pageHtml': htmlFile.path,
+          'currentUrl': 'https://hentairead.com/hentai/sample/english/p/1/',
+          'capturedImageUrls': <String>[
+            'https://henread.xyz/294075/87911/hr_0001.jpg',
+            'https://henread.xyz/294075/87911/hr_0002.jpg',
+          ],
+          'cookies': <String>[],
+          'userAgent': 'ua',
+        };
 
-      final dio = buildChallengeDio(callCount: () => ++calls);
-      final adapter = WebViewSessionAdapter(
-        dio: dio,
-        cookieJar: PersistCookieJar(),
-        config: const WebViewSessionConfig(
-          bypassEnabled: true,
-          autoCloseOnCookie: 'cf_clearance',
-        ),
-        baseUrl: 'https://hentairead.com',
-        native: native,
-        bypassOptionsBuilder: (url, config) =>
-            WebViewReaderSourceFactory.buildBypassOptions(
-              url,
-              config,
-              readerPagePattern: '/english/p/',
-              captureHost: 'henread.xyz',
-              previewHost: 'hencover.xyz',
-            ),
-      );
+        final dio = buildChallengeDio(callCount: () => ++calls);
+        final adapter = WebViewSessionAdapter(
+          dio: dio,
+          cookieJar: PersistCookieJar(),
+          config: const WebViewSessionConfig(
+            bypassEnabled: true,
+            autoCloseOnCookie: 'cf_clearance',
+          ),
+          baseUrl: 'https://hentairead.com',
+          native: native,
+          bypassOptionsBuilder: (url, config) =>
+              WebViewReaderSourceFactory.buildBypassOptions(
+                url,
+                config,
+                readerPagePattern: '/english/p/',
+                captureHost: 'henread.xyz',
+                previewHost: 'hencover.xyz',
+              ),
+        );
 
-      final response = await adapter.requestWithBypass<String>(
-        'https://hentairead.com/hentai/sample/english/p/1/',
-      );
+        final response = await adapter.requestWithBypass<String>(
+          'https://hentairead.com/hentai/sample/english/p/1/',
+        );
 
-      expect(response.data, '<html>reader</html>');
-      expect(calls, 1); // HTTP probe first, WebView only on 403 challenge
-    });
+        expect(response.data, '<html>reader</html>');
+        expect(calls, 1); // HTTP probe first, WebView only on 403 challenge
+      },
+    );
   });
 }

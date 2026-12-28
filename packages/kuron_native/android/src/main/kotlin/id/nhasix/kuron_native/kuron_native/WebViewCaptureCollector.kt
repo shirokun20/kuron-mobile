@@ -34,4 +34,9 @@ internal class WebViewCaptureCollector(
     fun snapshot(): List<String> = synchronized(lock) { urls.toList() }
 
     fun size(): Int = synchronized(lock) { urls.size }
+
+    /** Drops collected URLs (Binder thread may race; synchronized). */
+    fun clear() {
+        synchronized(lock) { urls.clear() }
+    }
 }
