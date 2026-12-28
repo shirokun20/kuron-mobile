@@ -402,6 +402,16 @@ class EmbedHostExtractor {
     return const [];
   }
 
+  // The `vid` param decodes to a bare unsigned `r2.1hanime.com/*.mp4`
+  // URL (the `|expiry|hash` tail is not a query signature). That URL
+  // always answers HTTP 403; the playable signed stream only exists
+  // after the real nhplayer page JS runs. Emitting it here also marks
+  // the tab Dart-handled, suppressing the caller's WebView embed-sniff.
+  // Return empty instead (extractor failure convention): callers in
+  // generic_scraper_adapter_reader keep the embed URL unresolved, so
+  // Phase 2 / chapter-page sniffing (webviewSniff + fallbackToPage in
+  // anihentai-config) captures the signed stream from the live player.
+  // The signature/PoW flow must not be forged in Dart.
   static Future<List<VideoStreamSource>> _extractNhPlayer({
     required Dio dio,
     required String embedUrl,
@@ -409,54 +419,7 @@ class EmbedHostExtractor {
     String? serverIdPrefix,
     CancelToken? cancelToken,
   }) async {
-    try {
-      final resp = await dio.get<String>(
-        embedUrl,
-        options: Options(
-          responseType: ResponseType.plain,
-          headers: {'Referer': referer},
-        ),
-        cancelToken: cancelToken,
-      );
-      if (resp.statusCode != 200) return const [];
-      final html = resp.data ?? '';
-      final match = RegExp(r"""player\.php\?([^"'\s<>]+)""").firstMatch(html);
-      if (match == null) return const [];
-      final params = Uri.splitQueryString(match.group(1)!);
-      final vidRaw = _decodeBase64Safe(params['vid']);
-      if (vidRaw == null || vidRaw.isEmpty) return const [];
-      final videoUrl = vidRaw.split('|').first.trim();
-      if (!videoUrl.startsWith('http://') && !videoUrl.startsWith('https://')) {
-        return const [];
-      }
-
-      final subtitles = <VideoSubtitleTrack>[];
-      final subUrl = _decodeBase64Safe(params['s'])?.trim() ?? '';
-      if (subUrl.startsWith('http://') || subUrl.startsWith('https://')) {
-        subtitles.add(
-          VideoSubtitleTrack(
-            url: subUrl,
-            mimeType: VideoSubtitleTrack.inferSubtitleMimeType(subUrl),
-          ),
-        );
-      }
-
-      return [
-        VideoStreamSource(
-          id: '${serverIdPrefix ?? 'nhplayer'}-0',
-          label: 'NhPlayer',
-          url: videoUrl,
-          kind: VideoStreamSource.inferKindFromUrl(videoUrl),
-          referer: embedUrl,
-          subtitles: subtitles,
-        ),
-      ];
-    } on DioException catch (e) {
-      if (e.type == DioExceptionType.cancel) rethrow;
-      return const [];
-    } catch (_) {
-      return const [];
-    }
+    return const [];
   }
 
   static Future<List<VideoStreamSource>> _extractBlogger({
@@ -1270,19 +1233,6 @@ class EmbedHostExtractor {
       return String.fromCharCode(cp);
     } catch (_) {
       return '';
-    }
-  }
-
-  static String? _decodeBase64Safe(String? input) {
-    if (input == null || input.trim().isEmpty) return null;
-    try {
-      var normalized = input.trim().replaceAll('-', '+').replaceAll('_', '/');
-      while (normalized.length % 4 != 0) {
-        normalized += '=';
-      }
-      return utf8.decode(base64Decode(normalized));
-    } catch (_) {
-      return null;
     }
   }
 }

@@ -84,8 +84,14 @@ void main() {
       );
     });
 
-    test('extracts direct MP4 and SRT subtitle from nhplayer.com', () async {
+    // Regression (Item 315): the decoded `vid` is a bare unsigned
+    // r2.1hanime.com/*.mp4 (HTTP 403 without the player signature), so
+    // it must never be emitted as a progressive source. Empty keeps
+    // the embed unresolved for the caller's WebView sniff/fallback.
+    test('nhplayer.com emits no bare unsigned MP4', () async {
       final dio = Dio();
+      // Fixture kept so the old extractor (which emitted the bare MP4)
+      // fails this test; a plain Dio could pass via a network error.
       // base64("https://r2.1hanime.com/ep1.mp4|1796658933|hash")
       const vidB64 =
           'aHR0cHM6Ly9yMi4xaGFuaW1lLmNvbS9lcDEubXA0fDE3OTY2NTg5MzN8aGFzaA==';
@@ -114,15 +120,16 @@ void main() {
         referer: 'https://anihentai.com/episodes/ep-1/',
       );
 
-      expect(sources, hasLength(1));
-      expect(sources.single.url, 'https://r2.1hanime.com/ep1.mp4');
-      expect(sources.single.kind, VideoStreamKind.progressive);
-      expect(sources.single.subtitles, hasLength(1));
+      expect(sources, isEmpty);
       expect(
-        sources.single.subtitles.single.url,
-        'https://cdn.htstreaming.com/english/ep1.srt',
+        sources.map((source) => source.url),
+        isNot(contains('https://r2.1hanime.com/ep1.mp4')),
       );
-      expect(sources.single.subtitles.single.mimeType, 'application/x-subrip');
+      // Still recognizable so adapter sniff/fallback gating applies.
+      expect(
+        EmbedHostExtractor.canHandle('https://nhplayer.com/v/abc/'),
+        isTrue,
+      );
     });
 
     test(
