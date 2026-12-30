@@ -159,6 +159,24 @@ class EmbedHostExtractor {
     return null;
   }
 
+  /// Symmetric counterpart to [directMediaKind]: still-image media by
+  /// path extension (query excluded via [Uri.path], tokenized trailing
+  /// `/` tolerated like [directMediaKind]). Used to branch dynamic
+  /// MacCMS `player_aaaa` payloads that carry comic/photo images
+  /// instead of a stream — never a video kind.
+  static bool isImageMediaUrl(Uri uri) {
+    var path = uri.path.toLowerCase();
+    while (path.endsWith('/') && path.length > 1) {
+      path = path.substring(0, path.length - 1);
+    }
+    return path.endsWith('.jpg') ||
+        path.endsWith('.jpeg') ||
+        path.endsWith('.png') ||
+        path.endsWith('.webp') ||
+        path.endsWith('.gif') ||
+        path.endsWith('.avif');
+  }
+
   static bool canHandle(String url) {
     final uri = Uri.tryParse(url);
     if (uri == null) return false;

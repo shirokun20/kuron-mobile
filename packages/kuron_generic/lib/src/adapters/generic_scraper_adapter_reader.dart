@@ -228,9 +228,27 @@ extension _GenericScraperReader on GenericScraperAdapter {
       chapterId,
       chapterTemplate,
     );
+    // MacCMS-style `/play/{id}.html` routes 404 for a bare vod-only id
+    // (live-verified: `/play/618300.html` = 404, `/play/618300/1/1.html`
+    // = 200). Listing/detail flows capture the bare vod id, while chapter
+    // ids are composite (`618300/1/2`); canonicalize ONLY the request URL
+    // here so saved favorite/watch-progress keys are untouched. Composite
+    // ids (contain `/`) and non-`/play/` templates pass through unchanged.
+    // Evidence gate: the `/play/{id}.html` template shape alone does not
+    // prove MacCMS semantics — require the configured `jsonAssignment`
+    // playback block (present on every live-verified source with this
+    // template) before rewriting a bare id, so an unrelated source whose
+    // bare `/play/{id}.html` is valid keeps its exact URL.
+    final readerVideoCfg = (readerConfig?['video'] as Map?)
+        ?.cast<String, dynamic>();
+    final playCanonical = _canonicalPlayChapterRequest(
+      chapterTemplate: chapterTemplate,
+      normalizedId: normalizedId,
+      hasMacCmsEvidence: readerVideoCfg?.containsKey('jsonAssignment') == true,
+    );
     final url = _urlBuilder.buildDetailUrl(
-      chapterTemplate,
-      _normalizedContentId(normalizedId, rawConfig),
+      playCanonical.template,
+      _normalizedContentId(playCanonical.id, rawConfig),
     );
 
     final chapterRequestHeaders = _resolveRequestHeaders(
@@ -1186,6 +1204,10 @@ extension _GenericScraperReader on GenericScraperAdapter {
       final videoSubtitles = <String>[];
       final seenSubtitles = <String>{};
       final videoSources = <VideoStreamSource>[];
+      // Sniffer-accepted media (may be extensionless / MIME-identified, so
+      // extension checks cannot see it). Tracked separately from fallback
+      // pages so the image branch below never discards a real stream.
+      var sniffedMediaSeen = false;
       final declaredReferer = (videoMap['referer'] as String?)?.trim();
       final chapterReferer = declaredReferer?.isNotEmpty == true
           ? declaredReferer!
@@ -1220,6 +1242,12 @@ extension _GenericScraperReader on GenericScraperAdapter {
         );
       }
 
+      // Dynamic MacCMS routes (yeshex): ONE `/play/{vod}/{sid}/{ep}.html`
+      // serves video (m3u8), comic (coms3 .webp) and photo (albs3 .jpg),
+      // discriminated only by `player_aaaa.from` + url extension. An
+      // image payload must branch to the image reader below instead of
+      // falling through to the video-page fallback as an empty video.
+      final jsonAssignmentImageUrls = <String>[];
       if (videoMode != 'page' && videoMap.containsKey('jsonAssignment')) {
         final uri = ServerTabExtractor.extractJsonAssignmentUrl(
           document: workingDoc,
@@ -1234,6 +1262,86 @@ extension _GenericScraperReader on GenericScraperAdapter {
               serverId: 'assignment-0',
               label: 'Server 1',
             );
+          } else if (EmbedHostExtractor.isImageMediaUrl(uri)) {
+            final seenAssignmentImages = <String>{};
+            for (final candidate
+                in ServerTabExtractor.extractJsonAssignmentImageUrls(
+                  document: workingDoc,
+                  config: videoMap['jsonAssignment'],
+                )) {
+              if (candidate.scheme != 'https' ||
+                  candidate.host.isEmpty ||
+                  candidate.userInfo.isNotEmpty ||
+                  !EmbedHostExtractor.isImageMediaUrl(candidate)) {
+                continue;
+              }
+              final imageUrl = _readerImages.sanitizeImageUrl(
+                candidate.toString(),
+              );
+              if (imageUrl.isEmpty || !seenAssignmentImages.add(imageUrl)) {
+                continue;
+              }
+              jsonAssignmentImageUrls.add(imageUrl);
+            }
+            // Live MacCMS gallery pages (yeshex comic/photo) render EVERY
+            // page as a DOM `<img>` (35 comic / 20 photo pages verified
+            // live) while `player_aaaa` mirrors only the first two. Harvest
+            // the same-directory gallery in document order — anchored on
+            // the payload image's scheme+host+directory so covers, related
+            // items and ads on other paths/hosts stay out — then append
+            // any payload image the DOM did not carry. Bounded at 500.
+            if (jsonAssignmentImageUrls.isNotEmpty) {
+              final anchor = Uri.tryParse(jsonAssignmentImageUrls.first);
+              final pageUri = Uri.tryParse(workingUrl);
+              if (anchor != null &&
+                  anchor.path.contains('/') &&
+                  pageUri != null) {
+                final anchorDir = anchor.path.substring(
+                  0,
+                  anchor.path.lastIndexOf('/') + 1,
+                );
+                final gallery = <String>[];
+                final seenGallery = <String>{};
+                for (final el in workingDoc.querySelectorAll('img')) {
+                  if (gallery.length >= 500) break;
+                  final raw =
+                      (el.attributes['src'] ?? el.attributes['data-src'] ?? '')
+                          .trim();
+                  if (raw.isEmpty) continue;
+                  // Malformed candidates (bad percent-encoding etc.) are
+                  // skipped, never allowed to abort the whole chapter.
+                  final Uri resolved;
+                  try {
+                    resolved = pageUri.resolve(raw);
+                  } on FormatException {
+                    continue;
+                  }
+                  if (resolved.scheme != 'https' ||
+                      resolved.host != anchor.host ||
+                      resolved.userInfo.isNotEmpty ||
+                      !resolved.path.startsWith(anchorDir) ||
+                      !EmbedHostExtractor.isImageMediaUrl(resolved)) {
+                    continue;
+                  }
+                  final imageUrl = _readerImages.sanitizeImageUrl(
+                    resolved.toString(),
+                  );
+                  if (imageUrl.isEmpty || !seenGallery.add(imageUrl)) {
+                    continue;
+                  }
+                  gallery.add(imageUrl);
+                }
+                if (gallery.isNotEmpty) {
+                  final payloadExtras = jsonAssignmentImageUrls
+                      .where(seenGallery.add)
+                      .toList();
+                  jsonAssignmentImageUrls
+                    ..clear()
+                    ..addAll(gallery)
+                    ..addAll(payloadExtras);
+                }
+              }
+            }
           }
         }
       }
@@ -1556,6 +1664,7 @@ extension _GenericScraperReader on GenericScraperAdapter {
                   }
                 }
                 final mimeHint = entry['mimeHint']?.toString().trim();
+                sniffedMediaSeen = true;
                 videoSources.add(
                   VideoStreamSource(
                     id: '${candidate.tabId}-$j',
@@ -1707,6 +1816,7 @@ extension _GenericScraperReader on GenericScraperAdapter {
             final raw = entry['url']?.toString() ?? '';
             final videoUrl = _readerImages.sanitizeImageUrl(raw);
             if (videoUrl.isEmpty || !seenVideo.add(videoUrl)) continue;
+            sniffedMediaSeen = true;
             videoUrls.add(videoUrl);
             final ref = entry['referer']?.toString().trim();
             if (ref != null && ref.isNotEmpty && sniffedReferer == null) {
@@ -1775,6 +1885,42 @@ extension _GenericScraperReader on GenericScraperAdapter {
         readerConfig['imageHostRewrite'],
       );
 
+      // Image-vs-video branch (yeshex comic/photo): the assignment carried
+      // still images and NO video stream was extracted by any path above
+      // (directExtract, embeds, sniff). Payload images lead; DOM images
+      // are appended deduped. Any playable video wins and this stays idle,
+      // keeping the video path byte-identical for m3u8/mp4 payloads.
+      // Page-only sources (unresolved embed tabs, the sniff-empty fallback
+      // page `videoUrls == [workingUrl]`) are not video — they must not
+      // defeat the branch. Only a natively playable stream (or a direct
+      // media URL in the legacy list) does.
+      final hasActualVideo =
+          sniffedMediaSeen ||
+          videoSources.any((s) => s.isNativePlayable) ||
+          // Shared inference (not directMediaKind): legacy DOM/sniff lists
+          // also carry .mov/.m4v/.mkv progressive streams the native
+          // player classifies — those are actual video too.
+          videoUrls.any((u) {
+            if (u == workingUrl) return false;
+            final inferred = VideoStreamSource.inferKindFromUrl(u);
+            return inferred == VideoStreamKind.hls ||
+                inferred == VideoStreamKind.dash ||
+                inferred == VideoStreamKind.progressive;
+          });
+      final branchToAssignmentImages =
+          jsonAssignmentImageUrls.isNotEmpty && !hasActualVideo;
+      if (branchToAssignmentImages) {
+        final seenImages = jsonAssignmentImageUrls.toSet();
+        imageUrls = [
+          ...jsonAssignmentImageUrls,
+          ...imageUrls.where(seenImages.add),
+        ];
+        _logger.i(
+          '$_sourceId jsonAssignment image chapter: '
+          '${jsonAssignmentImageUrls.length} image(s), no video stream',
+        );
+      }
+
       String? textPageUrl;
       if (imageUrls.isEmpty &&
           videoUrls.isEmpty &&
@@ -1809,13 +1955,15 @@ extension _GenericScraperReader on GenericScraperAdapter {
 
       return ChapterData(
         images: imageUrls,
-        videoUrls: videoUrls,
-        videoSources: videoSources,
-        fallbackPageUrl: fallbackPage,
-        rescueFallbackPageUrl: rescueFallbackPage,
+        videoUrls: branchToAssignmentImages ? const [] : videoUrls,
+        videoSources: branchToAssignmentImages ? const [] : videoSources,
+        fallbackPageUrl: branchToAssignmentImages ? null : fallbackPage,
+        rescueFallbackPageUrl: branchToAssignmentImages
+            ? null
+            : rescueFallbackPage,
         textPageUrl: textPageUrl,
-        videoIndex: videoIndex,
-        videoReferer: videoReferer,
+        videoIndex: branchToAssignmentImages ? null : videoIndex,
+        videoReferer: branchToAssignmentImages ? null : videoReferer,
         videoSubtitles: videoSubtitles,
         nextChapterId: nextId,
         prevChapterId: prevId,
@@ -1909,6 +2057,52 @@ extension _GenericScraperReader on GenericScraperAdapter {
       }
       return raw;
     }).toList();
+  }
+
+  /// Canonicalizes a bare single-segment id against a MacCMS-style
+  /// `/play/{id}.html` chapter template (see the call site in
+  /// [_fetchChapterImagesImpl]). Returns the input unchanged for composite
+  /// ids (`618300/1/2`), ids carrying query/fragment, and every other
+  /// template shape. Never mutates the caller's saved id — the result is
+  /// only used to build the request URL.
+  ({String template, String id}) _canonicalPlayChapterRequest({
+    required String chapterTemplate,
+    required String normalizedId,
+    required bool hasMacCmsEvidence,
+  }) {
+    final unchanged = (template: chapterTemplate, id: normalizedId);
+    if (!hasMacCmsEvidence) return unchanged;
+    final id = normalizedId.trim();
+    if (id.isEmpty ||
+        id.contains('/') ||
+        id.contains('?') ||
+        id.contains('#')) {
+      return unchanged;
+    }
+    final trimmed = chapterTemplate.trim();
+    final match = RegExp(
+      r'^/play/\{(id|contentId)\}\.html$',
+      caseSensitive: false,
+    ).firstMatch(trimmed);
+    if (match == null) return unchanged;
+    // A slug/id that still carries the `.html` suffix (full-path captures)
+    // must not produce `/play/<id>.html/1/1.html`.
+    final bareId = id.endsWith('.html')
+        ? id.substring(0, id.length - '.html'.length)
+        : id;
+    if (bareId.isEmpty || bareId.contains('/')) return unchanged;
+    // Deliberately NOT the configured `chapters` pattern: in the generic
+    // engine that key names a chapter-LIST index page, not a playback
+    // route. The MacCMS play route's first episode is derived from the
+    // play template shape itself (`/play/{id}.html` -> `/1/1` suffix).
+    final placeholder = '{${match.group(1)}}';
+    return (
+      template: trimmed.replaceFirst(
+        '$placeholder.html',
+        '$placeholder/1/1.html',
+      ),
+      id: bareId,
+    );
   }
 
   // Normalize chapterId against template prefix to prevent double-prefix.

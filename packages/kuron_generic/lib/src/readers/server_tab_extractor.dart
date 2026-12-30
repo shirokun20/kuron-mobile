@@ -38,6 +38,52 @@ class ServerTabExtractor {
       return null;
     }
 
+    final payload = _decodeJsonAssignment(document, variable);
+    if (payload == null) return null;
+    final value = payload[urlField];
+    if (value is! String) return null;
+    return Uri.tryParse(value.trim());
+  }
+
+  /// Every image-like URL carried by the same JSON assignment MacCMS
+  /// players use for streams: the configured [urlField] first, then the
+  /// conventional `url_next` (next episode/page) when it is a distinct
+  /// string. Bounded to those two fields by construction — no scanning.
+  /// Callers classify each candidate (extension) and dedupe; this only
+  /// extracts, mirroring [extractJsonAssignmentUrl]'s strict decode.
+  static List<Uri> extractJsonAssignmentImageUrls({
+    required dom.Document document,
+    required Object? config,
+  }) {
+    if (config is! Map) return const [];
+    final variable = config['variable'];
+    final urlField = config['urlField'];
+    if (variable is! String ||
+        !RegExp(r'^[A-Za-z_$][\w$]*$').hasMatch(variable) ||
+        urlField is! String ||
+        urlField.isEmpty) {
+      return const [];
+    }
+    final payload = _decodeJsonAssignment(document, variable);
+    if (payload == null) return const [];
+    final out = <Uri>[];
+    for (final field in [urlField, 'url_next']) {
+      final value = payload[field];
+      if (value is! String) continue;
+      final uri = Uri.tryParse(value.trim());
+      if (uri != null) out.add(uri);
+    }
+    return out;
+  }
+
+  /// Strictly decodes the first `var <variable> = {...}`assignment shared
+  /// by the JSON-assignment extractors above. Returns null on any
+  /// malformation, encryption flag, or trailing-expression ambiguity —
+  /// never a partial payload.
+  static Map<String, dynamic>? _decodeJsonAssignment(
+    dom.Document document,
+    String variable,
+  ) {
     final assignment = RegExp(
       r'^\s*var\s+' + RegExp.escape(variable) + r'\s*=\s*',
     );
@@ -56,9 +102,7 @@ class ServerTabExtractor {
             (payload.containsKey('encrypt') && payload['encrypt'] != 0)) {
           return null;
         }
-        final value = payload[urlField];
-        if (value is! String) return null;
-        return Uri.tryParse(value.trim());
+        return payload;
       } on FormatException {
         return null;
       }
