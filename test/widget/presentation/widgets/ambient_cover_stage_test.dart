@@ -420,6 +420,219 @@ void main() {
       },
     );
 
+    // Item 328 RCA regression: a headerless first decrypt froze the
+    // cover permanently. Identity-equal rebuilds retry, bounded.
+    testWidgets('failed decrypt retries on rebuild then succeeds', (
+      tester,
+    ) async {
+      const url = 'https://pic.bnghgs.cn/retry-then-ok.img';
+      final recovered = File('/tmp/decrypted-retry.jpg');
+      var calls = 0;
+      final fake = _FakeImageCacheService(
+        encryptedUrls: {url},
+        onProcess: (_, _) async => ++calls == 1 ? null : recovered,
+      );
+
+      await pumpStage(
+        tester,
+        coverUrl: url,
+        errorWidget: const Text('decrypt-error'),
+        imageCacheService: fake,
+      );
+      await tester.pump();
+      expect(find.text('decrypt-error'), findsOneWidget);
+      expect(fake.processCalls, hasLength(1));
+
+      await pumpStage(
+        tester,
+        coverUrl: url,
+        errorWidget: const Text('decrypt-error'),
+        imageCacheService: fake,
+      );
+      await tester.pump();
+
+      expect(fake.processCalls, hasLength(2));
+      final fgInner =
+          (imageWithWidth(tester, 400).image as ResizeImage).imageProvider;
+      expect(fgInner, isA<FileImage>());
+      expect((fgInner as FileImage).file.path, recovered.path);
+    });
+
+    testWidgets('failed decrypt retries are bounded (max 3 attempts)', (
+      tester,
+    ) async {
+      const url = 'https://pic.bnghgs.cn/always-broken.img';
+      final fake = _FakeImageCacheService(
+        encryptedUrls: {url},
+        onProcess: (_, _) async => null,
+      );
+
+      for (var i = 0; i < 6; i++) {
+        await pumpStage(
+          tester,
+          coverUrl: url,
+          errorWidget: const Text('decrypt-error'),
+          imageCacheService: fake,
+        );
+        await tester.pump();
+      }
+
+      expect(fake.processCalls, hasLength(3));
+      expect(find.text('decrypt-error'), findsOneWidget);
+    });
+
+    testWidgets('header change resets decrypt attempt budget', (tester) async {
+      const url = 'https://pic.bnghgs.cn/budget-reset.img';
+      const headersA = {'Referer': 'https://a.invalid/'};
+      const headersB = {'Referer': 'https://b.invalid/'};
+      final recovered = File('/tmp/decrypted-budget.jpg');
+      final fake = _FakeImageCacheService(
+        encryptedUrls: {url},
+        onProcess: (_, h) async =>
+            h?['Referer'] == 'https://b.invalid/' ? recovered : null,
+      );
+
+      for (var i = 0; i < 4; i++) {
+        await pumpStage(
+          tester,
+          coverUrl: url,
+          headers: headersA,
+          errorWidget: const Text('decrypt-error'),
+          imageCacheService: fake,
+        );
+        await tester.pump();
+      }
+      expect(fake.processCalls, hasLength(3));
+
+      await pumpStage(
+        tester,
+        coverUrl: url,
+        headers: headersB,
+        errorWidget: const Text('decrypt-error'),
+        imageCacheService: fake,
+      );
+      await tester.pump();
+
+      expect(fake.processCalls, hasLength(4));
+      final fgInner =
+          (imageWithWidth(tester, 400).image as ResizeImage).imageProvider;
+      expect(fgInner, isA<FileImage>());
+      expect((fgInner as FileImage).file.path, recovered.path);
+    });
+
+    // Reviewer F2: a decryption-config transition after the retry
+    // budget is exhausted must reset the budget (reconciled before
+    // the exhaustion gate), not stay frozen on the error widget.
+    testWidgets('config fingerprint change after exhaustion restarts', (
+      tester,
+    ) async {
+      const url = 'https://pic.bnghgs.cn/config-flip.img';
+      final recovered = File('/tmp/decrypted-flip.jpg');
+      var fingerprint = 'spec-1';
+      var succeed = false;
+      final fake = _FakeImageCacheService(
+        encryptedUrls: {url},
+        onFingerprint: (_) => fingerprint,
+        onProcess: (_, _) async => succeed ? recovered : null,
+      );
+
+      for (var i = 0; i < 4; i++) {
+        await pumpStage(
+          tester,
+          coverUrl: url,
+          errorWidget: const Text('decrypt-error'),
+          imageCacheService: fake,
+        );
+        await tester.pump();
+      }
+      expect(fake.processCalls, hasLength(3));
+      expect(find.text('decrypt-error'), findsOneWidget);
+
+      fingerprint = 'spec-2';
+      succeed = true;
+      await pumpStage(
+        tester,
+        coverUrl: url,
+        errorWidget: const Text('decrypt-error'),
+        imageCacheService: fake,
+      );
+      await tester.pump();
+
+      expect(fake.processCalls, hasLength(4));
+      final fgInner =
+          (imageWithWidth(tester, 400).image as ResizeImage).imageProvider;
+      expect(fgInner, isA<FileImage>());
+      expect((fgInner as FileImage).file.path, recovered.path);
+    });
+
+    // Reviewer F2: same-identity transitions while plain (initially
+    // ineligible) must start decryption once config makes it eligible.
+    testWidgets('ineligible-to-eligible flip starts decryption', (
+      tester,
+    ) async {
+      const url = 'https://pic.bnghgs.cn/flip-eligible.img';
+      final recovered = File('/tmp/decrypted-flip-eligible.jpg');
+      final encrypted = <String>{};
+      final fake = _FakeImageCacheService(
+        encryptedUrls: encrypted,
+        onFingerprint: (_) => encrypted.contains(url) ? 'spec-on' : null,
+        onProcess: (_, _) async => recovered,
+      );
+
+      await pumpStage(tester, coverUrl: url, imageCacheService: fake);
+      await tester.pump();
+      expect(fake.processCalls, isEmpty);
+
+      encrypted.add(url);
+      await pumpStage(tester, coverUrl: url, imageCacheService: fake);
+      await tester.pump();
+
+      expect(fake.processCalls, hasLength(1));
+      final fgInner =
+          (imageWithWidth(tester, 400).image as ResizeImage).imageProvider;
+      expect(fgInner, isA<FileImage>());
+      expect((fgInner as FileImage).file.path, recovered.path);
+    });
+
+    // Reviewer F2: fingerprint flip while an attempt is in flight
+    // restarts with a fresh generation; the stale completion loses.
+    testWidgets('config flip during in-flight decrypt restarts', (
+      tester,
+    ) async {
+      const url = 'https://pic.bnghgs.cn/flip-inflight.img';
+      final c1 = Completer<File?>();
+      final c2 = Completer<File?>();
+      var generation = 1;
+      final fake = _FakeImageCacheService(
+        encryptedUrls: {url},
+        onFingerprint: (_) => 'spec-$generation',
+        onProcess: (_, _) => generation == 1 ? c1.future : c2.future,
+      );
+
+      await pumpStage(tester, coverUrl: url, imageCacheService: fake);
+      await tester.pump();
+      expect(fake.processCalls, hasLength(1));
+
+      generation = 2;
+      await pumpStage(tester, coverUrl: url, imageCacheService: fake);
+      await tester.pump();
+      expect(fake.processCalls, hasLength(2));
+
+      final file2 = File('/tmp/decrypted-flip2.jpg');
+      final file1 = File('/tmp/decrypted-flip1.jpg');
+      c2.complete(file2);
+      await tester.pump();
+      await tester.pump();
+      c1.complete(file1);
+      await tester.pump();
+      await tester.pump();
+
+      final fgInner =
+          (imageWithWidth(tester, 400).image as ResizeImage).imageProvider;
+      expect(fgInner, isA<FileImage>());
+      expect((fgInner as FileImage).file.path, file2.path);
+    });
+
     testWidgets('encrypted URL shows errorWidget when decryption throws', (
       tester,
     ) async {
@@ -578,11 +791,24 @@ void main() {
 }
 
 class _FakeImageCacheService extends Fake implements ImageCacheService {
-  _FakeImageCacheService({required this.encryptedUrls, this.onProcess});
+  _FakeImageCacheService({
+    required this.encryptedUrls,
+    this.onProcess,
+    this.onFingerprint,
+  });
 
   final Set<String> encryptedUrls;
   final Future<File?> Function(String url, Map<String, String>? headers)?
   onProcess;
+  final String? Function(String url)? onFingerprint;
+
+  @override
+  String? decryptionFingerprint(String url) {
+    final handler = onFingerprint;
+    if (handler != null) return handler(url);
+    return encryptedUrls.contains(url) ? 'fake-spec' : null;
+  }
+
   final List<String> requiresCalls = [];
   final List<(String, Map<String, String>?)> processCalls = [];
 

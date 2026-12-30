@@ -23,6 +23,7 @@ class VideoPlaybackLaunchRequest {
     this.initialPositionMs = 0,
     this.selectedSourceId,
     this.fallbackPageUrl,
+    this.rescueFallbackPageUrl,
     this.title,
     this.sourcesLabel,
     this.openInBrowserLabel,
@@ -48,6 +49,10 @@ class VideoPlaybackLaunchRequest {
   final int initialPositionMs;
   final String? selectedSourceId;
   final String? fallbackPageUrl;
+
+  /// Item 328 RCA: recovery-only rescue page for the native terminal
+  /// branch; never user-visible (no Web Page entry / Copy Link change).
+  final String? rescueFallbackPageUrl;
   final String? title;
   final String? sourcesLabel;
   final String? openInBrowserLabel;

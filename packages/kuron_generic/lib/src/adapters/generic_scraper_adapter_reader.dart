@@ -1753,6 +1753,20 @@ extension _GenericScraperReader on GenericScraperAdapter {
           videoReferer = sniffedReferer ?? url;
         }
       }
+      // Item 328 RCA: single-wrapper chapters derive sniffedReferer
+      // from the embed source itself (the embedUrl), which equals the
+      // explicit fallback page. A self-Referer is dropped by the
+      // player, losing the episode framing Referer the wrapper was
+      // loaded with; carry the chapter URL instead. Per-source native
+      // media Referers are untouched.
+      if (videoReferer != null &&
+          fallbackPage != null &&
+          videoReferer == fallbackPage) {
+        // workingUrl, not url: readerPageLink resolution may have
+        // moved the framing page, and workingUrl is the Referer the
+        // extractor itself was given.
+        videoReferer = workingUrl;
+      }
 
       // madarascans-style configs declare dead→live image host rewrites in
       // `reader.imageHostRewrite`; apply once after all image sources ran.
@@ -1784,11 +1798,21 @@ extension _GenericScraperReader on GenericScraperAdapter {
         }
       }
 
+      // Item 328 RCA: a single-source stream whose only native source
+      // fails (e.g. gdvid.info 404/2004) must not dead-end in the
+      // player terminal branch. Carry a recovery-only rescue page
+      // (the chapter page itself) whenever playable video exists;
+      // the explicit `fallbackPageUrl` keeps its user-visible
+      // semantics (Web Page entry, Copy Link) unchanged.
+      final rescueFallbackPage =
+          (videoSources.isNotEmpty || videoUrls.isNotEmpty) ? workingUrl : null;
+
       return ChapterData(
         images: imageUrls,
         videoUrls: videoUrls,
         videoSources: videoSources,
         fallbackPageUrl: fallbackPage,
+        rescueFallbackPageUrl: rescueFallbackPage,
         textPageUrl: textPageUrl,
         videoIndex: videoIndex,
         videoReferer: videoReferer,

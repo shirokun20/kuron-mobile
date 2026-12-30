@@ -17,6 +17,7 @@ class _FakeKuronNative extends KuronNative {
     required List<Map<String, dynamic>> sources,
     String? selectedSourceId,
     String? fallbackPageUrl,
+    String? rescueFallbackPageUrl,
     String? title,
     String? sourcesLabel,
     String? openInBrowserLabel,

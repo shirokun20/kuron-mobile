@@ -175,6 +175,22 @@ class WebViewSessionAdapter {
   static final Map<String, String> _cachedUserAgents =
       _CappedMap<String, String>(50);
 
+  /// Broadcast fired after the static image-header caches gain a
+  /// cookie/UA entry (bypass harvest, jar re-seed, UA sync). Long-lived
+  /// cover widgets subscribe to re-resolve headers instead of staying
+  /// frozen headerless when seeding completes after they mounted.
+  static final StreamController<void> _imageHeadersSeededController =
+      StreamController<void>.broadcast();
+
+  static Stream<void> get onImageHeadersSeeded =>
+      _imageHeadersSeededController.stream;
+
+  static void _notifyImageHeadersSeeded() {
+    if (!_imageHeadersSeededController.isClosed) {
+      _imageHeadersSeededController.add(null);
+    }
+  }
+
   /// Matches [url] against a sync header cache keyed by base URL or host.
   ///
   /// Exact host wins; a subdomain request (e.g. `cdn5.ravenscans.org`)
@@ -448,10 +464,14 @@ class WebViewSessionAdapter {
       }
       if (requestUa != null && requestUa.isNotEmpty) {
         options.headers?['User-Agent'] = requestUa;
+        final previousUa = _cachedUserAgents[_baseUrl];
         _cachedUserAgents[_baseUrl] = requestUa;
         try {
           _cachedUserAgents[Uri.parse(_baseUrl).host] = requestUa;
         } catch (_) {}
+        // UA-only header change (UA-bound clearance): publish only on
+        // actual change so per-request writes do not spam listeners.
+        if (previousUa != requestUa) _notifyImageHeadersSeeded();
       }
 
       if (_config.bypassEnabled && bypassOptions.skipInitialRequest) {
@@ -772,6 +792,7 @@ class WebViewSessionAdapter {
         _cachedUserAgents[Uri.parse(_baseUrl).host] = userAgent;
         _cachedUserAgents[Uri.parse(targetUrl).host] = userAgent;
       } catch (_) {}
+      _notifyImageHeadersSeeded();
       _logger.i('🔄 Synced User-Agent: $userAgent');
     }
 
@@ -1179,6 +1200,9 @@ class WebViewSessionAdapter {
           try {
             _cachedUserAgents[Uri.parse(_baseUrl).host] = persistedUa;
           } catch (_) {}
+          // UA-only seed: the cookie check below may return early, so
+          // publish the UA change here or cards keep the stale UA.
+          _notifyImageHeadersSeeded();
         }
       }
       if (_cachedCookieHeaders[_baseUrl] != null &&
@@ -1196,6 +1220,7 @@ class WebViewSessionAdapter {
       final header = cookies.map((c) => '${c.name}=${c.value}').join('; ');
       _cachedCookieHeaders[_baseUrl] = header;
       _cachedCookieHeaders[uri.host] = header;
+      _notifyImageHeadersSeeded();
     } catch (_) {
       // Best-effort; next successful bypass repopulates caches anyway.
     }
@@ -1220,6 +1245,7 @@ class WebViewSessionAdapter {
         .join('; ');
     _cachedCookieHeaders[_baseUrl] = cookieHeader;
     _cachedCookieHeaders[uri.host] = cookieHeader;
+    _notifyImageHeadersSeeded();
     _logger.d('Saved ${cookiesToSave.length} cookies to jar for ${uri.host}');
   }
 

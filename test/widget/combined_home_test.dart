@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:bloc_test/bloc_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:cupertino_ui/cupertino_ui.dart';
@@ -447,6 +449,145 @@ void main() {
       await tester.tap(find.text('title-m1'));
       await tester.pump();
       expect(tapped, 1);
+      expect(tester.takeException(), isNull);
+    });
+
+    // Item 328 RCA regression: CombinedHomeGridCard was Stateless, so
+    // a global-search card built before CF/bypass seeding froze
+    // headerless forever. Identity-equal rebuild must re-resolve.
+    testWidgets('headers re-resolve on identity-equal rebuild', (tester) async {
+      final source = _MockSource();
+      when(() => source.id).thenReturn('test');
+      when(
+        () => source.getImageDownloadHeaders(
+          imageUrl: any(named: 'imageUrl'),
+          cookies: any(named: 'cookies'),
+        ),
+      ).thenReturn({'Referer': 'https://example.invalid/'});
+      final liveRegistry = ContentSourceRegistry()..register(source);
+      final content = _content('test', 'seed1');
+
+      Widget card() => MaterialApp(
+        localizationsDelegates: const [
+          AppLocalizations.delegate,
+          GlobalMaterialLocalizations.delegate,
+          GlobalWidgetsLocalizations.delegate,
+          GlobalCupertinoLocalizations.delegate,
+        ],
+        supportedLocales: const [Locale('en')],
+        home: Scaffold(
+          body: Center(
+            child: SizedBox(
+              width: 160,
+              height: 235,
+              child: CombinedHomeGridCard(
+                content: content,
+                contentSourceRegistry: liveRegistry,
+              ),
+            ),
+          ),
+        ),
+      );
+
+      await tester.pumpWidget(card());
+      await tester.pump();
+      var stage = tester.widget<AmbientCoverStage>(
+        find.byType(AmbientCoverStage),
+      );
+      expect(stage.httpHeaders, isNot(contains('Cookie')));
+
+      when(
+        () => source.getImageDownloadHeaders(
+          imageUrl: any(named: 'imageUrl'),
+          cookies: any(named: 'cookies'),
+        ),
+      ).thenReturn({
+        'Referer': 'https://example.invalid/',
+        'Cookie': 'cf_clearance=seeded',
+        'User-Agent': 'WebViewUA',
+      });
+      await tester.pumpWidget(card());
+      await tester.pump();
+
+      stage = tester.widget<AmbientCoverStage>(find.byType(AmbientCoverStage));
+      expect(stage.httpHeaders?['Cookie'], contains('cf_clearance=seeded'));
+      expect(stage.httpHeaders?['User-Agent'], 'WebViewUA');
+      expect(tester.takeException(), isNull);
+    });
+
+    // Reviewer F1: when seeding completes after the card mounted and
+    // its parent never rebuilds, the seed event alone must refresh
+    // the headers (no parent repump).
+    testWidgets('seeded event re-resolves headers without parent repump', (
+      tester,
+    ) async {
+      final source = _MockSource();
+      when(() => source.id).thenReturn('test');
+      when(
+        () => source.getImageDownloadHeaders(
+          imageUrl: any(named: 'imageUrl'),
+          cookies: any(named: 'cookies'),
+        ),
+      ).thenReturn({'Referer': 'https://example.invalid/'});
+      final liveRegistry = ContentSourceRegistry()..register(source);
+      final content = _content('test', 'seed2');
+      final seeded = StreamController<void>.broadcast();
+      addTearDown(seeded.close);
+
+      await tester.pumpWidget(
+        MaterialApp(
+          localizationsDelegates: const [
+            AppLocalizations.delegate,
+            GlobalMaterialLocalizations.delegate,
+            GlobalWidgetsLocalizations.delegate,
+            GlobalCupertinoLocalizations.delegate,
+          ],
+          supportedLocales: const [Locale('en')],
+          home: Scaffold(
+            body: Center(
+              child: SizedBox(
+                width: 160,
+                height: 235,
+                child: CombinedHomeGridCard(
+                  content: content,
+                  contentSourceRegistry: liveRegistry,
+                  headersSeededStream: seeded.stream,
+                ),
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.pump();
+      var stage = tester.widget<AmbientCoverStage>(
+        find.byType(AmbientCoverStage),
+      );
+      expect(stage.httpHeaders, isNot(contains('Cookie')));
+
+      when(
+        () => source.getImageDownloadHeaders(
+          imageUrl: any(named: 'imageUrl'),
+          cookies: any(named: 'cookies'),
+        ),
+      ).thenReturn({
+        'Referer': 'https://example.invalid/',
+        'Cookie': 'cf_clearance=seeded',
+        'User-Agent': 'WebViewUA',
+      });
+      seeded.add(null);
+      await tester.runAsync(
+        () => Future<void>.delayed(const Duration(milliseconds: 10)),
+      );
+      await tester.pump();
+
+      stage = tester.widget<AmbientCoverStage>(find.byType(AmbientCoverStage));
+      expect(stage.httpHeaders?['Cookie'], contains('cf_clearance=seeded'));
+      expect(stage.httpHeaders?['User-Agent'], 'WebViewUA');
+
+      // Dispose cancels the subscription: late events are inert.
+      await tester.pumpWidget(const SizedBox.shrink());
+      seeded.add(null);
+      await tester.pump();
       expect(tester.takeException(), isNull);
     });
   });

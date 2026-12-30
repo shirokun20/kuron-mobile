@@ -454,6 +454,7 @@ class MethodChannelKuronNative extends KuronNativePlatform {
     required List<Map<String, dynamic>> sources,
     String? selectedSourceId,
     String? fallbackPageUrl,
+    String? rescueFallbackPageUrl,
     String? title,
     String? sourcesLabel,
     String? openInBrowserLabel,
@@ -478,6 +479,9 @@ class MethodChannelKuronNative extends KuronNativePlatform {
       'sources': sources,
       'selectedSourceId': selectedSourceId,
       'fallbackPageUrl': fallbackPageUrl,
+      if (rescueFallbackPageUrl != null &&
+          rescueFallbackPageUrl.trim().isNotEmpty)
+        'rescueFallbackPageUrl': rescueFallbackPageUrl.trim(),
       'title': title,
       'sourcesLabel': sourcesLabel,
       'openInBrowserLabel': openInBrowserLabel,
@@ -512,6 +516,7 @@ class MethodChannelKuronNative extends KuronNativePlatform {
     int initialPositionMs = 0,
     String? selectedSourceId,
     String? fallbackPageUrl,
+    String? rescueFallbackPageUrl,
     String? title,
     String? sourcesLabel,
     String? openInBrowserLabel,
@@ -540,6 +545,9 @@ class MethodChannelKuronNative extends KuronNativePlatform {
         'initialPositionMs': initialPositionMs < 0 ? 0 : initialPositionMs,
         'selectedSourceId': selectedSourceId,
         'fallbackPageUrl': fallbackPageUrl,
+        if (rescueFallbackPageUrl != null &&
+            rescueFallbackPageUrl.trim().isNotEmpty)
+          'rescueFallbackPageUrl': rescueFallbackPageUrl.trim(),
         'title': title,
         'sourcesLabel': sourcesLabel,
         'openInBrowserLabel': openInBrowserLabel,

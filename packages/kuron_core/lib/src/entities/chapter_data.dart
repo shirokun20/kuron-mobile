@@ -9,6 +9,7 @@ class ChapterData extends Equatable {
     this.videoUrls = const [],
     this.videoSources = const [],
     this.fallbackPageUrl,
+    this.rescueFallbackPageUrl,
     this.textPageUrl,
     this.videoIndex,
     this.videoReferer,
@@ -33,6 +34,13 @@ class ChapterData extends Equatable {
   /// Canonical episode/movie page URL used when native extraction fails or the
   /// user explicitly falls back to the webpage.
   final String? fallbackPageUrl;
+
+  /// Item 328 RCA: recovery-only web page for the native player's
+  /// terminal-error branch, derived automatically when playable video
+  /// exists. Unlike [fallbackPageUrl] it never adds a user-visible
+  /// Web Page entry or changes Copy Link / Open-in-Browser targets;
+  /// it is only opened when every native source has failed.
+  final String? rescueFallbackPageUrl;
 
   /// Canonical same-origin chapter URL for explicitly marked text-only
   /// chapters (e.g., prose novels on mixed comic/novel sources). Keeps
@@ -123,6 +131,7 @@ class ChapterData extends Equatable {
     videoUrls,
     videoSources,
     fallbackPageUrl,
+    rescueFallbackPageUrl,
     textPageUrl,
     videoIndex,
     videoReferer,

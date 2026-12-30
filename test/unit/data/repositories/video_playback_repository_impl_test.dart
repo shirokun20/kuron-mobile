@@ -11,6 +11,7 @@ class _CapturedLaunch {
     required this.sourceId,
     required this.orientationMode,
     this.fallbackReferer,
+    this.rescueFallbackPageUrl,
     this.webHeaders = const <String, String>{},
     this.webBaseHost,
   });
@@ -19,6 +20,7 @@ class _CapturedLaunch {
   final String? sourceId;
   final String? orientationMode;
   final String? fallbackReferer;
+  final String? rescueFallbackPageUrl;
   final Map<String, String> webHeaders;
   final String? webBaseHost;
 }
@@ -36,6 +38,7 @@ class _FakeKuronPlatform extends KuronNativePlatform {
     int initialPositionMs = 0,
     String? selectedSourceId,
     String? fallbackPageUrl,
+    String? rescueFallbackPageUrl,
     String? title,
     String? sourcesLabel,
     String? openInBrowserLabel,
@@ -60,6 +63,7 @@ class _FakeKuronPlatform extends KuronNativePlatform {
         sourceId: sourceId,
         orientationMode: orientationMode,
         fallbackReferer: fallbackReferer,
+        rescueFallbackPageUrl: rescueFallbackPageUrl,
         webHeaders: webHeaders,
         webBaseHost: webBaseHost,
       ),
@@ -90,6 +94,7 @@ void main() {
     String? template, {
     String? orientationMode,
     String? fallbackReferer,
+    String? rescueFallbackPageUrl,
     Map<String, String> webHeaders = const <String, String>{},
     String? webBaseHost,
     String? webBaseOrigin,
@@ -102,6 +107,7 @@ void main() {
       iwaraRelayTemplate: template,
       orientationMode: orientationMode,
       fallbackReferer: fallbackReferer,
+      rescueFallbackPageUrl: rescueFallbackPageUrl,
       webHeaders: webHeaders,
       webBaseHost: webBaseHost,
       webBaseOrigin: webBaseOrigin,
@@ -123,12 +129,16 @@ void main() {
       final repo = VideoPlaybackRepositoryImpl();
 
       await repo.openTrackedPlaylist(
-        request('https://ss.ixq.pp.ua/view?url={url}'),
+        request(
+          'https://ss.ixq.pp.ua/view?url={url}',
+          rescueFallbackPageUrl: 'https://chapter.example/ep1',
+        ),
       );
 
       expect(fake.tracked, hasLength(1));
       final launched = fake.tracked.single;
       expect(launched.sourceId, 'iwara');
+      expect(launched.rescueFallbackPageUrl, 'https://chapter.example/ep1');
       expect(launched.sources, hasLength(3));
       for (final s in launched.sources.take(2)) {
         expect(

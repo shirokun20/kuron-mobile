@@ -53,6 +53,12 @@ data class VideoPlaylistSession(
      * per-stream referer when the user switches into Web Page mode.
      */
     val fallbackReferer: String? = null,
+    /**
+     * Item 328 RCA: recovery-only rescue page opened solely by the
+     * native terminal-error branch. Never surfaced as a Web Page
+     * entry and never overrides Copy Link / Open-in-Browser targets.
+     */
+    val rescueFallbackPageUrl: String? = null,
 )
 
 data class VideoProgressSnapshot(

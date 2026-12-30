@@ -1,6 +1,10 @@
+import 'dart:async';
+
+import 'package:flutter/foundation.dart' show mapEquals;
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:kuron_core/kuron_core.dart';
+import 'package:kuron_special/kuron_special.dart' show WebViewSessionAdapter;
 import 'package:nhasixapp/core/config/remote_config_service.dart';
 import 'package:nhasixapp/core/constants/design_tokens.dart';
 import 'package:nhasixapp/core/constants/text_style_const.dart';
@@ -135,6 +139,9 @@ class CombinedHomeList extends StatelessWidget {
                   return CombinedHomeGridCard(
                     content: content,
                     sourceInfo: sourceInfoById[content.sourceId],
+                    contentSourceRegistry: registry,
+                    headersSeededStream:
+                        WebViewSessionAdapter.onImageHeadersSeeded,
                     onTap: onContentTap == null
                         ? null
                         : () => onContentTap!(content),
@@ -265,19 +272,35 @@ class CombinedHomeList extends StatelessWidget {
 
 /// Grid card for combined home feed: displays cover image, title,
 /// source ID badge, and content type badge.
-class CombinedHomeGridCard extends StatelessWidget {
+class CombinedHomeGridCard extends StatefulWidget {
   const CombinedHomeGridCard({
     super.key,
     required this.content,
     this.sourceInfo,
     this.onTap,
     this.httpHeaders,
+    this.contentSourceRegistry,
+    this.headersSeededStream,
   });
 
   final Content content;
   final SourceConfigDisplayInfo? sourceInfo;
   final VoidCallback? onTap;
+
+  /// Caller snapshot, used only when no live resolution is possible.
   final Map<String, String>? httpHeaders;
+
+  /// Live registry used to re-resolve bypass headers (CF cookie/UA)
+  /// on every rebuild, mirroring `MainGridCard`.
+  final ContentSourceRegistry? contentSourceRegistry;
+
+  /// Fired when bypass header seeding completes; the card re-resolves
+  /// and rebuilds itself even if its parent never does. Subscribed in
+  /// State and cancelled on dispose (no listener leak).
+  final Stream<void>? headersSeededStream;
+
+  @override
+  State<CombinedHomeGridCard> createState() => _CombinedHomeGridCardState();
 
   static String resolveContentTypeLabel(
     AppLocalizations l10n,
@@ -342,6 +365,73 @@ class CombinedHomeGridCard extends StatelessWidget {
         return byTag(includeDoujin: true) ?? l10n.typeManga;
     }
   }
+}
+
+class _CombinedHomeGridCardState extends State<CombinedHomeGridCard> {
+  Map<String, String>? _resolvedHeaders;
+  StreamSubscription<void>? _seedSubscription;
+
+  void _subscribeSeeded() {
+    final previous = _seedSubscription;
+    if (previous != null) unawaited(previous.cancel());
+    _seedSubscription = widget.headersSeededStream?.listen(
+      (_) => _onHeadersSeeded(),
+    );
+  }
+
+  void _onHeadersSeeded() {
+    if (!mounted) return;
+    final previous = _resolvedHeaders ?? widget.httpHeaders;
+    _resolveHeaders();
+    final next = _resolvedHeaders ?? widget.httpHeaders;
+    if (!mapEquals(previous, next)) setState(() {});
+  }
+
+  @override
+  void dispose() {
+    final subscription = _seedSubscription;
+    if (subscription != null) unawaited(subscription.cancel());
+    super.dispose();
+  }
+
+  String get _coverUrl => widget.content.coverUrl.isNotEmpty
+      ? widget.content.coverUrl
+      : (widget.content.imageUrls.isNotEmpty
+            ? widget.content.imageUrls.first
+            : '');
+
+  void _resolveHeaders() {
+    final registry = widget.contentSourceRegistry;
+    final url = _coverUrl;
+    _resolvedHeaders = (registry == null || url.isEmpty)
+        ? null
+        : registry
+              .getSource(widget.content.sourceId)
+              ?.getImageDownloadHeaders(imageUrl: url);
+  }
+
+  @override
+  void initState() {
+    super.initState();
+    _resolveHeaders();
+    _subscribeSeeded();
+  }
+
+  @override
+  void didUpdateWidget(CombinedHomeGridCard oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    // Cheap synchronous cache read — re-resolve on EVERY update like
+    // MainGridCard. A card first built before CF/bypass seeding froze
+    // headerless forever (global-search rails rarely rebuild), so its
+    // cover kept failing 403. AmbientCoverStage already restarts on
+    // header changes, so seeded clearance reaches recycled cards.
+    // The seed subscription is the only listener held, cancelled in
+    // dispose; resubscribe only when the stream instance changes.
+    _resolveHeaders();
+    if (!identical(oldWidget.headersSeededStream, widget.headersSeededStream)) {
+      _subscribeSeeded();
+    }
+  }
 
   Widget _pill(
     String label, {
@@ -374,12 +464,16 @@ class CombinedHomeGridCard extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final content = widget.content;
     final cs = Theme.of(context).colorScheme;
     final l10n = AppLocalizations.of(context)!;
-    final coverUrl = content.coverUrl.isNotEmpty
-        ? content.coverUrl
-        : (content.imageUrls.isNotEmpty ? content.imageUrls.first : '');
-    final typeLabel = resolveContentTypeLabel(l10n, content, sourceInfo);
+    final coverUrl = _coverUrl;
+    final typeLabel = CombinedHomeGridCard.resolveContentTypeLabel(
+      l10n,
+      content,
+      widget.sourceInfo,
+    );
+    final effectiveHeaders = _resolvedHeaders ?? widget.httpHeaders;
     final radius = BorderRadius.circular(DesignTokens.radiusXl);
 
     final placeholder = Container(
@@ -414,11 +508,11 @@ class CombinedHomeGridCard extends StatelessWidget {
         borderRadius: radius,
         clipBehavior: Clip.antiAlias,
         child: KuronCardTapFx(
-          onTap: onTap,
+          onTap: widget.onTap,
           borderRadius: radius,
           child: AmbientCoverStage(
             coverUrl: coverUrl,
-            httpHeaders: httpHeaders,
+            httpHeaders: effectiveHeaders,
             blurThumbnails: false,
             placeholder: placeholder,
             errorWidget: errorWidget,

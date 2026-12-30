@@ -85,6 +85,41 @@ class _AmbientCoverStageState extends State<AmbientCoverStage> {
   bool _isDecrypting = false;
   bool _decryptFailed = false;
 
+  /// Bounded decrypt retries per URL+headers signature: the initial
+  /// attempt plus retries triggered only by widget/dependency updates
+  /// after a failure (header re-seed, config reload). The counter
+  /// resets when the signature changes, so a permanently broken cover
+  /// can never spin in a retry loop.
+  static const int _maxDecryptAttempts = 3;
+  int _decryptAttempts = 0;
+  String? _decryptSignatureValue;
+
+  /// Last service instance + decryption-spec fingerprint an attempt
+  /// ran against. Reconciled on dependency/widget updates so a config
+  /// reload (eligibility flip or new key/iv) resets the retry budget
+  /// instead of being masked by an exhausted or in-flight attempt.
+  Object? _decryptService;
+  String? _decryptFingerprint;
+
+  bool _decryptConfigChanged() {
+    if (widget.localFile != null || widget.coverUrl.trim().isEmpty) {
+      return false;
+    }
+    final service = _resolveImageCacheService();
+    if (service == null) return _decryptService != null;
+    if (!identical(service, _decryptService)) return true;
+    return service.decryptionFingerprint(widget.coverUrl) !=
+        _decryptFingerprint;
+  }
+
+  String _decryptSignature() {
+    final headers = widget.httpHeaders;
+    if (headers == null || headers.isEmpty) return widget.coverUrl;
+    final keys = headers.keys.toList()..sort();
+    final pairs = keys.map((k) => '$k=${headers[k]}').join('&');
+    return '${widget.coverUrl}|$pairs';
+  }
+
   @override
   void initState() {
     super.initState();
@@ -94,8 +129,33 @@ class _AmbientCoverStageState extends State<AmbientCoverStage> {
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
+    // Subscribe so a swapped ImageCacheService instance re-runs this
+    // hook instead of leaving the stage bound to the old service.
+    // (RepositoryProvider is not itself an InheritedWidget in this
+    // bloc version; context.watch registers the dependency. Absent
+    // provider is fine — _resolveImageCacheService already reads null
+    // there, and there is no dependency to register.)
+    try {
+      context.watch<ImageCacheService>();
+    } on ProviderNotFoundException {
+      // No provider above: nothing to subscribe to.
+    }
     if (!_didResolveInitial) {
       _didResolveInitial = true;
+      unawaited(_startDecryptionIfNeeded());
+    } else if (_decryptConfigChanged()) {
+      // Service/config transition: reset the budget and restart. The
+      // generation bump in _startDecryptionIfNeeded invalidates any
+      // in-flight attempt against the old config.
+      _decryptAttempts = 0;
+      _decryptSignatureValue = null;
+      unawaited(_startDecryptionIfNeeded());
+    } else if (_decryptFailed &&
+        _decryptAttempts > 0 &&
+        _decryptAttempts < _maxDecryptAttempts &&
+        _decryptSignatureValue == _decryptSignature()) {
+      // Inherited-service/config change may have made decryption
+      // possible again; retry within the bounded attempt budget.
       unawaited(_startDecryptionIfNeeded());
     }
   }
@@ -129,8 +189,18 @@ class _AmbientCoverStageState extends State<AmbientCoverStage> {
     if (url.trim().isEmpty) return;
 
     final service = _resolveImageCacheService();
-    if (service == null || !service.requiresDecryption(url)) return;
+    if (service == null || !service.requiresDecryption(url)) {
+      _decryptAttempts = 0;
+      _decryptSignatureValue = null;
+      _decryptService = service;
+      _decryptFingerprint = null;
+      return;
+    }
 
+    _decryptService = service;
+    _decryptFingerprint = service.decryptionFingerprint(url);
+    _decryptAttempts++;
+    _decryptSignatureValue = _decryptSignature();
     final headers = widget.httpHeaders;
     _isDecrypting = true;
     File? file;
@@ -151,6 +221,7 @@ class _AmbientCoverStageState extends State<AmbientCoverStage> {
       _isDecrypting = false;
       _decryptedFile = file;
       _decryptFailed = file == null;
+      if (file != null) _decryptAttempts = 0;
       _identityToken++;
       _foregroundReady = false;
     });
@@ -232,6 +303,25 @@ class _AmbientCoverStageState extends State<AmbientCoverStage> {
           ),
         );
       }
+      _decryptAttempts = 0;
+      _decryptSignatureValue = null;
+      _decryptFingerprint = null;
+      unawaited(_startDecryptionIfNeeded());
+    } else if (_decryptConfigChanged()) {
+      // Same identity+headers, but service/config transitioned while
+      // decrypting, after success, from initial ineligibility, or
+      // after failure: reconcile AHEAD of the failure gate. The
+      // generation bump in _startDecryptionIfNeeded invalidates any
+      // in-flight old-config attempt.
+      _decryptAttempts = 0;
+      _decryptSignatureValue = null;
+      unawaited(_startDecryptionIfNeeded());
+    } else if (_decryptFailed &&
+        _decryptAttempts > 0 &&
+        _decryptAttempts < _maxDecryptAttempts) {
+      // Same identity+headers but a previous decrypt failed (e.g. CF
+      // clearance was seeded after the first attempt). Retry within
+      // the bounded budget; the attempt counter stops any loop.
       unawaited(_startDecryptionIfNeeded());
     }
   }

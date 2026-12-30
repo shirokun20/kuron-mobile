@@ -913,6 +913,46 @@ class VideoPlayerActivity : AppCompatActivity() {
         }
 
         /**
+         * Item 328 RCA — web rescue target for the native terminal
+         * branch. Prefers an explicit fallback page; otherwise the
+         * failed source's own Referer when it identifies a real page
+         * (episode page or embed-wrapper URL with a query), so a
+         * single-source 404/2004 no longer dead-ends. Bare-origin
+         * referers and the source URL itself never qualify.
+         */
+        internal fun terminalWebFallbackTarget(
+            fallbackPageUrl: String?,
+            rescueFallbackPageUrl: String?,
+            sourceReferer: String?,
+            sourceUrl: String?,
+        ): String? {
+            if (isHttpUrl(fallbackPageUrl)) return fallbackPageUrl!!.trim()
+            if (isHttpUrl(rescueFallbackPageUrl)) {
+                return rescueFallbackPageUrl!!.trim()
+            }
+            val referer = sourceReferer?.trim().orEmpty()
+            if (!isHttpUrl(referer)) return null
+            // Canonical self-comparison: host casing, default ports and
+            // fragments must not let the failed media URL back in as
+            // its own rescue page.
+            if (isHttpUrl(sourceUrl)) {
+                val refererUri = runCatching { java.net.URI(referer) }.getOrNull()
+                val sourceUri = runCatching { java.net.URI(sourceUrl!!.trim()) }.getOrNull()
+                if (refererUri != null && sourceUri != null &&
+                    canonicalUrlKey(refererUri) == canonicalUrlKey(sourceUri)
+                ) {
+                    return null
+                }
+            }
+            val uri = runCatching { java.net.URI(referer) }.getOrNull() ?: return null
+            val path = uri.rawPath.orEmpty()
+            if ((path.isEmpty() || path == "/") && uri.rawQuery.isNullOrBlank()) {
+                return null
+            }
+            return referer
+        }
+
+        /**
          * Canonical self-comparison key: lowercase scheme/host, default
          * ports (`:80` http / `:443` https) dropped, trailing slashes on
          * the path ignored. Two URLs that canonicalize alike are the
@@ -2939,6 +2979,7 @@ class VideoPlayerActivity : AppCompatActivity() {
     private var sources: List<VideoStreamEntry> = emptyList()
     private var webSources: List<WebSourceOption> = emptyList()
     private var fallbackPageUrl: String? = null
+    private var rescueFallbackPageUrl: String? = null
     private var playlistSourceId: String? = null
     private var currentSource: VideoStreamEntry? = null
     private var confirmedSource: VideoStreamEntry? = null
@@ -3044,6 +3085,7 @@ class VideoPlayerActivity : AppCompatActivity() {
         if (session != null) {
             sources = session.sources
             fallbackPageUrl = session.fallbackPageUrl
+            rescueFallbackPageUrl = session.rescueFallbackPageUrl
             fallbackReferer = session.fallbackReferer
                 ?.trim()?.takeIf { it.isNotEmpty() }
             playlistSourceId = session.sourceId?.trim()?.takeIf { it.isNotEmpty() }
@@ -3425,8 +3467,18 @@ class VideoPlayerActivity : AppCompatActivity() {
                         pendingRollback = false
                         return
                     }
-                    val nextFallback = fallbackPageUrl
-                    if (!nextFallback.isNullOrBlank() && isHttpUrl(nextFallback)) {
+                    // Item 328 RCA: rescue via the explicit fallback page
+                    // or, failing that, the failed source's Referer page
+                    // (episode/embed wrapper) instead of a terminal toast.
+                    val failedSource =
+                        sources.firstOrNull { it.id == failedId } ?: currentSource
+                    val rescueTarget = terminalWebFallbackTarget(
+                        fallbackPageUrl,
+                        rescueFallbackPageUrl,
+                        failedSource?.referer,
+                        failedSource?.url,
+                    )
+                    if (rescueTarget != null) {
                         nativeDiagnostics?.onPlayerDecision(
                             "web", error.errorCode, error,
                         )
@@ -3437,18 +3489,7 @@ class VideoPlayerActivity : AppCompatActivity() {
                         ).show()
                         // Chapter Referer (resolved inside), never the
                         // page URL as its own referer.
-                        openWebFallback(nextFallback, null)
-                    } else if (!nextFallback.isNullOrBlank()) {
-                        // Invalid Web target: terminal, never a web hop.
-                        nativeDiagnostics?.onPlayerDecision(
-                            "terminal", error.errorCode, error,
-                        )
-                        Toast.makeText(
-                            this@VideoPlayerActivity,
-                            "Stream unavailable, opening web player",
-                            Toast.LENGTH_SHORT,
-                        ).show()
-                        openWebFallback(nextFallback, null)
+                        openWebFallback(rescueTarget, null)
                     } else {
                         nativeDiagnostics?.onPlayerDecision(
                             "terminal", error.errorCode, error,

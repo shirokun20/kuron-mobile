@@ -294,5 +294,35 @@ void main() {
         );
       },
     );
+
+    // Item 328 RCA F1: seeding must publish so already-mounted cover
+    // widgets re-resolve headers without a parent rebuild.
+    test('jar re-seed publishes onImageHeadersSeeded', () async {
+      const host = 'seed-event-test.example';
+      const baseUrl = 'https://$host';
+      final jar = PersistCookieJar(
+        storage: FileStorage(Directory.systemTemp.path),
+      );
+      await _seedJar(jar, host, 'seeded-event');
+      final adapter = WebViewSessionAdapter(
+        dio: _okDio(),
+        cookieJar: jar,
+        config: const WebViewSessionConfig(bypassEnabled: true),
+        baseUrl: baseUrl,
+      );
+
+      final events = <void>[];
+      final sub = WebViewSessionAdapter.onImageHeadersSeeded.listen(events.add);
+      addTearDown(sub.cancel);
+
+      await adapter.seedBypassHeaderCacheFromJar();
+      await Future<void>.delayed(const Duration(milliseconds: 20));
+
+      expect(
+        WebViewSessionAdapter.getCachedCookieHeaderForUrl(baseUrl),
+        contains('cf_clearance=seeded-event'),
+      );
+      expect(events, isNotEmpty);
+    });
   });
 }

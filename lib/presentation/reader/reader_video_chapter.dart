@@ -110,6 +110,7 @@ Future<void> openChapterPlaylist(
   required List<VideoStreamSource> sources,
   int selectedIndex = 0,
   String? fallbackPageUrl,
+  String? rescueFallbackPageUrl,
   // Chapter `Referer` for the Web Page fallback hop; when null the native
   // player derives it from the selected source (legacy behavior).
   String? fallbackReferer,
@@ -157,6 +158,7 @@ Future<void> openChapterPlaylist(
       orientationMode: orientationMode ?? videoOrientationModeOf(context),
       selectedSourceId: selected?.id,
       fallbackPageUrl: fallbackPageUrl,
+      rescueFallbackPageUrl: rescueFallbackPageUrl,
       title: title,
       sourcesLabel: l10n?.readerVideoSources ?? 'Sources',
       openInBrowserLabel: !hasReferer ? l10n?.openInBrowser : null,
@@ -610,6 +612,8 @@ class _ReaderVideoChapterState extends State<ReaderVideoChapter> {
                   sources: sources,
                   selectedIndex: selected,
                   fallbackPageUrl: widget.chapterData.fallbackPageUrl,
+                  rescueFallbackPageUrl:
+                      widget.chapterData.rescueFallbackPageUrl,
                   fallbackReferer: widget.chapterData.videoReferer,
                   title: widget.cubit.state.content?.title,
                   webPlayer: widget.cubit.webPlayerConfigFor(
@@ -881,6 +885,8 @@ class _ReaderVideoStripState extends State<ReaderVideoStrip> {
                   sources: sources,
                   selectedIndex: selected,
                   fallbackPageUrl: widget.chapterData.fallbackPageUrl,
+                  rescueFallbackPageUrl:
+                      widget.chapterData.rescueFallbackPageUrl,
                   fallbackReferer: widget.chapterData.videoReferer,
                   title: widget.title,
                   webPlayer: widget.webPlayer,

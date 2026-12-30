@@ -249,6 +249,7 @@ class WatchPlaybackCubit extends BaseCubit<WatchPlaybackState> {
           initialPositionMs: initialPositionMs,
           selectedSourceId: selected?.id,
           fallbackPageUrl: fallbackPageUrl,
+          rescueFallbackPageUrl: resolvedChapter.rescueFallbackPageUrl,
           title: title,
           sourcesLabel: 'Sources',
           openInBrowserLabel: !hasReferer ? 'Open in Browser' : null,

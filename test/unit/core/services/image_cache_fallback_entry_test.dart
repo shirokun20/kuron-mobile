@@ -3,6 +3,7 @@
 // fake adapter. Pins (a) bounded sanitized failure diagnostics and
 // (b) per-request-scope cache partitioning end to end.
 import 'dart:async';
+import 'dart:convert';
 import 'dart:io';
 
 import 'package:dio/dio.dart';
@@ -10,6 +11,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:image/image.dart' as img;
 import 'package:logger/logger.dart';
+import 'package:nhasixapp/core/config/remote_config_service.dart';
 import 'package:nhasixapp/core/di/service_locator.dart';
 import 'package:nhasixapp/core/services/image_cache_service.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -208,4 +210,69 @@ void main() {
     );
     expect(adapter.calls, 7);
   });
+
+  // Reviewer F2 (round 3): a failed decrypt returns its input
+  // unchanged; the service must not cache ciphertext/non-image bodies
+  // as a successful cover (that froze the widget on a broken image
+  // with no retry). Valid image bytes still cache + hit.
+  test(
+    'encrypted spec: non-image body is not cached; plain image is',
+    () async {
+      final remoteConfig =
+          RemoteConfigService(
+            dio: Dio(),
+            logger: Logger(level: Level.off),
+          )..registerSourceConfig('enc-test', {
+            'source': 'enc-test',
+            'version': '1.0.0',
+            'network': {
+              'imageDecryption': {
+                'algorithm': 'aes-128-cbc',
+                'key': '0123456789abcdef',
+                'iv': 'abcdef0123456789',
+                'hosts': ['cdn.enc.example'],
+              },
+            },
+          });
+      getIt.registerSingleton<RemoteConfigService>(remoteConfig);
+
+      const url = 'https://cdn.enc.example/cover.img';
+
+      // Garbage/non-image 200 body: decrypt passthrough fails magic
+      // validation -> null, and a second call must refetch (no cache).
+      adapter.fail403 = false;
+      adapter.pngBytes = Uint8List.fromList(
+        utf8.encode('<html>upstream error, not an image</html>'),
+      );
+      expect(await service.getOrProcessStaticImage(url), isNull);
+      expect(adapter.calls, 1);
+      expect(await service.getOrProcessStaticImage(url), isNull);
+      expect(adapter.calls, 2);
+
+      // Signature-valid but truncated/corrupt PNG: magic passes, decode
+      // probe must reject it (no cache) so callers can bounded-retry.
+      adapter.pngBytes = Uint8List.fromList([
+        0x89,
+        0x50,
+        0x4E,
+        0x47,
+        0x0D,
+        0x0A,
+        0x1A,
+        0x0A,
+        ...utf8.encode('truncated-garbage-body-not-a-png'),
+      ]);
+      expect(await service.getOrProcessStaticImage(url), isNull);
+      expect(adapter.calls, 3);
+      expect(await service.getOrProcessStaticImage(url), isNull);
+      expect(adapter.calls, 4);
+
+      // Plain-image passthrough (decryptor short-circuit) caches and hits.
+      adapter.pngBytes = testPng();
+      expect(await service.getOrProcessStaticImage(url), isNotNull);
+      expect(adapter.calls, 5);
+      expect(await service.getOrProcessStaticImage(url), isNotNull);
+      expect(adapter.calls, 5);
+    },
+  );
 }

@@ -240,7 +240,14 @@ class ImageCacheService {
     Map<String, String>? headers,
     bool isLocalFile = false,
   }) {
-    final key = '$source|$headers|$isLocalFile';
+    // Snapshot the decryption spec once per operation: the in-flight
+    // dedupe key and the on-disk cache partition both include its
+    // fingerprint, so a config flip mid-flight can neither join the
+    // old-spec future nor reuse the old-spec decrypted file. The
+    // fingerprint is a stable truncated SHA-256, never key material.
+    final spec = _resolveDecryptionSpec(source);
+    final specHash = spec == null ? null : _specFingerprintOf(spec);
+    final key = '$source|$headers|$isLocalFile|$specHash';
     return _staticDecodeInFlight.putIfAbsent(key, () async {
       await _acquireStaticDecodeSlot();
       try {
@@ -248,6 +255,7 @@ class ImageCacheService {
           source,
           headers: headers,
           isLocalFile: isLocalFile,
+          decryptionSpec: spec,
         );
       } finally {
         _releaseStaticDecodeSlot();
@@ -288,16 +296,98 @@ class ImageCacheService {
   /// Returns true when [url] matches a source config's `network.imageDecryption`.
   bool requiresDecryption(String url) => _resolveDecryptionSpec(url) != null;
 
+  /// Stable fingerprint of the decryption spec matching [url]
+  /// (truncated SHA-256 hex, never key material). Null when no spec
+  /// matches. Callers compare across config reloads to detect
+  /// eligibility/key changes.
+  String? decryptionFingerprint(String url) {
+    final spec = _resolveDecryptionSpec(url);
+    return spec == null ? null : _specFingerprintOf(spec);
+  }
+
+  /// Stable opaque identity for a decryption spec, folded into disk
+  /// cache filenames: truncated SHA-256 (hex) over algorithm+key+iv.
+  /// Stable across app restarts (unlike Object.hash/String.hashCode,
+  /// which are per-run randomized), so the same spec always resolves
+  /// to the same cache partition; the digest is never key material.
+  static String _specFingerprintOf(ImageBytesDecryptionSpec spec) {
+    final digest = sha256.convert([
+      ...utf8.encode(spec.algorithm),
+      0,
+      ...spec.key,
+      0,
+      ...spec.iv,
+    ]);
+    return digest.bytes
+        .sublist(0, 8)
+        .map((b) => b.toRadixString(16).padLeft(2, '0'))
+        .join();
+  }
+
+  /// Magic-byte image sniff for decrypted output. AES decryption of a
+  /// real image must start with one of these; anything else means the
+  /// decrypt failed (the spec helper returns its input unchanged on
+  /// failure) or the body was not an image at all.
+  static bool _looksLikeImage(Uint8List bytes) {
+    if (bytes.length < 4) return false;
+    if (bytes[0] == 0xFF && bytes[1] == 0xD8 && bytes[2] == 0xFF) {
+      return true; // JPEG
+    }
+    if (bytes[0] == 0x89 &&
+        bytes[1] == 0x50 &&
+        bytes[2] == 0x4E &&
+        bytes[3] == 0x47) {
+      return true; // PNG
+    }
+    if (bytes[0] == 0x47 &&
+        bytes[1] == 0x49 &&
+        bytes[2] == 0x46 &&
+        bytes[3] == 0x38) {
+      return true; // GIF
+    }
+    if (bytes[0] == 0x42 && bytes[1] == 0x4D) return true; // BMP
+    if (bytes.length >= 12 &&
+        bytes[0] == 0x52 &&
+        bytes[1] == 0x49 &&
+        bytes[2] == 0x46 &&
+        bytes[3] == 0x46 &&
+        bytes[8] == 0x57 &&
+        bytes[9] == 0x45 &&
+        bytes[10] == 0x42 &&
+        bytes[11] == 0x50) {
+      return true; // WebP
+    }
+    if (_isAvif(bytes)) return true; // AVIF/AVIS (ftyp + av* brand)
+    return false;
+  }
+
+  static bool _isAvif(Uint8List bytes) =>
+      bytes.length >= 12 &&
+      bytes[4] == 0x66 &&
+      bytes[5] == 0x74 &&
+      bytes[6] == 0x79 &&
+      bytes[7] == 0x70 &&
+      bytes[8] == 0x61 &&
+      bytes[9] == 0x76 &&
+      (bytes[10] == 0x69 || bytes[10] == 0x73);
+
   Future<File?> _processStaticImage(
     String source, {
     Map<String, String>? headers,
     bool isLocalFile = false,
+    ImageBytesDecryptionSpec? decryptionSpec,
   }) async {
     try {
       // Cookie-bearing fetches use a header-fingerprinted `_auth`
       // cache partition (see _generateCacheKey); local files never
       // carry headers, so they stay in the anonymous namespace.
-      final authScope = isLocalFile ? null : _authScopeFor(headers);
+      // Decrypted results additionally partition by the snapshot
+      // spec fingerprint so a key/iv rotation never reuses (or joins)
+      // the previous spec's output.
+      final baseScope = isLocalFile ? null : _authScopeFor(headers);
+      final authScope = decryptionSpec == null
+          ? baseScope
+          : '${baseScope ?? ''}_dec${_specFingerprintOf(decryptionSpec)}';
       // 1. Check if we already have the static version cached
       final cachedFile = await getCachedImage(
         source,
@@ -313,11 +403,35 @@ class ImageCacheService {
           ? await File(source).readAsBytes()
           : await _fetchNetworkBytes(source, headers);
 
-      final decryptionSpec = _resolveDecryptionSpec(source);
       final bytes = decryptionSpec != null
           ? decryptionSpec.decrypt(rawBytes)
           : rawBytes;
       if (decryptionSpec != null && !isLocalFile) {
+        if (!_looksLikeImage(bytes)) {
+          // Failed decrypt (wrong/rotated key) or non-image 200 body:
+          // the spec helper returns its input unchanged on failure.
+          // Never cache ciphertext as a successful cover — return
+          // null so callers can bounded-retry instead of freezing.
+          return null;
+        }
+        if (!_isAvif(bytes)) {
+          // Magic-valid truncated/corrupt payloads (e.g. PNG header +
+          // garbage) must not cache as successful covers either: the
+          // widget would sit on a decode error forever, outside its
+          // bounded retry path. Probe-decode before committing (native
+          // fast-path, else the compute decoder); AVIF is exempt
+          // because neither decoder covers it everywhere and the
+          // widget codec is authoritative there.
+          final probe = await _tryNativeStaticPreview(
+            bytes: bytes,
+            isLocalFile: false,
+            localPath: null,
+          );
+          if (probe == null &&
+              await compute(_decodeImageToStaticImage, bytes) == null) {
+            return null;
+          }
+        }
         await cacheImage(
           source,
           bytes,

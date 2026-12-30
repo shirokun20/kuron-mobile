@@ -2889,6 +2889,7 @@ class KuronNativePlugin :
             val rawSources = call.argument<List<Map<*, *>>>("sources")
             val sources = VideoPlaylistSessionStore.parseSources(rawSources)
             val fallbackPageUrl = call.argument<String>("fallbackPageUrl")?.trim()?.takeIf { it.isNotEmpty() }
+            val rescueFallbackPageUrl = call.argument<String>("rescueFallbackPageUrl")?.trim()?.takeIf { it.isNotEmpty() }
             if (sources.isEmpty() && fallbackPageUrl == null) {
                 result.error("INVALID_ARGS", "At least one source or fallbackPageUrl is required", null)
                 return
@@ -2901,6 +2902,7 @@ class KuronNativePlugin :
                     sources = sources,
                     selectedSourceId = selectedId,
                     fallbackPageUrl = fallbackPageUrl,
+                    rescueFallbackPageUrl = rescueFallbackPageUrl,
                     sourceId = playlistSourceId,
                     fallbackReferer = call.argument<String>("fallbackReferer")
                         ?.trim()?.takeIf { it.isNotEmpty() },
@@ -2950,6 +2952,7 @@ class KuronNativePlugin :
             val rawSources = call.argument<List<Map<*, *>>>("sources")
             val sources = VideoPlaylistSessionStore.parseSources(rawSources)
             val fallbackPageUrl = call.argument<String>("fallbackPageUrl")?.trim()?.takeIf { it.isNotEmpty() }
+            val rescueFallbackPageUrl = call.argument<String>("rescueFallbackPageUrl")?.trim()?.takeIf { it.isNotEmpty() }
             if (sources.isEmpty() && fallbackPageUrl == null) {
                 result.error("INVALID_ARGS", "At least one source or fallbackPageUrl is required", null)
                 return
@@ -2975,6 +2978,7 @@ class KuronNativePlugin :
                     sources = sources,
                     selectedSourceId = selectedId,
                     fallbackPageUrl = fallbackPageUrl,
+                    rescueFallbackPageUrl = rescueFallbackPageUrl,
                     trackingSessionId = sessionId,
                     initialPositionMs = initialPositionMs,
                     sourceId = call.argument<String>("sourceId")?.trim()?.takeIf { it.isNotEmpty() },

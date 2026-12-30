@@ -1,6 +1,7 @@
 import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:go_router/go_router.dart';
 import 'package:kuron_core/kuron_core.dart';
+import 'package:kuron_special/kuron_special.dart' show WebViewSessionAdapter;
 import 'package:material_ui/material_ui.dart';
 
 import '../../core/config/remote_config_service.dart';
@@ -789,6 +790,9 @@ class _GlobalSearchScreenState extends State<GlobalSearchScreen> {
                   child: CombinedHomeGridCard(
                     content: content,
                     sourceInfo: sourceInfo,
+                    contentSourceRegistry: widget.sourceRegistry,
+                    headersSeededStream:
+                        WebViewSessionAdapter.onImageHeadersSeeded,
                     httpHeaders: _getImageHeaders(content.sourceId, coverUrl),
                     onTap: () => _handleContentTap(context, content),
                   ),

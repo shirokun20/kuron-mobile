@@ -511,4 +511,103 @@ internal class VideoPlayerWebFallbackHeadersTest {
         )
         assertFalse(shell.contains("sandbox"), "wrapper must not sandbox: $shell")
     }
+
+    // Item 328 RCA: single-source 2004 must rescue to the web page
+    // instead of the terminal dead-end.
+    @Test
+    fun `terminal rescue prefers explicit fallback page`() {
+        assertEquals(
+            "https://hentaimama.io/episodes/ep-1/",
+            VideoPlayerActivity.terminalWebFallbackTarget(
+                "https://hentaimama.io/episodes/ep-1/",
+                null,
+                "https://hentaimama.io/?dt_embed=r2-mp4&ep=385",
+                "https://gdvid.info/v.mp4",
+            ),
+        )
+    }
+
+    @Test
+    fun `terminal rescue falls back to embed wrapper referer with query`() {
+        assertEquals(
+            "https://hentaimama.io/?dt_embed=r2-mp4&ep=385",
+            VideoPlayerActivity.terminalWebFallbackTarget(
+                null,
+                null,
+                "https://hentaimama.io/?dt_embed=r2-mp4&ep=385",
+                "https://gdvid.info/v.mp4",
+            ),
+        )
+    }
+
+    @Test
+    fun `terminal rescue falls back to episode page referer`() {
+        assertEquals(
+            "https://site.example/watch/ep-1",
+            VideoPlayerActivity.terminalWebFallbackTarget(
+                "  ",
+                null,
+                "https://site.example/watch/ep-1",
+                "https://cdn.example/v.mp4",
+            ),
+        )
+    }
+
+    @Test
+    fun `terminal rescue rejects bare origin, self and non-http referers`() {
+        assertNull(
+            VideoPlayerActivity.terminalWebFallbackTarget(
+                null,
+                null,
+                "https://site.example/",
+                "https://cdn.example/v.mp4",
+            ),
+        )
+        assertNull(
+            VideoPlayerActivity.terminalWebFallbackTarget(
+                null,
+                null,
+                "https://cdn.example/v.mp4",
+                "https://cdn.example/v.mp4",
+            ),
+        )
+        assertNull(
+            VideoPlayerActivity.terminalWebFallbackTarget(
+                null,
+                null,
+                "data:text/html,hi",
+                "https://cdn.example/v.mp4",
+            ),
+        )
+        assertNull(
+            VideoPlayerActivity.terminalWebFallbackTarget(null, null, null, null),
+        )
+    }
+
+    @Test
+    fun `terminal rescue prefers rescue page over source referer`() {
+        assertEquals(
+            "https://site.example/watch/ep-1",
+            VideoPlayerActivity.terminalWebFallbackTarget(
+                null,
+                "https://site.example/watch/ep-1",
+                "https://hentaimama.io/?dt_embed=r2-mp4&ep=385",
+                "https://gdvid.info/v.mp4",
+            ),
+        )
+    }
+
+    @Test
+    fun `terminal rescue rejects canonical self variants`() {
+        // Host casing, default port and fragment must not smuggle the
+        // failed media URL back in as its own rescue page.
+        assertNull(
+            VideoPlayerActivity.terminalWebFallbackTarget(
+                null,
+                null,
+                "HTTPS://GDVID.INFO:443/v.mp4#frag",
+                "https://gdvid.info/v.mp4",
+            ),
+        )
+    }
 }

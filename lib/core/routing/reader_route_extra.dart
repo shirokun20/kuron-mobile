@@ -111,6 +111,7 @@ ChapterData? readReaderChapterData(Object? value) {
     videoUrls: _readStringList(map['videoUrls']) ?? const [],
     videoSources: videoSources,
     fallbackPageUrl: _readString(map['fallbackPageUrl']),
+    rescueFallbackPageUrl: _readString(map['rescueFallbackPageUrl']),
     videoIndex: _readInt(map['videoIndex']),
     videoReferer: _readString(map['videoReferer']),
     videoSubtitles: _readStringList(map['videoSubtitles']) ?? const [],
@@ -196,6 +197,8 @@ Map<String, dynamic>? _serializeChapterData(ChapterData? chapterData) {
           .toList(growable: false),
     if (chapterData.fallbackPageUrl != null)
       'fallbackPageUrl': chapterData.fallbackPageUrl,
+    if (chapterData.rescueFallbackPageUrl != null)
+      'rescueFallbackPageUrl': chapterData.rescueFallbackPageUrl,
     'videoIndex': chapterData.videoIndex,
     'videoReferer': chapterData.videoReferer,
     if (chapterData.videoSubtitles.isNotEmpty)

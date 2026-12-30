@@ -235,6 +235,83 @@ void main() {
     expect(chapter.fallbackPageUrl, _chapterUrl);
   });
 
+  // Item 328 RCA: without `fallbackToPage`, a single-source stream
+  // dead-ended in the native player (decision=terminal, 2004). A
+  // recovery-only rescue page is now carried whenever playable
+  // video exists, while the user-visible fallbackPageUrl stays
+  // null (no Web Page entry / Copy Link change).
+  test('video sources without fallbackToPage carry rescue page only', () async {
+    final chapter = await _fetch(fixture, {
+      'mode': 'directExtract',
+      'jsonAssignment': _assignmentConfig,
+    });
+
+    expect(chapter.videoSources, isNotEmpty);
+    expect(chapter.fallbackPageUrl, isNull);
+    expect(chapter.rescueFallbackPageUrl, _chapterUrl);
+  });
+
+  test('no video sources keeps rescue and fallback null', () async {
+    final chapter = await _fetch('<html><body>text only</body></html>', {
+      'mode': 'directExtract',
+      'jsonAssignment': _assignmentConfig,
+    });
+
+    expect(chapter.videoSources, isEmpty);
+    expect(chapter.videoUrls, isEmpty);
+    expect(chapter.fallbackPageUrl, isNull);
+    expect(chapter.rescueFallbackPageUrl, isNull);
+  });
+
+  // Reviewer F4: single-wrapper chapters derived the chapter
+  // videoReferer from the embed source itself (= fallback page), a
+  // self-Referer the player drops. Chapter referer must be the
+  // episode page; the per-source media referer stays the wrapper.
+  test('single dt_embed wrapper carries episode chapter referer', () async {
+    const embedUrl = 'https://hentaimama.io/?dt_embed=r2-mp4&p=x&ep=1';
+    const wrapperHtml = r'''
+      <script>
+        var jwp = jwplayer('p').setup({sources: [{"file":"https:\/\/gdvid.info\/v.mp4","label":"720p","type":"mp4"}]});
+      </script>
+    ''';
+    const chapterHtml =
+        '<script>var embed = "https://hentaimama.io/?dt_embed=r2-mp4&p=x&ep=1";</script>';
+    final dio = Dio()
+      ..interceptors.add(
+        InterceptorsWrapper(
+          onRequest: (options, handler) {
+            final data = options.uri.toString() == embedUrl
+                ? wrapperHtml
+                : chapterHtml;
+            handler.resolve(
+              Response(requestOptions: options, statusCode: 200, data: data),
+            );
+          },
+        ),
+      );
+    addTearDown(() => dio.close());
+    final adapter = GenericScraperAdapter(
+      dio: dio,
+      urlBuilder: const GenericUrlBuilder(baseUrl: _baseUrl),
+      parser: GenericHtmlParser(logger: Logger(level: Level.off)),
+      logger: Logger(level: Level.off),
+      sourceId: 'maccms-test',
+    );
+    final chapter = await adapter.fetchChapterImages(
+      _chapterId,
+      _config({
+        'inlineEmbedPattern': r'(https://hentaimama\.io/\?dt_embed=[^"]+)',
+        'fallbackToPage': true,
+      }),
+    );
+
+    expect(chapter, isNotNull);
+    expect(chapter!.fallbackPageUrl, embedUrl);
+    expect(chapter.videoSources.single.referer, embedUrl);
+    expect(chapter.videoReferer, _chapterUrl);
+    expect(chapter.rescueFallbackPageUrl, _chapterUrl);
+  });
+
   test('SourceConfigParser accepts a config using JSON assignment', () {
     final result = const SourceConfigParser().parse(
       _config({'mode': 'directExtract', 'jsonAssignment': _assignmentConfig}),
