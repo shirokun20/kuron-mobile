@@ -711,13 +711,31 @@ class VideoPlayerActivity : AppCompatActivity() {
                     .build()
             }
 
-        /** ISO 639-2/T -> 639-1 synonym table for subtitle language matching. */
+        /**
+         * ISO 639-2/T and full-word -> 639-1 synonym table for subtitle
+         * language matching. Word forms (`english`, `indonesian`, ...) are
+         * included because URLs and embed payloads spell them out; the
+         * canonical code set below is exactly these values, so inference
+         * never invents a language outside this table.
+         */
         private val SUBTITLE_LANGUAGE_SYNONYMS = mapOf(
-            "eng" to "en", "ind" to "id", "chi" to "zh", "zho" to "zh",
-            "jpn" to "ja", "kor" to "ko", "spa" to "es", "fra" to "fr",
-            "fre" to "fr", "deu" to "de", "ger" to "de", "por" to "pt",
-            "rus" to "ru", "ara" to "ar", "tha" to "th", "vie" to "vi",
+            "eng" to "en", "english" to "en",
+            "ind" to "id", "indonesian" to "id",
+            "chi" to "zh", "zho" to "zh", "chinese" to "zh",
+            "jpn" to "ja", "japanese" to "ja",
+            "kor" to "ko", "korean" to "ko",
+            "spa" to "es", "spanish" to "es",
+            "fra" to "fr", "fre" to "fr", "french" to "fr",
+            "deu" to "de", "ger" to "de", "german" to "de",
+            "por" to "pt", "portuguese" to "pt",
+            "rus" to "ru", "russian" to "ru",
+            "ara" to "ar", "arabic" to "ar",
+            "tha" to "th", "thai" to "th",
+            "vie" to "vi", "vietnamese" to "vi",
         )
+
+        private val SUBTITLE_LANGUAGE_CODES: Set<String> =
+            SUBTITLE_LANGUAGE_SYNONYMS.values.toSet()
 
         /**
          * Normalized primary language subtag: lowercase, split on `-`/`_`,
@@ -730,6 +748,297 @@ class VideoPlayerActivity : AppCompatActivity() {
                 ?.split('-', '_')?.firstOrNull()?.trim().orEmpty()
             if (primary.isEmpty()) return ""
             return SUBTITLE_LANGUAGE_SYNONYMS[primary] ?: primary
+        }
+
+        /** Canonical 639-1 code for an exact token, or null when unknown. */
+        private fun canonicalSubtitleLanguage(token: String): String? {
+            val lowered = token.trim().lowercase()
+            if (lowered.isEmpty()) return null
+            SUBTITLE_LANGUAGE_SYNONYMS[lowered]?.let { return it }
+            return lowered.takeIf { it in SUBTITLE_LANGUAGE_CODES }
+        }
+
+        /**
+         * Bounded percent-decoding: valid `%XX` runs are decoded as UTF-8;
+         * malformed escapes pass through literally instead of throwing.
+         * Linear scan, no regex. Pure — unit-testable.
+         */
+        private fun percentDecodeSubtitleToken(value: String): String {
+            if ('%' !in value) return value
+            val bytes = java.io.ByteArrayOutputStream(value.length)
+            // Literal runs are encoded as one chunk so supplementary
+            // characters (surrogate pairs) are never split per-char.
+            var literalStart = 0
+            var i = 0
+            fun flushLiteral(end: Int) {
+                if (end > literalStart) {
+                    bytes.write(
+                        value.substring(literalStart, end)
+                            .toByteArray(Charsets.UTF_8),
+                    )
+                }
+            }
+            while (i < value.length) {
+                val hi = if (value[i] == '%' && i + 2 < value.length) {
+                    Character.digit(value[i + 1], 16)
+                } else {
+                    -1
+                }
+                val lo = if (hi >= 0) Character.digit(value[i + 2], 16) else -1
+                if (hi >= 0 && lo >= 0) {
+                    flushLiteral(i)
+                    bytes.write(hi * 16 + lo)
+                    i += 3
+                    literalStart = i
+                } else {
+                    i++
+                }
+            }
+            flushLiteral(value.length)
+            return runCatching {
+                String(bytes.toByteArray(), Charsets.UTF_8)
+            }.getOrDefault(value)
+        }
+
+        /**
+         * Path segments of [url] with scheme/authority, query and fragment
+         * stripped and each segment percent-decoded. Manual slicing (never
+         * throws on malformed URLs, never scans the host). Pure.
+         */
+        private fun subtitlePathSegments(url: String): List<String> {
+            val path = subtitleUrlPath(url) ?: return emptyList()
+            return path.split('/').filter { it.isNotEmpty() }
+                .map { percentDecodeSubtitleToken(it) }
+        }
+
+        /**
+         * Structural path of [url], or null when the URL shape is not
+         * trustworthy for inference at all. A scheme is present when ':'
+         * precedes any '/'; hierarchical schemes must carry a non-empty
+         * authority (`scheme://host/path`), protocol-relative `//host/`
+         * likewise. Opaque/malformed forms (`https:/host/path`,
+         * `https:///path`, `mailto:x`, `https:track.vtt`) yield null so
+         * neither the apparent host nor explicit query keys are trusted.
+         * Relative paths are accepted as-is. Pure.
+         */
+        private fun subtitleUrlPath(url: String): String? {
+            val noFragment = url.trim().substringBefore('#')
+            val pathPart = noFragment.substringBefore('?')
+            val colon = pathPart.indexOf(':')
+            val slash = pathPart.indexOf('/')
+            val hasScheme = colon > 0 && (slash < 0 || colon < slash)
+            fun afterAuthority(afterSlashes: String): String? {
+                val firstSlash = afterSlashes.indexOf('/')
+                val authority = if (firstSlash >= 0) {
+                    afterSlashes.substring(0, firstSlash)
+                } else {
+                    afterSlashes
+                }
+                if (authority.isEmpty()) return null
+                return if (firstSlash >= 0) {
+                    afterSlashes.substring(firstSlash)
+                } else {
+                    ""
+                }
+            }
+            return when {
+                hasScheme -> {
+                    val afterScheme = pathPart.substring(colon + 1)
+                    if (afterScheme.startsWith("//")) {
+                        afterAuthority(afterScheme.substring(2))
+                    } else {
+                        null
+                    }
+                }
+                pathPart.startsWith("//") -> afterAuthority(pathPart.substring(2))
+                else -> pathPart
+            }
+        }
+
+        private fun subtitleStemTokens(filename: String): List<String> {
+            val dot = filename.lastIndexOf('.')
+            val stem = if (dot > 0) filename.substring(0, dot) else filename
+            return stem.split('-', '_', '.', ' ')
+                .map { it.trim().lowercase() }
+                .filter { it.isNotEmpty() }
+        }
+
+        /**
+         * Every distinct language declared via explicit `lang`/`language`/
+         * `srclang` query keys. Other query text (signed tokens included)
+         * is never scanned. Conflicting keys stay in the set, so merging
+         * with path evidence keeps the ambiguity (never first-wins). Pure.
+         */
+        private fun subtitleQueryLanguages(url: String): Set<String> {
+            val query = url.substringBefore('#').substringAfter('?', "")
+            if (query.isEmpty()) return emptySet()
+            val hits = mutableSetOf<String>()
+            for (pair in query.split('&')) {
+                val key = percentDecodeSubtitleToken(pair.substringBefore('='))
+                    .trim().lowercase()
+                if (key != "lang" && key != "language" && key != "srclang") {
+                    continue
+                }
+                val value = percentDecodeSubtitleToken(
+                    pair.substringAfter('=', ""),
+                )
+                val normalized = normalizeSubtitleLanguageTag(value)
+                if (normalized in SUBTITLE_LANGUAGE_CODES) hits += normalized
+            }
+            return hits
+        }
+
+        /**
+         * Item #366 — infer a subtitle language from URL tokens when the
+         * sniff/handoff lane carried only a bare URL. Exact-token equality
+         * only (never substring, so `open`/`scene`/`video`/`index` cannot
+         * match `en`): bare 2-letter codes count only in the filename stem
+         * or as a whole path segment (`/en/track.vtt`), synonym/word forms
+         * (`eng`, `english`, `indonesian`) count in any path token, and
+         * explicit query keys count anywhere. Returns the language only
+         * when exactly ONE distinct hit exists; ambiguous (`en`+`id`) or
+         * absent clues yield null rather than a guess. Linear scans, no
+         * regex. Pure — unit-testable.
+         */
+        internal fun inferSubtitleLanguageFromUrl(url: String?): String? {
+            if (url.isNullOrBlank()) return null
+            // Untrusted URL shape: neither path tokens nor query keys count.
+            if (subtitleUrlPath(url) == null) return null
+            val hits = mutableSetOf<String>()
+            hits += subtitleQueryLanguages(url)
+            val segments = subtitlePathSegments(url)
+            if (segments.isNotEmpty()) {
+                subtitleStemTokens(segments.last()).forEach { token ->
+                    canonicalSubtitleLanguage(token)?.let { hits += it }
+                }
+                for (segment in segments.dropLast(1)) {
+                    canonicalSubtitleLanguage(segment)?.let { hits += it }
+                    segment.split('-', '_', '.', ' ')
+                        .map { it.trim().lowercase() }
+                        .filter { it.isNotEmpty() }
+                        .forEach { token ->
+                            SUBTITLE_LANGUAGE_SYNONYMS[token]?.let { hits += it }
+                        }
+                }
+            }
+            return hits.singleOrNull()
+        }
+
+        /**
+         * Item #366 — URL-only tracks get the inferred language; tracks
+         * carrying real metadata keep it verbatim (normalization happens
+         * at the single consumer, not here). Pure — unit-testable.
+         */
+        internal fun withInferredSubtitleLanguage(
+            sub: VideoSubtitleEntry,
+        ): VideoSubtitleEntry {
+            if (normalizeSubtitleLanguageTag(sub.language).isNotEmpty()) return sub
+            // An explicit label-only track keeps its popup title: Media3
+            // prefers a set language over the label, so inferring one
+            // here could rename "English CC" to the guessed language.
+            if (!sub.label.isNullOrBlank()) return sub
+            val inferred = inferSubtitleLanguageFromUrl(sub.url) ?: return sub
+            return sub.copy(language = inferred)
+        }
+
+        /** True for tokens that look like ids/hashes rather than words. */
+        private fun isTokenLikeSubtitleStemToken(token: String): Boolean {
+            if (token.length < 2) return true
+            var hasLetter = false
+            var hasDigit = false
+            var allHex = true
+            for (ch in token) {
+                when {
+                    ch in 'a'..'z' -> hasLetter = true
+                    ch in '0'..'9' -> hasDigit = true
+                    else -> hasLetter = true
+                }
+                if (ch !in '0'..'9' && ch !in 'a'..'f') allHex = false
+            }
+            if (!hasLetter) return true
+            if (hasDigit && allHex && token.length >= 4) return true
+            // Standalone all-letter hex hashes (deadbeefcafe) read as
+            // ids; short hex words (cafe, face) stay readable. Whole
+            // UUID stems are rejected by shape before token filtering.
+            if (allHex && token.length >= 6) return true
+            if (hasDigit && token.length >= 20) return true
+            return false
+        }
+
+        /** True when [stem] is exactly a canonical 8-4-4-4-12 UUID. */
+        private fun isWholeUuidStem(stem: String): Boolean {
+            val parts = stem.split('-')
+            if (parts.map { it.length } != listOf(8, 4, 4, 4, 12)) return false
+            return parts.all { part ->
+                part.all { ch ->
+                    ch in '0'..'9' || ch in 'a'..'f' || ch in 'A'..'F'
+                }
+            }
+        }
+
+        /**
+         * Item #366 — readable label from the filename stem (`my-movie.en`
+         * -> `my movie`), or null when the stem is empty or made only of
+         * hash/UUID/signed-token pieces. Pure — unit-testable.
+         */
+        internal fun readableSubtitleStemLabel(url: String?): String? {
+            if (url.isNullOrBlank()) return null
+            val segments = subtitlePathSegments(url)
+            if (segments.isEmpty()) return null
+            val stem = segments.last().let { filename ->
+                val dot = filename.lastIndexOf('.')
+                val rawStem = if (dot > 0) filename.substring(0, dot) else filename
+                // Decoded control characters never reach the popup title.
+                rawStem.filter { !it.isISOControl() }
+            }
+            if (isWholeUuidStem(stem)) return null
+            val kept = stem.split('-', '_', '.', ' ')
+                .map { it.trim() }
+                .filter { it.isNotEmpty() && !isTokenLikeSubtitleStemToken(it.lowercase()) }
+            if (kept.isEmpty()) return null
+            val joined = kept.joinToString(" ")
+            // Cap on a code-point boundary: never split a surrogate pair.
+            val capped = if (joined.length <= 48) {
+                joined
+            } else if (joined[47].isHighSurrogate()) {
+                joined.substring(0, 47)
+            } else {
+                joined.substring(0, 48)
+            }
+            return capped.trim().takeIf { it.isNotEmpty() }
+        }
+
+        /**
+         * Item #366 — label for the Media3 popup: an explicit label always
+         * wins; a known (normalized) language needs no label because
+         * DefaultTrackNameProvider renders the language display name;
+         * otherwise the readable stem, finally `Subtitle <n>` — so the
+         * provider's "Unknown" fallback is unreachable. Pure.
+         */
+        internal fun resolveSubtitleLabel(
+            normalizedLanguage: String,
+            label: String?,
+            url: String,
+            index: Int,
+        ): String? {
+            val explicit = label?.trim()?.takeIf { it.isNotEmpty() }
+            if (explicit != null) return explicit
+            if (subtitleLanguageHasDisplayName(normalizedLanguage)) return null
+            return readableSubtitleStemLabel(url) ?: "Subtitle ${index + 1}"
+        }
+
+        /**
+         * True when Media3 can render a display name for [normalized]:
+         * non-empty, not `und` (which Media3 treats as empty), and the
+         * platform locale resolves it to a real name rather than echoing
+         * the code (`xx`). Pure — unit-testable.
+         */
+        internal fun subtitleLanguageHasDisplayName(normalized: String): Boolean {
+            if (normalized.isEmpty() || normalized == "und") return false
+            val display = java.util.Locale.forLanguageTag(normalized)
+                .getDisplayLanguage(java.util.Locale.ENGLISH)
+            return display.isNotEmpty() &&
+                !display.equals(normalized, ignoreCase = true)
         }
 
         /**
@@ -4628,9 +4937,13 @@ class VideoPlayerActivity : AppCompatActivity() {
                 resolveMimeType(entry)?.let { setMimeType(it) }
                 // Item 154 — defense-in-depth: cached/Dart-supplied sprite VTTs
                 // must never reach Media3 either.
+                // Item #366 — URL-only sniff/handoff tracks carry no
+                // language; infer it once here (real metadata untouched)
+                // so both single-default selection and the track popup
+                // see a language instead of falling back to "Unknown".
                 val dialogueSubtitles = entry.subtitles.filterNot { sub ->
                     SubtitleUrlFilter.isThumbnailSpriteSubtitleUrl(sub.url)
-                }
+                }.map { sub -> withInferredSubtitleLanguage(sub) }
                 if (dialogueSubtitles.isNotEmpty()) {
                     // Single default: only the preferred-language track (else
                     // the first) carries SELECTION_FLAG_DEFAULT — marking
@@ -4651,12 +4964,20 @@ class VideoPlayerActivity : AppCompatActivity() {
                                     // matcher's single-default choice.
                                     val normalizedLanguage =
                                         normalizeSubtitleLanguageTag(sub.language)
-                                    if (normalizedLanguage.isNotEmpty()) {
+                                    // `und`/unknown codes have no display
+                                    // name: setting them would let Media3
+                                    // shadow the label fallback below.
+                                    if (subtitleLanguageHasDisplayName(normalizedLanguage)) {
                                         setLanguage(normalizedLanguage)
-                                    } else {
+                                    } else if (normalizedLanguage.isEmpty()) {
                                         sub.language?.let { setLanguage(it) }
                                     }
-                                    sub.label?.let { setLabel(it) }
+                                    resolveSubtitleLabel(
+                                        normalizedLanguage,
+                                        sub.label,
+                                        sub.url,
+                                        index,
+                                    )?.let { setLabel(it) }
                                 }
                                 .setSelectionFlags(
                                     if (index == defaultIndex) C.SELECTION_FLAG_DEFAULT else 0,
