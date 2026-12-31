@@ -28,6 +28,7 @@ Content _makeContent(
   String id, {
   ContentType contentType = ContentType.doujinshi,
   List<Tag> tags = const <Tag>[],
+  String? duration,
 }) => Content(
   id: id,
   sourceId: sourceId,
@@ -43,6 +44,7 @@ Content _makeContent(
   imageUrls: const [],
   uploadDate: DateTime(2026, 1, 1),
   contentType: contentType,
+  duration: duration,
 );
 
 void main() {
@@ -138,6 +140,42 @@ void main() {
         'Doujinshi',
       );
     });
+  });
+
+  testWidgets('video card shows duration pill; read card does not', (
+    tester,
+  ) async {
+    Widget card({required bool video, String? duration}) => MaterialApp(
+      localizationsDelegates: const [
+        AppLocalizations.delegate,
+        GlobalMaterialLocalizations.delegate,
+        GlobalWidgetsLocalizations.delegate,
+        GlobalCupertinoLocalizations.delegate,
+      ],
+      supportedLocales: const [Locale('en')],
+      home: Scaffold(
+        body: SizedBox(
+          width: 168,
+          child: CombinedHomeGridCard(
+            content: _makeContent('hanime1', 'd1', duration: duration),
+            sourceInfo: SourceConfigDisplayInfo(
+              sourceId: 'hanime1',
+              videoLayout: video ? SourceVideoLayout.tube : null,
+            ),
+          ),
+        ),
+      ),
+    );
+
+    await tester.pumpWidget(card(video: true, duration: '12:40'));
+    await tester.pump();
+    expect(find.text('12:40'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+
+    await tester.pumpWidget(card(video: false, duration: '12:40'));
+    await tester.pump();
+    expect(find.text('12:40'), findsNothing);
+    expect(tester.takeException(), isNull);
   });
 
   testWidgets(

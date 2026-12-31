@@ -49,6 +49,17 @@ void main() {
     );
   });
 
+  test('duration survives the JSON cache round-trip', () {
+    final model = ContentModel.fromEntity(content.copyWith(duration: '12:40'));
+    final restored = ContentModel.fromJson(model.toJson()).toEntity();
+
+    expect(restored.duration, '12:40');
+    expect(
+      ContentModel.fromJson(model.toJson()..remove('duration')).duration,
+      isNull,
+    );
+  });
+
   group('ContentModel chapter serialization', () {
     test('fromEntity preserves chapters', () {
       final model = ContentModel.fromEntity(content);

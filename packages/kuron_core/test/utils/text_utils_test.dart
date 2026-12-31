@@ -75,4 +75,36 @@ void main() {
       );
     });
   });
+
+  group('formatContentDuration', () {
+    test('colon strings normalize', () {
+      expect(formatContentDuration('12:40'), '12:40');
+      expect(formatContentDuration('01:02:15'), '1:02:15');
+      expect(formatContentDuration(' 0:45 '), '0:45');
+      expect(formatContentDuration('1:02:03'), '1:02:03');
+    });
+
+    test('numeric seconds (num and string) format', () {
+      expect(formatContentDuration(754), '12:34');
+      expect(formatContentDuration(754.5), '12:35');
+      expect(formatContentDuration('754'), '12:34');
+      expect(formatContentDuration(3723), '1:02:03');
+      expect(formatContentDuration(45), '0:45');
+    });
+
+    test('unusable values return null', () {
+      expect(formatContentDuration(null), isNull);
+      expect(formatContentDuration(''), isNull);
+      expect(formatContentDuration('abc'), isNull);
+      expect(formatContentDuration(0), isNull);
+      expect(formatContentDuration(-5), isNull);
+      expect(formatContentDuration('12:99'), isNull);
+      expect(formatContentDuration('1:99:00'), isNull);
+      expect(formatContentDuration('1:2:3:4'), isNull);
+      expect(formatContentDuration(999999999), isNull);
+      expect(formatContentDuration('999999999999999999999999:01'), isNull);
+      expect(formatContentDuration('4611686018427387904:01'), isNull);
+      expect(formatContentDuration('999999:59:59'), isNull);
+    });
+  });
 }

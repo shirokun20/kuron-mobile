@@ -293,7 +293,7 @@ void main() {
     test(
       'creator tap without creator pattern fails explicitly, never plain name',
       () {
-        for (final type in ['uploader', 'author', 'artist']) {
+        for (final type in ['uploader', 'author', 'artist', 'studio']) {
           final result = resolver.resolve(
             sourceId: 'hentaihaven',
             tagName: 'Some Studio',
@@ -370,6 +370,307 @@ void main() {
         },
       );
       expect(result.query, 'uploader:alice');
+    });
+
+    test('studio tap routes to studioSearch when configured', () {
+      bool routed(Map<String, dynamic> cfg) => resolver.canRouteCreatorTag(
+        sourceId: 'somevideo',
+        tagName: 'Studio A',
+        tagType: 'studio',
+        rawConfig: cfg,
+      );
+      expect(
+        resolver
+            .resolve(
+              sourceId: 'somevideo',
+              tagName: 'Studio A',
+              tagType: 'studio',
+              rawConfig: {
+                'scraper': {
+                  'urlPatterns': {
+                    'studioSearch': {'url': '/studio/{tag}/'},
+                  },
+                },
+              },
+            )
+            .query,
+        'studio:studio-a',
+      );
+      expect(
+        routed({
+          'scraper': {
+            'urlPatterns': {
+              'studioSearch': {
+                'url': '/studio/{tag}/',
+                'list': {'container': 'div'},
+              },
+            },
+          },
+        }),
+        isTrue,
+      );
+      // URL-only pattern (no list block): the browse adapter rejects
+      // it, so the creator must not be marked tappable.
+      expect(
+        routed({
+          'scraper': {
+            'urlPatterns': {
+              'studioSearch': {'url': '/studio/{tag}/'},
+            },
+          },
+        }),
+        isFalse,
+      );
+      // Empty URL template likewise.
+      expect(
+        routed({
+          'scraper': {
+            'urlPatterns': {
+              'studioSearch': {
+                'url': '',
+                'list': {'container': 'div'},
+              },
+            },
+          },
+        }),
+        isFalse,
+      );
+      // No studioSearch pattern: unrouted (info pill, never a tap).
+      expect(
+        routed({
+          'scraper': {
+            'urlPatterns': {
+              'genreSearch': {'url': '/genre/{tag}/'},
+            },
+          },
+        }),
+        isFalse,
+      );
+      // REST-primary: scraper pattern cannot be honored.
+      expect(
+        routed({
+          'api': {'enabled': true},
+          'scraper': {
+            'urlPatterns': {
+              'studioSearch': {'url': '/studio/{tag}/'},
+            },
+          },
+        }),
+        isFalse,
+      );
+      // Malformed pattern (non-string tagTransform) counts as absent.
+      expect(
+        routed({
+          'scraper': {
+            'urlPatterns': {
+              'studioSearch': {'url': '/studio/{tag}/', 'tagTransform': 42},
+            },
+          },
+        }),
+        isFalse,
+      );
+      // Explicit raw mapping alone is NOT routable for a generic
+      // scraper source: raw dispatch still needs a usable selected
+      // search pattern. With one present it routes.
+      expect(
+        resolver.canRouteCreatorTag(
+          sourceId: 'somevideo',
+          tagName: 'Studio A',
+          tagType: 'studio',
+          rawConfig: {
+            'navigation': {
+              'tagQueryMapping': {
+                'studio': {'mode': 'rawParam', 'param': 'studio_id'},
+              },
+            },
+          },
+        ),
+        isFalse,
+      );
+      expect(
+        resolver.canRouteCreatorTag(
+          sourceId: 'somevideo',
+          tagName: 'Studio A',
+          tagType: 'studio',
+          rawConfig: {
+            'navigation': {
+              'tagQueryMapping': {
+                'studio': {'mode': 'rawParam', 'param': 'studio_id'},
+              },
+            },
+            'scraper': {
+              'urlPatterns': {
+                'search': {
+                  'url': '/search?q={query}',
+                  'list': {'container': 'div'},
+                },
+              },
+            },
+          },
+        ),
+        isTrue,
+      );
+      // REST-primary raw mapping (Iwara-style artist archive):
+      // raw params dispatch to the REST adapter allGalleries/search
+      // endpoints without any scraper pattern.
+      expect(
+        resolver.canRouteCreatorTag(
+          sourceId: 'iwaraai',
+          tagName: 'Some Artist',
+          tagId: 'abc-123',
+          tagType: 'artist',
+          rawConfig: {
+            'api': {
+              'enabled': true,
+              'endpoints': {
+                'search': '/videos?q={query}',
+                'allGalleries': '/videos?user={user}&type=videos',
+              },
+            },
+            'navigation': {
+              'tagQueryMapping': {
+                'artist': {
+                  'mode': 'rawParam',
+                  'param': 'user',
+                  'valueSource': 'tagId',
+                },
+              },
+            },
+          },
+        ),
+        isTrue,
+      );
+      // REST allGalleries alone never routes a raw creator query
+      // (adapter returns before raw processing without `search`);
+      // an object-shaped search endpoint ({path}) does.
+      expect(
+        resolver.canRouteCreatorTag(
+          sourceId: 'iwaraai',
+          tagName: 'Some Artist',
+          tagId: 'abc-123',
+          tagType: 'artist',
+          rawConfig: {
+            'api': {
+              'enabled': true,
+              'endpoints': {'allGalleries': '/videos?user={user}&type=videos'},
+            },
+            'navigation': {
+              'tagQueryMapping': {
+                'artist': {
+                  'mode': 'rawParam',
+                  'param': 'user',
+                  'valueSource': 'tagId',
+                },
+              },
+            },
+          },
+        ),
+        isFalse,
+      );
+      expect(
+        resolver.canRouteCreatorTag(
+          sourceId: 'iwaraai',
+          tagName: 'Some Artist',
+          tagId: 'abc-123',
+          tagType: 'artist',
+          rawConfig: {
+            'api': {
+              'enabled': true,
+              'endpoints': {
+                'search': {'path': '/videos'},
+              },
+            },
+            'navigation': {
+              'tagQueryMapping': {
+                'artist': {
+                  'mode': 'rawParam',
+                  'param': 'user',
+                  'valueSource': 'tagId',
+                },
+              },
+            },
+          },
+        ),
+        isTrue,
+      );
+      // POST-only selected pattern without a list still rejects in
+      // _searchRawPost; with a usable list it routes. A marker
+      // postForm map alone never routes.
+      Map<String, dynamic> rawMappingWithSearch(Map<String, dynamic> pat) => {
+        'navigation': {
+          'tagQueryMapping': {
+            'studio': {'mode': 'rawParam', 'param': 'studio_id'},
+          },
+        },
+        'scraper': {
+          'urlPatterns': {'search': pat},
+        },
+      };
+      expect(
+        resolver.canRouteCreatorTag(
+          sourceId: 'somevideo',
+          tagName: 'Studio A',
+          tagType: 'studio',
+          rawConfig: rawMappingWithSearch({
+            'url': '/search/',
+            'method': 'post',
+            'form': {'q': 'input[name=q]'},
+          }),
+        ),
+        isFalse,
+      );
+      expect(
+        resolver.canRouteCreatorTag(
+          sourceId: 'somevideo',
+          tagName: 'Studio A',
+          tagType: 'studio',
+          rawConfig: rawMappingWithSearch({
+            'url': '/search/',
+            'method': 'post',
+            'form': {'q': 'input[name=q]'},
+            'list': {'container': 'div'},
+          }),
+        ),
+        isTrue,
+      );
+      expect(
+        resolver.canRouteCreatorTag(
+          sourceId: 'somevideo',
+          tagName: 'Studio A',
+          tagType: 'studio',
+          rawConfig: rawMappingWithSearch({
+            'url': '/search/',
+            'postForm': {'anything': true},
+          }),
+        ),
+        isFalse,
+      );
+      // Typed-prefix browse has no POST bypass: list still required.
+      expect(
+        routed({
+          'scraper': {
+            'urlPatterns': {
+              'studioSearch': {
+                'url': '/studio/{tag}/',
+                'method': 'post',
+                'form': {'q': 'input[name=q]'},
+              },
+            },
+          },
+        }),
+        isFalse,
+      );
+      // Marker-empty list block parses nothing in the adapter.
+      expect(
+        routed({
+          'scraper': {
+            'urlPatterns': {
+              'studioSearch': {'url': '/studio/{tag}/', 'list': {}},
+            },
+          },
+        }),
+        isFalse,
+      );
     });
 
     test('ehentai uploader regression keeps raw f_search query', () {

@@ -322,6 +322,7 @@ void main() {
           'uploaderSearch': {
             'url': '/uploader/{tag}/',
             'tagTransform': 'urlEncode',
+            'list': {'container': 'div'},
           },
         },
       },
@@ -345,7 +346,10 @@ void main() {
     when(() => mockRemoteConfig.getRawConfig(any())).thenReturn({
       'scraper': {
         'urlPatterns': {
-          'uploaderSearch': {'url': '/uploader/{tag}/'},
+          'uploaderSearch': {
+            'url': '/uploader/{tag}/',
+            'list': {'container': 'div'},
+          },
         },
       },
     });
@@ -371,7 +375,10 @@ void main() {
     when(() => mockRemoteConfig.getRawConfig(any())).thenReturn({
       'scraper': {
         'urlPatterns': {
-          'uploaderSearch': {'url': '/uploader/{tag}/'},
+          'uploaderSearch': {
+            'url': '/uploader/{tag}/',
+            'list': {'container': 'div'},
+          },
         },
       },
     });

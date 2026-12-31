@@ -52,15 +52,20 @@ class DetailTagQueryResolver {
         tagId: tagId,
         tagType: tagType,
       );
-      if (ehentaiQuery != null && ehentaiQuery.isNotEmpty) {
-        query = ehentaiQuery;
+      if (ehentaiQuery case final String ehentaiQueryValue
+          when ehentaiQueryValue.isNotEmpty) {
+        query = ehentaiQueryValue;
       }
     } else if (actualSourceId == 'nhentai') {
-      query = _buildNhentaiTagQuery(
+      final nhentaiQuery = _buildNhentaiTagQuery(
         tagName: normalizedTagName,
         tagId: tagId,
         tagType: tagType,
       );
+      if (nhentaiQuery case final String nhentaiQueryValue
+          when nhentaiQueryValue.isNotEmpty) {
+        query = nhentaiQueryValue;
+      }
     } else {
       final genreQuery = _buildGenreQuery(
         navigation: navigation,
@@ -76,6 +81,7 @@ class DetailTagQueryResolver {
         'author',
         'artist',
         'uploader',
+        'studio',
       }.contains((tagType ?? '').toLowerCase().trim())) {
         // Unsupported creator tap: never degrade to a plain-name search,
         // which would silently query the wrong archive.
@@ -231,7 +237,140 @@ class DetailTagQueryResolver {
     return 'raw:$param=$value';
   }
 
-  String _buildNhentaiTagQuery({
+  /// Whether a creator tap for [tagType] can actually be honored by the
+  /// active source config. Creator rows use this to choose between a
+  /// tappable pill and a non-tappable info pill — an unrouted creator
+  /// must never dispatch (and never surface an error snackbar).
+  ///
+  /// Routed means: [resolve] succeeds AND either the query is adapter-
+  /// inherent (`raw:` — explicit `tagQueryMapping` param, ehentai
+  /// `f_search`) or the typed `<type>:` prefix has a usable scraper
+  /// `<type>Search` pattern on a non-REST-primary source (mirrors the
+  /// ContentByTag unsupported gate).
+  bool canRouteCreatorTag({
+    required String sourceId,
+    required String tagName,
+    String? tagId,
+    String? tagType,
+    String? tagSlug,
+    String? contentId,
+    Map<String, dynamic>? rawConfig,
+    LoadedTagIdResolver? resolveTagIdFromLoadedContent,
+  }) {
+    final result = resolve(
+      sourceId: sourceId,
+      tagName: tagName,
+      tagId: tagId,
+      tagType: tagType,
+      tagSlug: tagSlug,
+      contentId: contentId,
+      rawConfig: rawConfig,
+      resolveTagIdFromLoadedContent: resolveTagIdFromLoadedContent,
+    );
+    if (result.explicitMappingFailed || result.query.trim().isEmpty) {
+      return false;
+    }
+    final query = result.query.trim();
+    if (query.toLowerCase().startsWith('raw:')) {
+      // Adapter-inherent only with a real param assignment
+      // (`raw:param=value`); a bare `raw:` fragment dispatches nothing.
+      final rawBody = query.substring(4);
+      final eq = rawBody.indexOf('=');
+      if (!(eq > 0 && eq < rawBody.length - 1)) return false;
+      final sid = sourceId.trim().toLowerCase();
+      if (sid == 'ehentai' || sid == 'nhentai') return true;
+      final patterns = _asMap(_asMap(rawConfig?['scraper'])['urlPatterns']);
+      // REST-primary sources dispatch raw params to the REST adapter:
+      // a non-empty raw creator query selects the `search` template
+      // (browse-only params then reroute to allGalleries), and the
+      // adapter returns before raw processing when `search` is absent
+      // — allGalleries alone never routes. Endpoint values normalize
+      // like the adapter: string template, or object with `path`.
+      final apiCfg = _asMap(rawConfig?['api']);
+      final endpoints = _asMap(apiCfg['endpoints']);
+      bool nonEmptyEndpoint(String key) {
+        final v = endpoints[key];
+        if (v is String) return v.trim().isNotEmpty;
+        if (v is Map) {
+          final path = v['path']?.toString().trim() ?? '';
+          return path.isNotEmpty;
+        }
+        return false;
+      }
+
+      final restPrimary =
+          apiCfg['enabled'] == true && !patterns.containsKey('home');
+      if (restPrimary) {
+        return nonEmptyEndpoint('search');
+      }
+      // Generic scraper raw dispatch still needs a usable selected
+      // search pattern (patternKey override, else searchForm
+      // urlPattern, else `search`) with a resolvable list block —
+      // POST patterns reject a missing list config too.
+      String? selectedKey;
+      for (final pair in rawBody.split('&')) {
+        final e = pair.indexOf('=');
+        if (e > 0 && pair.substring(0, e).trim() == 'patternKey') {
+          final v = pair.substring(e + 1).trim();
+          if (v.isNotEmpty) selectedKey = v;
+        }
+      }
+      selectedKey ??=
+          _asMap(rawConfig?['searchForm'])['urlPattern'] as String? ??
+          _asMap(_asMap(rawConfig?['scraper'])['searchForm'])['urlPattern']
+              as String?;
+      return _isUsableBrowsePattern(patterns, selectedKey ?? 'search');
+    }
+    final type = (tagType ?? '').toLowerCase().trim();
+    if (type.isEmpty || !query.toLowerCase().startsWith('$type:')) {
+      return true;
+    }
+    final scraper = _asMap(rawConfig?['scraper']);
+    final urlPatterns = _asMap(scraper['urlPatterns']);
+    final apiCfg = _asMap(rawConfig?['api']);
+    final restPrimary =
+        apiCfg['enabled'] == true && !urlPatterns.containsKey('home');
+    if (restPrimary) return false;
+    return _isUsableBrowsePattern(urlPatterns, '${type}Search');
+  }
+
+  /// Mirrors the scraper browse adapter: a pattern is only routable
+  /// when it resolves to a non-empty URL template AND a list block
+  /// (directly or via the bounded `inherits` walk). URL-only, empty,
+  /// or list-less patterns dispatch nothing in the adapter, so they
+  /// must not mark a creator pill tappable.
+  bool _isUsableBrowsePattern(Map<String, dynamic> urlPatterns, String key) {
+    final entry = urlPatterns[key];
+    if (entry is! Map) return false;
+    final url = entry['url'];
+    if (url is! String || url.trim().isEmpty) return false;
+    final transform = entry['tagTransform'];
+    if (transform != null && transform is! String) return false;
+    if (_listBlockUsable(entry['list'])) return true;
+    final seen = <String>{key};
+    Object? parent = entry['inherits'];
+    var depth = 0;
+    while (parent is String && depth < 16 && seen.add(parent)) {
+      final ancestor = urlPatterns[parent];
+      if (ancestor is Map && _listBlockUsable(ancestor['list'])) return true;
+      parent = ancestor is Map ? ancestor['inherits'] : null;
+      depth++;
+    }
+    return false;
+  }
+
+  /// A list block only yields items with a DOM container selector or a
+  /// script-JSON extraction config (the adapter's two list paths);
+  /// an empty/marker list map parses nothing.
+  bool _listBlockUsable(Object? list) {
+    if (list is! Map) return false;
+    final container = list['container'];
+    if (container is String && container.trim().isNotEmpty) return true;
+    final scriptJson = list['scriptJson'];
+    return scriptJson is Map && scriptJson.isNotEmpty;
+  }
+
+  String? _buildNhentaiTagQuery({
     required String tagName,
     String? tagId,
     String? tagType,
@@ -278,6 +417,7 @@ class DetailTagQueryResolver {
       'author': 'authorSearch',
       'artist': 'artistSearch',
       'uploader': 'uploaderSearch',
+      'studio': 'studioSearch',
     };
     // REST-primary sources dispatch search to the REST adapter, which
     // cannot honor scraper creator patterns — never emit a typed
@@ -286,7 +426,12 @@ class DetailTagQueryResolver {
     final restPrimary =
         apiCfg['enabled'] == true && !urlPatterns.containsKey('home');
     if (restPrimary &&
-        const {'author', 'artist', 'uploader'}.contains(normalizedTagType)) {
+        const {
+          'author',
+          'artist',
+          'uploader',
+          'studio',
+        }.contains(normalizedTagType)) {
       return null;
     }
     bool preservesRawTag(String patternKey) {
@@ -326,7 +471,12 @@ class DetailTagQueryResolver {
 
     // Creator types without their own archive never become genre
     // queries, even when navigation.genreTagType names the creator type.
-    if (const {'author', 'artist', 'uploader'}.contains(normalizedTagType)) {
+    if (const {
+      'author',
+      'artist',
+      'uploader',
+      'studio',
+    }.contains(normalizedTagType)) {
       return null;
     }
 

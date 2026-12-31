@@ -1,5 +1,7 @@
 import 'dart:convert';
+
 import 'package:kuron_core/kuron_core.dart';
+
 import '../datasources/remote/api/nhentai_api_models.dart';
 import '../datasources/remote/api/nhentai_image_url_builder.dart';
 
@@ -26,6 +28,7 @@ class ContentModel extends Content {
     super.relatedContent = const [],
     super.chapters,
     super.mediaId,
+    super.duration,
     this.cachedAt,
   });
 
@@ -53,6 +56,7 @@ class ContentModel extends Content {
       subTitle: content.subTitle,
       relatedContent: content.relatedContent,
       chapters: content.chapters,
+      duration: content.duration,
       cachedAt: DateTime.now(),
     );
   }
@@ -64,13 +68,15 @@ class ContentModel extends Content {
   factory ContentModel.fromNhentaiApi(NhentaiGalleryResponse response) {
     // Extract tags by type
     final allTags = response.tags
-        .map((t) => Tag(
-              id: t.id,
-              name: t.name,
-              type: t.type,
-              count: t.count ?? 0,
-              url: t.url ?? '/tag/${t.name.replaceAll(' ', '-')}/',
-            ))
+        .map(
+          (t) => Tag(
+            id: t.id,
+            name: t.name,
+            type: t.type,
+            count: t.count ?? 0,
+            url: t.url ?? '/tag/${t.name.replaceAll(' ', '-')}/',
+          ),
+        )
         .toList();
 
     final artists = response.tags
@@ -120,7 +126,8 @@ class ContentModel extends Content {
     );
 
     // Determine best title
-    final title = response.title.pretty ??
+    final title =
+        response.title.pretty ??
         response.title.english ??
         response.title.japanese ??
         'Unknown Title';
@@ -155,13 +162,15 @@ class ContentModel extends Content {
   factory ContentModel.fromNhentaiApiPreview(NhentaiGalleryResponse response) {
     // Extract tags by type
     final allTags = response.tags
-        .map((t) => Tag(
-              id: t.id,
-              name: t.name,
-              type: t.type,
-              count: t.count ?? 0,
-              url: t.url ?? '/tag/${t.name.replaceAll(' ', '-')}/',
-            ))
+        .map(
+          (t) => Tag(
+            id: t.id,
+            name: t.name,
+            type: t.type,
+            count: t.count ?? 0,
+            url: t.url ?? '/tag/${t.name.replaceAll(' ', '-')}/',
+          ),
+        )
         .toList();
 
     final artists = response.tags
@@ -204,7 +213,8 @@ class ContentModel extends Content {
           );
 
     // Determine best title
-    final title = response.title.pretty ??
+    final title =
+        response.title.pretty ??
         response.title.english ??
         response.title.japanese ??
         'Unknown Title';
@@ -257,6 +267,7 @@ class ContentModel extends Content {
       subTitle: subTitle,
       relatedContent: relatedContent,
       chapters: chapters,
+      duration: duration,
     );
   }
 
@@ -279,10 +290,12 @@ class ContentModel extends Content {
       uploadDate: DateTime.fromMillisecondsSinceEpoch(map['upload_date']),
       sourceId: map['source_id'] ?? 'nhentai',
       favorites: map['favorites'] ?? 0,
+      duration: map['duration'] as String?,
       tags: tags,
       chapters: map['chapters'] != null
           ? (map['chapters'] as List)
-              .map((c) => Chapter(
+                .map(
+                  (c) => Chapter(
                     id: c['id'],
                     title: c['title'],
                     url: c['url'],
@@ -294,8 +307,9 @@ class ContentModel extends Content {
                     externalUrl: c['external_url'] as String?,
                     pages: c['pages'] as int?,
                     isUnavailable: c['is_unavailable'] as bool? ?? false,
-                  ))
-              .toList()
+                  ),
+                )
+                .toList()
           : null,
       cachedAt: map['cached_at'] != null
           ? DateTime.fromMillisecondsSinceEpoch(map['cached_at'])
@@ -321,39 +335,45 @@ class ContentModel extends Content {
       'upload_date': uploadDate.millisecondsSinceEpoch,
       'source_id': sourceId,
       'favorites': favorites,
+      'duration': duration,
       'tags': tags
-          .map((t) => {
-                'id': t.id,
-                'name': t.name,
-                'type': t.type,
-                'count': t.count,
-                'url': t.url,
-                'slug': t.slug,
-              })
+          .map(
+            (t) => {
+              'id': t.id,
+              'name': t.name,
+              'type': t.type,
+              'count': t.count,
+              'url': t.url,
+              'slug': t.slug,
+            },
+          )
           .toList(),
       'chapters': chapters
-          ?.map((c) => {
-                'id': c.id,
-                'title': c.title,
-                'url': c.url,
-                'upload_date': c.uploadDate?.millisecondsSinceEpoch,
-                'scan_group': c.scanGroup,
-                'language': c.language,
-                'external_url': c.externalUrl,
-                'pages': c.pages,
-                'is_unavailable': c.isUnavailable,
-              })
+          ?.map(
+            (c) => {
+              'id': c.id,
+              'title': c.title,
+              'url': c.url,
+              'upload_date': c.uploadDate?.millisecondsSinceEpoch,
+              'scan_group': c.scanGroup,
+              'language': c.language,
+              'external_url': c.externalUrl,
+              'pages': c.pages,
+              'is_unavailable': c.isUnavailable,
+            },
+          )
           .toList(),
-      'cached_at': cachedAt?.millisecondsSinceEpoch ??
+      'cached_at':
+          cachedAt?.millisecondsSinceEpoch ??
           DateTime.now().millisecondsSinceEpoch,
     };
   }
 
   // Convert to JSON map (alias for toMap for jsonEncode support)
   Map<String, dynamic> toJson() => {
-        ...toMap(),
-        if (subTitle != null) 'sub_title': subTitle,
-      };
+    ...toMap(),
+    if (subTitle != null) 'sub_title': subTitle,
+  };
 
   // Create from JSON map (includes tags parsing)
   factory ContentModel.fromJson(Map<String, dynamic> json) {
@@ -403,6 +423,7 @@ class ContentModel extends Content {
     ContentStatus? status,
     String? sourceUrl,
     int? totalChapters,
+    String? duration,
   }) {
     return ContentModel(
       id: id ?? this.id,
@@ -426,6 +447,7 @@ class ContentModel extends Content {
       cachedAt: cachedAt ?? this.cachedAt,
       chapters: chapters ?? this.chapters,
       mediaId: mediaId ?? this.mediaId,
+      duration: duration ?? this.duration,
     );
   }
 
@@ -449,6 +471,7 @@ class ContentModel extends Content {
       englishTitle: englishTitle,
       japaneseTitle: japaneseTitle,
       relatedContent: relatedContent,
+      duration: duration,
       cachedAt: DateTime.now(),
     );
   }
@@ -472,8 +495,8 @@ class ContentModel extends Content {
       if (decoded is List) {
         return decoded.cast<String>().map((s) {
           s = s.replaceAll(RegExp(r'\s+'), ' ').trim();
-          final match =
-              RegExp(r'^(.+?)(?:\s+\d+[.0-9]*[kKmM]?)?$').firstMatch(s);
+          final match = RegExp(r'^(.+?)(?:\s+\d+[.0-9]*[kKmM]?)?$')
+              .firstMatch(s);
           return match != null ? match.group(1)!.trim() : s;
         }).toList();
       }
@@ -484,8 +507,5 @@ class ContentModel extends Content {
   }
 
   @override
-  List<Object?> get props => [
-        ...super.props,
-        cachedAt,
-      ];
+  List<Object?> get props => [...super.props, cachedAt];
 }

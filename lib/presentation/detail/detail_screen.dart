@@ -193,12 +193,20 @@ class DetailScreen extends StatefulWidget {
 
   /// Tags visible in the tag block: creator types (`artist`/`author`/
   /// `uploader`) live in the info section instead, so they are excluded
-  /// here for every source.
+  /// here for every source. `studio` is excluded only when
+  /// [excludeStudio] (video detail, where the creator row renders it);
+  /// manga detail has no studio row, so studio tags stay visible there.
   @visibleForTesting
-  static List<Tag> visibleDetailTagsForTesting(List<Tag> tags) {
+  static List<Tag> visibleDetailTagsForTesting(
+    List<Tag> tags, {
+    bool excludeStudio = false,
+  }) {
     return tags.where((tag) {
       final type = tag.type.toLowerCase().trim();
       if (type == 'artist' || type == 'author' || type == 'uploader') {
+        return false;
+      }
+      if (excludeStudio && type == 'studio') {
         return false;
       }
       if (tag.type.startsWith('__mangafire_') ||
@@ -1140,7 +1148,7 @@ class _DetailScreenState extends State<DetailScreen> {
         isSavingVideo: _isSavingDirectVideo,
         onCancelVideoSave: _cancelVideoSave,
         savingProgress: _directVideoSaveProgress,
-        metadataSection: _buildMetadataSection(content),
+        creatorRows: _buildVideoCreatorRows(content),
         tagsSection: _buildTagsSection(content),
         relatedSection: _buildRelatedContentSection(
           state,
@@ -1581,6 +1589,73 @@ class _DetailScreenState extends State<DetailScreen> {
     );
   }
 
+  /// Varian B creator rows for the video detail view: author, artist,
+  /// studio, uploader — each entry tappable only when the active source
+  /// config can route that creator role (generic resolver capability
+  /// check). Unrouted entries render as non-tappable info pills, so a
+  /// missing `<type>Search` pattern never dispatches and never surfaces
+  /// an "Error browsing tag" snackbar.
+  List<VideoCreatorRowData> _buildVideoCreatorRows(Content content) {
+    final l10n = AppLocalizations.of(context)!;
+    final labels = <String, String>{
+      'author': l10n.authorLabel,
+      'artist': l10n.artistsLabel,
+      'studio': l10n.studioLabel,
+      'uploader': l10n.uploaderLabel,
+    };
+    final rawConfig = _detailCubit.getRawConfig(content.sourceId);
+    // Single pass over tags grouping creator roles (first name wins,
+    // case-insensitive); `artists` supplements artist for legacy data.
+    final byType = <String, Map<String, Tag>>{
+      for (final t in labels.keys) t: <String, Tag>{},
+    };
+    for (final tag in content.tags) {
+      if (tag.name.trim().isEmpty) continue;
+      final bucket = byType[tag.type.toLowerCase().trim()];
+      bucket?.putIfAbsent(tag.name.toLowerCase().trim(), () => tag);
+    }
+    for (final name in content.artists) {
+      if (name.trim().isEmpty) continue;
+      byType['artist']!.putIfAbsent(
+        name.toLowerCase().trim(),
+        () => Tag(id: 0, name: name, type: 'artist', count: 0),
+      );
+    }
+    final rows = <VideoCreatorRowData>[];
+    for (final type in const ['author', 'artist', 'studio', 'uploader']) {
+      final bucket = byType[type]!;
+      if (bucket.isEmpty) continue;
+      rows.add(
+        VideoCreatorRowData(
+          type: type,
+          label: labels[type]!,
+          entries: [
+            for (final tag in bucket.values)
+              VideoCreatorEntry(
+                type: type,
+                name: tag.name,
+                onTap:
+                    _tagQueryResolver.canRouteCreatorTag(
+                      sourceId: content.sourceId,
+                      tagName: tag.name,
+                      tagId: tag.id != 0 ? tag.id.toString() : null,
+                      tagType: type,
+                      tagSlug: tag.slug,
+                      contentId: content.id,
+                      rawConfig: rawConfig,
+                      resolveTagIdFromLoadedContent:
+                          _resolveTagIdFromLoadedContent,
+                    )
+                    ? () => _searchByCreator(content, tag.name, type)
+                    : null,
+              ),
+          ],
+        ),
+      );
+    }
+    return rows;
+  }
+
   List<Widget> _buildSynopsisSection(Content content) {
     final text = DetailScreen.synopsisForTesting(content);
     if (text.isEmpty) return const [];
@@ -1620,7 +1695,16 @@ class _DetailScreenState extends State<DetailScreen> {
       addTag(Tag(id: 0, name: g, type: 'group', count: 0));
     }
 
-    final visibleTags = DetailScreen.visibleDetailTagsForTesting(allTags);
+    // Studio exclusion follows the branch actually rendered on screen
+    // (loaded video state), falling back to the layout resolver.
+    final cubitState = _detailCubit.state;
+    final isVideoBranch = cubitState is DetailLoaded
+        ? cubitState.videoState.videoLayout.isVideo
+        : _detailCubit.resolveVideoLayout(content.sourceId).isVideo;
+    final visibleTags = DetailScreen.visibleDetailTagsForTesting(
+      allTags,
+      excludeStudio: isVideoBranch,
+    );
     return DetailTagSection(
       title: AppLocalizations.of(context)!.tagsLabel,
       tags: visibleTags,

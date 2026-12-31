@@ -81,3 +81,67 @@ String stripLeadingDecorativeEmoji(String value) {
   if (result.trim().isEmpty) return value;
   return result;
 }
+
+/// Formats a raw content duration for display, or returns null when the
+/// value carries no usable positive runtime.
+///
+/// Accepted shapes (all config-driven, from a mapped `duration` field):
+/// colon strings (`12:40`, `01:02:15`) and numeric seconds (`754`,
+/// `754.5`, or a JSON number). Colon parts are validated (`mm`/`ss`
+/// below 60 in the 3-part form) and re-rendered without leading-zero
+/// hours. Anything else — empty, non-numeric, non-positive, absurd
+/// (>100h) — is null so badges/chips simply do not render.
+String? formatContentDuration(Object? raw) {
+  if (raw == null) return null;
+  int totalSeconds;
+  if (raw is num) {
+    if (!raw.isFinite || raw <= 0) return null;
+    totalSeconds = raw.round();
+  } else {
+    final value = raw.toString().trim();
+    if (value.isEmpty || value.length > 32) return null;
+    if (value.contains(':')) {
+      final parts = value.split(':');
+      if (parts.length != 2 && parts.length != 3) return null;
+      final numbers = <int>[];
+      for (final part in parts) {
+        // Length cap first: int.parse on a huge digit run throws, and
+        // unchecked multiplication wraps — both must degrade to null.
+        if (part.isEmpty ||
+            part.length > 6 ||
+            !RegExp(r'^\d+$').hasMatch(part)) {
+          return null;
+        }
+        final parsed = int.tryParse(part);
+        if (parsed == null) return null;
+        numbers.add(parsed);
+      }
+      if (parts.length == 2) {
+        if (numbers[0] > 6000 || numbers[1] >= 60) return null;
+        totalSeconds = numbers[0] * 60 + numbers[1];
+      } else {
+        if (numbers[0] > 100 || numbers[1] >= 60 || numbers[2] >= 60) {
+          return null;
+        }
+        totalSeconds = numbers[0] * 3600 + numbers[1] * 60 + numbers[2];
+      }
+    } else {
+      if (!RegExp(r'^\d+(\.\d+)?$').hasMatch(value)) return null;
+      final seconds = double.tryParse(value);
+      if (seconds == null || !seconds.isFinite || seconds <= 0) return null;
+      totalSeconds = seconds.round();
+    }
+  }
+  if (totalSeconds <= 0 || totalSeconds > 360000) {
+    return null;
+  }
+  final hours = totalSeconds ~/ 3600;
+  final minutes = (totalSeconds % 3600) ~/ 60;
+  final seconds = totalSeconds % 60;
+  final ss = seconds.toString().padLeft(2, '0');
+  if (hours > 0) {
+    final mm = minutes.toString().padLeft(2, '0');
+    return '$hours:$mm:$ss';
+  }
+  return '$minutes:$ss';
+}

@@ -41,6 +41,7 @@ extension _GenericScraperBrowse on GenericScraperAdapter {
       'author:': ('authorSearch', 'authorSearchPage'),
       'artist:': ('artistSearch', 'artistSearchPage'),
       'uploader:': ('uploaderSearch', 'uploaderSearchPage'),
+      'studio:': ('studioSearch', 'studioSearchPage'),
       'publisher:': ('publisherSearch', 'publisherSearchPage'),
       'parody:': ('parodySearch', 'parodySearchPage'),
       'language:': ('languageSearch', 'languageSearchPage'),
@@ -76,6 +77,7 @@ extension _GenericScraperBrowse on GenericScraperAdapter {
       'author': 'authorSearch',
       'artist': 'artistSearch',
       'uploader': 'uploaderSearch',
+      'studio': 'studioSearch',
     };
     final typedFirstType = filter.includeTags.isEmpty
         ? ''
@@ -107,6 +109,8 @@ extension _GenericScraperBrowse on GenericScraperAdapter {
       final useUploaderPattern =
           firstType == 'uploader' &&
           urlPatternsCfg.containsKey('uploaderSearch');
+      final useStudioPattern =
+          firstType == 'studio' && urlPatternsCfg.containsKey('studioSearch');
       final baseKey = useTagPattern
           ? 'tagSearch'
           : useAuthorPattern
@@ -115,6 +119,8 @@ extension _GenericScraperBrowse on GenericScraperAdapter {
           ? 'artistSearch'
           : useUploaderPattern
           ? 'uploaderSearch'
+          : useStudioPattern
+          ? 'studioSearch'
           : urlPatternsCfg.containsKey('genreSearch')
           ? 'genreSearch'
           : 'tagSearch';

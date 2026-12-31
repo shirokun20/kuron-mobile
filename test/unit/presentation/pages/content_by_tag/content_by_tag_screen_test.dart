@@ -81,6 +81,26 @@ void main() {
       expect(split.artists.single.value, 'alice');
     });
 
+    test('studio query keeps creator type studio', () {
+      final split = ContentByTagScreen.splitTagQuery(
+        'studio:Studio A',
+        hasTagRoute: true,
+      );
+      expect(split.tags, isEmpty);
+      expect(split.artists, hasLength(1));
+      expect(split.artists.single.tagType, 'studio');
+      expect(split.artists.single.value, 'studio-a');
+    });
+
+    test('studio without tag route yields empty split', () {
+      final split = ContentByTagScreen.splitTagQuery(
+        'studio:alice',
+        hasTagRoute: false,
+      );
+      expect(split.tags, isEmpty);
+      expect(split.artists, isEmpty);
+    });
+
     test('Uploader casing slugifies when not preserving raw', () {
       final split = ContentByTagScreen.splitTagQuery(
         'Uploader:Alice Smith',
@@ -173,6 +193,73 @@ void main() {
             'urlPatterns': {'uploaderSearch': '/uploader/{tag}/'},
           },
         }),
+        isTrue,
+      );
+    });
+
+    test('scraper studioSearch counts as a tag route', () {
+      expect(
+        ContentByTagScreen.hasTagRouteForConfig({
+          'scraper': {
+            'urlPatterns': {'studioSearch': '/studio/{tag}/'},
+          },
+        }),
+        isTrue,
+      );
+      expect(
+        ContentByTagScreen.hasTagRouteForConfig({
+          'api': {
+            'endpoints': {'studioSearch': '/api/studio/{tag}'},
+          },
+        }),
+        isFalse,
+      );
+      // Typed studio query without the pattern is unsupported.
+      expect(
+        ContentByTagScreen.isTagBrowsingUnsupported(
+          sourceId: 'somevideo',
+          tagQuery: 'studio:alice',
+          hasTagRoute: true,
+          rawConfig: {
+            'scraper': {
+              'urlPatterns': {'genreSearch': '/genre/{tag}/'},
+            },
+          },
+        ),
+        isTrue,
+      );
+      expect(
+        ContentByTagScreen.isTagBrowsingUnsupported(
+          sourceId: 'somevideo',
+          tagQuery: 'studio:alice',
+          hasTagRoute: true,
+          rawConfig: {
+            'scraper': {
+              'urlPatterns': {
+                'studioSearch': {
+                  'url': '/studio/{tag}/',
+                  'list': {'container': 'div'},
+                },
+              },
+            },
+          },
+        ),
+        isFalse,
+      );
+      // URL-only pattern without a list block is browse-unusable.
+      expect(
+        ContentByTagScreen.isTagBrowsingUnsupported(
+          sourceId: 'somevideo',
+          tagQuery: 'studio:alice',
+          hasTagRoute: true,
+          rawConfig: {
+            'scraper': {
+              'urlPatterns': {
+                'studioSearch': {'url': '/studio/{tag}/'},
+              },
+            },
+          },
+        ),
         isTrue,
       );
     });
@@ -386,7 +473,12 @@ void main() {
           hasTagRoute: true,
           rawConfig: {
             'scraper': {
-              'urlPatterns': {'authorSearch': '/author/{tag}/'},
+              'urlPatterns': {
+                'authorSearch': {
+                  'url': '/author/{tag}/',
+                  'list': {'container': 'div'},
+                },
+              },
             },
           },
         ),

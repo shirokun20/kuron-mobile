@@ -21,7 +21,11 @@ class _MockDownloadBloc extends MockBloc<DownloadEvent, DownloadBlocState>
 
 class _MockSource extends Mock implements ContentSource {}
 
-Content _content({String? coverUrl, List<String> imageUrls = const []}) {
+Content _content({
+  String? coverUrl,
+  List<String> imageUrls = const [],
+  String? duration,
+}) {
   return Content(
     id: 'grid-1',
     sourceId: 'test',
@@ -36,6 +40,7 @@ Content _content({String? coverUrl, List<String> imageUrls = const []}) {
     pageCount: 12,
     imageUrls: imageUrls,
     uploadDate: DateTime(2026, 1, 1),
+    duration: duration,
   );
 }
 
@@ -116,6 +121,47 @@ void main() {
       lessThanOrEqualTo(tester.getRect(footer).top),
     );
     expect(find.textContaining('A Very Long Grid Title'), findsWidgets);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('video tube card shows formatted duration badge', (tester) async {
+    await pumpCard(
+      tester,
+      content: _content(duration: '754'),
+      videoLayout: SourceVideoLayout.tube,
+    );
+    expect(find.byKey(const Key('mainGridDuration')), findsOneWidget);
+    expect(find.text('12:34'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('non-video card never shows duration', (tester) async {
+    await pumpCard(tester, content: _content(duration: '12:40'));
+    expect(find.byKey(const Key('mainGridDuration')), findsNothing);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('video card without duration shows no badge', (tester) async {
+    await pumpCard(
+      tester,
+      content: _content(),
+      videoLayout: SourceVideoLayout.poster,
+    );
+    expect(find.byKey(const Key('mainGridDuration')), findsNothing);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('duration badge no overflow at 360dp/1.3x (tube)', (
+    tester,
+  ) async {
+    await pumpCard(
+      tester,
+      content: _content(duration: '01:02:15'),
+      videoLayout: SourceVideoLayout.tube,
+      textScale: 1.3,
+      width: 158,
+    );
+    expect(find.text('1:02:15'), findsOneWidget);
     expect(tester.takeException(), isNull);
   });
 

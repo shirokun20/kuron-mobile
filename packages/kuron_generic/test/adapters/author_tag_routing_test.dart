@@ -49,6 +49,8 @@ Map<String, dynamic> _configWith(List<String> patterns) {
     'genreSearch': '/manga-genre/{tag}/',
     'uploaderSearch': '/manga-uploader/{tag}/',
     'uploaderSearchPage': '/manga-uploader/{tag}/{page}/',
+    'studioSearch': '/manga-studio/{tag}/',
+    'studioSearchPage': '/manga-studio/{tag}/{page}/',
   };
   return {
     'source': 'tag-routing',
@@ -254,6 +256,64 @@ void main() {
         expect(result.items, hasLength(1));
       },
     );
+
+    test('studio: prefix routes to studioSearch with stripped slug', () async {
+      final dio = Dio(BaseOptions(baseUrl: _baseUrl));
+      final (adapter, dioAdapter) = _buildAdapter(dio);
+      _stub(dioAdapter, '$_baseUrl/manga-studio/studio-a/');
+
+      final result = await adapter.search(
+        const SearchFilter(query: 'studio:studio-a', page: 1),
+        _configWith(const ['studioSearch']),
+      );
+
+      expect(result.items, hasLength(1));
+    });
+
+    test('studio: without pattern does not fabricate one', () async {
+      final dio = Dio(BaseOptions(baseUrl: _baseUrl));
+      final (adapter, dioAdapter) = _buildAdapter(dio);
+
+      final result = await adapter.search(
+        const SearchFilter(query: 'studio:alice', page: 1),
+        _configWith(const []),
+      );
+
+      expect(result.items, isEmpty);
+    });
+
+    test(
+      'typed studio filter routes to studioSearch (studio-only config)',
+      () async {
+        final dio = Dio(BaseOptions(baseUrl: _baseUrl));
+        final (adapter, dioAdapter) = _buildAdapter(dio);
+        _stub(dioAdapter, '$_baseUrl/manga-studio/alice/');
+
+        final result = await adapter.search(
+          const SearchFilter(
+            query: '',
+            page: 1,
+            includeTags: [FilterItem(id: 0, name: 'alice', type: 'studio')],
+          ),
+          _configWith(const ['studioSearch']),
+        );
+
+        expect(result.items, hasLength(1));
+      },
+    );
+
+    test('page 2 uses studioSearchPage when configured', () async {
+      final dio = Dio(BaseOptions(baseUrl: _baseUrl));
+      final (adapter, dioAdapter) = _buildAdapter(dio);
+      _stub(dioAdapter, '$_baseUrl/manga-studio/alice/2/');
+
+      final result = await adapter.search(
+        const SearchFilter(query: 'studio:alice', page: 2),
+        _configWith(const ['studioSearch', 'studioSearchPage']),
+      );
+
+      expect(result.items, hasLength(1));
+    });
 
     test('prefix-free names still route as before', () async {
       final dio = Dio(BaseOptions(baseUrl: _baseUrl));

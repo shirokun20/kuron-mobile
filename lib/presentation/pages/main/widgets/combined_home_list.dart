@@ -475,6 +475,10 @@ class _CombinedHomeGridCardState extends State<CombinedHomeGridCard> {
     );
     final effectiveHeaders = _resolvedHeaders ?? widget.httpHeaders;
     final radius = BorderRadius.circular(DesignTokens.radiusXl);
+    final isVideo = widget.sourceInfo?.videoLayout?.isVideo ?? false;
+    final durationLabel = isVideo
+        ? formatContentDuration(content.duration)
+        : null;
 
     final placeholder = Container(
       color: cs.surfaceContainerHighest,
@@ -586,6 +590,15 @@ class _CombinedHomeGridCardState extends State<CombinedHomeGridCard> {
                                   foreground: Colors.white,
                                   bordered: true,
                                 ),
+                                if (durationLabel != null)
+                                  _pill(
+                                    durationLabel,
+                                    background: Colors.black.withValues(
+                                      alpha: 0.85,
+                                    ),
+                                    foreground: Colors.white,
+                                    bordered: true,
+                                  ),
                                 _pill(
                                   typeLabel,
                                   // Primary darkened toward black so

@@ -865,6 +865,45 @@ void main() {
       expect(result.tags.single.slug, 'action');
     });
 
+    test('toDetail injects studio field as studio tags (string and list)', () {
+      final single = GenericContentMapper.toDetail('x', {
+        'title': 'T',
+        'studio': 'Studio A',
+      }, sourceId: sourceId);
+      expect(single.tags.where((t) => t.type == 'studio').map((t) => t.name), [
+        'Studio A',
+      ]);
+
+      final multi = GenericContentMapper.toDetail('x', {
+        'title': 'T',
+        'studio': ['Studio A', 'Studio B'],
+      }, sourceId: sourceId);
+      expect(multi.tags.where((t) => t.type == 'studio').map((t) => t.name), [
+        'Studio A',
+        'Studio B',
+      ]);
+    });
+
+    test('duration field maps on list and detail, formatted', () {
+      final list = GenericContentMapper.toListItem({
+        'id': 'x',
+        'title': 'T',
+        'duration': '01:02:15',
+      }, sourceId: sourceId);
+      expect(list.duration, '1:02:15');
+
+      final detail = GenericContentMapper.toDetail('x', {
+        'title': 'T',
+        'duration': 754,
+      }, sourceId: sourceId);
+      expect(detail.duration, '12:34');
+
+      final absent = GenericContentMapper.toDetail('x', {
+        'title': 'T',
+      }, sourceId: sourceId);
+      expect(absent.duration, isNull);
+    });
+
     test('toDetail keeps the three taxonomies distinct', () {
       final result = GenericContentMapper.toDetail('x', {
         'title': 'T',

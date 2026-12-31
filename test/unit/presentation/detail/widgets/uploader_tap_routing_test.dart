@@ -29,6 +29,7 @@ import 'package:nhasixapp/presentation/cubits/settings/settings_cubit.dart';
 import 'package:nhasixapp/presentation/cubits/source/source_cubit.dart';
 import 'package:nhasixapp/presentation/cubits/source/source_state.dart';
 import 'package:nhasixapp/presentation/detail/detail_screen.dart';
+import 'package:nhasixapp/presentation/detail/widgets/video_detail_view.dart';
 import 'package:nhasixapp/presentation/detail/state/detail_cubit.dart';
 import 'package:nhasixapp/presentation/downloads/state/download_bloc.dart';
 import 'package:nhasixapp/presentation/cubits/network/network_cubit.dart';
@@ -77,7 +78,10 @@ Map<String, dynamic> _uploaderConfig() => {
   'scraper': {
     'urlPatterns': {
       'home': {'url': '/'},
-      'uploaderSearch': {'url': '/uploader/{tag}/'},
+      'uploaderSearch': {
+        'url': '/uploader/{tag}/',
+        'list': {'container': 'div'},
+      },
     },
   },
 };
@@ -99,6 +103,7 @@ void main() {
     registerFallbackValue(
       const core.Chapter(id: 'fb', title: 'fb', url: '/fb'),
     );
+    registerFallbackValue(const <String>[]);
     registerFallbackValue(
       Content(
         id: 'fb',
@@ -240,12 +245,17 @@ void main() {
           isFavorited: false,
           lastUpdated: DateTime(2026, 1, 2),
           relatedContent: const [],
+          videoState: const DetailVideoState(
+            videoLayout: SourceVideoLayout.poster,
+          ),
         ),
       );
       when(
         () => mockDetailCubit.loadContentDetail(
           any(),
           sourceId: any(named: 'sourceId'),
+          requestedLanguages: any(named: 'requestedLanguages'),
+          preloadedContent: any(named: 'preloadedContent'),
         ),
       ).thenAnswer((_) async {});
       when(
@@ -256,8 +266,10 @@ void main() {
       ).thenReturn(null);
       when(() => mockDetailCubit.isFeatureEnabled(any(), any()))
           .thenReturn(false);
+      // Video branch (poster): the tap must travel through the real
+      // Varian B creator pill, not the manga metadata row.
       when(() => mockDetailCubit.resolveVideoLayout(any()))
-          .thenReturn(SourceVideoLayout.none);
+          .thenReturn(SourceVideoLayout.poster);
       when(() => mockDetailCubit.getRawConfig(any()))
           .thenReturn(_uploaderConfig());
       when(() => mockDetailCubit.resolveDisplayLanguage(any()))
@@ -320,7 +332,13 @@ void main() {
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 100));
 
+      // Real Varian B branch: video view + creator pill (not manga row).
+      expect(find.byType(VideoDetailView), findsOneWidget);
       expect(find.text('上传者'), findsOneWidget);
+      expect(
+        find.byKey(const ValueKey('video-creator-uploader-上传者')),
+        findsOneWidget,
+      );
       await tester.tap(find.text('上传者'));
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 500));

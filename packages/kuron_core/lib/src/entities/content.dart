@@ -37,6 +37,7 @@ class Content extends Equatable {
     this.status = ContentStatus.unknown,
     this.sourceUrl,
     this.totalChapters,
+    this.duration,
   });
 
   // Content ID (format varies by source)
@@ -116,6 +117,12 @@ class Content extends Equatable {
   // Total number of chapters (for chapter-based sources)
   final int? totalChapters;
 
+  // Video runtime, display-ready (e.g. `12:40`, `1:02:15`) when the
+  // source config maps a `duration` field; null for non-video content.
+  // UI code runs [formatContentDuration] on it anyway so raw cached
+  // values (colon strings, numeric seconds) still render cleanly.
+  final String? duration;
+
   @override
   List<Object?> get props => [
     id,
@@ -143,6 +150,7 @@ class Content extends Equatable {
     status,
     sourceUrl,
     totalChapters,
+    duration,
   ];
 
   Content copyWith({
@@ -171,6 +179,7 @@ class Content extends Equatable {
     ContentStatus? status,
     String? sourceUrl,
     int? totalChapters,
+    String? duration,
   }) {
     return Content(
       id: id ?? this.id,
@@ -198,6 +207,7 @@ class Content extends Equatable {
       status: status ?? this.status,
       sourceUrl: sourceUrl ?? this.sourceUrl,
       totalChapters: totalChapters ?? this.totalChapters,
+      duration: duration ?? this.duration,
     );
   }
 

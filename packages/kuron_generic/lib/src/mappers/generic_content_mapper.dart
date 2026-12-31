@@ -69,6 +69,7 @@ class GenericContentMapper {
       status: _status(fields),
       totalChapters: _intOrNull(fields, 'pageCount'),
       mediaId: _nullableString(fields['mediaId']),
+      duration: formatContentDuration(fields['duration']),
     );
   }
 
@@ -144,6 +145,22 @@ class GenericContentMapper {
       }
     }
 
+    // Studio → type: "studio" (detail field `studio`, string or list).
+    // Generic role like uploader/author: config decides presence.
+    final knownStudios = {
+      for (final t in resolvedTags)
+        if (t.type == 'studio') t.name.toLowerCase(),
+    };
+    final newStudios = <Tag>[];
+    for (final sn in _strListAny(fields, const ['studio'])) {
+      final key = sn.toLowerCase();
+      if (key.isEmpty || !knownStudios.add(key)) continue;
+      newStudios.add(Tag(id: 0, name: sn, type: 'studio', count: 0));
+    }
+    if (newStudios.isNotEmpty) {
+      resolvedTags = [...resolvedTags, ...newStudios];
+    }
+
     // Publisher → type: "publisher"
     final publisherName = _str(fields, 'publisher').trim();
     if (publisherName.isNotEmpty) {
@@ -209,6 +226,7 @@ class GenericContentMapper {
       subTitle: _extractDescription(fields),
       status: _status(fields),
       totalChapters: rawPageCount > 0 ? rawPageCount : null,
+      duration: formatContentDuration(fields['duration']),
     );
   }
 

@@ -154,6 +154,24 @@ void main() {
       expect(visible.map((t) => t.name), ['sole female', 'japanese']);
     });
 
+    test('studio tags stay visible by default, dropped for video', () {
+      const tags = [
+        Tag(id: 1, name: 'Studio A', type: 'studio', count: 1),
+        Tag(id: 2, name: 'action', type: 'tag', count: 1),
+      ];
+      expect(
+        DetailScreen.visibleDetailTagsForTesting(tags).map((t) => t.name),
+        ['Studio A', 'action'],
+      );
+      expect(
+        DetailScreen.visibleDetailTagsForTesting(
+          tags,
+          excludeStudio: true,
+        ).map((t) => t.name),
+        ['action'],
+      );
+    });
+
     test('visible tags drop uploader (incl. casing variant)', () {
       final visible = DetailScreen.visibleDetailTagsForTesting([
         const Tag(id: 1, name: 'alice', type: 'uploader', count: 1),
@@ -539,10 +557,10 @@ void main() {
         await tester.pump();
 
         expect(find.byType(VideoDetailView), findsOneWidget);
-        expect(find.byType(DetailMetadataSection), findsOneWidget);
-        // Metadata Groups row + preserved tag-section group chip (dedupe
-        // scope is the metadata chips row only, not the tag section).
-        expect(find.text('Studio X'), findsNWidgets(2));
+        // Varian B: video detail has no manga metadata card; the group
+        // name survives only as the preserved tag-section group chip.
+        expect(find.byType(DetailMetadataSection), findsNothing);
+        expect(find.text('Studio X'), findsOneWidget);
         expect(find.byType(DetailContentView), findsNothing);
         expect(find.text('Resume Episode 1 · 2:05'), findsOneWidget);
         expect(find.text('720p MP4'), findsOneWidget);

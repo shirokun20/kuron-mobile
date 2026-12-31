@@ -158,8 +158,31 @@ class _MainGridCardState extends State<MainGridCard> {
       color: Colors.white.withValues(alpha: 0.7),
     );
     final metaIcon = Colors.white.withValues(alpha: 0.7);
+    final durationLabel = isVideo
+        ? formatContentDuration(content.duration)
+        : null;
+    Widget durationSegment() => Row(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        Icon(Icons.schedule, size: DesignTokens.spaceMd, color: metaIcon),
+        const SizedBox(width: DesignTokens.spaceXs),
+        Flexible(
+          child: Text(
+            durationLabel!,
+            key: const Key('mainGridDuration'),
+            style: metaStyle,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+          ),
+        ),
+      ],
+    );
     Widget metaRow() => Row(
       children: [
+        if (durationLabel != null) ...[
+          durationSegment(),
+          const SizedBox(width: DesignTokens.spaceSm),
+        ],
         if (!isVideo && content.pageCount > 1) ...[
           Icon(Icons.menu_book, size: DesignTokens.spaceMd, color: metaIcon),
           const SizedBox(width: DesignTokens.spaceXs),
@@ -223,7 +246,9 @@ class _MainGridCardState extends State<MainGridCard> {
                         maxLines: 2,
                         overflow: TextOverflow.ellipsis,
                       ),
-                      if (content.language.isNotEmpty || showTime) ...[
+                      if (content.language.isNotEmpty ||
+                          showTime ||
+                          durationLabel != null) ...[
                         const SizedBox(height: DesignTokens.spaceXs),
                         Row(
                           children: [
@@ -234,6 +259,10 @@ class _MainGridCardState extends State<MainGridCard> {
                                   service: _languageService,
                                 ),
                               ),
+                            if (durationLabel != null) ...[
+                              const SizedBox(width: DesignTokens.spaceSm),
+                              Flexible(child: durationSegment()),
+                            ],
                             if (showTime) ...[
                               const SizedBox(width: DesignTokens.spaceSm),
                               Icon(

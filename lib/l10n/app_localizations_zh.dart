@@ -5409,6 +5409,14 @@ class AppLocalizationsZh extends AppLocalizations {
   String get uploaderLabel => '上传者';
 
   @override
+  String get studioLabel => '工作室';
+
+  @override
+  String episodesCount(int count) {
+    return '$count 集';
+  }
+
+  @override
   String get artistFilterLabel => '画师';
 
   @override

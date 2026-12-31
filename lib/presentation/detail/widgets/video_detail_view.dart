@@ -11,6 +11,31 @@ import 'package:nhasixapp/presentation/reader/reader_video_chapter.dart';
 import 'package:nhasixapp/presentation/widgets/kuro_mascot.dart';
 import 'package:nhasixapp/presentation/widgets/progressive_image_widget.dart';
 
+/// One creator name inside a [VideoCreatorRowData]. A null [onTap] means
+/// the active source config has no route for this creator role: the UI
+/// renders a muted dashed info pill that never dispatches a tap.
+class VideoCreatorEntry {
+  const VideoCreatorEntry({required this.type, required this.name, this.onTap});
+
+  final String type;
+  final String name;
+  final VoidCallback? onTap;
+}
+
+/// A labeled creator role row (author / artist / studio / uploader) in
+/// the Varian B hairline block under the primary action bar.
+class VideoCreatorRowData {
+  const VideoCreatorRowData({
+    required this.type,
+    required this.label,
+    required this.entries,
+  });
+
+  final String type;
+  final String label;
+  final List<VideoCreatorEntry> entries;
+}
+
 /// Video-focused detail presentation for streaming sources (`poster` / `tube`).
 ///
 /// Reuses the `'content-cover-$contentId'` Hero tag so transitions from Home,
@@ -32,7 +57,7 @@ class VideoDetailView extends StatelessWidget {
     required this.onToggleEpisodeSort,
     required this.onSelectServerIndex,
     required this.canDownload,
-    required this.metadataSection,
+    this.creatorRows = const <VideoCreatorRowData>[],
     this.imageHeaders,
     this.blurOverlay,
     this.blacklistBanner,
@@ -66,7 +91,12 @@ class VideoDetailView extends StatelessWidget {
   final VoidCallback onToggleEpisodeSort;
   final ValueChanged<int> onSelectServerIndex;
   final bool canDownload;
-  final Widget metadataSection;
+
+  /// Hairline creator rows (Varian B) rendered under the primary action
+  /// bar. Empty renders nothing. Each entry's `onTap` is null when the
+  /// active source config cannot route that creator role, which the
+  /// row renders as a non-tappable dashed info pill.
+  final List<VideoCreatorRowData> creatorRows;
   final bool isChaptersLoading;
   final String? chaptersError;
   final VoidCallback? onRetryChapters;
@@ -153,26 +183,15 @@ class VideoDetailView extends StatelessWidget {
                     sliver: SliverList(
                       delegate: SliverChildListDelegate([
                         DetailTitleSection(content: content),
-                        const SizedBox(height: DesignTokens.spaceMd),
-                        if (blacklistBanner != null) ...[
-                          blacklistBanner!,
-                          const SizedBox(height: DesignTokens.spaceMd),
-                        ],
-                        metadataSection,
-                        if (_hasVideoMetadataChips(
-                          content: content,
-                          watchEpisodes: videoState.watchEpisodes,
-                          selectedEpisodeId: videoState.selectedEpisodeId,
-                        ))
-                          const SizedBox(height: DesignTokens.spaceMd),
+                        const SizedBox(height: DesignTokens.spaceSm),
                         _VideoMetadataChips(
                           content: content,
                           watchEpisodes: videoState.watchEpisodes,
                           selectedEpisodeId: videoState.selectedEpisodeId,
                         ),
-                        if ((content.subTitle ?? '').trim().isNotEmpty) ...[
-                          const SizedBox(height: DesignTokens.spaceLg),
-                          DetailSynopsisSection(text: content.subTitle!.trim()),
+                        if (blacklistBanner != null) ...[
+                          const SizedBox(height: DesignTokens.spaceMd),
+                          blacklistBanner!,
                         ],
                         const SizedBox(height: DesignTokens.spaceLg),
                         if (cta?.missingHistoryEpisode == true) ...[
@@ -215,6 +234,14 @@ class VideoDetailView extends StatelessWidget {
                             selectedIndex: videoState.selectedServerIndex,
                             onSelected: onSelectServerIndex,
                           ),
+                        ],
+                        if (creatorRows.isNotEmpty) ...[
+                          const SizedBox(height: DesignTokens.spaceLg),
+                          _CreatorRowsBlock(rows: creatorRows),
+                        ],
+                        if ((content.subTitle ?? '').trim().isNotEmpty) ...[
+                          const SizedBox(height: DesignTokens.spaceLg),
+                          DetailSynopsisSection(text: content.subTitle!.trim()),
                         ],
                         if (displayedEpisodes.isNotEmpty) ...[
                           const SizedBox(height: DesignTokens.spaceXl),
@@ -406,7 +433,7 @@ class _VideoHeroAppBar extends StatelessWidget {
   Widget build(BuildContext context) {
     final colorScheme = Theme.of(context).colorScheme;
     return SliverAppBar(
-      expandedHeight: 280,
+      expandedHeight: 196,
       pinned: true,
       backgroundColor: colorScheme.surface,
       leading: IconButton(
@@ -508,21 +535,54 @@ class _VideoMetadataChips extends StatelessWidget {
       );
     }
 
+    final l10n = AppLocalizations.of(context)!;
+    final source = content.sourceId.trim();
+    if (source.isNotEmpty) {
+      chips.add(buildChip(Icons.dns_rounded, source));
+    }
+
     final status = content.status.name.trim();
     if (status.isNotEmpty && status.toLowerCase() != 'unknown') {
       chips.add(buildChip(Icons.info_outline_rounded, status));
     }
 
-    // Groups + Uploaded render in the metadata section above; chips keep
-    // only status + duration (not part of that section).
-
+    // Duration: config-mapped content runtime first, then the selected
+    // episode's watch-progress snapshot.
     final durationMs = _resolveChipDurationMs(
       watchEpisodes: watchEpisodes,
       selectedEpisodeId: selectedEpisodeId,
     );
-    if (durationMs != null && durationMs > 0) {
+    final durationLabel =
+        formatContentDuration(content.duration) ??
+        (durationMs != null && durationMs > 0
+            ? formatWatchDuration(durationMs)
+            : null);
+    if (durationLabel != null) {
+      chips.add(buildChip(Icons.schedule_rounded, durationLabel));
+    }
+
+    // Upload date (yyyy-MM-dd), mirroring the manga metadata guard:
+    // epoch placeholders and far-future dates are unknown, not shown.
+    final upload = content.uploadDate;
+    final now = DateTime.now();
+    if (upload.year > 1971 &&
+        !upload.isAfter(now.add(const Duration(days: 1)))) {
+      final mm = upload.month.toString().padLeft(2, '0');
+      final dd = upload.day.toString().padLeft(2, '0');
       chips.add(
-        buildChip(Icons.schedule_rounded, formatWatchDuration(durationMs)),
+        buildChip(Icons.calendar_today_rounded, '${upload.year}-$mm-$dd'),
+      );
+    }
+
+    final episodeCount = (content.chapters?.length ?? 0) > 0
+        ? content.chapters!.length
+        : (content.totalChapters ?? 0);
+    if (episodeCount > 0) {
+      chips.add(
+        buildChip(
+          Icons.play_circle_outline_rounded,
+          l10n.episodesCount(episodeCount),
+        ),
       );
     }
 
@@ -554,20 +614,185 @@ int? _resolveChipDurationMs({
   return null;
 }
 
-/// Whether [_VideoMetadataChips] renders anything (status chip or duration
-/// chip) — the parent only reserves spacing above it when it does.
-bool _hasVideoMetadataChips({
-  required Content content,
-  required List<WatchProgress> watchEpisodes,
-  required String? selectedEpisodeId,
-}) {
-  final status = content.status.name.trim();
-  if (status.isNotEmpty && status.toLowerCase() != 'unknown') return true;
-  return _resolveChipDurationMs(
-        watchEpisodes: watchEpisodes,
-        selectedEpisodeId: selectedEpisodeId,
-      ) !=
-      null;
+/// Hairline creator block (Varian B): one row per creator role with a
+/// muted dashed top/bottom frame and hairline row separators. Routed
+/// entries are tappable pills with a trailing chevron; unrouted entries
+/// (`onTap == null`) are dashed muted info pills with no tap surface.
+class _CreatorRowsBlock extends StatelessWidget {
+  const _CreatorRowsBlock({required this.rows});
+
+  final List<VideoCreatorRowData> rows;
+
+  @override
+  Widget build(BuildContext context) {
+    final colorScheme = Theme.of(context).colorScheme;
+    if (rows.isEmpty) return const SizedBox.shrink();
+    return Container(
+      decoration: BoxDecoration(
+        border: Border(
+          top: BorderSide(color: colorScheme.outlineVariant),
+          bottom: BorderSide(color: colorScheme.outlineVariant),
+        ),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          for (var i = 0; i < rows.length; i++) ...[
+            if (i > 0)
+              Divider(
+                height: 1,
+                thickness: 1,
+                color: colorScheme.outlineVariant.withValues(alpha: 0.5),
+              ),
+            Padding(
+              padding: const EdgeInsets.symmetric(
+                horizontal: DesignTokens.spaceXs,
+                vertical: DesignTokens.spaceSm,
+              ),
+              child: Row(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  SizedBox(
+                    width: 76,
+                    child: Padding(
+                      padding: const EdgeInsets.only(top: DesignTokens.spaceXs),
+                      child: Text(
+                        rows[i].label,
+                        style: TextStyleConst.labelSmall.copyWith(
+                          color: colorScheme.onSurfaceVariant,
+                        ),
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                      ),
+                    ),
+                  ),
+                  const SizedBox(width: DesignTokens.spaceSm),
+                  Expanded(
+                    child: Wrap(
+                      alignment: WrapAlignment.end,
+                      spacing: DesignTokens.spaceSm,
+                      runSpacing: DesignTokens.spaceSm,
+                      children: [
+                        for (final entry in rows[i].entries)
+                          _CreatorPill(entry: entry),
+                      ],
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ],
+        ],
+      ),
+    );
+  }
+}
+
+class _CreatorPill extends StatelessWidget {
+  const _CreatorPill({required this.entry});
+
+  final VideoCreatorEntry entry;
+
+  @override
+  Widget build(BuildContext context) {
+    final colorScheme = Theme.of(context).colorScheme;
+    final key = ValueKey('video-creator-${entry.type}-${entry.name}');
+    final label = Row(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        Flexible(
+          child: Text(
+            entry.name,
+            style: TextStyleConst.labelSmall.copyWith(
+              color: entry.onTap != null
+                  ? colorScheme.onSurface
+                  : colorScheme.onSurfaceVariant.withValues(alpha: 0.7),
+            ),
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+          ),
+        ),
+        if (entry.onTap != null) ...[
+          const SizedBox(width: DesignTokens.spaceXs),
+          Icon(
+            Icons.chevron_right_rounded,
+            size: 14,
+            color: colorScheme.onSurfaceVariant,
+          ),
+        ],
+      ],
+    );
+    final padding = const EdgeInsets.symmetric(
+      horizontal: DesignTokens.spaceMd,
+      vertical: DesignTokens.spaceXs + 2,
+    );
+    if (entry.onTap != null) {
+      return Material(
+        key: key,
+        color: Colors.transparent,
+        child: InkWell(
+          onTap: entry.onTap,
+          borderRadius: BorderRadius.circular(DesignTokens.radiusFull),
+          child: Container(
+            padding: padding,
+            decoration: BoxDecoration(
+              color: colorScheme.surfaceContainer,
+              borderRadius: BorderRadius.circular(DesignTokens.radiusFull),
+              border: Border.all(color: colorScheme.outlineVariant),
+            ),
+            child: label,
+          ),
+        ),
+      );
+    }
+    return CustomPaint(
+      key: key,
+      foregroundPainter: _DashedRoundedBorderPainter(
+        color: colorScheme.outline.withValues(alpha: 0.55),
+      ),
+      child: Container(padding: padding, child: label),
+    );
+  }
+}
+
+/// Dashed rounded-rect stroke for non-tappable creator pills. The dash
+/// walk is bounded by the path length (6px dash + 4px gap steps).
+class _DashedRoundedBorderPainter extends CustomPainter {
+  _DashedRoundedBorderPainter({required this.color});
+
+  final Color color;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    if (size.isEmpty) return;
+    final rect = Offset.zero & size;
+    final path = Path()
+      ..addRRect(
+        RRect.fromRectAndRadius(
+          rect.inflate(0.5),
+          Radius.circular(size.height / 2),
+        ),
+      );
+    final paint = Paint()
+      ..color = color
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = 1;
+    for (final metric in path.computeMetrics()) {
+      var distance = 0.0;
+      while (distance < metric.length) {
+        final segmentLength = (metric.length - distance).clamp(0.0, 6.0);
+        canvas.drawPath(
+          metric.extractPath(distance, distance + segmentLength),
+          paint,
+        );
+        distance += 10;
+      }
+    }
+  }
+
+  @override
+  bool shouldRepaint(_DashedRoundedBorderPainter oldDelegate) =>
+      oldDelegate.color != color;
 }
 
 class _MissingHistoryNotice extends StatelessWidget {

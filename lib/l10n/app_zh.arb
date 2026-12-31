@@ -3744,6 +3744,15 @@
   "orderBy": "排序",
   "authorLabel": "作者",
   "uploaderLabel": "上传者",
+  "studioLabel": "工作室",
+  "episodesCount": "{count} 集",
+  "@episodesCount": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
   "artistFilterLabel": "画师",
   "artists": "画师",
   "characters": "角色",

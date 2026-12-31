@@ -9405,6 +9405,18 @@ abstract class AppLocalizations {
   /// **'Uploader'**
   String get uploaderLabel;
 
+  /// No description provided for @studioLabel.
+  ///
+  /// In en, this message translates to:
+  /// **'Studio'**
+  String get studioLabel;
+
+  /// No description provided for @episodesCount.
+  ///
+  /// In en, this message translates to:
+  /// **'{count} Episodes'**
+  String episodesCount(int count);
+
   /// No description provided for @artistFilterLabel.
   ///
   /// In en, this message translates to:

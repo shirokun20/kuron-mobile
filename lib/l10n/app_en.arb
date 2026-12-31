@@ -4217,6 +4217,15 @@
   "orderBy": "Order by",
   "authorLabel": "Author",
   "uploaderLabel": "Uploader",
+  "studioLabel": "Studio",
+  "episodesCount": "{count} Episodes",
+  "@episodesCount": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
   "artistFilterLabel": "Artist",
   "artists": "Artists",
   "characters": "Characters",

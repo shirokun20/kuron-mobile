@@ -5552,6 +5552,14 @@ class AppLocalizationsEn extends AppLocalizations {
   String get uploaderLabel => 'Uploader';
 
   @override
+  String get studioLabel => 'Studio';
+
+  @override
+  String episodesCount(int count) {
+    return '$count Episodes';
+  }
+
+  @override
   String get artistFilterLabel => 'Artist';
 
   @override

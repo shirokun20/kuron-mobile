@@ -57,9 +57,10 @@ class ContentByTagScreen extends StatefulWidget {
 
   /// Split an incoming tag query into typed filter items.
   ///
-  /// `author:name` / `artist:name` / `uploader:name` keep their creator
-  /// type (routed to authorSearch / artistSearch / uploaderSearch —
-  /// scraper routes only); plain names become untyped tags.
+  /// `author:name` / `artist:name` / `uploader:name` / `studio:name`
+  /// keep their creator type (routed to authorSearch / artistSearch /
+  /// uploaderSearch / studioSearch — scraper routes only); plain names
+  /// become untyped tags.
   /// `hasTagRoute` mirrors the engine: at least one taxonomy pattern must
   /// exist or everything stays a text query.
   @visibleForTesting
@@ -74,7 +75,7 @@ class ContentByTagScreen extends StatefulWidget {
       return (tags: const [], artists: const []);
     }
     final creatorMatch = RegExp(
-      r'^(author|artist|uploader):(.*)$',
+      r'^(author|artist|uploader|studio):(.*)$',
       caseSensitive: false,
     ).firstMatch(trimmed);
     if (creatorMatch != null && creatorMatch.group(2)!.trim().isNotEmpty) {
@@ -150,6 +151,9 @@ class ContentByTagScreen extends StatefulWidget {
     } else if (lower.startsWith('uploader:') &&
         lower.substring(9).trim().isNotEmpty) {
       creatorPattern = 'uploaderSearch';
+    } else if (lower.startsWith('studio:') &&
+        lower.substring(7).trim().isNotEmpty) {
+      creatorPattern = 'studioSearch';
     }
     if (creatorPattern != null) {
       // Missing config = no demonstrable creator route. Never let the
@@ -162,16 +166,11 @@ class ContentByTagScreen extends StatefulWidget {
       final restPrimary =
           apiCfg?['enabled'] == true && !urlPatterns.containsKey('home');
       if (restPrimary) return true;
-      // Malformed creator pattern (non-string/non-map entry, or a
-      // non-string tagTransform) counts as absent: honest unsupported
-      // state instead of a dispatch that throws or mis-slugifies.
-      final entry = urlPatterns[creatorPattern];
-      final usable =
-          entry is String ||
-          (entry is Map &&
-              (entry['tagTransform'] == null ||
-                  entry['tagTransform'] is String));
-      return !usable;
+      // Malformed or browse-unusable creator pattern (empty URL, no
+      // list block reachable — the adapter rejects both) counts as
+      // absent: honest unsupported state instead of a dispatch that
+      // throws, mis-slugifies, or silently returns nothing.
+      return !_isUsableBrowsePattern(urlPatterns, creatorPattern);
     }
     if (hasTagRoute) {
       return false;
@@ -181,6 +180,44 @@ class ContentByTagScreen extends StatefulWidget {
       return false;
     }
     return true;
+  }
+
+  /// Whether [urlPatterns] holds a browse-usable pattern for [key]:
+  /// non-empty URL template plus a list block reachable directly or
+  /// through the bounded `inherits` walk (mirrors the scraper browse
+  /// adapter's empty-URL / missing-list rejection).
+  static bool _isUsableBrowsePattern(
+    Map<String, dynamic> urlPatterns,
+    String key,
+  ) {
+    final entry = urlPatterns[key];
+    if (entry is! Map) return false;
+    final url = entry['url'];
+    if (url is! String || url.trim().isEmpty) return false;
+    final transform = entry['tagTransform'];
+    if (transform != null && transform is! String) return false;
+    if (_listBlockUsable(entry['list'])) return true;
+    final seen = <String>{key};
+    Object? parent = entry['inherits'];
+    var depth = 0;
+    while (parent is String && depth < 16 && seen.add(parent)) {
+      final ancestor = urlPatterns[parent];
+      if (ancestor is Map && _listBlockUsable(ancestor['list'])) return true;
+      parent = ancestor is Map ? ancestor['inherits'] : null;
+      depth++;
+    }
+    return false;
+  }
+
+  /// A list block only yields items with a DOM container selector or a
+  /// script-JSON extraction config (the adapter's two list paths);
+  /// an empty/marker list map parses nothing.
+  static bool _listBlockUsable(Object? list) {
+    if (list is! Map) return false;
+    final container = list['container'];
+    if (container is String && container.trim().isNotEmpty) return true;
+    final scriptJson = list['scriptJson'];
+    return scriptJson is Map && scriptJson.isNotEmpty;
   }
 
   /// URL patterns of [rawConfig] with exotic shapes degraded to empty
@@ -201,8 +238,9 @@ class ContentByTagScreen extends StatefulWidget {
   /// Scraper `urlPatterns` routes count, and so do REST `api.endpoints`
   /// taxonomy routes — hybrid sources (animeidhentai, hentai.tv) expose
   /// tag search through `api.endpoints` even when the scraper block has no
-  /// taxonomy route. Uploader is scraper-only: an api `uploaderSearch`
-  /// endpoint does not count (the REST adapter has no uploader routing).
+  /// taxonomy route. Uploader/studio are scraper-only: an api
+  /// `uploaderSearch`/`studioSearch` endpoint does not count (the REST
+  /// adapter has no creator routing for them).
   @visibleForTesting
   static bool hasTagRouteForConfig(Map<String, dynamic>? rawConfig) {
     final urlPatterns =
@@ -221,6 +259,7 @@ class ContentByTagScreen extends StatefulWidget {
         urlPatterns.containsKey('authorSearch') ||
         urlPatterns.containsKey('artistSearch') ||
         urlPatterns.containsKey('uploaderSearch') ||
+        urlPatterns.containsKey('studioSearch') ||
         urlPatterns.containsKey('tag') ||
         apiEndpoints.containsKey('tagSearch') ||
         apiEndpoints.containsKey('genreSearch') ||
@@ -239,6 +278,8 @@ class ContentByTagScreen extends StatefulWidget {
       patternKey = 'artistSearch';
     } else if (trimmed.startsWith('uploader:')) {
       patternKey = 'uploaderSearch';
+    } else if (trimmed.startsWith('studio:')) {
+      patternKey = 'studioSearch';
     } else if (trimmed.startsWith('genre:')) {
       patternKey = 'genreSearch';
     } else if (trimmed.startsWith('tag:')) {
