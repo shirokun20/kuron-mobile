@@ -1,5 +1,6 @@
 import 'package:kuron_core/kuron_core.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:nhasixapp/core/constants/colors_const.dart';
 import 'package:nhasixapp/core/constants/design_tokens.dart';
 import 'package:nhasixapp/core/constants/text_style_const.dart';
 import 'package:nhasixapp/core/utils/app_animations.dart';
@@ -22,8 +23,8 @@ class VideoCreatorEntry {
   final VoidCallback? onTap;
 }
 
-/// A labeled creator role row (author / artist / studio / uploader) in
-/// the Varian B hairline block under the primary action bar.
+/// A labeled creator role group (author / artist / studio / uploader)
+/// rendered as inline pills (Varian A) above the primary action bar.
 class VideoCreatorRowData {
   const VideoCreatorRowData({
     required this.type,
@@ -92,10 +93,10 @@ class VideoDetailView extends StatelessWidget {
   final ValueChanged<int> onSelectServerIndex;
   final bool canDownload;
 
-  /// Hairline creator rows (Varian B) rendered under the primary action
-  /// bar. Empty renders nothing. Each entry's `onTap` is null when the
-  /// active source config cannot route that creator role, which the
-  /// row renders as a non-tappable dashed info pill.
+  /// Inline creator pills (Varian A) rendered above the primary action
+  /// bar, directly under the meta chips. Empty renders nothing. Each
+  /// entry's `onTap` is null when the active source config cannot route
+  /// that creator role, which renders as a non-tappable dashed pill.
   final List<VideoCreatorRowData> creatorRows;
   final bool isChaptersLoading;
   final String? chaptersError;
@@ -189,6 +190,10 @@ class VideoDetailView extends StatelessWidget {
                           watchEpisodes: videoState.watchEpisodes,
                           selectedEpisodeId: videoState.selectedEpisodeId,
                         ),
+                        if (creatorRows.isNotEmpty) ...[
+                          const SizedBox(height: DesignTokens.spaceMd),
+                          _CreatorPillsBlock(rows: creatorRows),
+                        ],
                         if (blacklistBanner != null) ...[
                           const SizedBox(height: DesignTokens.spaceMd),
                           blacklistBanner!,
@@ -234,10 +239,6 @@ class VideoDetailView extends StatelessWidget {
                             selectedIndex: videoState.selectedServerIndex,
                             onSelected: onSelectServerIndex,
                           ),
-                        ],
-                        if (creatorRows.isNotEmpty) ...[
-                          const SizedBox(height: DesignTokens.spaceLg),
-                          _CreatorRowsBlock(rows: creatorRows),
                         ],
                         if ((content.subTitle ?? '').trim().isNotEmpty) ...[
                           const SizedBox(height: DesignTokens.spaceLg),
@@ -614,105 +615,141 @@ int? _resolveChipDurationMs({
   return null;
 }
 
-/// Hairline creator block (Varian B): one row per creator role with a
-/// muted dashed top/bottom frame and hairline row separators. Routed
-/// entries are tappable pills with a trailing chevron; unrouted entries
-/// (`onTap == null`) are dashed muted info pills with no tap surface.
-class _CreatorRowsBlock extends StatelessWidget {
-  const _CreatorRowsBlock({required this.rows});
+/// Inline creator pills (Varian A): one pill per creator entry in a
+/// compact [Wrap] directly under the meta chips. Each pill carries a
+/// role micro-label plus the creator name; routed entries are tappable
+/// with a trailing chevron, unrouted entries (`onTap == null`) are
+/// dashed muted pills with no tap surface.
+class _CreatorPillsBlock extends StatelessWidget {
+  const _CreatorPillsBlock({required this.rows});
 
   final List<VideoCreatorRowData> rows;
 
   @override
   Widget build(BuildContext context) {
-    final colorScheme = Theme.of(context).colorScheme;
     if (rows.isEmpty) return const SizedBox.shrink();
-    return Container(
-      decoration: BoxDecoration(
-        border: Border(
-          top: BorderSide(color: colorScheme.outlineVariant),
-          bottom: BorderSide(color: colorScheme.outlineVariant),
-        ),
-      ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          for (var i = 0; i < rows.length; i++) ...[
-            if (i > 0)
-              Divider(
-                height: 1,
-                thickness: 1,
-                color: colorScheme.outlineVariant.withValues(alpha: 0.5),
-              ),
-            Padding(
-              padding: const EdgeInsets.symmetric(
-                horizontal: DesignTokens.spaceXs,
-                vertical: DesignTokens.spaceSm,
-              ),
-              child: Row(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  SizedBox(
-                    width: 76,
-                    child: Padding(
-                      padding: const EdgeInsets.only(top: DesignTokens.spaceXs),
-                      child: Text(
-                        rows[i].label,
-                        style: TextStyleConst.labelSmall.copyWith(
-                          color: colorScheme.onSurfaceVariant,
-                        ),
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                      ),
-                    ),
-                  ),
-                  const SizedBox(width: DesignTokens.spaceSm),
-                  Expanded(
-                    child: Wrap(
-                      alignment: WrapAlignment.end,
-                      spacing: DesignTokens.spaceSm,
-                      runSpacing: DesignTokens.spaceSm,
-                      children: [
-                        for (final entry in rows[i].entries)
-                          _CreatorPill(entry: entry),
-                      ],
-                    ),
-                  ),
-                ],
-              ),
-            ),
-          ],
-        ],
-      ),
+    return Wrap(
+      spacing: DesignTokens.spaceSm,
+      runSpacing: DesignTokens.spaceSm,
+      children: [
+        for (final row in rows)
+          for (final entry in row.entries)
+            _CreatorPill(entry: entry, roleLabel: row.label),
+      ],
     );
   }
 }
 
 class _CreatorPill extends StatelessWidget {
-  const _CreatorPill({required this.entry});
+  const _CreatorPill({required this.entry, required this.roleLabel});
 
   final VideoCreatorEntry entry;
+  final String roleLabel;
+
+  /// Note themes are strict monochrome: their [KuronColors.readGold]
+  /// is an achromatic grey, unlike the saturated gold of every other
+  /// theme. Detected here so hardcoded brand hues (Uploader green)
+  /// never leak into Note mode.
+  bool _isNoteTheme(BuildContext context) {
+    final gold = Theme.of(context).extension<KuronColors>()?.readGold;
+    return gold != null && gold.r == gold.g && gold.g == gold.b;
+  }
+
+  /// Role accent (Varian A): Author gold, Artist coral accent, Studio
+  /// subtle warm tertiary, Uploader soft muted green. In Note themes
+  /// the Uploader accent collapses to neutral `onSurfaceVariant`.
+  Color _roleAccent(BuildContext context) {
+    final colorScheme = Theme.of(context).colorScheme;
+    if (_isNoteTheme(context) &&
+        (entry.type.toLowerCase() == 'uploader' ||
+            entry.type.toLowerCase() == 'author')) {
+      return colorScheme.onSurfaceVariant;
+    }
+    return switch (entry.type.toLowerCase()) {
+      'author' =>
+        Theme.of(context).extension<KuronColors>()?.readGold ??
+            AppColors.readGold,
+      'artist' => colorScheme.primary,
+      'studio' => colorScheme.tertiary,
+      'uploader' => AppColors.success,
+      _ => colorScheme.onSurfaceVariant,
+    };
+  }
+
+  /// Readable routed role-label color. The raw accents (light gold /
+  /// success green / coral) sit at ~2-3.5:1 on the light cream pill
+  /// fill, so light themes use darkened variants (≥4.8:1 on
+  /// `lightCard`); dark Studio tertiary is lifted to warm secondary;
+  /// Note themes collapse to `onSurface` (strict monochrome, ≥4.5:1).
+  Color _roleLabelColor(BuildContext context, Color accent) {
+    final theme = Theme.of(context);
+    final colorScheme = theme.colorScheme;
+    if (_isNoteTheme(context)) return colorScheme.onSurface;
+    if (theme.colorScheme.brightness == Brightness.light) {
+      return switch (entry.type.toLowerCase()) {
+        'author' => const Color(0xFF86640F),
+        'artist' => const Color(0xFFA84A43),
+        'studio' => const Color(0xFF95553A),
+        'uploader' => const Color(0xFF3E6B4C),
+        _ => accent,
+      };
+    }
+    if (entry.type.toLowerCase() == 'studio') return AppColors.warm;
+    return accent;
+  }
+
+  /// Readable text color for unrouted (dashed, inert) pills. Full
+  /// `onSurfaceVariant` reads ~4.3:1 in light themes, so light blends
+  /// it toward `onSurface`; Note collapses to `onSurface`.
+  Color _unroutedTextColor(BuildContext context) {
+    final colorScheme = Theme.of(context).colorScheme;
+    if (_isNoteTheme(context)) return colorScheme.onSurface;
+    if (colorScheme.brightness == Brightness.light) {
+      return Color.lerp(
+        colorScheme.onSurfaceVariant,
+        colorScheme.onSurface,
+        0.4,
+      )!;
+    }
+    return colorScheme.onSurfaceVariant;
+  }
 
   @override
   Widget build(BuildContext context) {
     final colorScheme = Theme.of(context).colorScheme;
+    final routed = entry.onTap != null;
+    final accent = _roleAccent(context);
     final key = ValueKey('video-creator-${entry.type}-${entry.name}');
     final label = Row(
       mainAxisSize: MainAxisSize.min,
       children: [
+        Text(
+          roleLabel.toUpperCase(),
+          style: TextStyleConst.labelSmall.copyWith(
+            fontSize: 10,
+            fontWeight: FontWeight.w700,
+            letterSpacing: 0.4,
+            color: routed
+                ? _roleLabelColor(context, accent)
+                : _unroutedTextColor(context),
+          ),
+          maxLines: 1,
+        ),
+        const SizedBox(width: DesignTokens.spaceXs + 1),
         Flexible(
           child: Text(
             entry.name,
             style: TextStyleConst.labelSmall.copyWith(
-              color: entry.onTap != null
+              fontWeight: FontWeight.w600,
+              color: routed
                   ? colorScheme.onSurface
-                  : colorScheme.onSurfaceVariant.withValues(alpha: 0.7),
+                  : _unroutedTextColor(context),
             ),
             maxLines: 1,
             overflow: TextOverflow.ellipsis,
           ),
         ),
-        if (entry.onTap != null) ...[
+        if (routed) ...[
           const SizedBox(width: DesignTokens.spaceXs),
           Icon(
             Icons.chevron_right_rounded,
@@ -726,7 +763,7 @@ class _CreatorPill extends StatelessWidget {
       horizontal: DesignTokens.spaceMd,
       vertical: DesignTokens.spaceXs + 2,
     );
-    if (entry.onTap != null) {
+    if (routed) {
       return Material(
         key: key,
         color: Colors.transparent,
@@ -738,7 +775,7 @@ class _CreatorPill extends StatelessWidget {
             decoration: BoxDecoration(
               color: colorScheme.surfaceContainer,
               borderRadius: BorderRadius.circular(DesignTokens.radiusFull),
-              border: Border.all(color: colorScheme.outlineVariant),
+              border: Border.all(color: accent.withValues(alpha: 0.45)),
             ),
             child: label,
           ),
@@ -750,7 +787,14 @@ class _CreatorPill extends StatelessWidget {
       foregroundPainter: _DashedRoundedBorderPainter(
         color: colorScheme.outline.withValues(alpha: 0.55),
       ),
-      child: Container(padding: padding, child: label),
+      child: Container(
+        padding: padding,
+        decoration: BoxDecoration(
+          color: colorScheme.surfaceContainer.withValues(alpha: 0.55),
+          borderRadius: BorderRadius.circular(DesignTokens.radiusFull),
+        ),
+        child: label,
+      ),
     );
   }
 }
