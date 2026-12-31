@@ -123,4 +123,45 @@ void main() {
       reason: 'Future.timeout alone leaves Cronet running; token must fire',
     );
   });
+
+  test('caller after last-waiter cancel starts a fresh request', () async {
+    final svc = RequestDeduplicationService();
+    var calls = 0;
+    final gate = Completer<String>();
+
+    // Transport ignores its token, so the cancelled entry outlives
+    // the waiter that aborted it.
+    Future<String> hanging(CancelToken token) async {
+      calls++;
+      return gate.future;
+    }
+
+    final ownerToken = CancelToken();
+    final first = svc.deduplicate<String>(
+      'k-evict',
+      hanging,
+      cancelToken: ownerToken,
+    );
+    ownerToken.cancel('owner leaves');
+    await expectLater(
+      first,
+      throwsA(
+        isA<DioException>().having(
+          (e) => e.type,
+          'type',
+          DioExceptionType.cancel,
+        ),
+      ),
+    );
+
+    final result = await svc.deduplicate<String>('k-evict', (token) async {
+      calls++;
+      return 'fresh';
+    });
+    expect(result, 'fresh');
+    expect(calls, 2);
+
+    gate.complete('stale');
+    await Future<void>.delayed(Duration.zero);
+  });
 }

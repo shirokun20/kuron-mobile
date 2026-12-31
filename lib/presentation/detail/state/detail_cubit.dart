@@ -102,6 +102,42 @@ bool shouldReuseEmbeddedRelated(Content content) {
   return content.sourceId == 'mangafire' || content.relatedContent.isNotEmpty;
 }
 
+/// Fills a missing detail title/cover from the tapped card's
+/// [preloaded] content. A fetched title that is empty or the literal
+/// placeholder "Unknown" (trimmed, case-insensitive) yields to a real
+/// preloaded title; an empty fetched cover yields to a non-empty
+/// preloaded cover. Non-empty fetched values always win, and a
+/// preloaded item for a different content id is ignored.
+Content applyPreloadedContentFallback(Content detail, {Content? preloaded}) {
+  final pre = preloaded;
+  if (pre == null) return detail;
+  if (pre.id.trim().isEmpty ||
+      detail.id.trim().isEmpty ||
+      pre.id != detail.id) {
+    return detail;
+  }
+  if (pre.sourceId.trim().isEmpty ||
+      detail.sourceId.trim().isEmpty ||
+      pre.sourceId.trim() != detail.sourceId.trim()) {
+    return detail;
+  }
+  final detailTitle = detail.title.trim();
+  final preloadedTitle = pre.title.trim();
+  final titleIsMissing =
+      detailTitle.isEmpty || detailTitle.toLowerCase() == 'unknown';
+  final preloadedTitleIsUsable =
+      preloadedTitle.isNotEmpty && preloadedTitle.toLowerCase() != 'unknown';
+  final title = titleIsMissing && preloadedTitleIsUsable
+      ? pre.title
+      : detail.title;
+  final coverUrl =
+      detail.coverUrl.trim().isEmpty && pre.coverUrl.trim().isNotEmpty
+      ? pre.coverUrl
+      : detail.coverUrl;
+  if (title == detail.title && coverUrl == detail.coverUrl) return detail;
+  return detail.copyWith(title: title, coverUrl: coverUrl);
+}
+
 /// Whether a fetched chapter is worth opening the reader for.
 ///
 /// A stream-only chapter (video/HLS, issue #68) has no pages at all and is
@@ -202,6 +238,15 @@ class DetailCubit extends BaseCubit<DetailState> {
   String? _lastSourceId;
   int _loadGeneration = 0;
   int _chapterLaneGeneration = 0;
+
+  /// Last card passed to [loadContentDetail], retained so retry and
+  /// refresh can reapply the same title/cover fallback.
+  Content? _lastPreloadedContent;
+
+  /// Cancellation callbacks registered by the in-flight detail fetch
+  /// (possibly several bridges per fetch). Invoked and cleared when
+  /// a newer load supersedes this one or the cubit closes.
+  List<void Function()> _detailAbortCallbacks = [];
   int _episodeResolveGeneration = 0;
   // Serializes WebView-backed MangaFire chapter/volume fetches so a tab
   // switch (Chapters <-> Volumes) never spawns a second headless WebView
@@ -520,13 +565,39 @@ class DetailCubit extends BaseCubit<DetailState> {
     return null;
   }
 
+  /// Invokes and clears every registered detail-fetch abort callback.
+  /// Superseded fetches surface as cancelled errors that the
+  /// generation guard in [loadContentDetail] silently discards.
+  void _cancelDetailAborts() {
+    final callbacks = _detailAbortCallbacks;
+    _detailAbortCallbacks = [];
+    for (final callback in callbacks) {
+      try {
+        callback();
+      } catch (_) {
+        // One faulty bridge must not block cancelling the rest.
+      }
+    }
+  }
+
+  @override
+  Future<void> close() {
+    _cancelDetailAborts();
+    return super.close();
+  }
+
   // Load content detail by ID
   Future<void> loadContentDetail(
     String contentId, {
     String? sourceId,
     List<String>? requestedLanguages,
+    Content? preloadedContent,
   }) async {
     final generation = ++_loadGeneration;
+    // A new detail load supersedes the previous fetch: abort its
+    // HTTP work instead of letting it run to completion.
+    _cancelDetailAborts();
+    _lastPreloadedContent = preloadedContent;
     // A new detail load supersedes any in-flight chapter-lane fetch.
     _chapterLaneGeneration++;
     final normalizedSourceId = (sourceId != null && sourceId.trim().isNotEmpty)
@@ -542,13 +613,27 @@ class DetailCubit extends BaseCubit<DetailState> {
       logInfo('Loading content detail for ID: $contentId');
       emit(const DetailLoading());
 
-      final params = GetContentDetailParams.fromString(
-        contentId,
-        sourceId: normalizedSourceId,
-      );
-      final content = await _getContentDetailUseCase(params);
+      final params =
+          GetContentDetailParams.fromString(
+            contentId,
+            sourceId: normalizedSourceId,
+          ).copyWith(
+            onCancel: (abort) {
+              if (generation == _loadGeneration && !isClosed) {
+                _detailAbortCallbacks.add(abort);
+              } else {
+                abort();
+              }
+            },
+          );
+      final fetchedContent = await _getContentDetailUseCase(params);
 
       if (isClosed || generation != _loadGeneration) return;
+
+      final content = applyPreloadedContentFallback(
+        fetchedContent,
+        preloaded: preloadedContent,
+      );
 
       // Check if content is favorited
       // For Crotpedia, we might need to check remote status if possible,
@@ -1391,7 +1476,13 @@ class DetailCubit extends BaseCubit<DetailState> {
       final sourceId = currentState.content.sourceId.isNotEmpty
           ? currentState.content.sourceId
           : _lastSourceId;
-      await loadContentDetail(currentState.content.id, sourceId: sourceId);
+      await loadContentDetail(
+        currentState.content.id,
+        sourceId: sourceId,
+        preloadedContent: _lastPreloadedContent?.id == currentState.content.id
+            ? _lastPreloadedContent
+            : null,
+      );
     }
   }
 
@@ -1403,6 +1494,9 @@ class DetailCubit extends BaseCubit<DetailState> {
       await loadContentDetail(
         currentState.contentId!,
         sourceId: currentState.sourceId ?? _lastSourceId,
+        preloadedContent: _lastPreloadedContent?.id == currentState.contentId
+            ? _lastPreloadedContent
+            : null,
       );
     }
   }

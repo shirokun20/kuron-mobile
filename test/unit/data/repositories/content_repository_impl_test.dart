@@ -165,7 +165,7 @@ void main() {
         sourceId: any(named: 'sourceId'),
       ),
     ).thenAnswer((_) async => staleCachedContent);
-    when(() => source.getDetail(contentId))
+    when(() => source.getDetail(contentId, onCancel: any(named: 'onCancel')))
         .thenAnswer((_) async => freshContent);
 
     final result = await repository.getContentDetail(
@@ -175,7 +175,8 @@ void main() {
     expect(result.chapters, isNotNull);
     expect(result.chapters, hasLength(2));
     expect(result.chapters!.first.id, 'you-wont-break-me-chapter-37');
-    verify(() => source.getDetail(contentId)).called(1);
+    verify(() => source.getDetail(contentId, onCancel: any(named: 'onCancel')))
+        .called(1);
     verify(
       () => detailCacheService.getCachedDetail(contentId, sourceId: sourceId),
     ).called(1);
@@ -195,8 +196,10 @@ void main() {
       when(() => shiroSource.displayName).thenReturn('ShiroDoujin');
       when(() => remoteConfigService.isFeatureEnabled(shiroSourceId, any()))
           .thenReturn(true);
-      when(() => shiroSource.getDetail(contentId))
-          .thenAnswer((_) async => freshShiroContent);
+      when(
+        () =>
+            shiroSource.getDetail(contentId, onCancel: any(named: 'onCancel')),
+      ).thenAnswer((_) async => freshShiroContent);
       when(() => detailCacheService.cacheDetail(freshShiroContent))
           .thenAnswer((_) async {});
       when(
@@ -213,7 +216,10 @@ void main() {
       );
 
       expect(result.chapters, isNotEmpty);
-      verify(() => shiroSource.getDetail(contentId)).called(1);
+      verify(
+        () =>
+            shiroSource.getDetail(contentId, onCancel: any(named: 'onCancel')),
+      ).called(1);
     },
   );
 
@@ -247,8 +253,10 @@ void main() {
           sourceId: any(named: 'sourceId'),
         ),
       ).thenAnswer((_) async => null);
-      when(() => shiroSource.getDetail(contentId))
-          .thenAnswer((_) async => freshShiroContent);
+      when(
+        () =>
+            shiroSource.getDetail(contentId, onCancel: any(named: 'onCancel')),
+      ).thenAnswer((_) async => freshShiroContent);
       when(() => detailCacheService.cacheDetail(freshShiroContent))
           .thenAnswer((_) async {});
       registry.register(shiroSource);
@@ -259,7 +267,10 @@ void main() {
       );
 
       expect(result.title, 'My Body is Atop Her Tongue Bahasa Indonesia');
-      verify(() => shiroSource.getDetail(contentId)).called(1);
+      verify(
+        () =>
+            shiroSource.getDetail(contentId, onCancel: any(named: 'onCancel')),
+      ).called(1);
     },
   );
 
@@ -297,8 +308,12 @@ void main() {
 
     when(() => nicomangaSource.id).thenReturn(nicomangaSourceId);
     when(() => nicomangaSource.displayName).thenReturn('Nicomanga');
-    when(() => nicomangaSource.getDetail(contentId))
-        .thenAnswer((_) async => refreshedNicomangaContent);
+    when(
+      () => nicomangaSource.getDetail(
+        contentId,
+        onCancel: any(named: 'onCancel'),
+      ),
+    ).thenAnswer((_) async => refreshedNicomangaContent);
     when(() => detailCacheService.cacheDetail(refreshedNicomangaContent))
         .thenAnswer((_) async {});
     registry.register(nicomangaSource);
@@ -319,7 +334,12 @@ void main() {
       result.tags.map((tag) => tag.name),
       containsAll(['Comedy', 'Fantasy']),
     );
-    verify(() => nicomangaSource.getDetail(contentId)).called(1);
+    verify(
+      () => nicomangaSource.getDetail(
+        contentId,
+        onCancel: any(named: 'onCancel'),
+      ),
+    ).called(1);
     verify(
       () => detailCacheService.getCachedDetail(
         contentId,
@@ -354,8 +374,10 @@ void main() {
         imageUrls: const ['https://cdn.example.com/b/1.jpg'],
       );
 
-      when(() => sourceA.getDetail('123')).thenAnswer((_) => completerA.future);
-      when(() => sourceB.getDetail('123')).thenAnswer((_) => completerB.future);
+      when(() => sourceA.getDetail('123', onCancel: any(named: 'onCancel')))
+          .thenAnswer((_) => completerA.future);
+      when(() => sourceB.getDetail('123', onCancel: any(named: 'onCancel')))
+          .thenAnswer((_) => completerB.future);
       when(
         () => detailCacheService.getCachedDetail(
           '123',
@@ -389,8 +411,10 @@ void main() {
       expect(results[2].sourceId, 'A');
       expect(results[2].title, 'Content A');
 
-      verify(() => sourceA.getDetail('123')).called(1);
-      verify(() => sourceB.getDetail('123')).called(1);
+      verify(() => sourceA.getDetail('123', onCancel: any(named: 'onCancel')))
+          .called(1);
+      verify(() => sourceB.getDetail('123', onCancel: any(named: 'onCancel')))
+          .called(1);
     });
 
     test('Home summary cannot populate the Detail cache', () async {
@@ -456,7 +480,8 @@ void main() {
           hasNext: false,
         ),
       );
-      when(() => sourceA.getDetail('123')).thenAnswer((_) async => fullDetail);
+      when(() => sourceA.getDetail('123', onCancel: any(named: 'onCancel')))
+          .thenAnswer((_) async => fullDetail);
 
       await repository.getContentList();
       final detailResult = await repository.getContentDetail(
@@ -466,7 +491,8 @@ void main() {
 
       expect(detailResult.title, 'Full Detail 123');
       expect(detailResult.pageCount, 25);
-      verify(() => sourceA.getDetail('123')).called(1);
+      verify(() => sourceA.getDetail('123', onCancel: any(named: 'onCancel')))
+          .called(1);
     });
 
     test('cache isolates same contentId across sources A and B', () async {
@@ -510,8 +536,10 @@ void main() {
       ).thenAnswer((_) async => null);
       when(() => detailCacheService.cacheDetail(any()))
           .thenAnswer((_) async {});
-      when(() => sourceA.getDetail('123')).thenAnswer((_) async => detailA);
-      when(() => sourceB.getDetail('123')).thenAnswer((_) async => detailB);
+      when(() => sourceA.getDetail('123', onCancel: any(named: 'onCancel')))
+          .thenAnswer((_) async => detailA);
+      when(() => sourceB.getDetail('123', onCancel: any(named: 'onCancel')))
+          .thenAnswer((_) async => detailB);
 
       final firstA = await repository.getContentDetail(
         ContentId.fromString('123'),
@@ -529,8 +557,10 @@ void main() {
       expect(firstA.title, 'Detail A');
       expect(firstB.title, 'Detail B');
       expect(secondA.title, 'Detail A');
-      verify(() => sourceA.getDetail('123')).called(1);
-      verify(() => sourceB.getDetail('123')).called(1);
+      verify(() => sourceA.getDetail('123', onCancel: any(named: 'onCancel')))
+          .called(1);
+      verify(() => sourceB.getDetail('123', onCancel: any(named: 'onCancel')))
+          .called(1);
     });
 
     test(
@@ -633,7 +663,9 @@ void main() {
           ),
           throwsA(isA<NetworkException>()),
         );
-        verifyNever(() => source.getDetail(any()));
+        verifyNever(
+          () => source.getDetail(any(), onCancel: any(named: 'onCancel')),
+        );
       },
     );
   });

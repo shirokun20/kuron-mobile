@@ -111,6 +111,123 @@ void main() {
     );
   });
 
+  group('applyPreloadedContentFallback', () {
+    Content detailWith({required String title, required String coverUrl}) =>
+        content(sourceId: 'A')
+            .copyWith(id: 'series', title: title, coverUrl: coverUrl);
+
+    Content preloadedWith({required String title, required String coverUrl}) =>
+        content(sourceId: 'A')
+            .copyWith(id: 'series', title: title, coverUrl: coverUrl);
+
+    test('Unknown title and empty cover fall back to the tapped card', () {
+      final detail = detailWith(title: 'Unknown', coverUrl: '');
+      final preloaded = preloadedWith(
+        title: 'Card Title',
+        coverUrl: 'https://img.example/card.jpg',
+      );
+
+      final merged = applyPreloadedContentFallback(
+        detail,
+        preloaded: preloaded,
+      );
+
+      expect(merged.title, 'Card Title');
+      expect(merged.coverUrl, 'https://img.example/card.jpg');
+    });
+
+    test('empty and padded/lowercase Unknown titles also fall back', () {
+      final preloaded = preloadedWith(
+        title: 'Card Title',
+        coverUrl: 'https://img.example/card.jpg',
+      );
+
+      for (final fetchedTitle in ['', '   ', ' unknown ', 'UNKNOWN']) {
+        final merged = applyPreloadedContentFallback(
+          detailWith(
+            title: fetchedTitle,
+            coverUrl: 'https://img.example/d.jpg',
+          ),
+          preloaded: preloaded,
+        );
+        expect(
+          merged.title,
+          'Card Title',
+          reason: 'fetched title "$fetchedTitle" must yield to the card',
+        );
+        expect(merged.coverUrl, 'https://img.example/d.jpg');
+      }
+    });
+
+    test('real fetched title/cover always win over the card', () {
+      final detail = detailWith(
+        title: 'Fetched Title',
+        coverUrl: 'https://img.example/fetched.jpg',
+      );
+      final preloaded = preloadedWith(
+        title: 'Card Title',
+        coverUrl: 'https://img.example/card.jpg',
+      );
+
+      final merged = applyPreloadedContentFallback(
+        detail,
+        preloaded: preloaded,
+      );
+
+      expect(identical(merged, detail), isTrue);
+      expect(merged.title, 'Fetched Title');
+      expect(merged.coverUrl, 'https://img.example/fetched.jpg');
+    });
+
+    test('placeholder preloaded title never replaces a fetched title', () {
+      final preloaded = preloadedWith(
+        title: 'Unknown',
+        coverUrl: 'https://img.example/card.jpg',
+      );
+
+      final merged = applyPreloadedContentFallback(
+        detailWith(title: '', coverUrl: ''),
+        preloaded: preloaded,
+      );
+
+      expect(merged.title, '');
+      expect(merged.coverUrl, 'https://img.example/card.jpg');
+    });
+
+    test('same id from a different source leaves detail untouched', () {
+      final detail = detailWith(title: 'Unknown', coverUrl: '');
+      final otherSource = preloadedWith(
+        title: 'Card Title',
+        coverUrl: 'https://img.example/card.jpg',
+      ).copyWith(sourceId: 'B');
+
+      final merged = applyPreloadedContentFallback(
+        detail,
+        preloaded: otherSource,
+      );
+
+      expect(merged, same(detail));
+      expect(merged.title, 'Unknown');
+      expect(merged.coverUrl, '');
+    });
+
+    test('null preloaded and id mismatch leave detail untouched', () {
+      final detail = detailWith(title: 'Unknown', coverUrl: '');
+
+      expect(applyPreloadedContentFallback(detail), same(detail));
+      expect(
+        applyPreloadedContentFallback(
+          detail,
+          preloaded: preloadedWith(
+            title: 'Other Card',
+            coverUrl: 'https://img.example/other.jpg',
+          ).copyWith(id: 'other-series'),
+        ),
+        same(detail),
+      );
+    });
+  });
+
   test('mergeChaptersById appends only missing chapter ids', () {
     final merged = mergeChaptersById(
       const [
@@ -398,6 +515,62 @@ void main() {
 
       final chapters = (cubit.state as DetailLoaded).content.chapters!;
       expect(chapters.map((c) => c.id), const ['en-0', 'id-1']);
+    });
+
+    test('loadContentDetail falls back to preloaded title/cover', () async {
+      final fetched = content(sourceId: 'A').copyWith(
+        id: '123',
+        title: 'Unknown',
+        coverUrl: '',
+        chapters: const [Chapter(id: 'ch-1', title: 'Chapter 1', url: '/ch-1')],
+      );
+      final preloaded = content(sourceId: 'A').copyWith(
+        id: '123',
+        title: 'Card Title',
+        coverUrl: 'https://img.example/card.jpg',
+      );
+      when(() => getContentDetailUseCase(any()))
+          .thenAnswer((_) async => fetched);
+
+      await cubit.loadContentDetail(
+        '123',
+        sourceId: 'A',
+        preloadedContent: preloaded,
+      );
+
+      expect(cubit.state, isA<DetailLoaded>());
+      final loaded = (cubit.state as DetailLoaded).content;
+      expect(loaded.title, 'Card Title');
+      expect(loaded.coverUrl, 'https://img.example/card.jpg');
+      expect(loaded.chapters!.single.id, 'ch-1');
+    });
+
+    test('superseding load cancels the previous detail fetch', () async {
+      final firstCompleter = Completer<Content>();
+      var aborted = false;
+      when(() => getContentDetailUseCase(any())).thenAnswer((invocation) {
+        final params =
+            invocation.positionalArguments.first as GetContentDetailParams;
+        params.onCancel?.call(() => aborted = true);
+        return firstCompleter.future;
+      });
+
+      final firstLoad = cubit.loadContentDetail('123', sourceId: 'A');
+      await Future<void>.delayed(Duration.zero);
+
+      when(() => getContentDetailUseCase(any()))
+          .thenAnswer((_) async => content(sourceId: 'A').copyWith(id: '456'));
+      await cubit.loadContentDetail('456', sourceId: 'A');
+
+      expect(aborted, isTrue);
+      expect(cubit.state, isA<DetailLoaded>());
+      expect((cubit.state as DetailLoaded).content.id, '456');
+
+      firstCompleter.complete(
+        content(sourceId: 'A').copyWith(id: '123', title: 'Stale'),
+      );
+      await firstLoad;
+      expect((cubit.state as DetailLoaded).content.id, '456');
     });
 
     test(

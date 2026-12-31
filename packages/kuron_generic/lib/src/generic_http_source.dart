@@ -5,6 +5,9 @@
 // based on which block is present in the raw config JSON.
 library;
 
+import 'dart:async';
+import 'dart:convert';
+
 import 'package:dio/dio.dart';
 import 'package:kuron_core/kuron_core.dart';
 import 'package:logger/logger.dart';
@@ -14,6 +17,8 @@ import 'cancel_token_bridge.dart';
 import 'adapters/generic_rest_adapter.dart';
 import 'adapters/generic_scraper_adapter.dart';
 import 'filters/generic_filter_transformer.dart';
+import 'mappers/generic_content_mapper.dart';
+import 'models/source_config_runtime.dart';
 import 'network/rate_limit_retry.dart';
 import 'parsers/generic_html_parser.dart';
 import 'parsers/generic_json_parser.dart';
@@ -189,18 +194,688 @@ class GenericHttpSource implements ContentSource {
     String contentId, {
     OnCancelRegister? onCancel,
   }) async {
+    final cancelToken = bridgeOnCancel(onCancel);
     final result = await _detailAdapter.fetchDetail(
       contentId,
       _rawConfig,
-      cancelToken: bridgeOnCancel(onCancel),
+      cancelToken: cancelToken,
     );
-    return result.content.copyWith(imageUrls: result.imageUrls);
+    final base = result.content.copyWith(imageUrls: result.imageUrls);
+    return _applyDetailEnrichment(base, contentId, cancelToken: cancelToken);
+  }
+
+  /// Optional config-driven REST metadata enrichment over the adapter
+  /// detail (`api.detailEnrichment`): one best-effort JSON GET whose
+  /// `fields` (same fieldMap shape as `api.detail.fields`) fill title,
+  /// cover, description, tags and uploader/author/artists on top of the
+  /// adapter result. Chapters, image URLs and the reader path are
+  /// never touched — this block deliberately does NOT register
+  /// `api.endpoints.detail`, so `_buildDetailAdapter` keeps scraper
+  /// detail/reader for hybrid sources. Any failure (HTTP, timeout,
+  /// malformed JSON) degrades to [base]; caller cancellation rethrows.
+  /// Single attempt, no retry: enrichment must not bottleneck detail.
+  Future<Content> _applyDetailEnrichment(
+    Content base,
+    String contentId, {
+    CancelToken? cancelToken,
+  }) async {
+    final api = _rawConfig['api'];
+    if (api is! Map) return base;
+    final enrichment = api['detailEnrichment'];
+    if (enrichment is! Map) return base;
+    final rawEndpoint = enrichment['endpoint'];
+    if (rawEndpoint is! String) return base;
+    final endpoint = rawEndpoint.trim();
+    if (endpoint.isEmpty) return base;
+    final fieldsConfig = enrichment['fields'];
+    if (fieldsConfig is! Map || fieldsConfig.isEmpty) return base;
+
+    if (!_isValidEnrichmentEndpoint(endpoint)) {
+      _logger.w(
+        '$_id: detail enrichment endpoint rejected for $contentId; '
+        'keeping adapter detail',
+      );
+      return base;
+    }
+    final timeout = _enrichmentTimeout(enrichment['timeoutSeconds']);
+    final apiBase = (api['url'] ?? api['apiBase'] ?? _baseUrl)
+        .toString()
+        .trim();
+    if (apiBase.isEmpty) return base;
+    final endpointPath = _enrichmentEndpointPath(endpoint, contentId);
+    // Dot segments can also arrive via substitution (a content-id
+    // segment of "." or ".." survives URL encoding), which the
+    // template-only check cannot see.
+    if (_hasDotSegment(endpointPath)) {
+      _logger.w(
+        '$_id: detail enrichment dot segment for $contentId; '
+        'keeping adapter detail',
+      );
+      return base;
+    }
+    if (RegExp(r'\{[^}]*\}').hasMatch(endpointPath)) {
+      _logger.w(
+        '$_id: detail enrichment unresolved placeholder for $contentId; '
+        'keeping adapter detail',
+      );
+      return base;
+    }
+    final url = GenericUrlBuilder(
+      baseUrl: apiBase.replaceFirst(RegExp(r'/+$'), ''),
+    ).resolve(endpointPath, const {});
+    final apiBaseUri = Uri.tryParse(apiBase);
+    final urlUri = Uri.tryParse(url);
+    if (apiBaseUri == null ||
+        urlUri == null ||
+        apiBaseUri.host.isEmpty ||
+        urlUri.host.isEmpty ||
+        (apiBaseUri.scheme != 'http' && apiBaseUri.scheme != 'https') ||
+        (urlUri.scheme != 'http' && urlUri.scheme != 'https') ||
+        urlUri.origin != apiBaseUri.origin) {
+      _logger.w(
+        '$_id: detail enrichment origin mismatch for $contentId; '
+        'keeping adapter detail',
+      );
+      return base;
+    }
+
+    // Linked token: caller cancellation forwards into the enrichment
+    // request (preserving the caller cancel classification), while
+    // our own timer bounds the wait and actually aborts the GET.
+    // (Future.timeout alone would orphan the request and could
+    // surface its late error as unhandled.)
+    final enrichmentToken = CancelToken();
+    var timedOut = false;
+    var bodyTooLarge = false;
+    final timer = Timer(timeout, () {
+      timedOut = true;
+      if (!enrichmentToken.isCancelled) {
+        enrichmentToken.cancel('detail enrichment timeout');
+      }
+    });
+    cancelToken?.whenCancel.then((error) {
+      if (!enrichmentToken.isCancelled) enrichmentToken.cancel(error);
+    });
+
+    // Per-hop tokens: discarding a hop (redirect or error body)
+    // cancels that hop's token so the transport actually aborts —
+    // cancelling a streamed subscription alone only stops local
+    // delivery while the adapter keeps producing.
+    CancelToken? activeHopToken;
+    try {
+      // Redirects are followed manually (bounded, same-origin only):
+      // Dio's automatic following would resend default headers to a
+      // foreign Location without an origin check. Some metadata
+      // endpoints canonicalize via a same-origin 301, hence the hop.
+      var currentUrl = url;
+      List<int> bytes = const [];
+      for (var redirects = 0; ; redirects++) {
+        final hopToken = CancelToken();
+        activeHopToken = hopToken;
+        enrichmentToken.whenCancel.then((error) {
+          if (!hopToken.isCancelled) hopToken.cancel(error);
+        });
+        final response = await _dio.get<ResponseBody>(
+          currentUrl,
+          cancelToken: hopToken,
+          options: Options(
+            responseType: ResponseType.stream,
+            followRedirects: false,
+            headers: _mergeHeaders(_defaultHeaders, {
+              if (!_hasHeaderCaseInsensitive(_defaultHeaders, 'Accept'))
+                'Accept': 'application/json',
+              if (!_hasHeaderCaseInsensitive(_defaultHeaders, 'Referer'))
+                'Referer': refererHeader,
+            }),
+            connectTimeout: timeout,
+            sendTimeout: timeout,
+            receiveTimeout: timeout,
+            validateStatus: (status) =>
+                status != null &&
+                ((status >= 200 && status < 300) ||
+                    (status >= 300 && status < 400)),
+          ),
+        );
+        final status = response.statusCode ?? 0;
+        if (status >= 300) {
+          if (!hopToken.isCancelled) {
+            hopToken.cancel('detail enrichment redirect discarded');
+          }
+          _cancelResponseBody(response.data);
+          final location = response.headers.value('location')?.trim() ?? '';
+          // Traversal is checked on the raw Location path (query and
+          // fragment stripped) BEFORE resolve() normalizes it away.
+          final resolved = (location.isEmpty || _hasDotSegment(location))
+              ? null
+              : Uri.tryParse(currentUrl)?.resolve(location);
+          if (redirects >= 2 ||
+              resolved == null ||
+              (resolved.scheme != 'http' && resolved.scheme != 'https') ||
+              (apiBaseUri.host.isNotEmpty &&
+                  resolved.origin != apiBaseUri.origin) ||
+              resolved.pathSegments.contains('..')) {
+            _logger.w(
+              '$_id: detail enrichment redirect rejected for $contentId; '
+              'keeping adapter detail',
+            );
+            return base;
+          }
+          currentUrl = resolved.toString();
+          continue;
+        }
+        // Streamed read with a hard 1 MiB cap (checked before each
+        // chunk is copied): a metadata endpoint must never be able
+        // to OOM the detail load.
+        const maxBodyBytes = 1048576;
+        final collected = <int>[];
+        await for (final chunk in response.data!.stream) {
+          if (collected.length + chunk.length > maxBodyBytes) {
+            bodyTooLarge = true;
+            if (!hopToken.isCancelled) {
+              hopToken.cancel('detail enrichment body too large');
+            }
+            break;
+          }
+          collected.addAll(chunk);
+        }
+        bytes = collected;
+        break;
+      }
+      if (bodyTooLarge) {
+        _logger.w(
+          '$_id: detail enrichment body too large for $contentId; '
+          'keeping adapter detail',
+        );
+        return base;
+      }
+      if (timedOut) {
+        _logger.w(
+          '$_id: detail enrichment timed out for $contentId; '
+          'keeping adapter detail',
+        );
+        return base;
+      }
+      final data = decodeRestJsonBody(utf8.decode(bytes));
+      if (data is! Map && data is! List) {
+        _logger.w(
+          '$_id: detail enrichment malformed body for $contentId; '
+          'keeping adapter detail',
+        );
+        return base;
+      }
+      final fields = _extractEnrichmentFields(data, fieldsConfig);
+      if (fields.isEmpty) return base;
+      final enriched = GenericContentMapper.toDetail(
+        contentId,
+        fields,
+        sourceId: _id,
+        imageUrls: base.imageUrls,
+        chapters: base.chapters,
+      );
+      return _mergeEnrichedDetail(base, enriched, fields.keys.toSet());
+    } on DioException catch (e) {
+      final hopToken = activeHopToken;
+      if (hopToken != null && !hopToken.isCancelled) {
+        hopToken.cancel('detail enrichment error body discarded');
+      }
+      _cancelResponseBody(e.response?.data);
+      // Caller cancellation propagates as the caller's own cancel
+      // error (never masked by a racing transport error); our own
+      // timeout/body-cap aborts degrade to the adapter detail.
+      if (cancelToken?.isCancelled ?? false) {
+        throw cancelToken!.cancelError ?? e;
+      }
+      _logger.w(
+        '$_id: detail enrichment failed for $contentId '
+        '(${e.response?.statusCode ?? e.type}); keeping adapter detail',
+      );
+      return base;
+    } catch (e) {
+      if (cancelToken?.isCancelled ?? false) {
+        throw cancelToken!.cancelError ??
+            DioException(
+              requestOptions: RequestOptions(path: url),
+              type: DioExceptionType.cancel,
+              error: e,
+            );
+      }
+      _logger.w(
+        '$_id: detail enrichment failed for $contentId: $e; '
+        'keeping adapter detail',
+      );
+      return base;
+    } finally {
+      timer.cancel();
+    }
+  }
+
+  /// Enrichment endpoints must be same-origin relative paths: no
+  /// scheme/authority (absolute or `//host`), no whitespace/control,
+  /// no backslashes, no `..` segments. Absolute templates are
+  /// rejected so default headers (cookies/auth) can never leak to a
+  /// foreign origin through a malformed config.
+  static bool _isValidEnrichmentEndpoint(String template) {
+    if (template.isEmpty) return false;
+    for (final unit in template.codeUnits) {
+      if (unit <= 0x20 || unit == 0x7f) return false;
+    }
+    if (template.contains('\\') || template.contains('://')) return false;
+    if (template.startsWith('//')) return false;
+    if (RegExp(r'^[a-zA-Z][a-zA-Z0-9+.\-]*:').hasMatch(template)) {
+      return false;
+    }
+    for (final segment in template.split('/')) {
+      if (segment == '..') return false;
+    }
+    return true;
+  }
+
+  /// True when the raw path portion of [rawPath] (query and fragment
+  /// stripped, no normalization) contains a `.` or `..` segment.
+  /// Checked before any URI resolution, which would normalize dot
+  /// segments away and hide the traversal.
+  static bool _hasDotSegment(String rawPath) {
+    final pathOnly = rawPath.split('#').first.split('?').first;
+    return pathOnly.split('/').any((segment) {
+      // Decode once so %2e%2e / .%2e spellings are caught too; a
+      // doubly-encoded %252e%252e decodes to %2e%2e and stays legal.
+      var decoded = segment;
+      try {
+        decoded = Uri.decodeComponent(segment);
+      } catch (_) {
+        // Malformed percent-encoding: keep the raw segment.
+      }
+      return decoded == '.' || decoded == '..';
+    });
+  }
+
+  /// Cancels a streamed response-body subscription without reading
+  /// it (discarded redirect/error bodies): cancelling — unlike
+  /// draining — cannot outlive the enrichment timer on a slow body.
+  /// Callers also cancel the hop token so the transport aborts.
+  static void _cancelResponseBody(dynamic data) {
+    if (data is ResponseBody) {
+      unawaited(
+        data.stream
+            .listen((_) {}, onError: (_, _) {}, cancelOnError: true)
+            .cancel(),
+      );
+    }
+  }
+
+  static bool _hasHeaderCaseInsensitive(
+    Map<String, String> headers,
+    String name,
+  ) {
+    final lowered = name.toLowerCase();
+    return headers.keys.any((key) => key.toLowerCase() == lowered);
+  }
+
+  /// Enrichment wait budget: config `timeoutSeconds` clamped to
+  /// 1..15s, default 10s. Bounded so a hung metadata endpoint can
+  /// never stall the whole detail load.
+  static Duration _enrichmentTimeout(Object? raw) {
+    final seconds = raw is num
+        ? raw.toDouble()
+        : double.tryParse(raw?.toString() ?? '') ?? 10;
+    if (!seconds.isFinite) return const Duration(seconds: 10);
+    return Duration(milliseconds: (seconds.clamp(1, 15) * 1000).round());
+  }
+
+  /// Substitutes id placeholders in an enrichment endpoint template.
+  /// `{id}`/`{contentId}` keep the full (possibly composite) id;
+  /// `{numericId}`, `{idPrefix}` and `{id0}` address its first
+  /// slash segment (e.g. the numeric video id of `{id}/{dir}`), `{id1}`
+  /// the second. Each segment is URL-encoded; slashes survive.
+  static String _enrichmentEndpointPath(String template, String contentId) {
+    final parts = contentId
+        .split('/')
+        .map((s) => s.trim())
+        .where((s) => s.isNotEmpty)
+        .toList();
+    String encodeSegment(String segment) => Uri.encodeComponent(segment);
+    final full = parts.map(encodeSegment).join('/');
+    var path = template;
+    final replacements = <String, String>{
+      '{numericId}': parts.isEmpty ? '' : encodeSegment(parts.first),
+      '{idPrefix}': parts.isEmpty ? '' : encodeSegment(parts.first),
+      '{id0}': parts.isEmpty ? '' : encodeSegment(parts.first),
+      '{id1}': parts.length > 1 ? encodeSegment(parts[1]) : '',
+      '{contentId}': full,
+      '{id}': full,
+    };
+    replacements.forEach((placeholder, value) {
+      path = path.replaceAll(placeholder, value);
+    });
+    return path;
+  }
+
+  /// Extracts the configured enrichment fields from decoded JSON with
+  /// typed validation: scalars accept only string/number (or a
+  /// language-map/username-map with a string value) — lists and
+  /// arbitrary objects are rejected instead of being stringified
+  /// into bogus titles/covers. Tag-like lists keep object entries as
+  /// normalized tag-row maps so id/type/slug/url navigation identity
+  /// survives into `GenericContentMapper`; name lists keep labels.
+  Map<String, dynamic> _extractEnrichmentFields(
+    dynamic data,
+    Map<dynamic, dynamic> fieldsConfig,
+  ) {
+    const typedListKeys = {
+      'tags',
+      'tag',
+      'genre',
+      'genres',
+      'category',
+      'categories',
+    };
+    const nameListKeys = {
+      'artists',
+      'artist',
+      'characters',
+      'character',
+      'parodies',
+      'parody',
+      'groups',
+      'group',
+    };
+    final parser = GenericJsonParser(logger: _logger);
+    final fields = <String, dynamic>{};
+    for (final entry in fieldsConfig.entries) {
+      final key = entry.key.toString();
+      final def = entry.value;
+      final selector = _enrichmentSelector(def);
+      if (selector == null) continue;
+      if (typedListKeys.contains(key)) {
+        final values = _extractEnrichmentTypedList(parser, data, selector);
+        if (values.isNotEmpty) fields[key] = values;
+      } else if (nameListKeys.contains(key)) {
+        final values = _extractEnrichmentStringList(parser, data, selector);
+        if (values.isNotEmpty) fields[key] = values;
+      } else {
+        final value = _enrichmentScalar(parser, data, selector);
+        if (value != null) fields[key] = value;
+      }
+    }
+    return fields;
+  }
+
+  /// Validated scalar extraction. Selector prefix/suffix are stripped
+  /// for the raw read (the parser would stringify map/list values to
+  /// apply them) and reapplied manually after validation, together
+  /// with the regex capture step.
+  static String? _enrichmentScalar(
+    GenericJsonParser parser,
+    dynamic data,
+    FieldSelector selector,
+  ) {
+    final effective = FieldSelector(
+      selector: selector.selector,
+      type: selector.type,
+      attribute: selector.attribute,
+      attributes: selector.attributes,
+      regex: selector.regex,
+      fallback: selector.fallback,
+    );
+    dynamic raw;
+    try {
+      raw = parser.extractRaw(data, effective);
+    } catch (_) {
+      return null;
+    }
+    String? value;
+    if (raw is String) {
+      value = raw;
+    } else if (raw is num) {
+      value = raw.toString();
+    } else if (raw is Map) {
+      for (final key in const ['en', 'username', 'name', 'title']) {
+        final candidate = raw[key];
+        if (candidate is String && candidate.trim().isNotEmpty) {
+          value = candidate;
+          break;
+        }
+      }
+    }
+    if (value == null) return null;
+    value = value.trim();
+    if (value.isEmpty) return null;
+    final regex = selector.regex;
+    if (regex != null) {
+      final match = RegExp(regex).firstMatch(value);
+      if (match == null) return null;
+      value = (match.groupCount > 0 ? match.group(1) : match.group(0)) ?? '';
+      value = value.trim();
+      if (value.isEmpty) return null;
+    }
+    if (selector.prefix != null) value = '${selector.prefix}$value';
+    if (selector.suffix != null) value = '$value${selector.suffix}';
+    return value;
+  }
+
+  /// Raw entries for a list selector from true JSONPath matches
+  /// (`extractAllRaw`): `[*]` wildcards yield every match without
+  /// stringification, so object entries keep their identity.
+  /// A single match that is itself a list is unwrapped; non-JSONPath
+  /// selectors fall back to one raw read.
+  static List<dynamic> _enrichmentRawEntries(
+    GenericJsonParser parser,
+    dynamic data,
+    FieldSelector selector,
+  ) {
+    if (selector.type == 'jsonpath') {
+      final matches = parser.extractAllRaw(data, selector);
+      if (matches.isNotEmpty) {
+        if (matches.length == 1 && matches.single is List) {
+          return matches.single as List;
+        }
+        return matches;
+      }
+      return const [];
+    }
+    dynamic raw;
+    try {
+      raw = parser.extractRaw(data, selector);
+    } catch (_) {
+      return const [];
+    }
+    if (raw is List) return raw;
+    return [raw];
+  }
+
+  /// Tag-like list extraction preserving navigation identity: object
+  /// entries become tag-row maps (`id`/`name`/`type`/`slug`/`url`/
+  /// `count`, present keys only) for the mapper's typed-tag path;
+  /// scalar entries stay plain strings.
+  static List<dynamic> _extractEnrichmentTypedList(
+    GenericJsonParser parser,
+    dynamic data,
+    FieldSelector selector,
+  ) {
+    final entries = _enrichmentRawEntries(parser, data, selector);
+    final values = <dynamic>[];
+    for (final entry in entries) {
+      final label = _enrichmentNodeLabel(entry);
+      if (label == null || label.trim().isEmpty) continue;
+      if (entry is Map) {
+        final row = <String, dynamic>{'name': label.trim()};
+        final id = entry['id'];
+        if (id is num) row['id'] = id;
+        for (final key in const ['type', 'slug', 'url']) {
+          final text = entry[key];
+          if (text is String && text.trim().isNotEmpty) {
+            row[key] = text.trim();
+          }
+        }
+        final count = entry['count'];
+        if (count is num) row['count'] = count;
+        values.add(row);
+      } else {
+        values.add(label.trim());
+      }
+    }
+    return values;
+  }
+
+  static FieldSelector? _enrichmentSelector(Object? def) {
+    if (def is String) {
+      final trimmed = def.trim();
+      return trimmed.isEmpty ? null : FieldSelector(selector: trimmed);
+    }
+    if (def is Map) {
+      final selector = FieldSelector.fromMap(
+        def.map((key, value) => MapEntry(key.toString(), value)),
+      );
+      return selector.selector.trim().isEmpty ? null : selector;
+    }
+    return null;
+  }
+
+  static List<String> _extractEnrichmentStringList(
+    GenericJsonParser parser,
+    dynamic data,
+    FieldSelector selector,
+  ) {
+    final entries = _enrichmentRawEntries(parser, data, selector);
+    return entries
+        .map(_enrichmentNodeLabel)
+        .whereType<String>()
+        .map((s) => s.trim())
+        .where((s) => s.isNotEmpty)
+        .toList();
+  }
+
+  /// Name-ish label of one list entry: a string/number scalar, or for
+  /// object entries the first present string/number of
+  /// name/title/username/label. Complex nodes yield null, never a
+  /// stringified map/list.
+  static String? _enrichmentNodeLabel(Object? node) {
+    if (node is Map) {
+      for (final key in const ['name', 'title', 'username', 'label']) {
+        final value = node[key];
+        if (value is String && value.trim().isNotEmpty) return value;
+        if (value is num) return value.toString();
+      }
+      return null;
+    }
+    if (node is String) return node;
+    if (node is num) return node.toString();
+    return null;
+  }
+
+  /// Merges enriched metadata onto the adapter detail. Only fields
+  /// actually extracted from the enrichment payload ([extractedKeys])
+  /// may override: title/cover/description win when usable (title
+  /// not the "Unknown" placeholder); tags and name lists union with
+  /// the adapter values first. Mapper fallbacks (cover from first
+  /// image, pageCount from chapters) never leak in. Id, chapters,
+  /// image URLs, dates and favorites stay with the adapter result.
+  static Content _mergeEnrichedDetail(
+    Content base,
+    Content enriched,
+    Set<String> extractedKeys,
+  ) {
+    bool usableTitle(String title) {
+      final trimmed = title.trim();
+      return trimmed.isNotEmpty && trimmed.toLowerCase() != 'unknown';
+    }
+
+    List<Tag> mergeTags(List<Tag> first, List<Tag> second) {
+      // Duplicates merge per field in place so navigation identity
+      // (id/slug/url/count) from either side is never discarded.
+      final result = [...first];
+      final indexByKey = <String, int>{
+        for (var i = 0; i < result.length; i++)
+          '${result[i].type.toLowerCase()}:${result[i].name.toLowerCase()}': i,
+      };
+      for (final tag in second) {
+        final key = '${tag.type.toLowerCase()}:${tag.name.toLowerCase()}';
+        final existingIndex = indexByKey[key];
+        if (existingIndex == null) {
+          indexByKey[key] = result.length;
+          result.add(tag);
+          continue;
+        }
+        final existing = result[existingIndex];
+        // Existing (scraper) values win per field; the enriched
+        // duplicate only fills gaps — id, slug, url and count from
+        // either side survive, whichever side happens to carry them.
+        result[existingIndex] = existing.copyWith(
+          id: existing.id != 0 ? existing.id : tag.id,
+          slug: existing.slug ?? tag.slug,
+          url: existing.url.isNotEmpty ? existing.url : tag.url,
+          count: existing.count != 0 ? existing.count : tag.count,
+        );
+      }
+      return result;
+    }
+
+    List<String> mergeNames(List<String> first, List<String> second) {
+      final seen = <String>{
+        for (final name in first) name.trim().toLowerCase(),
+      };
+      return [
+        ...first,
+        for (final name in second)
+          if (name.trim().isNotEmpty && seen.add(name.trim().toLowerCase()))
+            name,
+      ];
+    }
+
+    final enrichedSubTitle = enriched.subTitle?.trim();
+    final hasDescription =
+        extractedKeys.contains('description') ||
+        extractedKeys.contains('subTitle');
+    return base.copyWith(
+      title: extractedKeys.contains('title') && usableTitle(enriched.title)
+          ? enriched.title
+          : base.title,
+      coverUrl:
+          extractedKeys.contains('coverUrl') &&
+              enriched.coverUrl.trim().isNotEmpty
+          ? enriched.coverUrl
+          : base.coverUrl,
+      subTitle:
+          hasDescription &&
+              enrichedSubTitle != null &&
+              enrichedSubTitle.isNotEmpty
+          ? enriched.subTitle
+          : base.subTitle,
+      tags: mergeTags(base.tags, enriched.tags),
+      artists: mergeNames(base.artists, enriched.artists),
+      characters: mergeNames(base.characters, enriched.characters),
+      parodies: mergeNames(base.parodies, enriched.parodies),
+      groups: mergeNames(base.groups, enriched.groups),
+      pageCount: base.pageCount > 0 || !extractedKeys.contains('pageCount')
+          ? base.pageCount
+          : enriched.pageCount,
+    );
   }
 
   /// Detail wall-clock budget requested by the underlying adapter
-  /// (default 30s). Repositories should pass this to deduplication so
+  /// (default 30s), extended by the enrichment budget when
+  /// `api.detailEnrichment` is configured so the repository
+  /// deduplication deadline covers scrape + enrichment instead of
+  /// discarding a valid detail at the adapter-only bound.
+  /// Repositories should pass this to deduplication so
   /// slow-but-healthy sources (headless WebView) are not killed early.
-  Duration get detailTimeout => _adapter.detailTimeout;
+  Duration get detailTimeout => _adapter.detailTimeout + _enrichmentBudget();
+
+  /// Enrichment budget for [detailTimeout]: zero unless a valid
+  /// enrichment block (endpoint + non-empty fields map) is present.
+  Duration _enrichmentBudget() {
+    final api = _rawConfig['api'];
+    if (api is! Map) return Duration.zero;
+    final enrichment = api['detailEnrichment'];
+    if (enrichment is! Map) return Duration.zero;
+    final rawEndpoint = enrichment['endpoint'];
+    if (rawEndpoint is! String) return Duration.zero;
+    final endpoint = rawEndpoint.trim();
+    if (!_isValidEnrichmentEndpoint(endpoint)) return Duration.zero;
+    final fields = enrichment['fields'];
+    if (fields is! Map || fields.isEmpty) return Duration.zero;
+    return _enrichmentTimeout(enrichment['timeoutSeconds']);
+  }
 
   @override
   Future<ContentListResult> getList({

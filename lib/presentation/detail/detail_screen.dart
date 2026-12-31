@@ -859,6 +859,7 @@ class _DetailScreenState extends State<DetailScreen> {
       widget.contentId,
       sourceId: _resolveInitialSourceId(),
       requestedLanguages: widget.requestedTranslatedLanguages,
+      preloadedContent: widget.preloadedContent,
     );
 
     // Second call: Load related content independently

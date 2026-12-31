@@ -228,7 +228,7 @@ class ContentRepositoryImpl implements ContentRepository {
 
     return requestDeduplicationService.deduplicate(
       requestKey,
-      (CancelToken _) async {
+      (CancelToken sharedToken) async {
         try {
           _logger.i('Getting content detail for ID: ${contentId.value}');
 
@@ -283,10 +283,21 @@ class ContentRepositoryImpl implements ContentRepository {
             throw Exception('Source is disabled: ${requestedSource.id}');
           }
           try {
+            // Transport cancellation follows the shared dedup token
+            // (cancelled on timeout or when the last waiter leaves),
+            // never an individual waiter's token: one superseded
+            // waiter must not abort the shared fetch under its peers,
+            // and the dedup deadline must be able to stop transport.
             final coreContent = await _guardCancel(
               () => requestedSource.getDetail(
                 contentId.value,
-                onCancel: onCancel,
+                onCancel: (abort) {
+                  if (sharedToken.isCancelled) {
+                    abort();
+                  } else {
+                    sharedToken.whenCancel.then((_) => abort());
+                  }
+                },
               ),
             );
             final entity = _mapToAppContent(coreContent);

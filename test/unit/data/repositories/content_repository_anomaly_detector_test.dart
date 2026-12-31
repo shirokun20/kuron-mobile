@@ -315,7 +315,7 @@ void main() {
       ).thenAnswer((_) async => null);
       when(() => detailCacheService.cacheDetail(any()))
           .thenAnswer((_) async {});
-      when(() => source.getDetail(any()))
+      when(() => source.getDetail(any(), onCancel: any(named: 'onCancel')))
           .thenAnswer((_) async => _content(sourceId: sourceId, title: '  '));
 
       await repository.getContentDetail(
@@ -349,25 +349,26 @@ void main() {
         ).thenAnswer((_) async => null);
         when(() => detailCacheService.cacheDetail(any()))
             .thenAnswer((_) async {});
-        when(() => source.getDetail(any())).thenAnswer(
-          (_) async => _content(
-            sourceId: sourceId,
-            chapters: const [
-              core.Chapter(
-                id: 'ch-1',
-                title: 'Chapter 1',
-                url: 'https://x/1',
-                externalUrl: 'https://comikey.com/x',
+        when(() => source.getDetail(any(), onCancel: any(named: 'onCancel')))
+            .thenAnswer(
+              (_) async => _content(
+                sourceId: sourceId,
+                chapters: const [
+                  core.Chapter(
+                    id: 'ch-1',
+                    title: 'Chapter 1',
+                    url: 'https://x/1',
+                    externalUrl: 'https://comikey.com/x',
+                  ),
+                  core.Chapter(
+                    id: 'ch-2',
+                    title: 'Chapter 2',
+                    url: 'https://x/2',
+                    isUnavailable: true,
+                  ),
+                ],
               ),
-              core.Chapter(
-                id: 'ch-2',
-                title: 'Chapter 2',
-                url: 'https://x/2',
-                isUnavailable: true,
-              ),
-            ],
-          ),
-        );
+            );
 
         await repository.getContentDetail(
           ContentId.fromString('content-1'),
@@ -395,7 +396,9 @@ void main() {
       ).thenAnswer((_) async => null);
       when(() => detailCacheService.cacheDetail(any()))
           .thenAnswer((_) async {});
-      when(() => source.getDetail(any())).thenAnswer(
+      when(
+        () => source.getDetail(any(), onCancel: any(named: 'onCancel')),
+      ).thenAnswer(
         (_) async => _content(
           sourceId: sourceId,
           chapters: const [

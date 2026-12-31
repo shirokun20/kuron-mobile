@@ -35,9 +35,19 @@ class RequestDeduplicationService {
     if (existing != null) {
       final pendingRequest = existing as _PendingRequest<T>;
 
-      // Check if the request has timed out
-      if (DateTime.now().difference(pendingRequest.startTime) >
+      // A previous generation whose shared token was cancelled (last
+      // waiter left, but its transport has not settled yet) must
+      // never be joined: evict it so a fresh request starts instead
+      // of instantly aborting the new caller with the stale token.
+      if (pendingRequest.sharedToken.isCancelled) {
+        _logger.w(
+          'Request $requestKey shared token already cancelled, '
+          'evicting stale entry',
+        );
+        _pendingRequests.remove(requestKey);
+      } else if (DateTime.now().difference(pendingRequest.startTime) >
           timeoutDuration) {
+        // Check if the request has timed out
         _logger.w(
           'Request $requestKey timed out, removing from pending requests',
         );

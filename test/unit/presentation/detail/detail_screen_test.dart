@@ -271,6 +271,7 @@ void main() {
         () => mockDetailCubit.loadContentDetail(
           any(),
           sourceId: any(named: 'sourceId'),
+          preloadedContent: any(named: 'preloadedContent'),
         ),
       ).thenAnswer((_) async {});
       when(
@@ -358,8 +359,13 @@ void main() {
         );
         await tester.pump();
 
-        verify(() => mockDetailCubit.loadContentDetail('123', sourceId: 'A'))
-            .called(1);
+        verify(
+          () => mockDetailCubit.loadContentDetail(
+            '123',
+            sourceId: 'A',
+            preloadedContent: preloaded,
+          ),
+        ).called(1);
       },
     );
 

@@ -50,8 +50,10 @@ class GenericJsonParser {
       }
       return str;
     } catch (e) {
-      _logger.w('GenericJsonParser: failed to extract "${selector.selector}"',
-          error: e);
+      _logger.w(
+        'GenericJsonParser: failed to extract "${selector.selector}"',
+        error: e,
+      );
       return selector.fallback;
     }
   }
@@ -75,8 +77,9 @@ class GenericJsonParser {
       return value;
     } catch (e) {
       _logger.w(
-          'GenericJsonParser: failed to extract raw "${selector.selector}"',
-          error: e);
+        'GenericJsonParser: failed to extract raw "${selector.selector}"',
+        error: e,
+      );
       return null;
     }
   }
@@ -94,15 +97,40 @@ class GenericJsonParser {
       }
     } catch (e) {
       _logger.w(
-          'GenericJsonParser: failed to extract list "${selector.selector}"',
-          error: e);
+        'GenericJsonParser: failed to extract list "${selector.selector}"',
+        error: e,
+      );
     }
     return const [];
   }
 
+  // All raw match values for a selector, without any stringification:
+  // `[*]` wildcard selectors return every match in document order,
+  // a plain path returns its single match (or a one-element list
+  // holding a list value) in a one-element list.
+  List<dynamic> extractAllRaw(dynamic data, FieldSelector selector) {
+    try {
+      if (selector.type != 'jsonpath') return const [];
+      final path = JsonPath(selector.selector);
+      return path
+          .read(data)
+          .map((m) => m.value)
+          .where((value) => value != null)
+          .toList();
+    } catch (e) {
+      _logger.w(
+        'GenericJsonParser: failed to extract all "${selector.selector}"',
+        error: e,
+      );
+      return const [];
+    }
+  }
+
   // Extract a list of maps (items list) from [data] using [selector].
   List<Map<String, dynamic>> extractItems(
-      dynamic data, FieldSelector selector) {
+    dynamic data,
+    FieldSelector selector,
+  ) {
     try {
       if (selector.type == 'jsonpath') {
         final path = JsonPath(selector.selector);
@@ -114,8 +142,9 @@ class GenericJsonParser {
       }
     } catch (e) {
       _logger.w(
-          'GenericJsonParser: failed to extract items "${selector.selector}"',
-          error: e);
+        'GenericJsonParser: failed to extract items "${selector.selector}"',
+        error: e,
+      );
     }
     return const [];
   }
