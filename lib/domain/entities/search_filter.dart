@@ -22,15 +22,14 @@ abstract class FilterItem with _$FilterItem {
     String? tagType,
     String? tagName,
     String? tagSlug,
-  }) =>
-      FilterItem(
-        value: value,
-        isExcluded: false,
-        tagId: tagId,
-        tagType: tagType,
-        tagName: tagName,
-        tagSlug: tagSlug,
-      );
+  }) => FilterItem(
+    value: value,
+    isExcluded: false,
+    tagId: tagId,
+    tagType: tagType,
+    tagName: tagName,
+    tagSlug: tagSlug,
+  );
 
   // Create an excluded filter item
   factory FilterItem.exclude(
@@ -39,15 +38,14 @@ abstract class FilterItem with _$FilterItem {
     String? tagType,
     String? tagName,
     String? tagSlug,
-  }) =>
-      FilterItem(
-        value: value,
-        isExcluded: true,
-        tagId: tagId,
-        tagType: tagType,
-        tagName: tagName,
-        tagSlug: tagSlug,
-      );
+  }) => FilterItem(
+    value: value,
+    isExcluded: true,
+    tagId: tagId,
+    tagType: tagType,
+    tagName: tagName,
+    tagSlug: tagSlug,
+  );
 
   factory FilterItem.fromJson(Map<String, dynamic> json) =>
       _$FilterItemFromJson(json);
@@ -80,8 +78,11 @@ abstract class SearchFilter with _$SearchFilter {
     @Default(false)
     bool highlightMode, // Enable blur effect for excluded content
     String?
-        highlightQuery, // Specific query to highlight (can differ from main query)
+    highlightQuery, // Specific query to highlight (can differ from main query)
     @Default({}) Map<String, String> radioGroupSelections,
+    // Explicit owning source for tag-browsing dispatches (ContentByTag):
+    // null keeps ambient active-source behavior byte-identical.
+    @Default(null) String? explicitSourceId,
   }) = _SearchFilter;
 
   factory SearchFilter.fromJson(Map<String, dynamic> json) =>
@@ -313,7 +314,8 @@ extension SearchFilterExtension on SearchFilter {
     final queryParts = <String>[];
 
     // Default prefixes if not provided
-    final pm = prefixMap ??
+    final pm =
+        prefixMap ??
         {
           'tag': 'tag',
           'artist': 'artist',
@@ -336,26 +338,30 @@ extension SearchFilterExtension on SearchFilter {
 
     // Add artists with include/exclude (multiple allowed)
     for (final artist in artists) {
-      queryParts
-          .add('${artist.prefix}${pm['artist'] ?? 'artist'}:"${artist.value}"');
+      queryParts.add(
+        '${artist.prefix}${pm['artist'] ?? 'artist'}:"${artist.value}"',
+      );
     }
 
     // Add characters with include/exclude (multiple allowed)
     for (final character in characters) {
       queryParts.add(
-          '${character.prefix}${pm['character'] ?? 'character'}:"${character.value}"');
+        '${character.prefix}${pm['character'] ?? 'character'}:"${character.value}"',
+      );
     }
 
     // Add parodies with include/exclude (multiple allowed)
     for (final parody in parodies) {
-      queryParts
-          .add('${parody.prefix}${pm['parody'] ?? 'parody'}:"${parody.value}"');
+      queryParts.add(
+        '${parody.prefix}${pm['parody'] ?? 'parody'}:"${parody.value}"',
+      );
     }
 
     // Add groups with include/exclude (multiple allowed)
     for (final group in groups) {
-      queryParts
-          .add('${group.prefix}${pm['group'] ?? 'group'}:"${group.value}"');
+      queryParts.add(
+        '${group.prefix}${pm['group'] ?? 'group'}:"${group.value}"',
+      );
     }
 
     // Add single select filters (no prefix, only one allowed)
@@ -394,21 +400,10 @@ extension SearchFilterExtension on SearchFilter {
 }
 
 // Sort options for content
-enum SortOption {
-  newest,
-  popular,
-  popularWeek,
-  popularToday,
-  rating,
-}
+enum SortOption { newest, popular, popularWeek, popularToday, rating }
 
 // Navigation source for search filter
-enum SearchSource {
-  searchScreen,
-  detailScreen,
-  homeScreen,
-  unknown,
-}
+enum SearchSource { searchScreen, detailScreen, homeScreen, unknown }
 
 // Extension for SearchSource display names
 extension SearchSourceExtension on SearchSource {
@@ -475,10 +470,7 @@ extension SortOptionExtension on SortOption {
 // Integer range for filtering
 @freezed
 abstract class IntRange with _$IntRange {
-  const factory IntRange({
-    int? min,
-    int? max,
-  }) = _IntRange;
+  const factory IntRange({int? min, int? max}) = _IntRange;
 
   factory IntRange.fromJson(Map<String, dynamic> json) =>
       _$IntRangeFromJson(json);

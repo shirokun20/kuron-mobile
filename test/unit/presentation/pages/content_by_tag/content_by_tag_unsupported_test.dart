@@ -260,6 +260,204 @@ void main() {
     expect(find.byKey(const Key('contentByTagNotFound')), findsOneWidget);
   });
 
+  testWidgets(
+    'explicit sourceId wins over active source for config + dispatch',
+    (tester) async {
+      final configArgs = <Object?>[];
+      when(() => mockRemoteConfig.getRawConfig(any())).thenAnswer((inv) {
+        configArgs.add(inv.positionalArguments.first);
+        return _genreRoutedConfig();
+      });
+
+      await tester.pumpWidget(
+        MaterialApp(
+          localizationsDelegates: AppLocalizations.localizationsDelegates,
+          supportedLocales: AppLocalizations.supportedLocales,
+          home: MultiBlocProvider(
+            providers: [
+              BlocProvider<SourceCubit>.value(value: mockSourceCubit),
+              BlocProvider<SettingsCubit>.value(value: mockSettingsCubit),
+              BlocProvider<NetworkCubit>.value(value: mockNetworkCubit),
+              BlocProvider<DownloadBloc>.value(value: mockDownloadBloc),
+            ],
+            child: const ContentByTagScreen(
+              tagQuery: 'genre:ecchi',
+              sourceId: 'source-a',
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      expect(configArgs, contains('source-a'));
+      final captured = verify(
+        () => mockSearch(captureAny(), onCancel: any(named: 'onCancel')),
+      ).captured;
+      expect(captured, hasLength(1));
+      expect((captured.single as SearchFilter).explicitSourceId, 'source-a');
+    },
+  );
+
+  testWidgets('ambient source dispatch keeps legacy null explicitSourceId', (
+    tester,
+  ) async {
+    when(() => mockRemoteConfig.getRawConfig(any()))
+        .thenReturn(_genreRoutedConfig());
+
+    await tester.pumpWidget(buildScreen('genre:ecchi'));
+    await tester.pumpAndSettle();
+
+    final captured = verify(
+      () => mockSearch(captureAny(), onCancel: any(named: 'onCancel')),
+    ).captured;
+    expect((captured.single as SearchFilter).explicitSourceId, isNull);
+  });
+
+  testWidgets('urlEncode uploader pattern preserves raw creator value', (
+    tester,
+  ) async {
+    when(() => mockRemoteConfig.getRawConfig(any())).thenReturn({
+      'scraper': {
+        'urlPatterns': {
+          'uploaderSearch': {
+            'url': '/uploader/{tag}/',
+            'tagTransform': 'urlEncode',
+          },
+        },
+      },
+    });
+
+    await tester.pumpWidget(buildScreen('uploader:Some Name'));
+    await tester.pumpAndSettle();
+
+    final captured = verify(
+      () => mockSearch(captureAny(), onCancel: any(named: 'onCancel')),
+    ).captured;
+    final filter = captured.single as SearchFilter;
+    expect(filter.artists, hasLength(1));
+    expect(filter.artists.single.value, 'Some Name');
+    expect(filter.artists.single.tagType, 'uploader');
+  });
+
+  testWidgets('sort preference failure still dispatches typed creator filter', (
+    tester,
+  ) async {
+    when(() => mockRemoteConfig.getRawConfig(any())).thenReturn({
+      'scraper': {
+        'urlPatterns': {
+          'uploaderSearch': {'url': '/uploader/{tag}/'},
+        },
+      },
+    });
+    when(() => mockUserDataRepository.getSortingPreference())
+        .thenThrow(Exception('prefs unavailable'));
+
+    await tester.pumpWidget(buildScreen('uploader:alice'));
+    await tester.pumpAndSettle();
+
+    final captured = verify(
+      () => mockSearch(captureAny(), onCancel: any(named: 'onCancel')),
+    ).captured;
+    final filter = captured.single as SearchFilter;
+    expect(filter.artists, hasLength(1));
+    expect(filter.artists.single.tagType, 'uploader');
+    expect(filter.query, isNull);
+  });
+
+  testWidgets('footer paging preserves router explicitSourceId', (
+    tester,
+  ) async {
+    when(() => mockSettingsCubit.getColumnsForOrientation(any())).thenReturn(3);
+    when(() => mockRemoteConfig.getRawConfig(any())).thenReturn({
+      'scraper': {
+        'urlPatterns': {
+          'uploaderSearch': {'url': '/uploader/{tag}/'},
+        },
+      },
+    });
+    when(() => mockSearch(any(), onCancel: any(named: 'onCancel'))).thenAnswer(
+      (_) async => ContentListResult(
+        contents: [
+          Content(
+            id: '1',
+            sourceId: 'source-a',
+            title: 'T',
+            coverUrl: '',
+            tags: const [],
+            artists: const [],
+            characters: const [],
+            parodies: const [],
+            groups: const [],
+            language: 'en',
+            pageCount: 1,
+            imageUrls: const [],
+            uploadDate: DateTime(2026),
+          ),
+        ],
+        currentPage: 1,
+        totalPages: 5,
+        totalCount: 50,
+        hasNext: true,
+      ),
+    );
+
+    await tester.pumpWidget(
+      MaterialApp(
+        localizationsDelegates: AppLocalizations.localizationsDelegates,
+        supportedLocales: AppLocalizations.supportedLocales,
+        home: MultiBlocProvider(
+          providers: [
+            BlocProvider<SourceCubit>.value(value: mockSourceCubit),
+            BlocProvider<SettingsCubit>.value(value: mockSettingsCubit),
+            BlocProvider<NetworkCubit>.value(value: mockNetworkCubit),
+            BlocProvider<DownloadBloc>.value(value: mockDownloadBloc),
+          ],
+          child: const ContentByTagScreen(
+            tagQuery: 'uploader:alice',
+            sourceId: 'source-a',
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    final nextButton = find.byIcon(Icons.chevron_right).last;
+    await tester.ensureVisible(nextButton);
+    await tester.pumpAndSettle();
+    await tester.tap(nextButton);
+    await tester.pumpAndSettle();
+
+    final captured = verify(
+      () => mockSearch(captureAny(), onCancel: any(named: 'onCancel')),
+    ).captured;
+    expect(captured, hasLength(2));
+    final second = captured[1] as SearchFilter;
+    expect(second.page, 2);
+    expect(second.explicitSourceId, 'source-a');
+  });
+
+  testWidgets(
+    'malformed nested uploader pattern shows unsupported, never dispatches',
+    (tester) async {
+      when(() => mockRemoteConfig.getRawConfig(any())).thenReturn({
+        'scraper': {
+          'urlPatterns': {
+            'uploaderSearch': {'url': '/u/{tag}/', 'tagTransform': 42},
+          },
+        },
+      });
+
+      await tester.pumpWidget(buildScreen('uploader:alice'));
+      await tester.pumpAndSettle();
+
+      expect(
+        find.text('Tag browsing is not supported for this source'),
+        findsOneWidget,
+      );
+      verifyNever(() => mockSearch(any(), onCancel: any(named: 'onCancel')));
+    },
+  );
+
   testWidgets('explicit raw routing on a routeless source stays supported', (
     tester,
   ) async {

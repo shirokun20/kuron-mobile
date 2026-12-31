@@ -191,13 +191,16 @@ class DetailScreen extends StatefulWidget {
     return null;
   }
 
-  /// Tags visible in the tag block: creator types (`artist`/`author`) live in
-  /// the info section instead, so they are excluded here for every source.
+  /// Tags visible in the tag block: creator types (`artist`/`author`/
+  /// `uploader`) live in the info section instead, so they are excluded
+  /// here for every source.
   @visibleForTesting
   static List<Tag> visibleDetailTagsForTesting(List<Tag> tags) {
     return tags.where((tag) {
       final type = tag.type.toLowerCase().trim();
-      if (type == 'artist' || type == 'author') return false;
+      if (type == 'artist' || type == 'author' || type == 'uploader') {
+        return false;
+      }
       if (tag.type.startsWith('__mangafire_') ||
           tag.type == 'available_language') {
         return false;
@@ -901,6 +904,7 @@ class _DetailScreenState extends State<DetailScreen> {
     String tagName, {
     String? tagId,
     String? tagType,
+    String? tagSlug,
     String? sourceId,
   }) async {
     // Prevent multiple simultaneous navigation attempts
@@ -933,6 +937,7 @@ class _DetailScreenState extends State<DetailScreen> {
         tagName: tagName,
         tagId: tagId,
         tagType: tagType,
+        tagSlug: tagSlug,
         contentId: (detailState is DetailLoaded)
             ? detailState.content.id
             : null,
@@ -986,6 +991,7 @@ class _DetailScreenState extends State<DetailScreen> {
           context,
           resolvedQuery.query,
           displayLabel: tagName,
+          sourceId: actualSourceId,
         );
       } else {
         Logger().w('Widget unmounted before navigation for tag: $tagName');
@@ -1133,6 +1139,7 @@ class _DetailScreenState extends State<DetailScreen> {
         isSavingVideo: _isSavingDirectVideo,
         onCancelVideoSave: _cancelVideoSave,
         savingProgress: _directVideoSaveProgress,
+        metadataSection: _buildMetadataSection(content),
         tagsSection: _buildTagsSection(content),
         relatedSection: _buildRelatedContentSection(
           state,
@@ -1472,6 +1479,21 @@ class _DetailScreenState extends State<DetailScreen> {
               ),
           ],
         ),
+      if (_creatorNames(content, 'uploader').isNotEmpty)
+        DetailMetadataItem(
+          label: l10n.uploaderLabel,
+          value: _creatorNames(content, 'uploader').join(', '),
+          icon: Icons.upload_outlined,
+          links: [
+            for (final name in _creatorNames(content, 'uploader'))
+              DetailMetadataLink(
+                text: name,
+                onTap: () => _searchByCreator(content, name, 'uploader'),
+                type: 'uploader',
+                resolveColor: (type) => _getTagColor(context, type),
+              ),
+          ],
+        ),
       if (content.characters.isNotEmpty)
         DetailMetadataItem(
           label: l10n.charactersLabel,
@@ -1548,10 +1570,14 @@ class _DetailScreenState extends State<DetailScreen> {
 
   void _searchByCreator(Content content, String name, String type) {
     final tag = DetailScreen.resolveCreatorTagForTesting(content, name, type);
-    final tagId = tag == null
-        ? null
-        : (tag.id != 0 ? tag.id.toString() : tag.slug ?? tag.id.toString());
-    _searchByTag(name, tagId: tagId, tagType: type, sourceId: content.sourceId);
+    final tagId = (tag != null && tag.id != 0) ? tag.id.toString() : null;
+    _searchByTag(
+      name,
+      tagId: tagId,
+      tagType: type,
+      tagSlug: tag?.slug,
+      sourceId: content.sourceId,
+    );
   }
 
   List<Widget> _buildSynopsisSection(Content content) {

@@ -1,7 +1,7 @@
-
 import 'package:flutter_test/flutter_test.dart';
 
 import '../../../../support/ext_config_loader.dart';
+
 import 'package:nhasixapp/presentation/detail/services/detail_tag_query_resolver.dart';
 
 void main() {
@@ -9,28 +9,29 @@ void main() {
     const resolver = DetailTagQueryResolver();
 
     test(
-        'returns explicit mapping failure when required mapping cannot resolve',
-        () {
-      final result = resolver.resolve(
-        sourceId: 'komiktap',
-        tagName: 'action',
-        tagType: 'tag',
-        rawConfig: {
-          'navigation': {
-            'tagQueryMapping': {
-              'tag': {
-                'param': 'genre_id',
-                'valueSource': 'tagId',
-                'requiredPattern': r'^\d+$',
+      'returns explicit mapping failure when required mapping cannot resolve',
+      () {
+        final result = resolver.resolve(
+          sourceId: 'komiktap',
+          tagName: 'action',
+          tagType: 'tag',
+          rawConfig: {
+            'navigation': {
+              'tagQueryMapping': {
+                'tag': {
+                  'param': 'genre_id',
+                  'valueSource': 'tagId',
+                  'requiredPattern': r'^\d+$',
+                },
               },
             },
           },
-        },
-      );
+        );
 
-      expect(result.explicitMappingFailed, isTrue);
-      expect(result.query, isEmpty);
-    });
+        expect(result.explicitMappingFailed, isTrue);
+        expect(result.query, isEmpty);
+      },
+    );
     test('comix tag tap becomes plain keyword (genre path unreachable)', () {
       final result = resolver.resolve(
         sourceId: 'comix',
@@ -180,15 +181,10 @@ void main() {
         rawConfig: {
           'scraper': {
             'urlPatterns': {
-              'genreSearch': {
-                'url': '/genre/{tag}',
-              },
+              'genreSearch': {'url': '/genre/{tag}'},
             },
           },
-          'navigation': {
-            'genreQueryPrefix': 'genre:',
-            'genreTagType': 'genre',
-          },
+          'navigation': {'genreQueryPrefix': 'genre:', 'genreTagType': 'genre'},
         },
       );
 
@@ -198,15 +194,15 @@ void main() {
       // hentai4free: separate /hentai-tag/ vs /hentai-genre/ vs
       // /hentai-author/ vs /hentai-artist/ archives, no navigation block.
       Map<String, dynamic> config() => {
-            'scraper': {
-              'urlPatterns': {
-                'genreSearch': {'url': '/hentai-genre/{tag}/'},
-                'tagSearch': {'url': '/hentai-tag/{tag}/'},
-                'authorSearch': {'url': '/hentai-author/{tag}/'},
-                'artistSearch': {'url': '/hentai-artist/{tag}/'},
-              },
-            },
-          };
+        'scraper': {
+          'urlPatterns': {
+            'genreSearch': {'url': '/hentai-genre/{tag}/'},
+            'tagSearch': {'url': '/hentai-tag/{tag}/'},
+            'authorSearch': {'url': '/hentai-author/{tag}/'},
+            'artistSearch': {'url': '/hentai-artist/{tag}/'},
+          },
+        },
+      };
       expect(
         resolver
             .resolve(
@@ -254,6 +250,136 @@ void main() {
             .query,
         'genre:doujinshi',
       );
+    });
+
+    test(
+      'uploader tap routes to uploaderSearch on non-REST-primary source',
+      () {
+        final result = resolver.resolve(
+          sourceId: 'somevideo',
+          tagName: 'Alice Smith',
+          tagType: 'uploader',
+          rawConfig: {
+            'api': {'enabled': true},
+            'scraper': {
+              'urlPatterns': {
+                'home': {'url': '/'},
+                'uploaderSearch': {'url': '/uploader/{tag}/'},
+              },
+            },
+          },
+        );
+        expect(result.explicitMappingFailed, isFalse);
+        expect(result.query, 'uploader:alice-smith');
+      },
+    );
+
+    test('Uploader casing routes the same', () {
+      final result = resolver.resolve(
+        sourceId: 'somevideo',
+        tagName: 'Alice Smith',
+        tagType: 'Uploader',
+        rawConfig: {
+          'scraper': {
+            'urlPatterns': {
+              'uploaderSearch': {'url': '/uploader/{tag}/'},
+            },
+          },
+        },
+      );
+      expect(result.query, 'uploader:alice-smith');
+    });
+
+    test(
+      'creator tap without creator pattern fails explicitly, never plain name',
+      () {
+        for (final type in ['uploader', 'author', 'artist']) {
+          final result = resolver.resolve(
+            sourceId: 'hentaihaven',
+            tagName: 'Some Studio',
+            tagType: type,
+            rawConfig: {
+              'scraper': {
+                'urlPatterns': {
+                  'genreSearch': {'url': '/genre/{tag}/'},
+                },
+              },
+            },
+          );
+          expect(result.explicitMappingFailed, isTrue, reason: type);
+          expect(result.query, isEmpty, reason: type);
+        }
+      },
+    );
+
+    test(
+      'REST-primary uploader tap fails even when uploaderSearch declared',
+      () {
+        final result = resolver.resolve(
+          sourceId: 'somevideo',
+          tagName: 'Alice',
+          tagType: 'uploader',
+          rawConfig: {
+            'api': {'enabled': true},
+            'scraper': {
+              'urlPatterns': {
+                'uploaderSearch': {'url': '/uploader/{tag}/'},
+              },
+            },
+          },
+        );
+        expect(result.explicitMappingFailed, isTrue);
+        expect(result.query, isEmpty);
+      },
+    );
+
+    test('creator never becomes genre query via genreTagType alias', () {
+      final result = resolver.resolve(
+        sourceId: 'somevideo',
+        tagName: 'Alice',
+        tagType: 'author',
+        rawConfig: {
+          'scraper': {
+            'urlPatterns': {
+              'genreSearch': {'url': '/genre/{tag}/'},
+            },
+          },
+          'navigation': {
+            'genreQueryPrefix': 'genre:',
+            'genreTagType': 'author',
+          },
+        },
+      );
+      expect(result.explicitMappingFailed, isTrue);
+      expect(result.query, isEmpty);
+    });
+
+    test('CJK creator name with ASCII slug and numeric id uses slug', () {
+      final result = resolver.resolve(
+        sourceId: 'somevideo',
+        tagName: '上传者',
+        tagId: '42',
+        tagSlug: 'alice',
+        tagType: 'uploader',
+        rawConfig: {
+          'scraper': {
+            'urlPatterns': {
+              'uploaderSearch': {'url': '/uploader/{tag}/'},
+            },
+          },
+        },
+      );
+      expect(result.query, 'uploader:alice');
+    });
+
+    test('ehentai uploader regression keeps raw f_search query', () {
+      final result = resolver.resolve(
+        sourceId: 'ehentai',
+        tagName: 'alice',
+        tagType: 'uploader',
+      );
+      expect(result.explicitMappingFailed, isFalse);
+      expect(result.query, 'raw:f_search=uploader:alice');
     });
 
     test('builds SpyFakku artist query with explicit namespace', () {

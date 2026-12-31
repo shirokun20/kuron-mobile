@@ -33,13 +33,14 @@ extension _GenericScraperBrowse on GenericScraperAdapter {
       );
     }
 
-    // ── Prefix-based routing (genre:/tag:/author:/artist:/publisher:) ────
+    // ── Prefix-based routing (genre:/tag:/author:/artist:/uploader:/publisher:) ────
     // Map each prefix → {searchPattern, searchPagePattern}
     const prefixMapping = {
       'genre:': ('genreSearch', 'genreSearchPage'),
       'tag:': ('tagSearch', 'tagSearchPage'),
       'author:': ('authorSearch', 'authorSearchPage'),
       'artist:': ('artistSearch', 'artistSearchPage'),
+      'uploader:': ('uploaderSearch', 'uploaderSearchPage'),
       'publisher:': ('publisherSearch', 'publisherSearchPage'),
       'parody:': ('parodySearch', 'parodySearchPage'),
       'language:': ('languageSearch', 'languageSearchPage'),
@@ -70,6 +71,18 @@ extension _GenericScraperBrowse on GenericScraperAdapter {
     // 3) Non-empty text   → search / searchPage
     // 4) Empty query      → category-routed browse (if configured)
     // 5) Empty query      → home/homePage fallback
+    const ownPatternByType = {
+      'tag': 'tagSearch',
+      'author': 'authorSearch',
+      'artist': 'artistSearch',
+      'uploader': 'uploaderSearch',
+    };
+    final typedFirstType = filter.includeTags.isEmpty
+        ? ''
+        : filter.includeTags.first.type.toLowerCase().trim();
+    final ownPatternPresent =
+        ownPatternByType[typedFirstType] != null &&
+        urlPatternsCfg.containsKey(ownPatternByType[typedFirstType]);
     final String patternKey;
     if (prefixPatternKey.isNotEmpty) {
       patternKey =
@@ -78,7 +91,8 @@ extension _GenericScraperBrowse on GenericScraperAdapter {
           : prefixPatternKey.first;
     } else if (filter.includeTags.isNotEmpty &&
         (urlPatternsCfg.containsKey('genreSearch') ||
-            urlPatternsCfg.containsKey('tagSearch'))) {
+            urlPatternsCfg.containsKey('tagSearch') ||
+            ownPatternPresent)) {
       const wantsPlainTag = 'tag';
       final firstType = filter.includeTags.first.type.toLowerCase().trim();
       // A plain `tag` type routes to `tagSearch` without requiring
@@ -90,12 +104,17 @@ extension _GenericScraperBrowse on GenericScraperAdapter {
           firstType == 'author' && urlPatternsCfg.containsKey('authorSearch');
       final useArtistPattern =
           firstType == 'artist' && urlPatternsCfg.containsKey('artistSearch');
+      final useUploaderPattern =
+          firstType == 'uploader' &&
+          urlPatternsCfg.containsKey('uploaderSearch');
       final baseKey = useTagPattern
           ? 'tagSearch'
           : useAuthorPattern
           ? 'authorSearch'
           : useArtistPattern
           ? 'artistSearch'
+          : useUploaderPattern
+          ? 'uploaderSearch'
           : urlPatternsCfg.containsKey('genreSearch')
           ? 'genreSearch'
           : 'tagSearch';

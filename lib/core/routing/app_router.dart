@@ -246,10 +246,17 @@ class AppRouter {
         pageBuilder: (context, state) {
           final query = state.uri.queryParameters['q'] ?? '';
           final displayLabel = state.uri.queryParameters['label'];
+          final sourceId = resolveContentByTagSourceId(
+            state.uri.queryParameters['src'],
+          );
           return AppAnimations.animatedPageBuilder(
             context,
             state,
-            ContentByTagScreen(tagQuery: query, displayLabel: displayLabel),
+            ContentByTagScreen(
+              tagQuery: query,
+              displayLabel: displayLabel,
+              sourceId: sourceId,
+            ),
             kind: RouteKind.forward,
           );
         },
@@ -838,10 +845,29 @@ class AppRouter {
     context.push(AppRoute.search);
   }
 
+  /// Resolve a `src` query value for ContentByTag deep links: honored only
+  /// when the source is registered AND accessible (RBAC). Locked or
+  /// unknown ids fall back to the active source (null) — never dispatch to
+  /// an unregistered/inaccessible source from a crafted link.
+  @visibleForTesting
+  static String? resolveContentByTagSourceId(String? src) {
+    final id = src?.trim();
+    if (id == null || id.isEmpty) return null;
+    try {
+      if (!getIt.isRegistered<ContentSourceRegistry>()) return null;
+      if (!getIt<ContentSourceRegistry>().hasSource(id)) return null;
+    } catch (_) {
+      return null;
+    }
+    if (!isSourceAccessible(id)) return null;
+    return id;
+  }
+
   static void goToContentByTag(
     BuildContext context,
     String tagQuery, {
     String? displayLabel,
+    String? sourceId,
   }) {
     final encodedQuery = Uri.encodeQueryComponent(tagQuery);
     final encodedLabel = displayLabel == null
@@ -850,7 +876,11 @@ class AppRouter {
     final labelQuery = (encodedLabel == null || encodedLabel.isEmpty)
         ? ''
         : '&label=$encodedLabel';
-    context.push('${AppRoute.contentByTag}?q=$encodedQuery$labelQuery');
+    final src = sourceId?.trim() ?? '';
+    final srcQuery = src.isEmpty ? '' : '&src=${Uri.encodeQueryComponent(src)}';
+    context.push(
+      '${AppRoute.contentByTag}?q=$encodedQuery$labelQuery$srcQuery',
+    );
   }
 
   static Future<SearchFilter?> goToContentDetail(

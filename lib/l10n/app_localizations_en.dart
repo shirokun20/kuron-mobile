@@ -5549,6 +5549,9 @@ class AppLocalizationsEn extends AppLocalizations {
   String get authorLabel => 'Author';
 
   @override
+  String get uploaderLabel => 'Uploader';
+
+  @override
   String get artistFilterLabel => 'Artist';
 
   @override

@@ -5406,6 +5406,9 @@ class AppLocalizationsZh extends AppLocalizations {
   String get authorLabel => '作者';
 
   @override
+  String get uploaderLabel => '上传者';
+
+  @override
   String get artistFilterLabel => '画师';
 
   @override

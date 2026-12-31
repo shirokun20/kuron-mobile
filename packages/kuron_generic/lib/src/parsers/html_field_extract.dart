@@ -278,7 +278,7 @@ Tag tagFromRow(Map<String, dynamic> row) {
   return Tag(
     id: (row['id'] as num?)?.toInt() ?? 0,
     name: row['name']?.toString() ?? '',
-    type: row['type']?.toString() ?? 'tag',
+    type: (row['type']?.toString() ?? 'tag').trim().toLowerCase(),
     count: (row['count'] as num?)?.toInt() ?? 0,
     url: row['url'] is String ? row['url'] as String : '',
     slug: row['slug'] is String ? row['slug'] as String : null,

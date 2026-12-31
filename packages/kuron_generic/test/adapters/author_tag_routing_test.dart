@@ -37,11 +37,7 @@ Map<String, dynamic> _configWith(List<String> patterns) {
   const listBlock = {
     'container': 'div.bsx',
     'fields': {
-      'id': {
-        'selector': 'a[href]',
-        'attribute': 'href',
-        'transform': 'slug',
-      },
+      'id': {'selector': 'a[href]', 'attribute': 'href', 'transform': 'slug'},
       'title': {'selector': '.tt'},
       'coverUrl': {'selector': '.limit img', 'attribute': 'src'},
     },
@@ -51,6 +47,8 @@ Map<String, dynamic> _configWith(List<String> patterns) {
     'authorSearch': '/manga-author/{tag}/',
     'artistSearch': '/manga-artist/{tag}/',
     'genreSearch': '/manga-genre/{tag}/',
+    'uploaderSearch': '/manga-uploader/{tag}/',
+    'uploaderSearchPage': '/manga-uploader/{tag}/{page}/',
   };
   return {
     'source': 'tag-routing',
@@ -80,55 +78,63 @@ Map<String, dynamic> _configWith(List<String> patterns) {
 void _stub(DioAdapter dioAdapter, String url) {
   dioAdapter.onGet(
     url,
-    (s) => s.reply(200, _listHtml, headers: {
-      Headers.contentTypeHeader: ['text/html; charset=utf-8'],
-    }),
+    (s) => s.reply(
+      200,
+      _listHtml,
+      headers: {
+        Headers.contentTypeHeader: ['text/html; charset=utf-8'],
+      },
+    ),
   );
 }
 
 void main() {
   group('author/artist includeTags routing (#69)', () {
-    test('artist type with prefix resolves artistSearch with stripped slug',
-        () async {
-      final dio = Dio(BaseOptions(baseUrl: _baseUrl));
-      final (adapter, dioAdapter) = _buildAdapter(dio);
-      _stub(dioAdapter, '$_baseUrl/manga-artist/han-se/');
+    test(
+      'artist type with prefix resolves artistSearch with stripped slug',
+      () async {
+        final dio = Dio(BaseOptions(baseUrl: _baseUrl));
+        final (adapter, dioAdapter) = _buildAdapter(dio);
+        _stub(dioAdapter, '$_baseUrl/manga-artist/han-se/');
 
-      // Shape produced by getContentByTag: value keeps `type:` prefix.
-      final result = await adapter.search(
-        const SearchFilter(
-          query: '',
-          page: 1,
-          includeTags: [
-            FilterItem(id: 0, name: 'artist:Han Se', type: 'artist')
-          ],
-        ),
-        _configWith(const ['authorSearch', 'artistSearch', 'genreSearch']),
-      );
+        // Shape produced by getContentByTag: value keeps `type:` prefix.
+        final result = await adapter.search(
+          const SearchFilter(
+            query: '',
+            page: 1,
+            includeTags: [
+              FilterItem(id: 0, name: 'artist:Han Se', type: 'artist'),
+            ],
+          ),
+          _configWith(const ['authorSearch', 'artistSearch', 'genreSearch']),
+        );
 
-      expect(result.items, hasLength(1));
-      expect(result.items.first.title, 'Result One');
-    });
+        expect(result.items, hasLength(1));
+        expect(result.items.first.title, 'Result One');
+      },
+    );
 
-    test('author type with prefix resolves authorSearch with stripped slug',
-        () async {
-      final dio = Dio(BaseOptions(baseUrl: _baseUrl));
-      final (adapter, dioAdapter) = _buildAdapter(dio);
-      _stub(dioAdapter, '$_baseUrl/manga-author/hanse/');
+    test(
+      'author type with prefix resolves authorSearch with stripped slug',
+      () async {
+        final dio = Dio(BaseOptions(baseUrl: _baseUrl));
+        final (adapter, dioAdapter) = _buildAdapter(dio);
+        _stub(dioAdapter, '$_baseUrl/manga-author/hanse/');
 
-      final result = await adapter.search(
-        const SearchFilter(
-          query: '',
-          page: 1,
-          includeTags: [
-            FilterItem(id: 0, name: 'author:Hanse', type: 'author')
-          ],
-        ),
-        _configWith(const ['authorSearch', 'artistSearch', 'genreSearch']),
-      );
+        final result = await adapter.search(
+          const SearchFilter(
+            query: '',
+            page: 1,
+            includeTags: [
+              FilterItem(id: 0, name: 'author:Hanse', type: 'author'),
+            ],
+          ),
+          _configWith(const ['authorSearch', 'artistSearch', 'genreSearch']),
+        );
 
-      expect(result.items, hasLength(1));
-    });
+        expect(result.items, hasLength(1));
+      },
+    );
 
     test('falls back to genreSearch when artistSearch missing', () async {
       final dio = Dio(BaseOptions(baseUrl: _baseUrl));
@@ -140,7 +146,7 @@ void main() {
           query: '',
           page: 1,
           includeTags: [
-            FilterItem(id: 0, name: 'artist:Han Se', type: 'artist')
+            FilterItem(id: 0, name: 'artist:Han Se', type: 'artist'),
           ],
         ),
         _configWith(const ['genreSearch']),
@@ -148,6 +154,106 @@ void main() {
 
       expect(result.items, hasLength(1));
     });
+
+    test(
+      'uploader: prefix routes to uploaderSearch with stripped slug',
+      () async {
+        final dio = Dio(BaseOptions(baseUrl: _baseUrl));
+        final (adapter, dioAdapter) = _buildAdapter(dio);
+        _stub(dioAdapter, '$_baseUrl/manga-uploader/alice/');
+
+        final result = await adapter.search(
+          const SearchFilter(query: 'uploader:alice', page: 1),
+          _configWith(const ['uploaderSearch']),
+        );
+
+        expect(result.items, hasLength(1));
+      },
+    );
+
+    test('uploader: without pattern does not fabricate one', () async {
+      final dio = Dio(BaseOptions(baseUrl: _baseUrl));
+      final (adapter, dioAdapter) = _buildAdapter(dio);
+
+      final result = await adapter.search(
+        const SearchFilter(query: 'uploader:alice', page: 1),
+        _configWith(const []),
+      );
+
+      expect(result.items, isEmpty);
+    });
+
+    test(
+      'typed uploader filter routes to uploaderSearch (uploader-only config)',
+      () async {
+        final dio = Dio(BaseOptions(baseUrl: _baseUrl));
+        final (adapter, dioAdapter) = _buildAdapter(dio);
+        _stub(dioAdapter, '$_baseUrl/manga-uploader/alice/');
+
+        final result = await adapter.search(
+          const SearchFilter(
+            query: '',
+            page: 1,
+            includeTags: [FilterItem(id: 0, name: 'alice', type: 'uploader')],
+          ),
+          _configWith(const ['uploaderSearch']),
+        );
+
+        expect(result.items, hasLength(1));
+      },
+    );
+
+    test(
+      'plain tag filter on uploader-only config does not claim tagSearch',
+      () async {
+        final dio = Dio(BaseOptions(baseUrl: _baseUrl));
+        final (adapter, dioAdapter) = _buildAdapter(dio);
+        _stub(dioAdapter, '$_baseUrl/manga-uploader/alice/');
+
+        final result = await adapter.search(
+          const SearchFilter(
+            query: '',
+            page: 1,
+            includeTags: [FilterItem(id: 0, name: 'alice', type: 'tag')],
+          ),
+          _configWith(const ['uploaderSearch']),
+        );
+
+        expect(result.items, isEmpty);
+      },
+    );
+
+    test('page 2 uses uploaderSearchPage when configured', () async {
+      final dio = Dio(BaseOptions(baseUrl: _baseUrl));
+      final (adapter, dioAdapter) = _buildAdapter(dio);
+      _stub(dioAdapter, '$_baseUrl/manga-uploader/alice/2/');
+
+      final result = await adapter.search(
+        const SearchFilter(query: 'uploader:alice', page: 2),
+        _configWith(const ['uploaderSearch', 'uploaderSearchPage']),
+      );
+
+      expect(result.items, hasLength(1));
+    });
+
+    test(
+      'page 2 falls back to base uploaderSearch without page pattern',
+      () async {
+        final dio = Dio(BaseOptions(baseUrl: _baseUrl));
+        final (adapter, dioAdapter) = _buildAdapter(dio);
+        _stub(dioAdapter, '$_baseUrl/manga-uploader/alice/');
+        // Base pattern has no {page}: page 2 primes from page 1 and
+        // follows the list's next-page cursor (/page/2/ in _listHtml).
+        _stub(dioAdapter, '$_baseUrl/page/2/');
+
+        final result = await adapter.search(
+          const SearchFilter(query: 'uploader:alice', page: 2),
+          _configWith(const ['uploaderSearch']),
+        );
+
+        expect(result.items, hasLength(1));
+      },
+    );
 
     test('prefix-free names still route as before', () async {
       final dio = Dio(BaseOptions(baseUrl: _baseUrl));

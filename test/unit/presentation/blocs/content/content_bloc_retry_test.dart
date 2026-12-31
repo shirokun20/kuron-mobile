@@ -360,4 +360,46 @@ void main() {
       },
     );
   });
+
+  group('ContentBloc refresh preserves explicitSourceId', () {
+    test('refresh event re-dispatches with explicit source intact', () async {
+      contentBloc.emit(
+        const ContentLoaded(
+          contents: [],
+          currentPage: 2,
+          totalPages: 5,
+          totalCount: 50,
+          hasNext: true,
+          hasPrevious: true,
+          sortBy: SortOption.newest,
+          searchFilter: SearchFilter(
+            query: 'alice',
+            page: 2,
+            explicitSourceId: 'source-a',
+          ),
+        ),
+      );
+      when(
+        () => mockSearchContentUseCase(any(), onCancel: any(named: 'onCancel')),
+      ).thenAnswer(
+        (_) async => const ContentListResult(
+          contents: [],
+          currentPage: 1,
+          totalPages: 1,
+          totalCount: 0,
+        ),
+      );
+
+      contentBloc.add(const ContentRefreshEvent(currentPage: 1));
+      await Future<void>.delayed(const Duration(milliseconds: 30));
+
+      final captured = verify(
+        () => mockSearchContentUseCase(
+          captureAny(),
+          onCancel: any(named: 'onCancel'),
+        ),
+      ).captured;
+      expect((captured.single as SearchFilter).explicitSourceId, 'source-a');
+    });
+  });
 }

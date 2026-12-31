@@ -3147,6 +3147,7 @@
   "statusLabel": "Status",
   "orderBy": "Urutkan",
   "authorLabel": "Penulis",
+  "uploaderLabel": "Pengunggah",
   "artistFilterLabel": "Seniman",
   "artists": "Seniman",
   "characters": "Karakter",

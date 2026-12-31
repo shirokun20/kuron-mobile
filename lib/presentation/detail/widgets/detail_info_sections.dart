@@ -194,10 +194,14 @@ class DetailMetadataSection extends StatelessWidget {
             children: [
               Icon(Icons.info_outline, color: colorScheme.primary, size: 20),
               const SizedBox(width: 8),
-              Text(
-                title,
-                style: TextStyleConst.headingMedium.copyWith(
-                  color: colorScheme.onSurface,
+              Expanded(
+                child: Text(
+                  title,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyleConst.headingMedium.copyWith(
+                    color: colorScheme.onSurface,
+                  ),
                 ),
               ),
             ],

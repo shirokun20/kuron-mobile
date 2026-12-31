@@ -3743,6 +3743,7 @@
   "statusLabel": "状态",
   "orderBy": "排序",
   "authorLabel": "作者",
+  "uploaderLabel": "上传者",
   "artistFilterLabel": "画师",
   "artists": "画师",
   "characters": "角色",

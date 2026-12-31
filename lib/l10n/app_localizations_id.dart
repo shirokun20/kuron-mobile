@@ -5569,6 +5569,9 @@ class AppLocalizationsId extends AppLocalizations {
   String get authorLabel => 'Penulis';
 
   @override
+  String get uploaderLabel => 'Pengunggah';
+
+  @override
   String get artistFilterLabel => 'Seniman';
 
   @override

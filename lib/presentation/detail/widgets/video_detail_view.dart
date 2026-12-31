@@ -32,6 +32,7 @@ class VideoDetailView extends StatelessWidget {
     required this.onToggleEpisodeSort,
     required this.onSelectServerIndex,
     required this.canDownload,
+    required this.metadataSection,
     this.imageHeaders,
     this.blurOverlay,
     this.blacklistBanner,
@@ -65,6 +66,7 @@ class VideoDetailView extends StatelessWidget {
   final VoidCallback onToggleEpisodeSort;
   final ValueChanged<int> onSelectServerIndex;
   final bool canDownload;
+  final Widget metadataSection;
   final bool isChaptersLoading;
   final String? chaptersError;
   final VoidCallback? onRetryChapters;
@@ -156,6 +158,13 @@ class VideoDetailView extends StatelessWidget {
                           blacklistBanner!,
                           const SizedBox(height: DesignTokens.spaceMd),
                         ],
+                        metadataSection,
+                        if (_hasVideoMetadataChips(
+                          content: content,
+                          watchEpisodes: videoState.watchEpisodes,
+                          selectedEpisodeId: videoState.selectedEpisodeId,
+                        ))
+                          const SizedBox(height: DesignTokens.spaceMd),
                         _VideoMetadataChips(
                           content: content,
                           watchEpisodes: videoState.watchEpisodes,
@@ -504,42 +513,16 @@ class _VideoMetadataChips extends StatelessWidget {
       chips.add(buildChip(Icons.info_outline_rounded, status));
     }
 
-    if (content.groups.isNotEmpty) {
-      chips.add(
-        buildChip(Icons.video_library_outlined, content.groups.join(', ')),
-      );
-    }
+    // Groups + Uploaded render in the metadata section above; chips keep
+    // only status + duration (not part of that section).
 
-    // Show duration only when an actual episode snapshot provides positive ms.
-    int? durationMs;
-    if (selectedEpisodeId != null) {
-      for (final wp in watchEpisodes) {
-        if (wp.chapterId == selectedEpisodeId && (wp.durationMs ?? 0) > 0) {
-          durationMs = wp.durationMs;
-          break;
-        }
-      }
-    }
-    if (durationMs == null) {
-      for (final wp in watchEpisodes) {
-        if ((wp.durationMs ?? 0) > 0) {
-          durationMs = wp.durationMs;
-          break;
-        }
-      }
-    }
+    final durationMs = _resolveChipDurationMs(
+      watchEpisodes: watchEpisodes,
+      selectedEpisodeId: selectedEpisodeId,
+    );
     if (durationMs != null && durationMs > 0) {
       chips.add(
         buildChip(Icons.schedule_rounded, formatWatchDuration(durationMs)),
-      );
-    }
-
-    if (content.uploadDate.year > 1970) {
-      final d = content.uploadDate;
-      final formatted =
-          '${d.year}-${d.month.toString().padLeft(2, '0')}-${d.day.toString().padLeft(2, '0')}';
-      chips.add(
-        buildChip(Icons.calendar_today_outlined, 'Uploaded $formatted'),
       );
     }
 
@@ -550,6 +533,41 @@ class _VideoMetadataChips extends StatelessWidget {
       children: chips,
     );
   }
+}
+
+/// Positive duration snapshot for the chips row, preferring the selected
+/// episode. Null when no snapshot carries a positive duration.
+int? _resolveChipDurationMs({
+  required List<WatchProgress> watchEpisodes,
+  required String? selectedEpisodeId,
+}) {
+  if (selectedEpisodeId != null) {
+    for (final wp in watchEpisodes) {
+      if (wp.chapterId == selectedEpisodeId && (wp.durationMs ?? 0) > 0) {
+        return wp.durationMs;
+      }
+    }
+  }
+  for (final wp in watchEpisodes) {
+    if ((wp.durationMs ?? 0) > 0) return wp.durationMs;
+  }
+  return null;
+}
+
+/// Whether [_VideoMetadataChips] renders anything (status chip or duration
+/// chip) — the parent only reserves spacing above it when it does.
+bool _hasVideoMetadataChips({
+  required Content content,
+  required List<WatchProgress> watchEpisodes,
+  required String? selectedEpisodeId,
+}) {
+  final status = content.status.name.trim();
+  if (status.isNotEmpty && status.toLowerCase() != 'unknown') return true;
+  return _resolveChipDurationMs(
+        watchEpisodes: watchEpisodes,
+        selectedEpisodeId: selectedEpisodeId,
+      ) !=
+      null;
 }
 
 class _MissingHistoryNotice extends StatelessWidget {

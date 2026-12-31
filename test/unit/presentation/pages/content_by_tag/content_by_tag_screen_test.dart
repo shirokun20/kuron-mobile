@@ -70,6 +70,45 @@ void main() {
       expect(split.artists.single.value, 'okitatsuki ai art');
     });
 
+    test('uploader query keeps creator type uploader', () {
+      final split = ContentByTagScreen.splitTagQuery(
+        'uploader:alice',
+        hasTagRoute: true,
+      );
+      expect(split.tags, isEmpty);
+      expect(split.artists, hasLength(1));
+      expect(split.artists.single.tagType, 'uploader');
+      expect(split.artists.single.value, 'alice');
+    });
+
+    test('Uploader casing slugifies when not preserving raw', () {
+      final split = ContentByTagScreen.splitTagQuery(
+        'Uploader:Alice Smith',
+        hasTagRoute: true,
+      );
+      expect(split.artists.single.tagType, 'uploader');
+      expect(split.artists.single.value, 'alice-smith');
+    });
+
+    test('preserveRaw keeps CJK uploader value verbatim', () {
+      final split = ContentByTagScreen.splitTagQuery(
+        'uploader:上传者',
+        hasTagRoute: true,
+        preserveRaw: true,
+      );
+      expect(split.artists.single.tagType, 'uploader');
+      expect(split.artists.single.value, '上传者');
+    });
+
+    test('blank uploader value yields empty split', () {
+      final split = ContentByTagScreen.splitTagQuery(
+        'uploader:',
+        hasTagRoute: true,
+      );
+      expect(split.tags, isEmpty);
+      expect(split.artists, isEmpty);
+    });
+
     test('genre and tag prefixes populate structured tags', () {
       final genre = ContentByTagScreen.splitTagQuery(
         'genre:action',
@@ -124,6 +163,28 @@ void main() {
           },
         }),
         isTrue,
+      );
+    });
+
+    test('scraper uploaderSearch counts as a tag route', () {
+      expect(
+        ContentByTagScreen.hasTagRouteForConfig({
+          'scraper': {
+            'urlPatterns': {'uploaderSearch': '/uploader/{tag}/'},
+          },
+        }),
+        isTrue,
+      );
+    });
+
+    test('api uploaderSearch endpoint alone does not count', () {
+      expect(
+        ContentByTagScreen.hasTagRouteForConfig({
+          'api': {
+            'endpoints': {'uploaderSearch': '/api/uploader/{tag}'},
+          },
+        }),
+        isFalse,
       );
     });
 
@@ -295,6 +356,126 @@ void main() {
           hasTagRoute: false,
         ),
         isFalse,
+      );
+    });
+
+    test(
+      'creator query without its pattern is unsupported despite genre route',
+      () {
+        expect(
+          ContentByTagScreen.isTagBrowsingUnsupported(
+            sourceId: 'somevideo',
+            tagQuery: 'uploader:alice',
+            hasTagRoute: true,
+            rawConfig: {
+              'scraper': {
+                'urlPatterns': {'genreSearch': '/genre/{tag}/'},
+              },
+            },
+          ),
+          isTrue,
+        );
+      },
+    );
+
+    test('creator query with its pattern stays supported', () {
+      expect(
+        ContentByTagScreen.isTagBrowsingUnsupported(
+          sourceId: 'somevideo',
+          tagQuery: 'author:alice',
+          hasTagRoute: true,
+          rawConfig: {
+            'scraper': {
+              'urlPatterns': {'authorSearch': '/author/{tag}/'},
+            },
+          },
+        ),
+        isFalse,
+      );
+    });
+
+    test('creator query on REST-primary source is unsupported despite scraper pattern', () {
+      expect(
+        ContentByTagScreen.isTagBrowsingUnsupported(
+          sourceId: 'somevideo',
+          tagQuery: 'uploader:alice',
+          hasTagRoute: true,
+          rawConfig: {
+            'api': {'enabled': true},
+            'scraper': {
+              'urlPatterns': {'uploaderSearch': '/uploader/{tag}/'},
+            },
+          },
+        ),
+        isTrue,
+      );
+    });
+
+    test('raw ehentai uploader query stays supported', () {
+      expect(
+        ContentByTagScreen.isTagBrowsingUnsupported(
+          sourceId: 'ehentai',
+          tagQuery: 'raw:f_search=uploader:alice',
+          hasTagRoute: false,
+        ),
+        isFalse,
+      );
+    });
+
+    test('creator query with missing config is unsupported even for comix', () {
+      expect(
+        ContentByTagScreen.isTagBrowsingUnsupported(
+          sourceId: 'comix',
+          tagQuery: 'uploader:alice',
+          hasTagRoute: true,
+        ),
+        isTrue,
+      );
+    });
+
+    test('creator query with malformed nested pattern is unsupported', () {
+      expect(
+        ContentByTagScreen.isTagBrowsingUnsupported(
+          sourceId: 'somevideo',
+          tagQuery: 'uploader:alice',
+          hasTagRoute: true,
+          rawConfig: {
+            'scraper': {
+              'urlPatterns': {
+                'uploaderSearch': {'url': '/u/{tag}/', 'tagTransform': 42},
+              },
+            },
+          },
+        ),
+        isTrue,
+      );
+    });
+
+    test('creator query with exotic config shape degrades, never throws', () {
+      expect(
+        ContentByTagScreen.isTagBrowsingUnsupported(
+          sourceId: 'somevideo',
+          tagQuery: 'uploader:alice',
+          hasTagRoute: true,
+          rawConfig: {'scraper': 'junk', 'api': 42},
+        ),
+        isTrue,
+      );
+    });
+
+    test('creator query beats comix exemption when pattern absent', () {
+      expect(
+        ContentByTagScreen.isTagBrowsingUnsupported(
+          sourceId: 'comix',
+          tagQuery: 'uploader:alice',
+          hasTagRoute: true,
+          rawConfig: {
+            'scraper': {
+              'urlPatterns': {'genreSearch': '/genre/{tag}/'},
+            },
+          },
+        ),
+        isTrue,
       );
     });
 

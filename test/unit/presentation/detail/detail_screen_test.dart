@@ -154,6 +154,26 @@ void main() {
       expect(visible.map((t) => t.name), ['sole female', 'japanese']);
     });
 
+    test('visible tags drop uploader (incl. casing variant)', () {
+      final visible = DetailScreen.visibleDetailTagsForTesting([
+        const Tag(id: 1, name: 'alice', type: 'uploader', count: 1),
+        const Tag(id: 2, name: 'bob', type: 'Uploader', count: 1),
+        const Tag(id: 3, name: 'action', type: 'tag', count: 1),
+      ]);
+      expect(visible.map((t) => t.name), ['action']);
+    });
+
+    test('uploader creator names dedupe case-insensitively', () {
+      final c = content(
+        tags: const [
+          Tag(id: 1, name: 'Alice', type: 'uploader', count: 1),
+          Tag(id: 2, name: 'alice', type: 'Uploader', count: 1),
+          Tag(id: 3, name: 'bob', type: 'artist', count: 1),
+        ],
+      );
+      expect(DetailScreen.creatorNamesForTesting(c, 'uploader'), ['Alice']);
+    });
+
     test('3.2 creator names resolve from tags, artists supplement legacy', () {
       final c = content(
         tags: const [Tag(id: 9063, name: 'koari', type: 'artist', count: 53)],
@@ -374,6 +394,12 @@ void main() {
     testWidgets(
       'video detail renders smart Resume CTA, episode list, server picker (>1), download gate, and related ratio',
       (tester) async {
+        // Tall surface: the metadata section now renders above the CTA
+        // row, pushing it past the default 800x600 cache extent.
+        tester.view.physicalSize = const Size(800, 2400);
+        tester.view.devicePixelRatio = 1.0;
+        addTearDown(tester.view.resetPhysicalSize);
+        addTearDown(tester.view.resetDevicePixelRatio);
         final mockWatchPlaybackCubit = _MockWatchPlaybackCubit();
         when(() => mockWatchPlaybackCubit.state)
             .thenReturn(const WatchPlaybackState());
@@ -507,6 +533,10 @@ void main() {
         await tester.pump();
 
         expect(find.byType(VideoDetailView), findsOneWidget);
+        expect(find.byType(DetailMetadataSection), findsOneWidget);
+        // Metadata Groups row + preserved tag-section group chip (dedupe
+        // scope is the metadata chips row only, not the tag section).
+        expect(find.text('Studio X'), findsNWidgets(2));
         expect(find.byType(DetailContentView), findsNothing);
         expect(find.text('Resume Episode 1 · 2:05'), findsOneWidget);
         expect(find.text('720p MP4'), findsOneWidget);

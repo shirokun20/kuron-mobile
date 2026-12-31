@@ -4216,6 +4216,7 @@
   "statusLabel": "Status",
   "orderBy": "Order by",
   "authorLabel": "Author",
+  "uploaderLabel": "Uploader",
   "artistFilterLabel": "Artist",
   "artists": "Artists",
   "characters": "Characters",

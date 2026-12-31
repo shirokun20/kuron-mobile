@@ -36,6 +36,7 @@ void main() {
     // RequestDeduplicationService resolves Logger via GetIt
     // (commit 5f34d29a moved Logger to DI without updating tests).
     getIt.registerSingleton<Logger>(Logger(level: Level.off));
+    registerFallbackValue(const core.SearchFilter());
     registerFallbackValue(
       Content(
         id: 'fallback',
@@ -530,6 +531,96 @@ void main() {
       expect(secondA.title, 'Detail A');
       verify(() => sourceA.getDetail('123')).called(1);
       verify(() => sourceB.getDetail('123')).called(1);
+    });
+
+    test(
+      'searchContent dispatches to explicitSourceId, not active source',
+      () async {
+        final sourceA = MockContentSource();
+        final sourceB = MockContentSource();
+        when(() => sourceA.id).thenReturn('A');
+        when(() => sourceA.displayName).thenReturn('Source A');
+        when(() => sourceB.id).thenReturn('B');
+        when(() => sourceB.displayName).thenReturn('Source B');
+        registry.register(sourceA);
+        registry.register(sourceB);
+        registry.switchSource('B');
+        // Distinguishable configs: A's genre rewrite tags items as
+        // 'categoryx', B's as 'genre'. Explicit dispatch must read A's.
+        when(() => remoteConfigService.getRawConfig('A')).thenReturn({
+          'navigation': {
+            'genreQueryPrefix': 'genre:',
+            'genreTagType': 'categoryx',
+          },
+        });
+        when(() => remoteConfigService.getRawConfig('B')).thenReturn({
+          'navigation': {'genreQueryPrefix': 'genre:', 'genreTagType': 'genre'},
+        });
+
+        for (final s in [sourceA, sourceB]) {
+          when(() => s.search(any(), onCancel: any(named: 'onCancel')))
+              .thenAnswer(
+                (_) async => const core.ContentListResult(
+                  contents: [],
+                  currentPage: 1,
+                  totalPages: 1,
+                  totalCount: 0,
+                ),
+              );
+        }
+
+        await repository.searchContent(
+          const SearchFilter(query: 'genre:action', explicitSourceId: 'A'),
+        );
+        // Single verify (mocktail consumes verified invocations): capture
+        // doubles as the called-once assertion via length below.
+        final captured = verify(
+          () => sourceA.search(captureAny(), onCancel: any(named: 'onCancel')),
+        ).captured;
+        expect(captured, hasLength(1));
+        verifyNever(
+          () => sourceB.search(any(), onCancel: any(named: 'onCancel')),
+        );
+        final coreFilter = captured.single as core.SearchFilter;
+        expect(coreFilter.includeTags, hasLength(1));
+        expect(coreFilter.includeTags.single.type, 'categoryx');
+        expect(coreFilter.includeTags.single.name, 'action');
+        verify(() => remoteConfigService.getRawConfig('A'))
+            .called(greaterThan(0));
+        verifyNever(() => remoteConfigService.getRawConfig('B'));
+      },
+    );
+
+    test('searchContent without explicitSourceId uses active source', () async {
+      final sourceA = MockContentSource();
+      final sourceB = MockContentSource();
+      when(() => sourceA.id).thenReturn('A');
+      when(() => sourceA.displayName).thenReturn('Source A');
+      when(() => sourceB.id).thenReturn('B');
+      when(() => sourceB.displayName).thenReturn('Source B');
+      registry.register(sourceA);
+      registry.register(sourceB);
+      registry.switchSource('B');
+      when(() => remoteConfigService.getRawConfig(any())).thenReturn(null);
+
+      for (final s in [sourceA, sourceB]) {
+        when(() => s.search(any(), onCancel: any(named: 'onCancel')))
+            .thenAnswer(
+              (_) async => const core.ContentListResult(
+                contents: [],
+                currentPage: 1,
+                totalPages: 1,
+                totalCount: 0,
+              ),
+            );
+      }
+
+      await repository.searchContent(const SearchFilter(query: 'alice'));
+      verify(() => sourceB.search(any(), onCancel: any(named: 'onCancel')))
+          .called(1);
+      verifyNever(
+        () => sourceA.search(any(), onCancel: any(named: 'onCancel')),
+      );
     });
 
     test(

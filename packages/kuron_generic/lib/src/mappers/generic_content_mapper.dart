@@ -260,7 +260,9 @@ class GenericContentMapper {
       final name = obj['name']?.toString() ?? '';
       if (name.isEmpty) continue;
       final type =
-          obj['type']?.toString() ?? obj['namespace']?.toString() ?? 'tag';
+          (obj['type']?.toString() ?? obj['namespace']?.toString() ?? 'tag')
+              .trim()
+              .toLowerCase();
       final id = (obj['id'] as num?)?.toInt() ?? 0;
       final count = (obj['count'] as num?)?.toInt() ?? 0;
       // Preserve the source href slug so tag clicks hit the real archive
@@ -359,14 +361,16 @@ class GenericContentMapper {
       final value = fields[key];
       if (value == null) continue;
       if (value is List<Tag>) {
-        out.addAll(value);
+        out.addAll(
+          value.map((t) => t.copyWith(type: t.type.trim().toLowerCase())),
+        );
       } else if (value is List<String>) {
         // Historical verbatim semantics for typed string lists.
         out.addAll(value.map((n) => Tag(id: 0, name: n, type: type, count: 0)));
       } else if (value is List) {
         for (final entry in value) {
           if (entry is Tag) {
-            out.add(entry);
+            out.add(entry.copyWith(type: entry.type.trim().toLowerCase()));
           } else if (entry is Map<String, dynamic>) {
             final name = entry['name']?.toString().trim() ?? '';
             if (name.isEmpty) continue;
@@ -377,7 +381,7 @@ class GenericContentMapper {
                 id: (entry['id'] as num?)?.toInt() ?? 0,
                 name: name,
                 type: entryType != null && entryType.isNotEmpty
-                    ? entryType
+                    ? entryType.toLowerCase()
                     : type,
                 count: (entry['count'] as num?)?.toInt() ?? 0,
                 slug: _slugOf(entry['slug']),

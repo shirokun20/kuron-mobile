@@ -35,10 +35,15 @@ class ContentByTagScreen extends StatefulWidget {
     super.key,
     required this.tagQuery,
     this.displayLabel,
+    this.sourceId,
   });
 
   final String tagQuery;
   final String? displayLabel;
+
+  /// Owning source from the detail tap (router-gated `src`); null keeps
+  /// the ambient active-source behavior.
+  final String? sourceId;
   @override
   State<ContentByTagScreen> createState() => _ContentByTagScreenState();
 
@@ -52,8 +57,9 @@ class ContentByTagScreen extends StatefulWidget {
 
   /// Split an incoming tag query into typed filter items.
   ///
-  /// `author:name` / `artist:name` keep their creator type (routed to
-  /// authorSearch / artistSearch); plain names become untyped tags.
+  /// `author:name` / `artist:name` / `uploader:name` keep their creator
+  /// type (routed to authorSearch / artistSearch / uploaderSearch —
+  /// scraper routes only); plain names become untyped tags.
   /// `hasTagRoute` mirrors the engine: at least one taxonomy pattern must
   /// exist or everything stays a text query.
   @visibleForTesting
@@ -68,7 +74,7 @@ class ContentByTagScreen extends StatefulWidget {
       return (tags: const [], artists: const []);
     }
     final creatorMatch = RegExp(
-      r'^(author|artist):(.*)$',
+      r'^(author|artist|uploader):(.*)$',
       caseSensitive: false,
     ).firstMatch(trimmed);
     if (creatorMatch != null && creatorMatch.group(2)!.trim().isNotEmpty) {
@@ -121,14 +127,8 @@ class ContentByTagScreen extends StatefulWidget {
     required String? sourceId,
     required String tagQuery,
     required bool hasTagRoute,
+    Map<String, dynamic>? rawConfig,
   }) {
-    if (hasTagRoute) {
-      return false;
-    }
-    final id = (sourceId ?? '').trim().toLowerCase();
-    if (id == 'comix' || id == 'ehentai') {
-      return false;
-    }
     final query = tagQuery.trim();
     if (query.isEmpty || query == '{query}') {
       return false;
@@ -136,7 +136,64 @@ class ContentByTagScreen extends StatefulWidget {
     if (query.toLowerCase().startsWith('raw:')) {
       return false;
     }
+    // Creator-prefixed queries need their own scraper pattern; a genre or
+    // tag route cannot honor them. Runs after the raw: exemption but
+    // before the comix/ehentai exemptions. REST-primary sources dispatch
+    // to the REST adapter, which honors no scraper creator pattern.
+    final lower = query.toLowerCase();
+    String? creatorPattern;
+    if (lower.startsWith('author:') && lower.substring(7).trim().isNotEmpty) {
+      creatorPattern = 'authorSearch';
+    } else if (lower.startsWith('artist:') &&
+        lower.substring(7).trim().isNotEmpty) {
+      creatorPattern = 'artistSearch';
+    } else if (lower.startsWith('uploader:') &&
+        lower.substring(9).trim().isNotEmpty) {
+      creatorPattern = 'uploaderSearch';
+    }
+    if (creatorPattern != null) {
+      // Missing config = no demonstrable creator route. Never let the
+      // comix/ehentai keyword exemptions below wave a typed creator
+      // query through on an unknown source shape.
+      if (rawConfig == null) return true;
+      final urlPatterns = _safeUrlPatterns(rawConfig);
+      final apiRaw = rawConfig['api'];
+      final apiCfg = apiRaw is Map ? apiRaw : null;
+      final restPrimary =
+          apiCfg?['enabled'] == true && !urlPatterns.containsKey('home');
+      if (restPrimary) return true;
+      // Malformed creator pattern (non-string/non-map entry, or a
+      // non-string tagTransform) counts as absent: honest unsupported
+      // state instead of a dispatch that throws or mis-slugifies.
+      final entry = urlPatterns[creatorPattern];
+      final usable =
+          entry is String ||
+          (entry is Map &&
+              (entry['tagTransform'] == null ||
+                  entry['tagTransform'] is String));
+      return !usable;
+    }
+    if (hasTagRoute) {
+      return false;
+    }
+    final id = (sourceId ?? '').trim().toLowerCase();
+    if (id == 'comix' || id == 'ehentai') {
+      return false;
+    }
     return true;
+  }
+
+  /// URL patterns of [rawConfig] with exotic shapes degraded to empty
+  /// instead of throwing (config decoders are not trusted here).
+  static Map<String, dynamic> _safeUrlPatterns(Map<String, dynamic> rawConfig) {
+    final scraper = rawConfig['scraper'];
+    if (scraper is! Map) return const <String, dynamic>{};
+    final patterns = scraper['urlPatterns'];
+    if (patterns is! Map) return const <String, dynamic>{};
+    return {
+      for (final e in patterns.entries)
+        if (e.key is String) e.key as String: e.value,
+    };
   }
 
   /// Whether [rawConfig] offers a taxonomy route for tag taps.
@@ -144,7 +201,8 @@ class ContentByTagScreen extends StatefulWidget {
   /// Scraper `urlPatterns` routes count, and so do REST `api.endpoints`
   /// taxonomy routes — hybrid sources (animeidhentai, hentai.tv) expose
   /// tag search through `api.endpoints` even when the scraper block has no
-  /// taxonomy route.
+  /// taxonomy route. Uploader is scraper-only: an api `uploaderSearch`
+  /// endpoint does not count (the REST adapter has no uploader routing).
   @visibleForTesting
   static bool hasTagRouteForConfig(Map<String, dynamic>? rawConfig) {
     final urlPatterns =
@@ -162,6 +220,7 @@ class ContentByTagScreen extends StatefulWidget {
         urlPatterns.containsKey('genreSearch') ||
         urlPatterns.containsKey('authorSearch') ||
         urlPatterns.containsKey('artistSearch') ||
+        urlPatterns.containsKey('uploaderSearch') ||
         urlPatterns.containsKey('tag') ||
         apiEndpoints.containsKey('tagSearch') ||
         apiEndpoints.containsKey('genreSearch') ||
@@ -178,6 +237,8 @@ class ContentByTagScreen extends StatefulWidget {
       patternKey = 'authorSearch';
     } else if (trimmed.startsWith('artist:')) {
       patternKey = 'artistSearch';
+    } else if (trimmed.startsWith('uploader:')) {
+      patternKey = 'uploaderSearch';
     } else if (trimmed.startsWith('genre:')) {
       patternKey = 'genreSearch';
     } else if (trimmed.startsWith('tag:')) {
@@ -189,7 +250,8 @@ class ContentByTagScreen extends StatefulWidget {
     }
     final pattern = urlPatterns[patternKey];
     if (pattern is! Map) return false;
-    final transform = (pattern['tagTransform'] as String? ?? '').trim();
+    final rawTransform = pattern['tagTransform'];
+    final transform = rawTransform is String ? rawTransform.trim() : '';
     return transform == 'urlEncode' || transform == 'base64';
   }
 }
@@ -248,13 +310,28 @@ class _ContentByTagScreenState extends State<ContentByTagScreen> {
 
   // Initialize content with tag search
   Future<void> _initializeContent() async {
+    String? effectiveSourceId;
     try {
-      // Load saved sorting preference
+      // Load saved sorting preference (isolated: a preference-store
+      // failure must not demote typed dispatch to the catch fallback).
       final userDataRepository = getIt<UserDataRepository>();
-      _currentSortOption = await userDataRepository.getSortingPreference();
+      try {
+        _currentSortOption = await userDataRepository.getSortingPreference();
+      } catch (e) {
+        getIt<Logger>().w(
+          'ContentByTagScreen: sorting preference unavailable, using default: $e',
+        );
+      }
       if (!mounted) return;
 
-      final sourceId = context.read<SourceCubit>().state.activeSource?.id;
+      final explicitSourceId = widget.sourceId?.trim();
+      final routerSourceId =
+          (explicitSourceId != null && explicitSourceId.isNotEmpty)
+          ? explicitSourceId
+          : null;
+      final sourceId =
+          routerSourceId ?? context.read<SourceCubit>().state.activeSource?.id;
+      effectiveSourceId = sourceId;
       final rawConfig = sourceId == null
           ? null
           : getIt<RemoteConfigService>().getRawConfig(sourceId);
@@ -274,6 +351,7 @@ class _ContentByTagScreenState extends State<ContentByTagScreen> {
         sourceId: sourceId,
         tagQuery: widget.tagQuery,
         hasTagRoute: hasTagRoute,
+        rawConfig: rawConfig,
       )) {
         _tagRouteUnsupported = true;
         setState(() {});
@@ -303,6 +381,9 @@ class _ContentByTagScreenState extends State<ContentByTagScreen> {
         artists: split.artists,
         sortBy: _currentSortOption,
         source: SearchSource.detailScreen,
+        // Only the router-supplied source is pinned explicit; ambient
+        // dispatch stays legacy (null) and follows the active source.
+        explicitSourceId: routerSourceId,
       );
 
       _currentSearchFilter = searchFilter;
@@ -311,11 +392,73 @@ class _ContentByTagScreenState extends State<ContentByTagScreen> {
       setState(() {});
     } catch (e) {
       getIt<Logger>().e('ContentByTagScreen: Error initializing content: $e');
-      // Fallback to simple tag search
+      if (!mounted) return;
+      // Route validation still applies on the fallback path: a creator
+      // query without its pattern lands on the unsupported state, never
+      // an unvalidated plain-keyword search. Validation itself is
+      // failure-isolated: exotic config shapes degrade to no-config.
+      String? failSourceId = effectiveSourceId ?? widget.sourceId?.trim();
+      Map<String, dynamic>? failConfig;
+      var failHasTagRoute = false;
+      var failUnsupported = false;
+      try {
+        failSourceId ??= context.read<SourceCubit>().state.activeSource?.id;
+        failConfig = failSourceId == null
+            ? null
+            : getIt<RemoteConfigService>().getRawConfig(failSourceId);
+        failHasTagRoute = ContentByTagScreen.hasTagRouteForConfig(failConfig);
+        failUnsupported = ContentByTagScreen.isTagBrowsingUnsupported(
+          sourceId: failSourceId,
+          tagQuery: widget.tagQuery,
+          hasTagRoute: failHasTagRoute,
+          rawConfig: failConfig,
+        );
+      } catch (_) {
+        failConfig = null;
+        failHasTagRoute = false;
+        failUnsupported = ContentByTagScreen.isTagBrowsingUnsupported(
+          sourceId: failSourceId,
+          tagQuery: widget.tagQuery,
+          hasTagRoute: false,
+        );
+      }
+      if (failUnsupported) {
+        _tagRouteUnsupported = true;
+        setState(() {});
+        return;
+      }
+      // Mirror the normal typed dispatch (structured split included);
+      // only the router-supplied source is pinned explicit.
+      final failPatterns = failConfig == null
+          ? const <String, dynamic>{}
+          : ContentByTagScreen._safeUrlPatterns(failConfig);
+      final failFeaturesRaw = failConfig?['features'];
+      final failFeatures = failFeaturesRaw is Map ? failFeaturesRaw : null;
+      final split = ContentByTagScreen.splitTagQuery(
+        widget.tagQuery,
+        hasTagRoute: failHasTagRoute,
+        preserveRaw:
+            ContentByTagScreen._shouldPreserveRawTag(
+              widget.tagQuery,
+              failPatterns,
+            ) ||
+            (failFeatures?['contentByTag'] == true &&
+                failConfig?['scraper'] == null),
+      );
+      final hasStructuredTag =
+          split.tags.isNotEmpty || split.artists.isNotEmpty;
+      final routerSourceId = widget.sourceId?.trim();
       final searchFilter = SearchFilter(
-        query: widget.tagQuery == '{query}' ? '' : widget.tagQuery,
+        query: hasStructuredTag || widget.tagQuery == '{query}'
+            ? null
+            : widget.tagQuery,
+        tags: split.tags,
+        artists: split.artists,
         sortBy: _currentSortOption,
         source: SearchSource.detailScreen,
+        explicitSourceId: (routerSourceId != null && routerSourceId.isNotEmpty)
+            ? routerSourceId
+            : null,
       );
       _currentSearchFilter = searchFilter;
       _contentBloc.add(ContentSearchEvent(searchFilter));

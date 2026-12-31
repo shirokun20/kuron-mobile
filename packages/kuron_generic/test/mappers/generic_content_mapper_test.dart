@@ -605,6 +605,62 @@ void main() {
       expect(split.tags.first.id, 42);
       expect(split.tags.first.count, 1337);
     });
+
+    test('mixed-case types are normalized to lowercase', () {
+      final split = GenericContentMapper.splitTagObjects([
+        {'id': 1, 'name': 'alice', 'type': 'Uploader', 'count': 1},
+        {'id': 2, 'name': 'bob', 'type': 'ARTIST', 'count': 1},
+        {'id': 3, 'name': 'carol', 'type': ' Author ', 'count': 1},
+      ]);
+      expect(split.tags.map((t) => t.type), ['uploader', 'artist', 'author']);
+      expect(split.artists, ['bob']);
+    });
+
+    test('uploader tag lands in tags, not artists', () {
+      final split = GenericContentMapper.splitTagObjects([
+        {'id': 1, 'name': 'alice', 'type': 'uploader', 'count': 1},
+      ]);
+      expect(split.tags, hasLength(1));
+      expect(split.tags.first.type, 'uploader');
+      expect(split.artists, isEmpty);
+    });
+
+    test('_typedTags List<Tag> branch lowercases type', () {
+      final result = GenericContentMapper.toListItem({
+        'id': 'x',
+        'tags': [const Tag(id: 1, name: 'alice', type: 'Uploader', count: 0)],
+      }, sourceId: sourceId);
+      expect(result.tags.first.type, 'uploader');
+    });
+
+    test('_typedTags mixed Tag entry branch lowercases type', () {
+      final result = GenericContentMapper.toListItem({
+        'id': 'x',
+        'tags': <dynamic>[
+          const Tag(id: 1, name: 'alice', type: 'Uploader', count: 0),
+          'plain',
+        ],
+      }, sourceId: sourceId);
+      expect(result.tags.first.type, 'uploader');
+    });
+
+    test('_typedTags map row type lowercases', () {
+      final result = GenericContentMapper.toListItem({
+        'id': 'x',
+        'tags': [
+          {'name': 'bob', 'type': 'ARTIST'},
+        ],
+      }, sourceId: sourceId);
+      expect(result.tags.first.type, 'artist');
+    });
+
+    test('_typedTags List<String> control keeps lowercase const type', () {
+      final result = GenericContentMapper.toListItem({
+        'id': 'x',
+        'tags': ['action'],
+      }, sourceId: sourceId);
+      expect(result.tags.first.type, 'tag');
+    });
   });
 
   // ─────────────────────────────────────────────────────────────────────────

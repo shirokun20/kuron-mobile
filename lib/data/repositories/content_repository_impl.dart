@@ -345,13 +345,21 @@ class ContentRepositoryImpl implements ContentRepository {
     try {
       _logger.i('Searching content with filter: ${filter.query}');
       try {
+        // Capture the target before any await (browseRail precedent):
+        // explicitSourceId dispatches to the owning source even when the
+        // ambient active source changed since navigation.
+        final explicitId = filter.explicitSourceId?.trim();
+        final explicitSource = (explicitId != null && explicitId.isNotEmpty)
+            ? contentSourceRegistry.getSource(explicitId)
+            : null;
+        final target = explicitSource ?? _activeSource;
         final coreFilter = _mapToCoreSearchFilter(filter);
         final coreResult = await _guardCancel(
-          () => _activeSource.search(coreFilter, onCancel: onCancel),
+          () => target.search(coreFilter, onCancel: onCancel),
         );
 
         if (coreResult.contents.isNotEmpty) {
-          _markSourceHealthy(_activeSource.id, 'search');
+          _markSourceHealthy(target.id, 'search');
         }
 
         return _mapToAppContentListResult(coreResult);
@@ -1156,7 +1164,13 @@ class ContentRepositoryImpl implements ContentRepository {
     // Convert `<genrePrefix><slug>` query into includeTags so generic scraper
     // can use `genreSearch` URL pattern from source config.
     var mappedQuery = appFilter.query ?? '';
-    final activeSourceId = contentSourceRegistry.currentSource?.id;
+    final explicitId = appFilter.explicitSourceId?.trim();
+    final activeSourceId =
+        (explicitId != null &&
+            explicitId.isNotEmpty &&
+            contentSourceRegistry.hasSource(explicitId))
+        ? explicitId
+        : contentSourceRegistry.currentSource?.id;
     final rawConfig = activeSourceId == null
         ? null
         : remoteConfigService.getRawConfig(activeSourceId);
@@ -1173,9 +1187,8 @@ class ContentRepositoryImpl implements ContentRepository {
             as Map<String, dynamic>?;
     bool preservesRawTag(String patternKey) {
       final pattern = urlPatterns?[patternKey];
-      final transform = pattern is Map
-          ? (pattern['tagTransform'] as String? ?? '').trim()
-          : '';
+      final rawTransform = pattern is Map ? pattern['tagTransform'] : null;
+      final transform = rawTransform is String ? rawTransform.trim() : '';
       return transform == 'urlEncode' || transform == 'base64';
     }
 

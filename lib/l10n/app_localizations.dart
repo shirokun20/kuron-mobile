@@ -9399,6 +9399,12 @@ abstract class AppLocalizations {
   /// **'Author'**
   String get authorLabel;
 
+  /// No description provided for @uploaderLabel.
+  ///
+  /// In en, this message translates to:
+  /// **'Uploader'**
+  String get uploaderLabel;
+
   /// No description provided for @artistFilterLabel.
   ///
   /// In en, this message translates to:

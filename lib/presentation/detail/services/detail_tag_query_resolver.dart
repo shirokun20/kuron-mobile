@@ -13,6 +13,7 @@ class DetailTagQueryResolver {
     required String tagName,
     String? tagId,
     String? tagType,
+    String? tagSlug,
     String? contentId,
     Map<String, dynamic>? rawConfig,
     LoadedTagIdResolver? resolveTagIdFromLoadedContent,
@@ -67,9 +68,18 @@ class DetailTagQueryResolver {
         tagName: normalizedTagName,
         tagId: tagId,
         tagType: tagType,
+        tagSlug: tagSlug,
       );
       if (genreQuery != null && genreQuery.isNotEmpty) {
         query = genreQuery;
+      } else if (const {
+        'author',
+        'artist',
+        'uploader',
+      }.contains((tagType ?? '').toLowerCase().trim())) {
+        // Unsupported creator tap: never degrade to a plain-name search,
+        // which would silently query the wrong archive.
+        return (query: '', explicitMappingFailed: true);
       }
     }
 
@@ -251,6 +261,7 @@ class DetailTagQueryResolver {
     required String tagName,
     required String? tagId,
     required String? tagType,
+    String? tagSlug,
   }) {
     final scraper = _asMap(rawConfig?['scraper']);
     final urlPatterns = _asMap(scraper['urlPatterns']);
@@ -266,18 +277,34 @@ class DetailTagQueryResolver {
       'tag': 'tagSearch',
       'author': 'authorSearch',
       'artist': 'artistSearch',
+      'uploader': 'uploaderSearch',
     };
+    // REST-primary sources dispatch search to the REST adapter, which
+    // cannot honor scraper creator patterns — never emit a typed
+    // creator query for them (mirrors generic_http_source dispatch).
+    final apiCfg = _asMap(rawConfig?['api']);
+    final restPrimary =
+        apiCfg['enabled'] == true && !urlPatterns.containsKey('home');
+    if (restPrimary &&
+        const {'author', 'artist', 'uploader'}.contains(normalizedTagType)) {
+      return null;
+    }
     bool preservesRawTag(String patternKey) {
       final pattern = _asMap(urlPatterns[patternKey]);
-      final transform = (pattern['tagTransform'] as String? ?? '').trim();
+      final rawTransform = pattern['tagTransform'];
+      final transform = rawTransform is String ? rawTransform.trim() : '';
       return transform == 'urlEncode' || transform == 'base64';
     }
 
     String formatTagSlug(String rawName, {required bool preserveRaw}) {
-      final candidate =
-          (tagId != null &&
-              tagId.trim().isNotEmpty &&
-              int.tryParse(tagId.trim()) == null)
+      // Source slug wins over numeric-id slugification (CJK display names
+      // do not round-trip); numeric ids remain for raw mappings above.
+      final slugCandidate = tagSlug?.trim() ?? '';
+      final candidate = slugCandidate.isNotEmpty
+          ? slugCandidate
+          : (tagId != null &&
+                tagId.trim().isNotEmpty &&
+                int.tryParse(tagId.trim()) == null)
           ? tagId.trim()
           : rawName.trim();
       if (preserveRaw) return candidate;
@@ -295,6 +322,12 @@ class DetailTagQueryResolver {
         preserveRaw: preservesRawTag(directPattern),
       );
       return '$normalizedTagType:$slug';
+    }
+
+    // Creator types without their own archive never become genre
+    // queries, even when navigation.genreTagType names the creator type.
+    if (const {'author', 'artist', 'uploader'}.contains(normalizedTagType)) {
+      return null;
     }
 
     final hasGenreSearch = urlPatterns.containsKey('genreSearch');

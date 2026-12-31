@@ -595,7 +595,9 @@ class GenericHttpSource implements ContentSource {
       url,
       detailTemplate,
     );
-    if (fromTemplate != null && fromTemplate.isNotEmpty) {
+    if (fromTemplate != null &&
+        fromTemplate.isNotEmpty &&
+        _matchesDeclaredPattern(fromTemplate)) {
       return fromTemplate;
     }
 
@@ -606,7 +608,17 @@ class GenericHttpSource implements ContentSource {
         .where((segment) => segment.isNotEmpty)
         .toList();
     if (segments.isEmpty) return null;
-    return segments.last;
+    final last = segments.last;
+    return _matchesDeclaredPattern(last) ? last : null;
+  }
+
+  /// Whether [candidate] satisfies the declared `contentIdPattern`
+  /// (same match as [isValidContentId]). Pattern-less configs stay
+  /// lenient; patterned configs never fall back to a bare/slug-only id.
+  bool _matchesDeclaredPattern(String candidate) {
+    final pattern = _rawConfig['contentIdPattern'] as String?;
+    if (pattern == null || pattern.isEmpty) return true;
+    return RegExp(pattern).hasMatch(candidate);
   }
 
   @override
@@ -660,20 +672,68 @@ class GenericHttpSource implements ContentSource {
       return null;
     }
 
-    final escapedTemplate = RegExp.escape(detailTemplate)
-        .replaceFirst(r'\{id\}', r'([^/?#]+)');
-    final candidates = <String>[url, Uri.tryParse(url)?.path ?? ''];
+    // Component-wise matching: split the template at the first '?'
+    // and match path and query against the parsed URI components
+    // separately, so query text never leaks into path captures and
+    // fixed query literals (`/manga/{id}?includes[]=...`) still match.
+    // Path `{id}` captures across `/` (composite AniPorn ids):
+    // non-greedy `(.+?)` when a literal follows `{id}`, greedy `(.+)`
+    // otherwise; a trailing path `/` becomes optional. Query `{id}`
+    // captures `[^&#]+`, with a terminal-id allowance for extra
+    // params the template does not model.
+    final queryIndex = detailTemplate.indexOf('?');
+    final pathTemplate = queryIndex >= 0
+        ? detailTemplate.substring(0, queryIndex)
+        : detailTemplate;
+    final queryTemplate = queryIndex >= 0
+        ? detailTemplate.substring(queryIndex + 1)
+        : null;
+    final parsed = Uri.tryParse(url);
+    if (parsed == null) return null;
 
-    for (final candidate in candidates) {
-      if (candidate.isEmpty) continue;
-      final match = RegExp(escapedTemplate).firstMatch(candidate);
-      final captured = match?.group(1);
-      if (captured != null && captured.isNotEmpty) {
-        return captured;
+    RegExpMatch? matchComponent(
+      String template,
+      String candidate, {
+      required bool isQuery,
+    }) {
+      final parts = template.split('{id}');
+      final hasFollowingLiteral = parts.last.isNotEmpty || parts.length > 2;
+      final capture = isQuery
+          ? '([^&#]+)'
+          : hasFollowingLiteral
+          ? '(.+?)'
+          : '(.+)';
+      var body = parts.map(RegExp.escape).join(capture);
+      if (!isQuery && template.endsWith('/') && body.endsWith('/')) {
+        body = '${body.substring(0, body.length - 1)}/?';
       }
+      final tail = (isQuery && parts.last.isEmpty) ? '(?:&.*)?' : '';
+      return RegExp('^$body$tail\$').firstMatch(candidate);
     }
 
-    return null;
+    final isAbsoluteTemplate =
+        pathTemplate.startsWith('http://') ||
+        pathTemplate.startsWith('https://');
+    final pathCandidate = isAbsoluteTemplate
+        ? '${parsed.scheme}://${parsed.authority}${parsed.path}'
+        : parsed.path;
+    final pathMatch = matchComponent(
+      pathTemplate,
+      pathCandidate,
+      isQuery: false,
+    );
+    if (pathMatch == null) return null;
+
+    RegExpMatch? queryMatch;
+    if (queryTemplate != null) {
+      queryMatch = matchComponent(queryTemplate, parsed.query, isQuery: true);
+      if (queryMatch == null) return null;
+    }
+
+    final captured = pathTemplate.contains('{id}')
+        ? pathMatch.group(1)
+        : queryMatch?.group(1);
+    return (captured != null && captured.isNotEmpty) ? captured : null;
   }
 
   String? _extractContentIdFromHtml(String html) {

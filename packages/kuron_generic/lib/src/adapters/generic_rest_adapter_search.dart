@@ -256,6 +256,18 @@ extension _GenericRestSearch on GenericRestAdapter {
       );
       final fieldsConfig = (apiList['fields'] as Map<String, dynamic>?) ?? {};
       final idPrefixFromType = apiList['idPrefixFromType'] == true;
+      // AniPorn-scoped rejection: newly mapped items whose id fails the
+      // declared contentIdPattern (bare `{video_id}` without slug) are
+      // dropped. Generic pattern-validation would empty sources whose
+      // patterns require a URL prefix absent from mapped ids (RawDevArt);
+      // envelope pagination below stays untouched for every source.
+      final declaredPattern = rawConfig['contentIdPattern'] as String?;
+      final anipornPattern =
+          (_sourceId == 'aniporn' &&
+              declaredPattern != null &&
+              declaredPattern.isNotEmpty)
+          ? RegExp(declaredPattern)
+          : null;
       final items = rawItems
           .map((item) {
             final fields = _extractRestFields(
@@ -279,6 +291,7 @@ extension _GenericRestSearch on GenericRestAdapter {
             return _applyDefaultLanguageIfMissing(mapped, rawConfig);
           })
           .where((c) => c.id.isNotEmpty)
+          .where((c) => anipornPattern == null || anipornPattern.hasMatch(c.id))
           .toList();
 
       // Pagination
