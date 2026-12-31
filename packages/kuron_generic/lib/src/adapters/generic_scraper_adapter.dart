@@ -88,6 +88,7 @@ import '../readers/embed_host_extractor.dart';
 import '../readers/reader_image_resolver.dart';
 import '../readers/reader_text_chapter_rule.dart';
 import '../readers/server_tab_extractor.dart';
+import '../readers/subtitle_url_filter.dart';
 import '../network/rate_limit_retry.dart';
 import '../routing/search_query_routing.dart';
 import '../url_builder/generic_url_builder.dart';

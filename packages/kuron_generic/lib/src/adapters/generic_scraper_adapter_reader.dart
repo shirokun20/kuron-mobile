@@ -1201,8 +1201,6 @@ extension _GenericScraperReader on GenericScraperAdapter {
           : const <String, dynamic>{};
       final videoMode = (videoMap['mode'] as String?)?.trim() ?? '';
       String? sniffedReferer;
-      final videoSubtitles = <String>[];
-      final seenSubtitles = <String>{};
       final videoSources = <VideoStreamSource>[];
       // Sniffer-accepted media (may be extensionless / MIME-identified, so
       // extension checks cannot see it). Tracked separately from fallback
@@ -1218,6 +1216,7 @@ extension _GenericScraperReader on GenericScraperAdapter {
         VideoStreamKind kind, {
         required String serverId,
         required String label,
+        List<VideoSubtitleTrack> subtitles = const [],
       }) {
         if (videoMode == 'page' ||
             uri.scheme != 'https' ||
@@ -1238,6 +1237,7 @@ extension _GenericScraperReader on GenericScraperAdapter {
             serverId: serverId,
             serverLabel: label,
             referer: chapterReferer,
+            subtitles: subtitles,
           ),
         );
       }
@@ -1256,11 +1256,20 @@ extension _GenericScraperReader on GenericScraperAdapter {
         if (uri != null) {
           final kind = EmbedHostExtractor.directMediaKind(uri);
           if (kind != null) {
+            // F-DON: tracks declared by the MacCMS chapter page itself,
+            // resolved against the page (never the CDN media URI).
+            final pageBase = Uri.tryParse(workingUrl);
             addDirectMedia(
               uri,
               kind,
               serverId: 'assignment-0',
               label: 'Server 1',
+              subtitles: pageBase == null
+                  ? const []
+                  : EmbedHostExtractor.subtitleTracksFromHtml(
+                      workingHtmlContent,
+                      pageBase,
+                    ),
             );
           } else if (EmbedHostExtractor.isImageMediaUrl(uri)) {
             final seenAssignmentImages = <String>{};
@@ -1362,10 +1371,11 @@ extension _GenericScraperReader on GenericScraperAdapter {
           if (!seenVideo.add(src.url)) continue;
           videoUrls.add(src.url);
           sniffedReferer ??= src.referer;
-          for (final sub in src.subtitles) {
-            if (seenSubtitles.add(sub.url)) videoSubtitles.add(sub.url);
-          }
-          videoSources.add(src);
+          videoSources.add(
+            src.copyWith(
+              subtitles: SubtitleUrlFilter.dropSprites(src.subtitles),
+            ),
+          );
         }
         if (videoSources.isNotEmpty) {
           _logger.i(
@@ -1586,10 +1596,11 @@ extension _GenericScraperReader on GenericScraperAdapter {
               added = true;
               videoUrls.add(src.url);
               sniffedReferer ??= src.referer ?? candidate.embedUrl;
-              for (final sub in src.subtitles) {
-                if (seenSubtitles.add(sub.url)) videoSubtitles.add(sub.url);
-              }
-              videoSources.add(src);
+              videoSources.add(
+                src.copyWith(
+                  subtitles: SubtitleUrlFilter.dropSprites(src.subtitles),
+                ),
+              );
             }
             if (added) dartHandled[i] = true;
           }
@@ -1644,14 +1655,13 @@ extension _GenericScraperReader on GenericScraperAdapter {
                     : candidate.embedUrl;
                 sniffedReferer ??= effectiveRef;
                 final entrySubs = <VideoSubtitleTrack>[];
+                final seenEntrySubs = <String>{};
                 final rawSubs = entry['subtitles'];
                 if (rawSubs is List) {
                   for (final sub in rawSubs) {
-                    final subUrl = _readerImages.sanitizeImageUrl(
-                      sub.toString(),
-                    );
-                    if (subUrl.isNotEmpty) {
-                      if (seenSubtitles.add(subUrl)) videoSubtitles.add(subUrl);
+                    if (sub is! String) continue;
+                    final subUrl = _readerImages.sanitizeImageUrl(sub);
+                    if (subUrl.isNotEmpty && seenEntrySubs.add(subUrl)) {
                       entrySubs.add(
                         VideoSubtitleTrack(
                           url: subUrl,
@@ -1677,7 +1687,7 @@ extension _GenericScraperReader on GenericScraperAdapter {
                     serverId: candidate.tabId,
                     serverLabel: candidate.label,
                     referer: effectiveRef,
-                    subtitles: entrySubs,
+                    subtitles: SubtitleUrlFilter.dropSprites(entrySubs),
                   ),
                 );
               }
@@ -1771,10 +1781,11 @@ extension _GenericScraperReader on GenericScraperAdapter {
               if (!seenVideo.add(src.url)) continue;
               videoUrls.add(src.url);
               sniffedReferer ??= src.referer ?? embedUrl;
-              for (final sub in src.subtitles) {
-                if (seenSubtitles.add(sub.url)) videoSubtitles.add(sub.url);
-              }
-              videoSources.add(src);
+              videoSources.add(
+                src.copyWith(
+                  subtitles: SubtitleUrlFilter.dropSprites(src.subtitles),
+                ),
+              );
             }
           }
         }
@@ -1812,25 +1823,71 @@ extension _GenericScraperReader on GenericScraperAdapter {
             cookieId: normalizedId,
             cancelToken: cancelToken,
           );
-          for (final entry in sniffed) {
+          for (var entryIndex = 0; entryIndex < sniffed.length; entryIndex++) {
+            final entry = sniffed[entryIndex];
             final raw = entry['url']?.toString() ?? '';
             final videoUrl = _readerImages.sanitizeImageUrl(raw);
-            if (videoUrl.isEmpty || !seenVideo.add(videoUrl)) continue;
-            sniffedMediaSeen = true;
-            videoUrls.add(videoUrl);
-            final ref = entry['referer']?.toString().trim();
-            if (ref != null && ref.isNotEmpty && sniffedReferer == null) {
-              sniffedReferer = ref;
-            }
+            if (videoUrl.isEmpty) continue;
+            // Tracks are examined BEFORE the seenVideo skip so a
+            // duplicate-URL entry merges its tracks into the existing
+            // structured source instead of dropping them.
+            final entrySubs = <VideoSubtitleTrack>[];
+            final seenEntrySubs = <String>{};
             final rawSubs = entry['subtitles'];
             if (rawSubs is List) {
               for (final sub in rawSubs) {
-                final subUrl = _readerImages.sanitizeImageUrl(sub.toString());
-                if (subUrl.isNotEmpty && seenSubtitles.add(subUrl)) {
-                  videoSubtitles.add(subUrl);
+                if (sub is! String) continue;
+                final subUrl = _readerImages.sanitizeImageUrl(sub);
+                if (subUrl.isNotEmpty && seenEntrySubs.add(subUrl)) {
+                  entrySubs.add(
+                    VideoSubtitleTrack(
+                      url: subUrl,
+                      mimeType: VideoSubtitleTrack.inferSubtitleMimeType(
+                        subUrl,
+                      ),
+                    ),
+                  );
                 }
               }
             }
+            final filteredSubs = SubtitleUrlFilter.dropSprites(entrySubs);
+            final existingIndex = videoSources.indexWhere(
+              (s) => s.url == videoUrl,
+            );
+            if (existingIndex >= 0) {
+              if (filteredSubs.isNotEmpty) {
+                final existing = videoSources[existingIndex];
+                final owned = {for (final s in existing.subtitles) s.url};
+                videoSources[existingIndex] = existing.copyWith(
+                  subtitles: [
+                    ...existing.subtitles,
+                    for (final s in filteredSubs)
+                      if (owned.add(s.url)) s,
+                  ].take(16).toList(),
+                );
+              }
+              continue;
+            }
+            final isNewUrl = seenVideo.add(videoUrl);
+            sniffedMediaSeen = true;
+            if (isNewUrl) videoUrls.add(videoUrl);
+            final ref = entry['referer']?.toString().trim();
+            final effectiveRef = (ref != null && ref.isNotEmpty)
+                ? ref
+                : workingUrl;
+            sniffedReferer ??= effectiveRef;
+            final mimeHint = entry['mimeHint']?.toString().trim();
+            videoSources.add(
+              VideoStreamSource(
+                id: 'sniff-$entryIndex',
+                label: 'Server ${videoSources.length + 1}',
+                url: videoUrl,
+                kind: _inferStreamKind(videoUrl, mimeHint),
+                mimeType: mimeHint,
+                referer: effectiveRef,
+                subtitles: filteredSubs,
+              ),
+            );
           }
           if (videoUrls.isNotEmpty) {
             _logger.i(
@@ -1964,7 +2021,6 @@ extension _GenericScraperReader on GenericScraperAdapter {
         textPageUrl: textPageUrl,
         videoIndex: branchToAssignmentImages ? null : videoIndex,
         videoReferer: branchToAssignmentImages ? null : videoReferer,
-        videoSubtitles: videoSubtitles,
         nextChapterId: nextId,
         prevChapterId: prevId,
       );

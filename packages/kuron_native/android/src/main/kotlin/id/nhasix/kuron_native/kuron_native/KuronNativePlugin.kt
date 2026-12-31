@@ -2903,6 +2903,8 @@ class KuronNativePlugin :
                     selectedSourceId = selectedId,
                     fallbackPageUrl = fallbackPageUrl,
                     rescueFallbackPageUrl = rescueFallbackPageUrl,
+                    subtitlePreferredLanguage = call.argument<String>("subtitlePreferredLanguage")
+                        ?.trim()?.takeIf { it.isNotEmpty() },
                     sourceId = playlistSourceId,
                     fallbackReferer = call.argument<String>("fallbackReferer")
                         ?.trim()?.takeIf { it.isNotEmpty() },
@@ -2980,6 +2982,8 @@ class KuronNativePlugin :
                     fallbackPageUrl = fallbackPageUrl,
                     rescueFallbackPageUrl = rescueFallbackPageUrl,
                     trackingSessionId = sessionId,
+                    subtitlePreferredLanguage = call.argument<String>("subtitlePreferredLanguage")
+                        ?.trim()?.takeIf { it.isNotEmpty() },
                     initialPositionMs = initialPositionMs,
                     sourceId = call.argument<String>("sourceId")?.trim()?.takeIf { it.isNotEmpty() },
                     fallbackReferer = call.argument<String>("fallbackReferer")

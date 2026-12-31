@@ -7,6 +7,7 @@ import androidx.media3.datasource.DataSource
 import androidx.media3.datasource.DataSpec
 import androidx.media3.datasource.HttpDataSource
 import androidx.media3.datasource.okhttp.OkHttpDataSource
+import id.nhasix.kuron_native.kuron_native.SubtitleHeaderPolicy
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
@@ -904,28 +905,24 @@ internal open class RangeChunkedDataSource(
 
     /**
      * Headers safe to forward from [originalUrl] to [candidateUrl].
-     * Origin-scoped (`scheme://host:effective-port`): a scheme downgrade or
-     * port change strips credentials exactly like a cross-host hop, and an
-     * unparseable URL fails closed. The same-site Iwara CDN family still
-     * shares the signed-URL session, but only over the same scheme. This is
-     * the production path — [headersForHost] stays for host-only callers.
+     * Delegates to [SubtitleHeaderPolicy] (single decision source with the
+     * per-hop network interceptor): same-origin entry headers survive, the
+     * Iwara family keeps credentials over the same scheme, cross-origin
+     * requests keep only the allowlist + origin-only Referer, `Range` is
+     * dropped, and an unparseable URL fails closed. This is the
+     * production path — [headersForHost] stays for host-only callers.
      */
     internal fun headersForUrl(
         headers: Map<String, String>,
         originalUrl: String?,
         candidateUrl: String?,
-    ): Map<String, String> {
-        var out = headers.filterKeys { !it.equals("Range", ignoreCase = true) }
-        val original = originOf(originalUrl)
-        val candidate = originOf(candidateUrl)
-        if (original == null || candidate == null || !allowsOrigin(original, candidate)) {
-            out = out.filterKeys { !isCredentialHeader(it) }
-        }
-        return out
-    }
-
-    private fun allowsOrigin(original: Origin, candidate: Origin): Boolean =
-        originsAllowCredentials(original, candidate)
+    ): Map<String, String> =
+        SubtitleHeaderPolicy.headersForRequest(
+            streamOrigin = originalUrl.orEmpty(),
+            entryHeaders = headers,
+            requestUrl = candidateUrl.orEmpty(),
+            allowFamilyCredentials = true,
+        )
 
     private fun markTransferStarted(dataSpec: DataSpec) {
         transferStarted(dataSpec)

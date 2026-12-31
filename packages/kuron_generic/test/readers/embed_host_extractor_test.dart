@@ -889,4 +889,167 @@ var config = {"id":7577,"sources":[{"label":"Auto","src":"//s5.hentaimo.com/vide
       );
     });
   });
+
+  group('EmbedHostExtractor subtitle tracks (JW + track tags)', () {
+    Dio mockAny(String html) {
+      final dio = Dio();
+      dio.interceptors.add(
+        InterceptorsWrapper(
+          onRequest: (options, handler) {
+            return handler.resolve(
+              Response(requestOptions: options, statusCode: 200, data: html),
+            );
+          },
+        ),
+      );
+      return dio;
+    }
+
+    test(
+      'F-MOV: xtwap JW tracks[] attach filtered to the HLS source',
+      () async {
+        const html = '''
+<script>
+player.setup({sources:[{"file":"https://hls.xtwap.top/ep9/index.m3u8"}],tracks:[{"file":"https://cdn.example/subs/en.vtt","label":"English","kind":"captions","language":"en"},{"file":"https://cdn.example/subs/sprite.vtt","label":"Sprite","kind":"captions"},{"file":"","label":"Empty","kind":"captions"}]});
+</script>
+''';
+        final sources = await EmbedHostExtractor.extract(
+          dio: mockAny(html),
+          embedUrl: 'https://play.xtwap.top/cepat2.php?url=abc',
+          referer: 'https://anime-indo.lol/ep-9/',
+        );
+        expect(sources, hasLength(1));
+        expect(sources.single.url, 'https://hls.xtwap.top/ep9/index.m3u8');
+        expect(sources.single.subtitles, hasLength(1));
+        expect(
+          sources.single.subtitles.single.url,
+          'https://cdn.example/subs/en.vtt',
+        );
+        expect(sources.single.subtitles.single.label, 'English');
+        expect(sources.single.subtitles.single.language, 'en');
+        expect(sources.single.subtitles.single.mimeType, 'text/vtt');
+      },
+    );
+
+    test('track tags: subtitles+captions accepted, metadata rejected', () {
+      final tracks = EmbedHostExtractor.subtitleTracksFromHtml(
+        '<video><track kind="subtitles" src="subs/en.vtt" srclang="en" label="English">'
+        '<track kind="captions" src="/caps/id.srt" srclang="id">'
+        '<track kind="metadata" src="meta.vtt">'
+        '<track kind="subtitles" src="https://cdn.example/sprite.vtt"></video>',
+        Uri.parse('https://play.example/watch/ep1.html'),
+      );
+      expect(tracks.map((t) => t.url), [
+        'https://play.example/watch/subs/en.vtt',
+        'https://play.example/caps/id.srt',
+      ]);
+      expect(tracks.first.language, 'en');
+      expect(tracks.first.label, 'English');
+      expect(tracks.last.mimeType, 'application/x-subrip');
+    });
+
+    test('malformed JW tracks JSON falls back without throwing', () {
+      final tracks = EmbedHostExtractor.subtitleTracksFromHtml(
+        'tracks:[{file:"https://cdn.example/a.vtt",label:"A"},broken]',
+        Uri.parse('https://play.example/'),
+      );
+      expect(tracks.map((t) => t.url), ['https://cdn.example/a.vtt']);
+      expect(
+        EmbedHostExtractor.subtitleTracksFromHtml(
+          'not html at all {{{',
+          Uri.parse('https://play.example/'),
+        ),
+        isEmpty,
+      );
+    });
+
+    test('candidates capped at 16 and html scan capped at 512 KiB', () {
+      final many = StringBuffer('tracks:[');
+      for (var i = 0; i < 40; i++) {
+        if (i > 0) many.write(',');
+        many.write('{"file":"https://cdn.example/s$i.vtt"}');
+      }
+      many.write(']');
+      final tracks = EmbedHostExtractor.subtitleTracksFromHtml(
+        many.toString(),
+        Uri.parse('https://play.example/'),
+      );
+      expect(tracks, hasLength(16));
+
+      final tail =
+          '${'x' * (512 * 1024)}<track kind="subtitles" src="https://cdn.example/late.vtt">';
+      expect(
+        EmbedHostExtractor.subtitleTracksFromHtml(
+          tail,
+          Uri.parse('https://play.example/'),
+        ),
+        isEmpty,
+      );
+    });
+
+    test('byte cap: multibyte prefix pushes the track past 512 KiB', () {
+      // 200k chars * 3 UTF-8 bytes = 600_000 bytes > 512 KiB cap, even
+      // though the char count is well under 512 KiB.
+      final html =
+          '${'€' * 200000}'
+          '<track kind="subtitles" src="https://cdn.example/late.vtt">';
+      expect(
+        EmbedHostExtractor.subtitleTracksFromHtml(
+          html,
+          Uri.parse('https://play.example/'),
+        ),
+        isEmpty,
+      );
+    });
+
+    test('malformed candidate never aborts later valid tracks', () {
+      final tracks = EmbedHostExtractor.subtitleTracksFromHtml(
+        '<track kind="subtitles" src="https://cdn.example/%zz.vtt">'
+        '<track kind="subtitles" src="https://cdn.example/ok.vtt">',
+        Uri.parse('https://play.example/'),
+      );
+      expect(tracks.map((t) => t.url), ['https://cdn.example/ok.vtt']);
+    });
+
+    test('JW kinds: chapters/metadata dropped, captions kept', () {
+      final tracks = EmbedHostExtractor.subtitleTracksFromHtml(
+        'tracks:[{"file":"https://cdn.example/ch.vtt","kind":"chapters"},'
+        '{"file":"https://cdn.example/md.vtt","kind":"metadata"},'
+        '{"file":"https://cdn.example/en.vtt","kind":"captions"}]',
+        Uri.parse('https://play.example/'),
+      );
+      expect(tracks.map((t) => t.url), ['https://cdn.example/en.vtt']);
+    });
+
+    test('filtered JW candidates do not consume retention slots', () {
+      final buffer = StringBuffer('tracks:[');
+      for (var i = 0; i < 20; i++) {
+        if (i > 0) buffer.write(',');
+        buffer.write(
+          '{"file":"https://cdn.example/sprite_$i.vtt","kind":"captions"}',
+        );
+      }
+      buffer.write(
+        ',{"file":"https://cdn.example/en.vtt","kind":"captions"}'
+        ',{"file":"https://cdn.example/bad.vtt","kind":"metadata"}'
+        ',{"file":"https://cdn.example/id.srt","kind":"subtitles"}]',
+      );
+      final tracks = EmbedHostExtractor.subtitleTracksFromHtml(
+        buffer.toString(),
+        Uri.parse('https://play.example/'),
+      );
+      expect(tracks.map((t) => t.url), [
+        'https://cdn.example/en.vtt',
+        'https://cdn.example/id.srt',
+      ]);
+    });
+
+    test('empty first tracks array does not consume a later valid one', () {
+      final tracks = EmbedHostExtractor.subtitleTracksFromHtml(
+        'a:{tracks:[]} b:{tracks:[{"file":"https://cdn.example/en.vtt","label":"English"}]}',
+        Uri.parse('https://play.example/'),
+      );
+      expect(tracks.map((t) => t.url), ['https://cdn.example/en.vtt']);
+    });
+  });
 }

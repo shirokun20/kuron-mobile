@@ -85,18 +85,33 @@ class ChapterData extends Equatable {
   /// Unified stream list preferring [videoSources] and normalizing legacy
   /// [videoUrls] with chapter-wide [videoReferer] and [videoSubtitles].
   List<VideoStreamSource> get effectiveVideoSources {
+    final seenLegacyUrls = <String>{};
+    final legacySubs = [
+      for (final sub in videoSubtitles)
+        if (sub.trim().isNotEmpty && seenLegacyUrls.add(sub.trim()))
+          VideoSubtitleTrack(
+            url: sub.trim(),
+            mimeType: VideoSubtitleTrack.inferSubtitleMimeType(sub.trim()),
+          ),
+    ];
     if (videoSources.isNotEmpty) {
-      return List.unmodifiable(videoSources);
+      if (legacySubs.isEmpty) {
+        return List.unmodifiable(videoSources);
+      }
+      return List.unmodifiable([
+        for (final source in videoSources)
+          () {
+            final owned = {for (final s in source.subtitles) s.url};
+            final missing = legacySubs
+                .where((s) => !owned.contains(s.url))
+                .toList();
+            return missing.isEmpty
+                ? source
+                : source.copyWith(subtitles: [...source.subtitles, ...missing]);
+          }(),
+      ]);
     }
     if (videoUrls.isNotEmpty) {
-      final legacySubs = [
-        for (final sub in videoSubtitles)
-          if (sub.trim().isNotEmpty)
-            VideoSubtitleTrack(
-              url: sub.trim(),
-              mimeType: VideoSubtitleTrack.inferSubtitleMimeType(sub.trim()),
-            ),
-      ];
       return List.unmodifiable([
         for (var i = 0; i < videoUrls.length; i++)
           if (videoUrls[i].trim().isNotEmpty)
@@ -119,6 +134,7 @@ class ChapterData extends Equatable {
           url: fallback,
           kind: VideoStreamKind.page,
           referer: videoReferer ?? fallback,
+          subtitles: legacySubs,
         ),
       ]);
     }

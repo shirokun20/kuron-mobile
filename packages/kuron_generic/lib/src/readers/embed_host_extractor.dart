@@ -7,6 +7,7 @@ import 'package:kuron_core/kuron_core.dart';
 import 'jav_phase4_extractor.dart';
 import 'packer_unpacker.dart';
 import 'putarin_extractor.dart';
+import 'subtitle_url_filter.dart';
 
 /// Pure-Dart 0-WebView extractors for common embed hosts (`nhplayer.com`,
 /// `blogger.com/video.g`, `dailymotion.com`, `streamtape.*`).
@@ -221,7 +222,27 @@ class EmbedHostExtractor {
         cancelToken: cancelToken,
       );
     }
-    return extract(
+    return _extractWithHtmlTracks(
+      dio: dio,
+      pageUrl: pageUrl,
+      html: html,
+      referer: referer,
+      serverIdPrefix: serverIdPrefix,
+      serverLabelPrefix: serverLabelPrefix,
+      cancelToken: cancelToken,
+    );
+  }
+
+  static Future<List<VideoStreamSource>> _extractWithHtmlTracks({
+    required Dio dio,
+    required String pageUrl,
+    required String html,
+    required String referer,
+    String? serverIdPrefix,
+    String? serverLabelPrefix,
+    CancelToken? cancelToken,
+  }) async {
+    final results = await extract(
       dio: dio,
       embedUrl: pageUrl,
       referer: referer,
@@ -229,6 +250,10 @@ class EmbedHostExtractor {
       serverLabelPrefix: serverLabelPrefix,
       cancelToken: cancelToken,
     );
+    if (results.isEmpty || html.isEmpty) return results;
+    final base = Uri.tryParse(pageUrl);
+    if (base == null) return results;
+    return _attachTracks(results, _extractHtmlSubtitleTracks(html, base));
   }
 
   static bool _isOdcdnHost(String host) =>
@@ -704,7 +729,7 @@ class EmbedHostExtractor {
           ),
         );
       }
-      return out;
+      return _attachTracks(out, _extractHtmlSubtitleTracks(html, uri));
     }
 
     if (path.contains('btube3')) {
@@ -716,7 +741,7 @@ class EmbedHostExtractor {
       final resolved = raw.isEmpty ? null : _resolveUrl(raw, uri);
       if (resolved == null) return const [];
       final type = source?.attributes['type']?.trim().toLowerCase() ?? '';
-      return [
+      return _attachTracks([
         VideoStreamSource(
           id: '${serverIdPrefix ?? 'xtwap'}-0',
           label: _label('XTwap B-TUBE', serverLabelPrefix),
@@ -725,7 +750,7 @@ class EmbedHostExtractor {
           mimeType: type.startsWith('video/') ? type : 'video/mp4',
           referer: embedUrl,
         ),
-      ];
+      ], _extractHtmlSubtitleTracks(html, uri));
     }
     return const [];
   }
@@ -825,7 +850,9 @@ class EmbedHostExtractor {
         ),
       );
     }
-    if (out.isNotEmpty) return out;
+    if (out.isNotEmpty) {
+      return _attachTracks(out, _extractHtmlSubtitleTracks(html, uri));
+    }
 
     final doc = html_parser.parse(html);
     final video =
@@ -839,7 +866,7 @@ class EmbedHostExtractor {
         !resolvedUri.path.toLowerCase().endsWith('.mp4')) {
       return const [];
     }
-    return [
+    return _attachTracks([
       VideoStreamSource(
         id: '${serverIdPrefix ?? 'hentaimama'}-0',
         label: _label('HentaiMama', serverLabelPrefix),
@@ -848,7 +875,7 @@ class EmbedHostExtractor {
         mimeType: 'video/mp4',
         referer: embedUrl,
       ),
-    ];
+    ], _extractHtmlSubtitleTracks(html, uri));
   }
 
   static Future<List<VideoStreamSource>> _extractMp4Upload({
@@ -876,7 +903,7 @@ class EmbedHostExtractor {
     final raw = (video?.attributes['src'] ?? '').trim();
     final resolved = raw.isEmpty ? null : _resolveUrl(raw, uri);
     if (resolved == null) return const [];
-    return [
+    return _attachTracks([
       VideoStreamSource(
         id: '${serverIdPrefix ?? 'mp4upload'}-0',
         label: _label('MP4Upload', serverLabelPrefix),
@@ -885,7 +912,7 @@ class EmbedHostExtractor {
         mimeType: 'video/mp4',
         referer: embedUrl,
       ),
-    ];
+    ], _extractHtmlSubtitleTracks(html, uri));
   }
 
   static Future<List<VideoStreamSource>> _extractOdcdn({
@@ -911,7 +938,7 @@ class EmbedHostExtractor {
     if (match == null) return const [];
     final resolved = _resolveUrl(match.group(2) ?? '', uri);
     if (resolved == null) return const [];
-    return [
+    return _attachTracks([
       VideoStreamSource(
         id: '${serverIdPrefix ?? 'odcdn'}-0',
         label: _label('ODCDN', serverLabelPrefix),
@@ -920,7 +947,7 @@ class EmbedHostExtractor {
         mimeType: 'video/mp4',
         referer: embedUrl,
       ),
-    ];
+    ], _extractHtmlSubtitleTracks(html, uri));
   }
 
   static Future<List<VideoStreamSource>> _extractFiledon({
@@ -961,7 +988,7 @@ class EmbedHostExtractor {
         : '';
     final hlsUrl = hlsRaw.isEmpty ? null : _resolveUrl(hlsRaw, uri);
     if (hlsUrl != null) {
-      return [
+      return _attachTracks([
         VideoStreamSource(
           id: '${serverIdPrefix ?? 'filedon'}-0',
           label: _label('Filedon', serverLabelPrefix),
@@ -970,7 +997,7 @@ class EmbedHostExtractor {
           mimeType: 'application/x-mpegURL',
           referer: embedUrl,
         ),
-      ];
+      ], _extractHtmlSubtitleTracks(html, uri));
     }
 
     final fileUrl = _resolveUrl(props['url']?.toString().trim() ?? '', uri);
@@ -981,7 +1008,7 @@ class EmbedHostExtractor {
       final declared = files['mime_type']?.toString().trim() ?? '';
       if (declared.startsWith('video/')) mimeType = declared;
     }
-    return [
+    return _attachTracks([
       VideoStreamSource(
         id: '${serverIdPrefix ?? 'filedon'}-0',
         label: _label('Filedon', serverLabelPrefix),
@@ -990,7 +1017,7 @@ class EmbedHostExtractor {
         mimeType: mimeType,
         referer: embedUrl,
       ),
-    ];
+    ], _extractHtmlSubtitleTracks(html, uri));
   }
 
   static Future<List<VideoStreamSource>> _extractPackedHost({
@@ -1076,7 +1103,7 @@ class EmbedHostExtractor {
         addResolved(_resolveUrl(match.group(1)!, uri));
       }
     }
-    return out;
+    return _attachTracks(out, _extractHtmlSubtitleTracks(html, uri));
   }
 
   static Future<List<VideoStreamSource>> _extractHentaimoEmbed({
@@ -1140,7 +1167,263 @@ class EmbedHostExtractor {
         ),
       );
     }
+    return _attachTracks(out, _extractHtmlSubtitleTracks(html, uri));
+  }
+
+  /// HTML scan cap for subtitle extraction: only the first 512 KiB of a
+  /// page is scanned, so a hostile/huge page cannot force unbounded work.
+  static const int _subtitleHtmlScanCapChars = 512 * 1024;
+
+  /// Retained subtitle tracks per extraction (bounded-everything).
+  static const int _maxSubtitleTracks = 16;
+
+  /// Subtitle tracks declared by [html] itself (JW `tracks[]` and
+  /// `<track kind="subtitles|captions">`), resolved against [base].
+  /// Public for the generic reader's MacCMS `jsonAssignment` lane, whose
+  /// tracks belong to the chapter page. Never throws; capped at
+  /// [_maxSubtitleTracks] dialogue tracks.
+  ///
+  /// Wired exits (HTML-in-hand extractors attach these tracks to their
+  /// own sources): xtwap, packed, hentaimo, hentaimama, mp4upload,
+  /// odcdn, filedon, plus [extractFromPage]'s supplied-HTML wrapper.
+  /// Deliberately unwired: blogger/dailymotion/streamtape (structured
+  /// non-JW payloads — they can supply captions via the sniff lane when
+  /// sniffing runs, though a successful Dart source may skip embed
+  /// sniffing) and nhplayer (stub, plan B9).
+  static List<VideoSubtitleTrack> subtitleTracksFromHtml(
+    String html,
+    Uri base,
+  ) => _extractHtmlSubtitleTracks(html, base);
+
+  static List<VideoSubtitleTrack> _extractHtmlSubtitleTracks(
+    String html,
+    Uri base,
+  ) {
+    if (html.isEmpty) return const [];
+    final scan = _subtitleScanPrefix(html);
+    final out = <VideoSubtitleTrack>[];
+    final seen = <String>{};
+    void addTrack(
+      String? rawUrl,
+      String? label,
+      String? language, {
+      String? kind,
+    }) {
+      if (out.length >= _maxSubtitleTracks) return;
+      if (kind != null) {
+        final normalizedKind = kind.trim().toLowerCase();
+        if (normalizedKind != 'subtitles' && normalizedKind != 'captions') {
+          return;
+        }
+      }
+      final raw = rawUrl?.trim() ?? '';
+      if (raw.isEmpty) return;
+      // Malformed percent-escapes would be silently re-encoded by
+      // Uri.resolve (`%zz` -> `%25zz`, a dead URL); skip the candidate.
+      if (RegExp(r'%(?![0-9A-Fa-f]{2})').hasMatch(raw)) return;
+      String? resolved;
+      try {
+        resolved = _resolveUrl(raw, base);
+      } catch (_) {
+        // A malformed candidate (bad percent-encoding, invalid host, ...)
+        // must never abort extraction of the remaining tracks/sources.
+        return;
+      }
+      if (resolved == null) return;
+      if (!SubtitleUrlFilter.isDialogueSubtitleUrl(resolved)) return;
+      if (!seen.add(resolved)) return;
+      final cleanLabel = label?.trim() ?? '';
+      final cleanLanguage = language?.trim() ?? '';
+      out.add(
+        VideoSubtitleTrack(
+          url: resolved,
+          mimeType: VideoSubtitleTrack.inferSubtitleMimeType(resolved),
+          label: cleanLabel.isEmpty ? null : cleanLabel,
+          language: cleanLanguage.isEmpty ? null : cleanLanguage,
+        ),
+      );
+    }
+
+    // Non-overlapping `tracks[` arrays only: a marker inside an array
+    // already consumed (or after an unclosed array, which consumes the
+    // rest of the prefix) is never rescanned — total work stays linear
+    // in the scanned prefix. The cap counts ACCEPTED unique dialogue
+    // tracks (addTrack filters sprites/duplicates/kinds), so filtered
+    // candidates never consume retention slots.
+    var consumedUntil = -1;
+    for (final match in RegExp(
+      r"""["']?tracks["']?\s*:\s*\[""",
+    ).allMatches(scan)) {
+      if (out.length >= _maxSubtitleTracks) break;
+      final start = match.end - 1;
+      if (start < consumedUntil) continue;
+      final close = _findMatchingBracket(scan, start);
+      final arrayText = close < 0
+          ? scan.substring(start)
+          : scan.substring(start, close + 1);
+      for (final track in _jwCandidates(arrayText)) {
+        addTrack(track.file, track.label, track.language, kind: track.kind);
+        if (out.length >= _maxSubtitleTracks) break;
+      }
+      if (close < 0) break;
+      consumedUntil = close + 1;
+    }
+    if (out.length < _maxSubtitleTracks) {
+      try {
+        final doc = html_parser.parse(scan);
+        for (final el in doc.querySelectorAll('track')) {
+          final kind = (el.attributes['kind'] ?? '').trim().toLowerCase();
+          if (kind != 'subtitles' && kind != 'captions') continue;
+          addTrack(
+            el.attributes['src'],
+            el.attributes['label'],
+            el.attributes['srclang'] ?? el.attributes['language'],
+          );
+          if (out.length >= _maxSubtitleTracks) break;
+        }
+      } catch (_) {
+        // Malformed markup must never break stream extraction.
+      }
+    }
     return out;
+  }
+
+  /// First prefix of [html] whose UTF-8 encoding fits the scan cap.
+  /// Measured in BYTES (a 512 KiB char cap would admit ~1.5 MiB of
+  /// 3-byte characters); stops before the cap is exceeded, never splits
+  /// a surrogate pair.
+  static String _subtitleScanPrefix(String html) {
+    var bytes = 0;
+    var i = 0;
+    while (i < html.length) {
+      final unit = html.codeUnitAt(i);
+      final int charBytes;
+      final int step;
+      if (unit < 0x80) {
+        charBytes = 1;
+        step = 1;
+      } else if (unit >= 0xD800 && unit <= 0xDBFF && i + 1 < html.length) {
+        final next = html.codeUnitAt(i + 1);
+        if (next >= 0xDC00 && next <= 0xDFFF) {
+          charBytes = 4;
+          step = 2;
+        } else {
+          charBytes = 3;
+          step = 1;
+        }
+      } else if (unit < 0x800) {
+        charBytes = 2;
+        step = 1;
+      } else {
+        charBytes = 3;
+        step = 1;
+      }
+      if (bytes + charBytes > _subtitleHtmlScanCapChars) break;
+      bytes += charBytes;
+      i += step;
+    }
+    return i >= html.length ? html : html.substring(0, i);
+  }
+
+  /// Raw JW candidates of ONE `tracks[...]` array text: JSON-decode
+  /// attempt, then per-object field regexes. Generation stops after
+  /// [_maxJwRawCandidates] raw candidates (acceptance filtering and the
+  /// retained-track cap live in the caller, so filtered candidates here
+  /// never consume retention slots).
+  static const int _maxJwRawCandidates = 256;
+
+  static List<({String file, String? label, String? language, String? kind})>
+  _jwCandidates(String arrayText) {
+    final out =
+        <({String file, String? label, String? language, String? kind})>[];
+    try {
+      final decoded = jsonDecode(arrayText);
+      if (decoded is List) {
+        for (final item in decoded) {
+          if (out.length >= _maxJwRawCandidates) break;
+          if (item is! Map) continue;
+          final file = (item['file'] ?? item['src'])?.toString().trim() ?? '';
+          if (file.isEmpty) continue;
+          out.add((
+            file: file,
+            label: item['label']?.toString(),
+            language: (item['language'] ?? item['srclang'])?.toString(),
+            kind: item['kind']?.toString(),
+          ));
+        }
+        return out;
+      }
+    } catch (_) {
+      // Fall through to the per-object regexes below.
+    }
+    for (final object in RegExp(
+      r'\{[^{}]*\}',
+      dotAll: true,
+    ).allMatches(arrayText)) {
+      if (out.length >= _maxJwRawCandidates) break;
+      final body = object.group(0)!;
+      final file = _jwField(body, 'file') ?? _jwField(body, 'src');
+      if (file == null || file.trim().isEmpty) continue;
+      out.add((
+        file: file,
+        label: _jwField(body, 'label'),
+        language: _jwField(body, 'language') ?? _jwField(body, 'srclang'),
+        kind: _jwField(body, 'kind'),
+      ));
+    }
+    return out;
+  }
+
+  static String? _jwField(String body, String key) {
+    final match = RegExp('''["']?$key["']?\\s*:\\s*["']([^"']*)["']''')
+        .firstMatch(body);
+    return match?.group(1);
+  }
+
+  /// Index of the `]` matching the `[` at [start], respecting quoted
+  /// strings; -1 when the array never closes within [scan].
+  static int _findMatchingBracket(String scan, int start) {
+    var depth = 0;
+    String? quote;
+    for (var i = start; i < scan.length; i++) {
+      final ch = scan[i];
+      if (quote != null) {
+        if (ch == r'\') {
+          i++;
+        } else if (ch == quote) {
+          quote = null;
+        }
+        continue;
+      }
+      if (ch == '"' || ch == "'") {
+        quote = ch;
+      } else if (ch == '[' || ch == '{') {
+        depth++;
+      } else if (ch == ']' || ch == '}') {
+        depth--;
+        if (depth == 0) return i;
+      }
+    }
+    return -1;
+  }
+
+  /// Merge [tracks] into every source of one extraction (same-page
+  /// attribution), deduped by URL against tracks the source already has.
+  static List<VideoStreamSource> _attachTracks(
+    List<VideoStreamSource> sources,
+    List<VideoSubtitleTrack> tracks,
+  ) {
+    if (sources.isEmpty || tracks.isEmpty) return sources;
+    return [
+      for (final source in sources)
+        source.copyWith(
+          subtitles: [
+            ...source.subtitles,
+            for (final track in tracks)
+              if (!source.subtitles.any((s) => s.url == track.url)) track,
+          ].take(_maxSubtitleTracks).toList(),
+        ),
+    ];
   }
 
   /// Bounded fetch for the small known wrapper shells: fixed timeouts and

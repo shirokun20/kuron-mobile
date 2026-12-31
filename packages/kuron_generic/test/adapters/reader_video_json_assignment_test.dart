@@ -312,6 +312,36 @@ void main() {
     expect(chapter.rescueFallbackPageUrl, _chapterUrl);
   });
 
+  test(
+    'F-DON: MacCMS page track tags resolve against the chapter page',
+    () async {
+      const html = r'''
+    <script>
+      var player_aaaa = {
+        "url": "https:\/\/media.test\/episode-1\/play.m3u8"
+      };
+    </script>
+    <video>
+      <track kind="subtitles" src="subs/en.vtt" srclang="en" label="English">
+      <track kind="subtitles" src="https://cdn.example/sprite.vtt">
+    </video>
+  ''';
+      final chapter = await _fetch(html, {
+        'mode': 'directExtract',
+        'jsonAssignment': _assignmentConfig,
+      });
+      final stream = chapter.videoSources.single;
+      expect(stream.url, 'https://media.test/episode-1/play.m3u8');
+      expect(stream.subtitles, hasLength(1));
+      expect(
+        stream.subtitles.single.url,
+        'https://maccms.test/play/123/1/subs/en.vtt',
+      );
+      expect(stream.subtitles.single.language, 'en');
+      expect(chapter.videoSubtitles, isEmpty);
+    },
+  );
+
   test('SourceConfigParser accepts a config using JSON assignment', () {
     final result = const SourceConfigParser().parse(
       _config({'mode': 'directExtract', 'jsonAssignment': _assignmentConfig}),

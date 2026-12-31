@@ -524,6 +524,106 @@ class ProxyWebViewHandler(
         }
     }
 
+    /**
+     * One settle-scheduling decision: when [replaceOutstanding] the caller
+     * removes the previous delayed runnable before posting the new one, so
+     * at most one settle runnable is ever outstanding per sniff session.
+     */
+    internal data class SettleDecision(
+        val replaceOutstanding: Boolean,
+        val delayMs: Long,
+    )
+
+    /**
+     * Bounded, main-confined sniff-settle scheduler. Pure logic over an
+     * injectable clock so the coalescing contract is unit-testable:
+     * - First media arrival schedules the settle; repeat arrivals of the
+     *   exercised kind never extend it (HLS latch preserved).
+     * - Kind escalation (progressive -> HLS) extends the due time once.
+     * - A newly admitted subtitle track may extend the due time (never
+     *   shorten it, never past [deadlineMs]); before any media arrives it
+     *   schedules nothing (a subtitle-only sniff must not settle empty).
+     * - [close] is terminal: every later call returns null.
+     * All state is confined to the main thread by the caller (every
+     * callback posts to main first), so no synchronization is needed here.
+     */
+    internal class SniffSettleScheduler(
+        private val clockMs: () -> Long,
+    ) {
+        /** Sniff deadline (ms on [clockMs]); assigned just before loadUrl. */
+        internal var deadlineMs: Long = Long.MAX_VALUE
+
+        private var closed = false
+        private var dueMs: Long? = null
+        private var mediaSeen = false
+        private var hlsLatched = false
+        private var immediatePosted = false
+
+        fun onMedia(isHls: Boolean, settleDelayMs: Long): SettleDecision? {
+            if (closed) return null
+            val now = clockMs()
+            if (now >= deadlineMs) return immediateDecision(now)
+            if (!mediaSeen) {
+                mediaSeen = true
+                hlsLatched = isHls
+                return schedule(targetMs = now + settleDelayMs, nowMs = now)
+            }
+            if (isHls && !hlsLatched) {
+                hlsLatched = true
+                return extendTo(targetMs = now + settleDelayMs, nowMs = now)
+            }
+            return null
+        }
+
+        fun onSubtitle(isNewTrack: Boolean): SettleDecision? {
+            if (closed || !mediaSeen || !isNewTrack) return null
+            val now = clockMs()
+            if (now >= deadlineMs) return immediateDecision(now)
+            val due = dueMs ?: return schedule(
+                targetMs = now + SUBTITLE_SETTLE_DELAY_MS,
+                nowMs = now,
+            )
+            val extended = maxOf(due, now + SUBTITLE_SETTLE_DELAY_MS)
+            if (extended == due) return null
+            return schedule(targetMs = extended, nowMs = now)
+        }
+
+        fun close() {
+            closed = true
+            dueMs = null
+        }
+
+        /** Post-deadline settle fires once; repeats at the same capped due
+         *  time return null instead of reposting an unchanged runnable. */
+        private fun immediateDecision(nowMs: Long): SettleDecision? {
+            if (immediatePosted) return null
+            immediatePosted = true
+            dueMs = nowMs
+            return SettleDecision(replaceOutstanding = true, delayMs = 0L)
+        }
+
+        private fun schedule(targetMs: Long, nowMs: Long): SettleDecision? {
+            val capped = minOf(targetMs, deadlineMs)
+            // Already due at the capped time (e.g. extension clamped to
+            // the deadline): reposting would replace the outstanding
+            // runnable with an identical one — no-op instead.
+            if (dueMs == capped) return null
+            dueMs = capped
+            if (capped > nowMs) immediatePosted = false
+            return SettleDecision(
+                replaceOutstanding = true,
+                delayMs = maxOf(0L, capped - nowMs),
+            )
+        }
+
+        private fun extendTo(targetMs: Long, nowMs: Long): SettleDecision? {
+            val due = dueMs ?: return schedule(targetMs = targetMs, nowMs = nowMs)
+            val extended = maxOf(due, targetMs)
+            if (extended == due) return null
+            return schedule(targetMs = extended, nowMs = nowMs)
+        }
+    }
+
     private val sniffCoordinator = SniffSessionCoordinator()
     private val sniffSeq = AtomicLong(0L)
 
@@ -572,6 +672,10 @@ class ProxyWebViewHandler(
                 ?: "sniff-${sniffSeq.incrementAndGet()}"
             val collected = LinkedHashMap<String, Map<String, Any?>>()
             val collectedSubtitles = LinkedHashSet<String>()
+            // Admission gate shared with teardown: flipped under the
+            // collectedSubtitles lock by destroyWebView so no new subtitle
+            // admission (or immediate post) can start after teardown.
+            var admissionOpen = true
             val allowedSet = allowedHosts
                 .map { it.trim().lowercase() }
                 .filter { it.isNotEmpty() }
@@ -604,7 +708,9 @@ class ProxyWebViewHandler(
             }
 
             var settleRunnable: Runnable? = null
-            var m3u8Scheduled = false
+            val settleScheduler = SniffSettleScheduler {
+                System.nanoTime() / 1_000_000L
+            }
 
             // Bounded repeating play trigger, capped by the sniff deadline
             // (assigned just before loadUrl, below — onPageFinished can
@@ -625,6 +731,8 @@ class ProxyWebViewHandler(
             // DOMContentLoaded + AudioContext suspend) and pause/mute/destroy BEFORE
             // publishing results to Dart.
             fun destroyWebView() {
+                synchronized(collectedSubtitles) { admissionOpen = false }
+                settleScheduler.close()
                 sniffTrigger.stop()
                 main.removeCallbacksAndMessages(null)
                 runCatching { webView.evaluateJavascript(SNIFF_PAUSE_AND_MUTE_JS, null) }
@@ -662,11 +770,17 @@ class ProxyWebViewHandler(
                 }
             }
 
-            fun scheduleSettle(delayMs: Long) {
-                settleRunnable?.let { main.removeCallbacks(it) }
-                val runnable = Runnable { settle(currentStreams()) }
+            fun applySettleDecision(decision: SettleDecision?) {
+                if (decision == null) return
+                if (decision.replaceOutstanding) {
+                    settleRunnable?.let { main.removeCallbacks(it) }
+                }
+                val runnable = Runnable {
+                    settleScheduler.close()
+                    settle(currentStreams())
+                }
                 settleRunnable = runnable
-                main.postDelayed(runnable, delayMs)
+                main.postDelayed(runnable, decision.delayMs)
             }
 
             // Item #242 Fix A/C boundary hardening: channel headers are
@@ -992,9 +1106,13 @@ class ProxyWebViewHandler(
                                     // candidate actually resolved; a manifest
                                     // whose candidates were all rejected must
                                     // not cut the sniff short.
-                                    if (acceptedNew && !m3u8Scheduled) {
-                                        m3u8Scheduled = true
-                                        scheduleSettle(800L)
+                                    if (acceptedNew) {
+                                        applySettleDecision(
+                                            settleScheduler.onMedia(
+                                                isHls = true,
+                                                settleDelayMs = 800L,
+                                            ),
+                                        )
                                     }
                                 }
                             }
@@ -1111,12 +1229,19 @@ class ProxyWebViewHandler(
                                             main.post {
                                                 if (settled()) return@post
                                                 if (addedHls) {
-                                                    if (!m3u8Scheduled) {
-                                                        m3u8Scheduled = true
-                                                        scheduleSettle(800L)
-                                                    }
-                                                } else if (!m3u8Scheduled && settleRunnable == null) {
-                                                    scheduleSettle(MEDIA_SETTLE_DELAY_MS)
+                                                    applySettleDecision(
+                                                        settleScheduler.onMedia(
+                                                            isHls = true,
+                                                            settleDelayMs = 800L,
+                                                        ),
+                                                    )
+                                                } else {
+                                                    applySettleDecision(
+                                                        settleScheduler.onMedia(
+                                                            isHls = false,
+                                                            settleDelayMs = MEDIA_SETTLE_DELAY_MS,
+                                                        ),
+                                                    )
                                                 }
                                             }
                                         }
@@ -1134,7 +1259,29 @@ class ProxyWebViewHandler(
                     if (!settled() && isSubtitleCandidate(reqUrl) &&
                         isCollectedMediaAllowed(reqUrl, collectionGateSet)
                     ) {
-                        synchronized(collectedSubtitles) { collectedSubtitles.add(reqUrl) }
+                        // Admission is atomic under the lock (cap checked and
+                        // applied in the same synchronized block) and only an
+                        // admitted-unique track posts to main, so a burst of
+                        // candidates enqueues at most MAX_COLLECTED_SUBTITLES
+                        // immediate posts, coalesced into one settle runnable.
+                        // Enqueue INSIDE the lock: teardown flips
+                        // admissionOpen under the same lock before clearing
+                        // the queue, so a post can never land after the
+                        // clear (Handler.post only enqueues — no callback
+                        // runs inline, so holding the lock is safe).
+                        synchronized(collectedSubtitles) {
+                            if (admissionOpen &&
+                                tryAdmitSubtitle(collectedSubtitles, reqUrl)
+                            ) {
+                                main.post {
+                                    if (!settled()) {
+                                        applySettleDecision(
+                                            settleScheduler.onSubtitle(isNewTrack = true),
+                                        )
+                                    }
+                                }
+                            }
+                        }
                     }
                     val isHanimeHls = isHanimeProfile && HANIME_HLS_REGEX.containsMatchIn(reqUrl)
                     val isHanimeHostM3u8 = isHanimeProfile &&
@@ -1190,12 +1337,19 @@ class ProxyWebViewHandler(
                             main.post {
                                 if (settled()) return@post
                                 if (ext == "m3u8" || ext == "mpd") {
-                                    if (!m3u8Scheduled) {
-                                        m3u8Scheduled = true
-                                        scheduleSettle(M3U8_SETTLE_DELAY_MS)
-                                    }
-                                } else if (!m3u8Scheduled && settleRunnable == null) {
-                                    scheduleSettle(MEDIA_SETTLE_DELAY_MS)
+                                    applySettleDecision(
+                                        settleScheduler.onMedia(
+                                            isHls = true,
+                                            settleDelayMs = M3U8_SETTLE_DELAY_MS,
+                                        ),
+                                    )
+                                } else {
+                                    applySettleDecision(
+                                        settleScheduler.onMedia(
+                                            isHls = false,
+                                            settleDelayMs = MEDIA_SETTLE_DELAY_MS,
+                                        ),
+                                    )
                                 }
                             }
                         }
@@ -1205,7 +1359,14 @@ class ProxyWebViewHandler(
             }
 
             sniffDeadlineMs = System.nanoTime() / 1_000_000L + timeoutMs.coerceAtLeast(1000L)
-            main.postDelayed({ settle(currentStreams()) }, timeoutMs.coerceAtLeast(1000L))
+            settleScheduler.deadlineMs = sniffDeadlineMs
+            main.postDelayed(
+                {
+                    settleScheduler.close()
+                    settle(currentStreams())
+                },
+                timeoutMs.coerceAtLeast(1000L),
+            )
             if (safeHeaders.isEmpty()) {
                 webView.loadUrl(url)
             } else {
@@ -1348,6 +1509,22 @@ class ProxyWebViewHandler(
         private const val TIMEOUT_SECONDS = 120L
         private const val M3U8_SETTLE_DELAY_MS = 2500L
         private const val MEDIA_SETTLE_DELAY_MS = 1500L
+        private const val SUBTITLE_SETTLE_DELAY_MS = 800L
+        // Retained/admitted sniff subtitle tracks per session (bounded).
+        internal const val MAX_COLLECTED_SUBTITLES = 16
+
+        /**
+         * Atomic subtitle admission: caller holds the set's lock (and the
+         * session admission gate). Returns true only for a newly-retained
+         * track — duplicates and over-cap candidates return false, so
+         * immediate main posts stay bounded by [MAX_COLLECTED_SUBTITLES].
+         * Pure given the caller's lock — unit-testable.
+         */
+        internal fun tryAdmitSubtitle(
+            collected: MutableSet<String>,
+            url: String,
+        ): Boolean =
+            collected.size < MAX_COLLECTED_SUBTITLES && collected.add(url)
         private const val TRIGGER_INTERVAL_MS = 1200L
         // Sniff query-strip refetch body cap (xhr JSON / manifests are small).
         internal const val SNIFF_QUERY_STRIP_MAX_BYTES = 2 * 1024 * 1024

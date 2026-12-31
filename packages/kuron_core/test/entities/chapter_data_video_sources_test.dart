@@ -31,7 +31,10 @@ void main() {
 
       expect(chapter.effectiveVideoSources, [structured]);
       expect(chapter.hasVideo, isTrue);
-      expect(chapter.fallbackPageUrl, 'https://lk21layarkaca21.cam/eps/sample/');
+      expect(
+        chapter.fallbackPageUrl,
+        'https://lk21layarkaca21.cam/eps/sample/',
+      );
     });
 
     test('normalizes legacy videoUrls with chapter referer and subtitles', () {
@@ -60,19 +63,77 @@ void main() {
       expect(sources[4].kind, VideoStreamKind.page);
     });
 
-    test('inferKindFromUrl handles trailing slash after extension (KVS get_file)', () {
-      expect(
-        VideoStreamSource.inferKindFromUrl(
-          'https://rule34video.com/get_file/58/abc/4765175_1080p.mp4/?v-acctoken=tok',
-        ),
-        VideoStreamKind.progressive,
+    test(
+      'inferKindFromUrl handles trailing slash after extension (KVS get_file)',
+      () {
+        expect(
+          VideoStreamSource.inferKindFromUrl(
+            'https://rule34video.com/get_file/58/abc/4765175_1080p.mp4/?v-acctoken=tok',
+          ),
+          VideoStreamKind.progressive,
+        );
+        expect(
+          VideoStreamSource.inferKindFromUrl(
+            'https://cdn.example/master.m3u8/?token=1',
+          ),
+          VideoStreamKind.hls,
+        );
+      },
+    );
+
+    test('merges legacy videoSubtitles into structured sources deduped', () {
+      const structured = VideoStreamSource(
+        id: 's1',
+        label: 'Server 1',
+        url: 'https://cdn.example/a.m3u8',
+        kind: VideoStreamKind.hls,
+        subtitles: [VideoSubtitleTrack(url: 'https://cdn.example/en.vtt')],
       );
-      expect(
-        VideoStreamSource.inferKindFromUrl(
-          'https://cdn.example/master.m3u8/?token=1',
-        ),
-        VideoStreamKind.hls,
+      const chapter = ChapterData(
+        images: [],
+        videoSources: [structured],
+        videoSubtitles: [
+          ' https://cdn.example/en.vtt ',
+          'https://cdn.example/id.srt',
+          '   ',
+          'https://cdn.example/id.srt',
+        ],
       );
+
+      final sources = chapter.effectiveVideoSources;
+      expect(sources, hasLength(1));
+      expect(sources.single.subtitles.map((s) => s.url), [
+        'https://cdn.example/en.vtt',
+        'https://cdn.example/id.srt',
+      ]);
+      expect(sources.single.subtitles.last.mimeType, 'application/x-subrip');
+      expect(() => sources.add(structured), throwsUnsupportedError);
+    });
+
+    test('fallback-page-only chapter carries legacy subtitles', () {
+      const chapter = ChapterData(
+        images: [],
+        fallbackPageUrl: 'https://site.example/watch',
+        videoSubtitles: ['https://cdn.example/en.vtt'],
+      );
+
+      final sources = chapter.effectiveVideoSources;
+      expect(sources, hasLength(1));
+      expect(sources.single.kind, VideoStreamKind.page);
+      expect(sources.single.subtitles.map((s) => s.url), [
+        'https://cdn.example/en.vtt',
+      ]);
+    });
+
+    test('empty legacy subtitles keep structured list contents', () {
+      const structured = VideoStreamSource(
+        id: 's1',
+        label: 'Server 1',
+        url: 'https://cdn.example/a.m3u8',
+        kind: VideoStreamKind.hls,
+      );
+      const chapter = ChapterData(images: [], videoSources: [structured]);
+      expect(chapter.effectiveVideoSources, [structured]);
     });
 
     test('VideoStreamSource supports toMap/fromMap round-trip safely', () {

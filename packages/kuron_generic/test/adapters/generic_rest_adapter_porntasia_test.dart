@@ -175,5 +175,36 @@ void main() {
       expect(chapterData.videoSources.first.kind, VideoStreamKind.hls);
       expect(chapterData.videoSources.first.referer, 'https://porntasia.app/');
     });
+
+    test('F-ANI boundary: REST native entries carry no extractor tracks', () async {
+      // Boundary pin (dynamic-subtitles plan): the generic-REST lane is
+      // outside native-subtitle scope — its native entries exist WITHOUT
+      // subtitle tracks and no chapter-wide legacy list is produced, so
+      // coverage cannot silently regress or be over-claimed.
+      final dio = Dio(BaseOptions(baseUrl: apiBase));
+      final adapter = DioAdapter(dio: dio, matcher: const UrlRequestMatcher());
+      adapter.onGet(
+        '$apiBase/pwa/video/info/221783?lang=en&platform=web&limit=25&token=&video_type=long',
+        (server) => server.reply(200, {
+          'status': {'code': 200, 'message': 'OK'},
+          'response': {
+            'video_id': 221783,
+            'video_type': 'long',
+            'video_title': 'Boundary Title',
+            'cover': '/data-optim/cover.jpg',
+            'video_tags': <dynamic>[],
+            'video_urls': {'480': '/mediaWeb/long/480/221783.m3u8'},
+          },
+        }),
+      );
+
+      final chapterData = await buildAdapter(dio)
+          .fetchChapterImages('long/221783', rawConfig);
+      expect(chapterData, isNotNull);
+      expect(chapterData!.videoSources, hasLength(1));
+      expect(chapterData.videoSources.single.subtitles, isEmpty);
+      expect(chapterData.videoSubtitles, isEmpty);
+      expect(chapterData.effectiveVideoSources.single.subtitles, isEmpty);
+    });
   });
 }

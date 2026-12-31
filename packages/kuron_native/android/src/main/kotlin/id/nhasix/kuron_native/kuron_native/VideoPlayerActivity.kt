@@ -670,6 +670,86 @@ class VideoPlayerActivity : AppCompatActivity() {
         }
 
         /**
+         * Iwara-family credential allowance gate: only transient handoff
+         * entries constructed with NO subtitle configurations may keep
+         * family credentials on the shared transport. Subtitle-bearing
+         * entries never qualify — track identity cannot reach the HTTP
+         * layer in Media3 1.5.1, so credentials stay same-origin only.
+         * Pure — unit-testable.
+         */
+        internal fun subtitleAllowFamilyCredentials(
+            entry: VideoStreamEntry,
+        ): Boolean =
+            entry.id == HANDOFF_SOURCE_ID_PREFIX &&
+                entry.isTransientHandoff && entry.subtitles.isEmpty()
+
+        /**
+         * Production per-hop policy client shared by BOTH factories:
+         * wraps [baseClient] with the [SubtitleHeaderPolicy] network
+         * interceptor bound to this entry (empty headers = base client,
+         * nothing to enforce). Derived clients share the pool/timeouts
+         * of [baseClient], so per-entry derivation leaks nothing.
+         */
+        internal fun policyClientFor(
+            entry: VideoStreamEntry,
+            headers: Map<String, String>,
+            baseClient: okhttp3.OkHttpClient,
+        ): okhttp3.OkHttpClient =
+            if (headers.isEmpty()) {
+                baseClient
+            } else {
+                baseClient.newBuilder()
+                    .addNetworkInterceptor(
+                        SubtitleHeaderPolicy.interceptor(
+                            streamOrigin = entry.url,
+                            entryHeaders = headers,
+                            allowFamilyCredentials = subtitleAllowFamilyCredentials(entry),
+                        ),
+                    )
+                    .build()
+            }
+
+        /** ISO 639-2/T -> 639-1 synonym table for subtitle language matching. */
+        private val SUBTITLE_LANGUAGE_SYNONYMS = mapOf(
+            "eng" to "en", "ind" to "id", "chi" to "zh", "zho" to "zh",
+            "jpn" to "ja", "kor" to "ko", "spa" to "es", "fra" to "fr",
+            "fre" to "fr", "deu" to "de", "ger" to "de", "por" to "pt",
+            "rus" to "ru", "ara" to "ar", "tha" to "th", "vie" to "vi",
+        )
+
+        /**
+         * Normalized primary language subtag: lowercase, split on `-`/`_`,
+         * synonyms mapped to 639-1. The same normalization is applied to
+         * track languages and the preferred language so both compare
+         * equal (`eng` track matches `en` preference). Pure.
+         */
+        internal fun normalizeSubtitleLanguageTag(tag: String?): String {
+            val primary = tag?.trim()?.lowercase()
+                ?.split('-', '_')?.firstOrNull()?.trim().orEmpty()
+            if (primary.isEmpty()) return ""
+            return SUBTITLE_LANGUAGE_SYNONYMS[primary] ?: primary
+        }
+
+        /**
+         * Index of the single default subtitle track: the first track whose
+         * normalized language matches [preferredLanguage]; no match or an
+         * unset preference falls back to the first track; empty -> -1.
+         * Pure — unit-testable.
+         */
+        internal fun selectDefaultSubtitleIndex(
+            tracks: List<VideoSubtitleEntry>,
+            preferredLanguage: String?,
+        ): Int {
+            if (tracks.isEmpty()) return -1
+            val preferred = normalizeSubtitleLanguageTag(preferredLanguage)
+            if (preferred.isEmpty()) return 0
+            val index = tracks.indexOfFirst {
+                normalizeSubtitleLanguageTag(it.language) == preferred
+            }
+            return if (index >= 0) index else 0
+        }
+
+        /**
          * Item #246 / #283 — the "Play Native" pill shows only with a
          * live candidate while a web page (not native, not fullscreen
          * custom view) is active and either its toolbar chrome is up or
@@ -2738,6 +2818,7 @@ class VideoPlayerActivity : AppCompatActivity() {
             kind = kind,
             referer = resolvedRef,
             headers = headers,
+            isTransientHandoff = true,
         )
         retireTransientHandoff()
         handoffReturnWebUrl = returnUrl
@@ -3573,7 +3654,9 @@ class VideoPlayerActivity : AppCompatActivity() {
         selectedQualityHeight = null
         clearVideoOverride(player)
 
-        val headers = buildMap {
+        // Sanitize once, before either factory installs defaults: a
+        // malformed value must never reach OkHttp request building.
+        val headers = SubtitleHeaderPolicy.sanitizeEntryHeaders(buildMap {
             putAll(entry.headers)
             if (!entry.referer.isNullOrBlank() && !containsKey("Referer")) {
                 put("Referer", entry.referer)
@@ -3601,7 +3684,7 @@ class VideoPlayerActivity : AppCompatActivity() {
                     ?.takeIf { it.isNotBlank() }
                     ?.let { put("Cookie", it) }
             }
-        }
+        })
         val lowerUrl = entry.url.lowercase()
         // Item 120 scope fix: the bounded parallel range transport (+ 100 MiB
         // LRU disk cache) is STRICTLY for Iwara streams — its synchronous
@@ -3625,7 +3708,7 @@ class VideoPlayerActivity : AppCompatActivity() {
                 // along, so a refreshed source never re-selects the mirror
                 // the stall was just attributed to.
                 val chunked = RangeChunkedDataSourceFactory(
-                    okHttpClientFor(entry.url),
+                    policyClientFor(entry, headers, okHttpClientFor(entry.url)),
                     headers,
                     qualityHeight = entry.qualityHeight,
                     fallbackHosts = entry.cdnFallbackHosts,
@@ -3640,35 +3723,13 @@ class VideoPlayerActivity : AppCompatActivity() {
                             CacheDataSource.FLAG_IGNORE_CACHE_ON_ERROR,
                     )
             } else {
-                val baseClient = okHttpClientFor(entry.url)
-                val client = if (
-                    entry.id == HANDOFF_SOURCE_ID_PREFIX &&
-                    headers.keys.any { RangeChunkedDataSource.isCredentialHeader(it) }
-                ) {
-                    // Item #246 — OkHttpDataSource applies defaultRequestProperties
-                    // (including the stream Cookie) to every HLS child request;
-                    // CredentialScopeTaggingInterceptor tags each independent
-                    // request with its own origin, so strip credentials whenever
-                    // the destination does not match entry.url's origin policy.
-                    baseClient.newBuilder()
-                        .addNetworkInterceptor { chain ->
-                            val req = chain.request()
-                            if (shouldKeepHandoffCredential(entry.url, req.url.toString()) ||
-                                req.headers.names().none { RangeChunkedDataSource.isCredentialHeader(it) }
-                            ) {
-                                chain.proceed(req)
-                            } else {
-                                val stripped = req.newBuilder()
-                                req.headers.names()
-                                    .filter { RangeChunkedDataSource.isCredentialHeader(it) }
-                                    .forEach { stripped.removeHeader(it) }
-                                chain.proceed(stripped.build())
-                            }
-                        }
-                        .build()
-                } else {
-                    baseClient
-                }
+                // Per-hop origin policy on the shared transport: entry
+                // headers (incl. any stream Cookie) ride same-origin
+                // requests only on EVERY hop (initial + redirects, media
+                // + subtitle loads alike). Track-specific headers are
+                // never applied — Media3 1.5.1 has no per-subtitle header
+                // surface, so VideoSubtitleEntry.headers stays storage-only.
+                val client = policyClientFor(entry, headers, okHttpClientFor(entry.url))
                 OkHttpDataSource.Factory(client).apply {
                     if (headers.isNotEmpty()) {
                         setDefaultRequestProperties(headers)
@@ -3686,15 +3747,35 @@ class VideoPlayerActivity : AppCompatActivity() {
                     SubtitleUrlFilter.isThumbnailSpriteSubtitleUrl(sub.url)
                 }
                 if (dialogueSubtitles.isNotEmpty()) {
+                    // Single default: only the preferred-language track (else
+                    // the first) carries SELECTION_FLAG_DEFAULT — marking
+                    // every track default made Media3 pick arbitrarily.
+                    val defaultIndex = selectDefaultSubtitleIndex(
+                        dialogueSubtitles,
+                        sessionSubtitlePreferredLanguage(),
+                    )
                     setSubtitleConfigurations(
-                        dialogueSubtitles.map { sub ->
+                        dialogueSubtitles.mapIndexed { index, sub ->
                             MediaItem.SubtitleConfiguration.Builder(Uri.parse(sub.url))
                                 .setMimeType(sub.mimeType ?: inferSubtitleMime(sub.url))
                                 .apply {
-                                    sub.language?.let { setLanguage(it) }
+                                    // Normalized language representation:
+                                    // Media3 scores an exact preferred-language
+                                    // match above a prefix match, so handing it
+                                    // the raw tag (`en-US`) could override the
+                                    // matcher's single-default choice.
+                                    val normalizedLanguage =
+                                        normalizeSubtitleLanguageTag(sub.language)
+                                    if (normalizedLanguage.isNotEmpty()) {
+                                        setLanguage(normalizedLanguage)
+                                    } else {
+                                        sub.language?.let { setLanguage(it) }
+                                    }
                                     sub.label?.let { setLabel(it) }
                                 }
-                                .setSelectionFlags(C.SELECTION_FLAG_DEFAULT)
+                                .setSelectionFlags(
+                                    if (index == defaultIndex) C.SELECTION_FLAG_DEFAULT else 0,
+                                )
                                 .build()
                         }
                     )
@@ -3750,6 +3831,7 @@ class VideoPlayerActivity : AppCompatActivity() {
         mediaSource.addEventListener(mediaSourceHandler, loadListener)
         player.setMediaSource(mediaSource, resumePositionMs.coerceAtLeast(0L))
         player.playWhenReady = playWhenReady
+        applySubtitleTextPreference(player)
         player.prepare()
         refreshQualityMenu()
     }
@@ -3767,6 +3849,29 @@ class VideoPlayerActivity : AppCompatActivity() {
     private fun refreshQualityMenu() {
         updateQualityLevels()
         invalidateOptionsMenu()
+    }
+
+    /** Preferred subtitle language carried by the playlist session (null until
+     *  the persisted-preference producers land; selection falls back to first). */
+    private fun sessionSubtitlePreferredLanguage(): String? =
+        VideoPlaylistSessionStore.get(sessionToken)?.subtitlePreferredLanguage
+
+    /**
+     * Apply (or clear) the preferred text language in Media3 track
+     * selection. Assignment is mandatory on every prepare: a set
+     * preference installs the same normalized tag the matcher compares,
+     * an unset one clears any stale value from a previous source.
+     */
+    private fun applySubtitleTextPreference(player: ExoPlayer) {
+        val normalized = normalizeSubtitleLanguageTag(sessionSubtitlePreferredLanguage())
+        player.trackSelectionParameters =
+            player.trackSelectionParameters.buildUpon().apply {
+                if (normalized.isNotEmpty()) {
+                    setPreferredTextLanguage(normalized)
+                } else {
+                    setPreferredTextLanguages()
+                }
+            }.build()
     }
 
     private fun clearVideoOverride(player: ExoPlayer) {

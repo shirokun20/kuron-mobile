@@ -32,6 +32,14 @@ data class VideoStreamEntry(
      * (`mikoto`/`hime`) applies.
      */
     val cdnFallbackHosts: List<String> = emptyList(),
+    /**
+     * Locally-established transient handoff provenance. Set ONLY by the
+     * in-process handoff construction in VideoPlayerActivity — never by
+     * [VideoPlaylistSessionStore.parseSources], so a Dart-supplied entry
+     * claiming the reserved handoff ID cannot claim the family-credential
+     * allowance. Not serialized.
+     */
+    val isTransientHandoff: Boolean = false,
 ) {
     val isNativePlayable: Boolean
         get() = kind == "hls" || kind == "dash" || kind == "progressive"
@@ -59,6 +67,12 @@ data class VideoPlaylistSession(
      * entry and never overrides Copy Link / Open-in-Browser targets.
      */
     val rescueFallbackPageUrl: String? = null,
+    /**
+     * Preferred subtitle language tag for single-default selection
+     * (normalized in the player). Null = unset (first track default).
+     * Additive/optional: older payloads without the key stay valid.
+     */
+    val subtitlePreferredLanguage: String? = null,
 )
 
 data class VideoProgressSnapshot(
