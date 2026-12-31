@@ -16,6 +16,9 @@ internal object StreamCandidateScorer {
     const val MEDIUM_PROGRESSIVE_BYTES = 5_000_000L
     const val LARGE_PROGRESSIVE_BYTES = 20_000_000L
     const val MIN_HLS_VOD_DURATION_SEC = 25.0
+    // Declared subtitle renditions kept per master playlist probe (mirrors
+    // the shared sniff subtitle cap).
+    const val MAX_SUBTITLE_RENDITIONS = 16
 
     // Core ad/judol substrings blocked on ALL requests regardless of allowedHosts.
     private val CORE_BLOCKED_AD_PATH_SUBSTRINGS = listOf(
@@ -69,6 +72,7 @@ internal object StreamCandidateScorer {
 
     private val HLS_DURATION_REGEX = Regex("""#EXTINF:\s*([0-9]+(?:\.[0-9]+)?)""")
     private val HLS_RESOLUTION_REGEX = Regex("""RESOLUTION=\s*\d+\s*x\s*(\d+)""", RegexOption.IGNORE_CASE)
+    private val HLS_SUBTITLE_URI_REGEX = Regex("""URI="([^"]+)"""")
     private val CONTENT_RANGE_TOTAL_REGEX = Regex("""bytes\s+\d+-\d+/(\d+)""", RegexOption.IGNORE_CASE)
 
     data class HlsProbeInfo(
@@ -77,6 +81,10 @@ internal object StreamCandidateScorer {
         val maxHeight: Int?,
         val hasEndList: Boolean,
         val childPlaylistUrls: Set<String>,
+        // Absolute subtitle rendition URIs declared by the master
+        // (#EXT-X-MEDIA TYPE=SUBTITLES), resolved against the playlist
+        // URL — the manifest-track provenance key for sidecar ownership.
+        val subtitleRenditionUrls: Set<String> = emptySet(),
     )
 
     data class StreamCandidate(
@@ -95,6 +103,31 @@ internal object StreamCandidateScorer {
         val childPlaylistUrls: Set<String> = emptySet(),
         val inAllowedHosts: Boolean = false,
         val sameOriginAsPage: Boolean = false,
+        // Absolute HLS subtitle rendition URLs declared by this
+        // candidate's master playlist (empty until an HLS master probe
+        // fills it). Rendition playlists are Media3 text tracks, never
+        // video candidates: ranking/admission exclude them.
+        val subtitleRenditionUrls: Set<String> = emptySet(),
+        // Segment URIs referenced by those rendition playlists (fetched
+        // bounded at probe time): exact membership marks a sniffed .vtt
+        // as a native-rendition fragment, never a standalone sidecar.
+        val subtitleSegmentUrls: Set<String> = emptySet(),
+        // True once rendition segment evidence was fetched COMPLETELY
+        // for a declaring master: until then (and unless incomplete
+        // below) the candidate is not eligible for ranking, so no tap
+        // can attach a partial segment before membership is known.
+        val renditionEvidenceResolved: Boolean = false,
+        // True when evidence collection finished INCOMPLETE (budget,
+        // deadline, failed or truncated fetches): the candidate stays
+        // playable (native renditions still work via Media3) but all
+        // external sidecars are omitted at tap time, since unseen
+        // fragments could otherwise become standalone default tracks.
+        val renditionEvidenceIncomplete: Boolean = false,
+        // Dialogue subtitle URLs sniffed alongside this candidate in the
+        // same Web Page session (snapshot at capture; playNativeHandoff
+        // merges in the live collector snapshot at tap time). Owned by
+        // the bounded HandoffSubtitleCollector admission rules.
+        val subtitles: List<String> = emptyList(),
     )
 
     fun sanitizeExcludePatterns(raw: Collection<String>?): List<String> {
@@ -192,8 +225,19 @@ internal object StreamCandidateScorer {
         val baseUri = runCatching { URI(baseUrl.trim()) }.getOrNull()
 
         var expectingChildUri = false
+        val subtitleRenditions = LinkedHashSet<String>()
         for (line in lines) {
             if (line.isEmpty()) continue
+            if (line.startsWith("#EXT-X-MEDIA") &&
+                line.contains("TYPE=SUBTITLES") &&
+                subtitleRenditions.size < MAX_SUBTITLE_RENDITIONS
+            ) {
+                // Attribute order varies; the URI attribute is authoritative.
+                HLS_SUBTITLE_URI_REGEX.find(line)?.groupValues?.getOrNull(1)
+                    ?.let { resolveUrl(baseUri, it) }
+                    ?.let { subtitleRenditions.add(it) }
+                continue
+            }
             if (line.startsWith("#EXT-X-STREAM-INF")) {
                 HLS_RESOLUTION_REGEX.find(line)?.groupValues?.getOrNull(1)?.toIntOrNull()?.let { h ->
                     if (h > 0 && (maxHeight == null || h > maxHeight!!)) {
@@ -222,7 +266,82 @@ internal object StreamCandidateScorer {
             maxHeight = maxHeight,
             hasEndList = hasEndList,
             childPlaylistUrls = children,
+            subtitleRenditionUrls = subtitleRenditions,
         )
+    }
+
+    /**
+     * Completeness gate for rendition evidence: returns the referenced
+     * segment set only when [bytes] is a COMPLETE playlist body — the
+     * caller reads one byte beyond its cap as a truncation sentinel, so
+     * oversize, missing, or non-playlist bodies (truncated or HTML
+     * error pages) yield null (incomplete), never a partial segment set
+     * counted as complete. Pure — unit-testable.
+     */
+    fun parseCompleteRenditionSegments(
+        baseUrl: String,
+        bytes: ByteArray?,
+        capBytes: Long,
+    ): Set<String>? {
+        if (bytes == null || bytes.size.toLong() > capBytes) return null
+        val text = bytes.toString(Charsets.UTF_8)
+        val trimmed = text.trimStart('\uFEFF', ' ', '\t', '\r', '\n')
+        if (!trimmed.startsWith("#EXTM3U")) return null
+        val lines = trimmed.lineSequence().map { it.trim() }.toList()
+        // A master playlist is not a rendition (unsupported structure).
+        // Coverage is complete ONLY with explicit immutable evidence:
+        // PLAYLIST-TYPE:VOD (full list from segment 0), or an ENDED
+        // PLAYLIST-TYPE:EVENT append-only playlist still starting at
+        // MEDIA-SEQUENCE 0 (whole history retained). A live playlist
+        // can slide first and gain ENDLIST on its final window, and an
+        // absent PLAYLIST-TYPE defaults to live semantics — both leave
+        // earlier sniffed segments outside this snapshot, so neither
+        // counts as complete.
+        if (lines.any { it.startsWith("#EXT-X-STREAM-INF") }) return null
+        val playlistType = lines.firstOrNull {
+            it.startsWith("#EXT-X-PLAYLIST-TYPE:")
+        }?.substringAfter(':')?.trim()?.uppercase()
+        val mediaSequence = lines.firstOrNull {
+            it.startsWith("#EXT-X-MEDIA-SEQUENCE:")
+        }?.substringAfter(':')?.trim()?.toLongOrNull() ?: 0L
+        val hasEndList = lines.any { it == "#EXT-X-ENDLIST" }
+        val coverageComplete = when (playlistType) {
+            "VOD" -> mediaSequence == 0L
+            "EVENT" -> mediaSequence == 0L && hasEndList
+            else -> false
+        }
+        if (!coverageComplete) return null
+        val baseUri = runCatching { URI(baseUrl.trim()) }.getOrNull()
+        val segments = LinkedHashSet<String>()
+        for (line in lines) {
+            if (line.isEmpty() || line.startsWith("#")) continue
+            // Any unresolved segment reference breaks completeness:
+            // silently dropping it could mark unseen fragments safe.
+            segments.add(resolveUrl(baseUri, line) ?: return null)
+        }
+        return segments
+    }
+
+    /**
+     * Segment URIs referenced by one subtitle rendition playlist body,
+     * resolved absolute against [baseUrl] (sibling files, subpaths and
+     * cross-origin absolute references alike). Bounded by the caller's
+     * body cap; tag/comment lines are not segments. This membership set
+     * is the association evidence that a sniffed .vtt request is a
+     * fragment of the native rendition rather than an independent
+     * sidecar. Pure — unit-testable.
+     */
+    fun parseRenditionSegmentUrls(baseUrl: String, body: String): Set<String> {
+        val trimmedStart = body.trimStart('\uFEFF', ' ', '\t', '\r', '\n')
+        if (!trimmedStart.startsWith("#EXTM3U")) return emptySet()
+        val baseUri = runCatching { URI(baseUrl.trim()) }.getOrNull()
+        val segments = LinkedHashSet<String>()
+        for (rawLine in trimmedStart.lineSequence()) {
+            val line = rawLine.trim()
+            if (line.isEmpty() || line.startsWith("#")) continue
+            resolveUrl(baseUri, line)?.let { segments.add(it) }
+        }
+        return segments
     }
 
     private fun resolveUrl(baseUri: URI?, rawRef: String): String? {

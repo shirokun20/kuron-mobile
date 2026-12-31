@@ -1970,6 +1970,9 @@ class ProxyWebViewHandler(
                 isCollectedMediaAllowed(candidate, collectionGateHosts)
         }
         private val SUBTITLE_URL_REGEX = Regex("""\.(ass|vtt|srt)(\?|$)""", RegexOption.IGNORE_CASE)
+        // Media playlists/files are never dialogue sidecars, even when a
+        // site serves them under a subtitle-looking path (/subs/master.m3u8).
+        private val MEDIA_FILE_REGEX = Regex("""\.(m3u8|mpd|mp4|webm)(\?|#|$)""", RegexOption.IGNORE_CASE)
         private val HANIME_HLS_REGEX = Regex("""^https?://[^/]*hanime\.tv/hls/[^/?#]+/[^?#]+""", RegexOption.IGNORE_CASE)
         private val EXTENSIONLESS_SUB_REGEX = Regex("""/(?:sub|subs|subtitle|subtitles|caption|captions|vtt)/[^/?#]+""", RegexOption.IGNORE_CASE)
 
@@ -2089,13 +2092,22 @@ class ProxyWebViewHandler(
             })();
         """.trimIndent()
 
-        private fun isSubtitleCandidate(url: String): Boolean {
+        // Internal (not private) so VideoPlayerActivity's in-activity
+        // WebView handoff sniff reuses the exact same candidate rules
+        // (extension regexes + sprite rejection) instead of duplicating them.
+        internal fun isSubtitleCandidate(url: String): Boolean {
             // Item 154 — sprite/thumbnail preview VTTs are not dialogue tracks;
             // collecting them attaches a bogus "thumbnail.jpg#xywh=..." caption
             // to every stream.
             if (SubtitleUrlFilter.isThumbnailSpriteSubtitleUrl(url)) return false
-            return SUBTITLE_URL_REGEX.containsMatchIn(url) ||
-                EXTENSIONLESS_SUB_REGEX.containsMatchIn(url)
+            // Classify on the parsed URI path only (authority excluded, so
+            // a host named "subs" cannot match): query/fragment text must
+            // neither admit media (a playlist token mentioning .vtt) nor
+            // reject dialogue tracks (a sidecar whose query names an .mp4).
+            val pathOnly = runCatching { java.net.URI(url).path }.getOrNull().orEmpty()
+            if (MEDIA_FILE_REGEX.containsMatchIn(pathOnly)) return false
+            return SUBTITLE_URL_REGEX.containsMatchIn(pathOnly) ||
+                EXTENSIONLESS_SUB_REGEX.containsMatchIn(pathOnly)
         }
     }
 }

@@ -62,6 +62,8 @@ import androidx.media3.common.MediaItem
 import androidx.media3.common.MimeTypes
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
+import androidx.media3.common.TrackSelectionOverride
+import androidx.media3.common.TrackSelectionParameters
 import androidx.media3.common.Tracks
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.common.util.Util
@@ -747,6 +749,158 @@ class VideoPlayerActivity : AppCompatActivity() {
                 normalizeSubtitleLanguageTag(it.language) == preferred
             }
             return if (index >= 0) index else 0
+        }
+
+        /**
+         * Merge capture-time and tap-time handoff subtitle snapshots:
+         * capture order first, duplicates dropped, bounded by the shared
+         * sniff cap. Pure — unit-testable.
+         */
+        internal fun mergeHandoffSubtitles(
+            candidateSubtitles: List<String>,
+            liveSubtitles: List<String>,
+        ): List<String> =
+            (candidateSubtitles + liveSubtitles).distinct()
+                .take(ProxyWebViewHandler.MAX_COLLECTED_SUBTITLES)
+
+        /**
+         * Tap-time sidecar assembly for the CHOSEN candidate: merge
+         * capture snapshot + live collector + retained fence evidence,
+         * then key strictly to this candidate — its own manifest
+         * declarations when it has any, otherwise exclude sidecars
+         * declared by other candidates (a no-declaration stream must
+         * not inherit another master's subs). Declared HLS rendition
+         * playlist URLs are always excluded from external
+         * configurations: Media3 loads those natively as embedded text
+         * tracks, and externalizing them mislabels playlists as VTT.
+         * Pure — unit-testable.
+         */
+        internal fun assembleHandoffSubtitles(
+            candidateSubtitles: List<String>,
+            liveSubtitles: List<String>,
+            fenceEvidenceSubtitles: List<String>,
+            chosenDeclaredUrls: Set<String>,
+            otherDeclaredUrls: Set<String>,
+            allDeclaredRenditionUrls: Set<String>,
+            routeSwitched: Boolean,
+            chosenEvidenceIncomplete: Boolean = false,
+        ): List<String> {
+            // Incomplete rendition evidence: segment membership is
+            // unknown, so ANY external sidecar could be a native
+            // fragment — omit all of them (embedded renditions still
+            // play natively via the master stream itself).
+            if (chosenEvidenceIncomplete) return emptyList()
+            // Evidence sidecars are ambiguous by definition (quarantined
+            // during a switch window): after a switch they associate to
+            // the chosen candidate only via positive per-sidecar evidence
+            // — declared by ITS manifest. Arrival timing (before/after a
+            // probe settled) is never ownership: unowned evidence is
+            // omitted. Without a switch there is no quarantine in practice
+            // and the plain union is preserved. Collector/capture
+            // sidecars were admitted under the fence routing rule (only
+            // declared ones after a switch) and keep flowing, minus
+            // other candidates declarations.
+            val evidenceAdmitted = when {
+                !routeSwitched -> fenceEvidenceSubtitles
+                chosenDeclaredUrls.isNotEmpty() ->
+                    fenceEvidenceSubtitles.filter { it in chosenDeclaredUrls }
+                else -> emptyList()
+            }
+            val merged = mergeHandoffSubtitles(
+                mergeHandoffSubtitles(candidateSubtitles, liveSubtitles),
+                evidenceAdmitted,
+            )
+            val provenanced = if (routeSwitched && otherDeclaredUrls.isNotEmpty()) {
+                merged.filter { it !in otherDeclaredUrls }
+            } else {
+                merged
+            }
+            // allDeclaredRenditionUrls carries BOTH rendition playlist
+            // URLs and their referenced segment URIs (membership evidence
+            // from the fetched rendition contents): neither externalizes.
+            // Independent sidecars — even in the same directory — retain.
+            return provenanced.filter { it !in allDeclaredRenditionUrls }
+        }
+
+        /**
+         * True when [params] encode an explicit user "text off": Media3's
+         * own track-selection "None" action clears text overrides and the
+         * preferred text language and sets the DEFAULT/AUTOSELECT bits in
+         * `ignoredTextSelectionFlags` (it passes -3, i.e. both bits), and
+         * a disabled text track type has the same effect. Shared by the
+         * auto-select planner and [applySubtitleTextPreference] so neither
+         * can resurrect captions the user turned off. Pure — unit-testable.
+         */
+        internal fun isUserTextOff(params: TrackSelectionParameters): Boolean {
+            if (params.disabledTrackTypes.contains(C.TRACK_TYPE_TEXT)) return true
+            val userIgnoredFlags = C.SELECTION_FLAG_DEFAULT or C.SELECTION_FLAG_AUTOSELECT
+            return (params.ignoredTextSelectionFlags and userIgnoredFlags) != 0
+        }
+
+        /**
+         * One-shot embedded-text auto-select plan for `onTracksChanged`:
+         * the override to install so a text track starts selected when the
+         * stream itself declares one but Media3 selected none (no
+         * DEFAULT flag / preferred-language match in the manifest), or
+         * null to leave selection untouched. Never fires when a text
+         * track is already selected, when the user explicitly turned
+         * text off (Media3 "None" sets `ignoredTextSelectionFlags` bits
+         * for DEFAULT/AUTOSELECT and clears overrides/preferred
+         * language; a disabled text type is honored the same way), when
+         * a text override already exists (an explicit user pick), or when
+         * the one-shot already fired for this source. Priority:
+         * DEFAULT-flagged track, then preferred-language match, then the
+         * first supported text track. Pure — unit-testable.
+         */
+        internal fun planAutoSelectTextTrack(
+            tracks: Tracks,
+            params: TrackSelectionParameters,
+            preferredLanguage: String?,
+            alreadyFired: Boolean,
+        ): TrackSelectionOverride? {
+            if (alreadyFired) return null
+            if (isUserTextOff(params)) return null
+            // An explicit user pick installs a text override for a group in
+            // the CURRENT tracks; a stale override naming a group this
+            // source no longer contains is inert (the selector ignores it)
+            // and must not block auto-select for the surviving groups.
+            val liveTextGroups = tracks.groups
+                .filter { it.type == C.TRACK_TYPE_TEXT }
+                .map { it.mediaTrackGroup }
+                .toSet()
+            if (params.overrides.values.any {
+                    it.type == C.TRACK_TYPE_TEXT && it.mediaTrackGroup in liveTextGroups
+                }
+            ) {
+                return null
+            }
+            val preferred = normalizeSubtitleLanguageTag(preferredLanguage)
+            var defaultPick: TrackSelectionOverride? = null
+            var preferredPick: TrackSelectionOverride? = null
+            var firstPick: TrackSelectionOverride? = null
+            for (group in tracks.groups) {
+                if (group.type != C.TRACK_TYPE_TEXT) continue
+                for (index in 0 until group.length) {
+                    if (group.isTrackSelected(index)) return null
+                    if (!group.isTrackSupported(index)) continue
+                    val format = group.getTrackFormat(index)
+                    val pick = TrackSelectionOverride(group.mediaTrackGroup, index)
+                    if (firstPick == null) {
+                        firstPick = pick
+                    }
+                    if (defaultPick == null &&
+                        (format.selectionFlags and C.SELECTION_FLAG_DEFAULT) != 0
+                    ) {
+                        defaultPick = pick
+                    }
+                    if (preferredPick == null && preferred.isNotEmpty() &&
+                        normalizeSubtitleLanguageTag(format.language) == preferred
+                    ) {
+                        preferredPick = pick
+                    }
+                }
+            }
+            return defaultPick ?: preferredPick ?: firstPick
         }
 
         /**
@@ -1883,8 +2037,31 @@ class VideoPlayerActivity : AppCompatActivity() {
          */
         @Synchronized
         fun ranked(): List<StreamCandidateScorer.StreamCandidate> {
+            val declaredRenditions = entries.values
+                .flatMap { it.subtitleRenditionUrls }
+                .toSet()
+            // Children of a still-pending declaring master are suppressed
+            // too: surfacing a variant would bypass its parent's
+            // unresolved rendition evidence.
+            val pendingChildren = entries.values
+                .filter {
+                    it.subtitleRenditionUrls.isNotEmpty() &&
+                        !it.renditionEvidenceResolved &&
+                        !it.renditionEvidenceIncomplete
+                }
+                .flatMap { it.childPlaylistUrls }
+                .toSet()
             val displayable = entries.values.filter {
-                it.rejectedReason == null && it.probed
+                it.rejectedReason == null && it.probed &&
+                    it.url !in declaredRenditions &&
+                    it.url !in pendingChildren &&
+                    // Declaring masters stay ineligible until their
+                    // rendition evidence resolves or settles incomplete
+                    // (incomplete stays playable; tap assembly omits
+                    // ambiguous external sidecars for it).
+                    (it.subtitleRenditionUrls.isEmpty() ||
+                        it.renditionEvidenceResolved ||
+                        it.renditionEvidenceIncomplete)
             }
             return StreamCandidateScorer.rankCandidates(displayable)
         }
@@ -1903,8 +2080,273 @@ class VideoPlayerActivity : AppCompatActivity() {
             entries.clear()
         }
 
+        /** URLs currently stored (transition-fence snapshot source). */
+        @Synchronized
+        fun urlsSnapshot(): List<String> = entries.keys.toList()
+
+        /** All stored candidates (rollback restore source). */
+        @Synchronized
+        fun snapshotAll(): List<StreamCandidateScorer.StreamCandidate> =
+            entries.values.toList()
+
         @Synchronized
         fun size(): Int = entries.size
+
+        /** True when [url] is a subtitle rendition declared by a stored master. */
+        @Synchronized
+        fun isDeclaredSubtitleRendition(url: String): Boolean =
+            entries.values.any { url in it.subtitleRenditionUrls }
+    }
+
+    /**
+     * Bounded, thread-safe store for dialogue subtitle URLs sniffed from
+     * the active Web Page session (binder thread) for forwarding into the
+     * native handoff entry. Admission delegates to
+     * [ProxyWebViewHandler.tryAdmitSubtitle] so the cap
+     * ([ProxyWebViewHandler.MAX_COLLECTED_SUBTITLES]) and duplicate rules
+     * match the Dart sniff path exactly; candidate filtering (extension
+     * rules + sprite rejection) is the caller's
+     * [ProxyWebViewHandler.isSubtitleCandidate] check. Cleared under
+     * `handoffLock` on every scope replace/invalidate/detach, alongside
+     * [NativeHandoffCandidates.clear]. Lock order (documented on
+     * `handoffLock`): handoffLock -> this monitor, never reversed; this
+     * monitor is a leaf (no outbound calls while held).
+     */
+    internal class HandoffSubtitleCollector {
+        private val urls = LinkedHashSet<String>()
+
+        /** Caller holds no lock; admission is atomic under this monitor. */
+        @Synchronized
+        fun admit(url: String): Boolean =
+            ProxyWebViewHandler.tryAdmitSubtitle(urls, url)
+
+        @Synchronized
+        fun snapshot(): List<String> = urls.toList()
+
+        @Synchronized
+        fun clear() {
+            urls.clear()
+        }
+
+        @Synchronized
+        fun size(): Int = urls.size
+    }
+
+    /**
+     * In-page source-switch transition fence. Installed atomically with
+     * the store-clearing boundary (one `handoffLock` section) before the
+     * click dispatch, so requests entering during the switch cannot slip
+     * between snapshot, bump and clear. While pending:
+     * - media admission denies the prior source's candidate URLs
+     *   outright (late old-stream manifests never re-enter);
+     * - subtitle admission is quarantined, not admitted: a sidecar
+     *   requested once by the new source before its master validates is
+     *   held instead of lost, and a late old-source sidecar is held too.
+     * Ownership confirms only when a post-boundary candidate passes its
+     * probe ([confirmOwnership]): quarantined subtitles declared by the
+     * confirming manifest are then admitted, undeclared ones dropped;
+     * with a declaring master the fence stays keyed to that set until
+     * reset. A failed/superseded click rolls back via
+     * [rollbackQuarantine] (quarantined subs return to the collector,
+     * which was restored by the caller). Cleared on every scope
+     * replace/invalidate/detach. Guarded by `handoffLock` at call sites
+     * and by its own monitor (leaf; lock order handoffLock -> fence).
+     * Bounded by the prior stores' caps.
+     */
+    internal class HandoffTransitionFence {
+        private var pending = false
+        // True once a switch boundary ran in this scope (independent of
+        // pending/confirmed state): tap-time assembly keys stricter.
+        private var switchOccurred = false
+        // Per-candidate declared rendition sets keyed by confirming
+        // candidate URL: ownership is associated per chosen candidate,
+        // never page-global — one master's declarations cannot impose
+        // its set on a different eventual stream, and the entry builder
+        // filters to the chosen candidate's own declarations.
+        private var confirmedByCandidate: Map<String, Set<String>> = emptyMap()
+        private var deniedMediaUrls: Set<String> = emptySet()
+        private val quarantineSubtitles = LinkedHashSet<String>()
+
+        @Synchronized
+        fun installPending(deniedMediaUrls: Collection<String>) {
+            this.deniedMediaUrls = deniedMediaUrls.toSet()
+            confirmedByCandidate = emptyMap()
+            quarantineSubtitles.clear()
+            pending = true
+            switchOccurred = true
+        }
+
+        /** Routing verdict for one post-boundary subtitle request. */
+        enum class Route { QUARANTINE, ADMIT, DROP }
+
+        /**
+         * The single admission rule (intercept and rollback share it):
+         * before any switch, admit; after a switch with no confirming
+         * master's declarations yet, quarantine as evidence; after a
+         * confirming master, admit only declared renditions and drop
+         * the rest. A later master with no declarations changes
+         * nothing — unassociated requests never reach the collector
+         * by timing alone.
+         */
+        @Synchronized
+        fun routeSubtitle(url: String): Route = when {
+            !switchOccurred -> Route.ADMIT
+            confirmedByCandidate.isEmpty() -> Route.QUARANTINE
+            isDeclaredSubtitle(url) -> Route.ADMIT
+            else -> Route.DROP
+        }
+
+        @Synchronized
+        fun isPending(): Boolean = pending
+
+        // Known prior-source media stays denied until reset (next switch
+        // install or scope transition) — ownership confirmation does not
+        // resurrect old playlists on the same page.
+        @Synchronized
+        fun isDeniedMedia(url: String): Boolean = url in deniedMediaUrls
+
+        /** Hold [url] as evidence (caller routed QUARANTINE); capped. */
+        @Synchronized
+        fun quarantineSubtitle(url: String) {
+            if (quarantineSubtitles.size < ProxyWebViewHandler.MAX_COLLECTED_SUBTITLES) {
+                quarantineSubtitles.add(url)
+            }
+        }
+
+        /** Post-ownership restriction active for any confirmed candidate. */
+        @Synchronized
+        fun isConfirmed(): Boolean = confirmedByCandidate.isNotEmpty()
+
+        @Synchronized
+        fun isDeclaredSubtitle(url: String): Boolean =
+            confirmedByCandidate.values.any { url in it }
+
+        /** Committed fence snapshot for atomic switch rollback. */
+        data class State(
+            val pending: Boolean,
+            val switchOccurred: Boolean,
+            val confirmedByCandidate: Map<String, Set<String>>,
+            val deniedMediaUrls: Set<String>,
+            val quarantineSubtitles: List<String>,
+        )
+
+        @Synchronized
+        fun captureState(): State = State(
+            pending = pending,
+            switchOccurred = switchOccurred,
+            confirmedByCandidate = confirmedByCandidate,
+            deniedMediaUrls = deniedMediaUrls,
+            quarantineSubtitles = quarantineSubtitles.toList(),
+        )
+
+        @Synchronized
+        fun restoreState(state: State) {
+            pending = state.pending
+            switchOccurred = state.switchOccurred
+            confirmedByCandidate = state.confirmedByCandidate
+            deniedMediaUrls = state.deniedMediaUrls
+            quarantineSubtitles.clear()
+            quarantineSubtitles.addAll(state.quarantineSubtitles)
+        }
+
+        /**
+         * Ownership confirmed by a probe-valid post-boundary candidate.
+         * Sidecar association keys to the confirming manifest's declared
+         * subtitle renditions ([declaredSubtitleUrls], already resolved
+         * absolute by the HLS probe): quarantined sidecars the new
+         * source's own manifest references admit — including a shared
+         * sidecar the prior source also collected and a legitimate
+         * sidecar on a separate captions CDN — while undeclared
+         * sidecars (late old-stream tracks on any origin) drop.
+         * When the confirming probe parsed a master with declared
+         * renditions ([restrictToDeclared]), the fence stays in
+         * confirmed mode keyed to that set until reset, so later
+         * old-source requests cannot re-enter either; otherwise
+         * ambiguous switch-time sidecars are simply omitted and
+         * admission returns to normal.
+         */
+        @Synchronized
+        fun confirmOwnership(
+            candidateUrl: String,
+            declaredSubtitleUrls: Set<String>,
+            restrictToDeclared: Boolean,
+        ): List<String> {
+            // Admitted entries leave quarantine; the rest stay as bounded
+            // evidence until their candidate is resolved at tap time or
+            // the fence resets — a later master can still claim its own
+            // declared subset, and a first master with no declarations
+            // consumes nothing.
+            val admitted = quarantineSubtitles.filter { it in declaredSubtitleUrls }
+            quarantineSubtitles.removeAll(admitted.toSet())
+            pending = false
+            if (restrictToDeclared) {
+                confirmedByCandidate =
+                    confirmedByCandidate + (candidateUrl to declaredSubtitleUrls)
+            }
+            return admitted
+        }
+
+        /**
+         * Explicit settle for non-master routes (progressive/DASH/variant
+         * probe-valid): quarantine-all ends, undeclared sidecars are
+         * omitted from the collector, but retained evidence stays
+         * available for tap-time per-candidate assembly. A later master
+         * confirmation can still claim its declared subset.
+         */
+        @Synchronized
+        fun settleWithoutOwnership() {
+            pending = false
+        }
+
+        /** Failed/superseded click: returns quarantined subtitles for restore. */
+        @Synchronized
+        fun rollbackQuarantine(): List<String> {
+            val quarantined = quarantineSubtitles.toList()
+            resetLocked()
+            return quarantined
+        }
+
+        @Synchronized
+        fun reset() {
+            resetLocked()
+        }
+
+        private fun resetLocked() {
+            pending = false
+            switchOccurred = false
+            confirmedByCandidate = emptyMap()
+            deniedMediaUrls = emptySet()
+            quarantineSubtitles.clear()
+        }
+
+        @Synchronized
+        fun quarantineSnapshot(): List<String> = quarantineSubtitles.toList()
+    }
+
+    /**
+     * P0b one-shot state machine: whether the embedded-text auto-select
+     * override was already installed for the current source load. Fired
+     * only on actual installation (a tracks update with no text group yet
+     * retries on the next one); reset by `playNativeSource` when the
+     * source entry changes — same-entry rebuilds (stall refresh) keep it
+     * so an existing pick/override survives. Instance-owned, never
+     * static. Pure JVM — unit-testable.
+     */
+    internal class TextAutoSelectGate {
+        private var fired = false
+
+        @Synchronized
+        fun isFired(): Boolean = fired
+
+        @Synchronized
+        fun markFired() {
+            fired = true
+        }
+
+        @Synchronized
+        fun reset() {
+            fired = false
+        }
     }
 
     private lateinit var root: FrameLayout
@@ -1946,6 +2388,20 @@ class VideoPlayerActivity : AppCompatActivity() {
     // store (cleared on main-frame navigation/teardown) + lazily created
     // pill view. Both die with this Activity instance — no static refs.
     private val nativeHandoffCandidates = NativeHandoffCandidates()
+    // Dialogue subtitles sniffed in the active Web Page session, forwarded
+    // into the native handoff entry by playNativeHandoff. Cleared with the
+    // candidate store on every scope transition under handoffLock.
+    private val handoffSubtitles = HandoffSubtitleCollector()
+    // Pre-transition source URLs fenced out of admission after an
+    // in-page source switch boundary (see HandoffTransitionFence).
+    private val handoffTransitionFence = HandoffTransitionFence()
+    // Monotonic in-page switch attempt id + serialization flag (under
+    // handoffLock): at most one switch attempt is in flight; a new row
+    // tap while one is pending is ignored until that attempt settles
+    // (success, rollback, or bail-out). Every terminal callback path
+    // settles, and scope transitions clear the flag.
+    private var handoffSwitchAttempt = 0L
+    private var handoffSwitchInFlight = false
     private val activeHandoffProbeCount = java.util.concurrent.atomic.AtomicInteger(0)
     private var nativeHandoffPill: TextView? = null
     private var handoffPickerDialog: android.app.AlertDialog? = null
@@ -2404,6 +2860,59 @@ class VideoPlayerActivity : AppCompatActivity() {
     }
 
     /**
+     * Note a sniffed Web Page dialogue subtitle URL for the next native
+     * handoff. Runs on WebView's binder thread; mirrors
+     * [noteNativeHandoffCandidate]'s identity+generation publish fence
+     * so a stale client's late intercept can never land in a superseding
+     * page's session. Candidate filtering already happened in
+     * `shouldInterceptRequest` via
+     * [ProxyWebViewHandler.isSubtitleCandidate]; admission (cap/dedup)
+     * is [HandoffSubtitleCollector]'s.
+     */
+    private fun noteHandoffSubtitleCandidate(
+        scope: NativeHandoffScope,
+        url: String,
+        method: String?,
+        isForMainFrame: Boolean,
+        capturedGeneration: Long,
+    ) {
+        // [capturedGeneration] was sampled at actual intercept entry
+        // (top of shouldInterceptRequest, before ad/navigation filters):
+        // a callback that entered before a navigation can never adopt
+        // the post-navigation generation by filtering slowly — the
+        // publish recheck below fences it. -1 marks "scope not active
+        // at entry" and never matches a live generation.
+        // Subresource GETs only: main-frame documents, non-GET requests,
+        // and non-HTTP(S) loads are never dialogue sidecars.
+        if (isForMainFrame || !method.equals("GET", ignoreCase = true)) return
+        if (!isHttpUrl(url)) return
+        if (!ProxyWebViewHandler.isSubtitleCandidate(url)) return
+        synchronized(handoffLock) {
+            if (!shouldPublishHandoff(activeHandoffScope, scope, capturedGeneration)) return
+            // One routing rule for every post-boundary sidecar: quarantine
+            // as evidence until a master declares it, admit only declared
+            // renditions after confirmation, drop the rest. Arrival
+            // timing after a probe settles is never attribution.
+            // Segments referenced by a declared native rendition are
+            // fragments of the embedded Media3 track, never standalone
+            // sidecars: drop at admission by exact membership (assembly
+            // filters again as backstop for segments sniffed before the
+            // rendition contents were fetched).
+            val declaredSegments = nativeHandoffCandidates.snapshotAll()
+                .flatMap { it.subtitleSegmentUrls }
+                .toSet()
+            if (url in declaredSegments) return
+            when (handoffTransitionFence.routeSubtitle(url)) {
+                HandoffTransitionFence.Route.QUARANTINE ->
+                    handoffTransitionFence.quarantineSubtitle(url)
+                HandoffTransitionFence.Route.DROP -> Unit
+                HandoffTransitionFence.Route.ADMIT ->
+                    handoffSubtitles.admit(url)
+            }
+        }
+    }
+
+    /**
      * Item #246 / #283 — note a sniffed Web Page stream candidate.
      * Runs on WebView's binder thread: hard blocks (AdBlocker + path
      * patterns) execute before storing, and an async bounded probe
@@ -2415,11 +2924,12 @@ class VideoPlayerActivity : AppCompatActivity() {
         referer: String?,
         userAgent: String?,
         allowedHosts: Set<String>,
+        capturedGeneration: Long,
     ) {
-        val generation = synchronized(handoffLock) {
-            if (activeHandoffScope !== scope) return
-            scope.generation()
-        }
+        // Generation sampled at intercept entry by the caller (see
+        // noteHandoffSubtitleCandidate); -1 = scope inactive at entry.
+        val generation = capturedGeneration
+        if (generation < 0) return
         if (!isNativeHandoffCandidate(
                 url = url,
                 allowedHosts = allowedHosts,
@@ -2443,10 +2953,17 @@ class VideoPlayerActivity : AppCompatActivity() {
             probed = false,
             inAllowedHosts = inAllowed,
             sameOriginAsPage = isSameOrigin(url, pageUrl),
+            subtitles = synchronized(handoffLock) { handoffSubtitles.snapshot() },
         )
         val storedCandidate = synchronized(handoffLock) {
             if (!shouldPublishHandoff(activeHandoffScope, scope, generation)) return
-            if (nativeHandoffCandidates.contains(url)) return@synchronized null
+            if (handoffTransitionFence.isDeniedMedia(url)) return@synchronized null
+            // Subtitle rendition playlists are Media3 text tracks, never
+            // video candidates — a declared rendition must not surface
+            // as a playable stream or confirm ownership itself.
+            if (nativeHandoffCandidates.isDeclaredSubtitleRendition(url)) {
+                return@synchronized null
+            }
             nativeHandoffCandidates.addCandidate(candidate)
         }
         if (inAllowed) {
@@ -2454,6 +2971,189 @@ class VideoPlayerActivity : AppCompatActivity() {
         }
         if (storedCandidate != null) {
             probeNativeHandoffCandidate(scope, generation, storedCandidate)
+        }
+    }
+
+    /**
+     * Fetch each declared subtitle rendition playlist (bounded body,
+     * synchronous on the probe callback thread) and persist its
+     * referenced segment URIs on the candidate: exact membership is the
+     * evidence separating native-rendition fragments from independent
+     * sidecars. Failures leave the candidate untouched (assembly keeps
+     * the playlist-URL exclusion as backstop).
+     */
+    private fun fetchAndPersistRenditionSegments(
+        scope: NativeHandoffScope,
+        generation: Long,
+        candidate: StreamCandidateScorer.StreamCandidate,
+        renditionUrls: Set<String>,
+        masterFinalUrl: String,
+    ) {
+        val segments = LinkedHashSet<String>()
+        // Overall budget across ALL rendition work: at most 8 fetches,
+        // 512 segments (enforced as entries are added), and a shared
+        // 8-second deadline checked before every fetch/hop. Anything
+        // short of complete coverage settles as INCOMPLETE evidence:
+        // the candidate stays playable, but tap assembly omits every
+        // external sidecar for it (unseen fragments stay native).
+        val deadlineNanos = System.nanoTime() + 8_000_000_000L
+        var complete = renditionUrls.size <= 8
+        for (renditionUrl in renditionUrls.take(8)) {
+            if (segments.size >= 512) {
+                complete = false
+                break
+            }
+            if (System.nanoTime() > deadlineNanos) {
+                complete = false
+                break
+            }
+            val stillCurrent = synchronized(handoffLock) {
+                shouldPublishHandoff(activeHandoffScope, scope, generation)
+            }
+            if (!stillCurrent) return
+            val fetched = fetchRenditionSegmentUrls(
+                scope = scope,
+                generation = generation,
+                candidate = candidate,
+                initialUrl = renditionUrl,
+                masterFinalUrl = masterFinalUrl,
+                deadlineNanos = deadlineNanos,
+            )
+            if (fetched == null) {
+                complete = false
+                continue
+            }
+            val room = 512 - segments.size
+            if (fetched.size > room) complete = false
+            segments.addAll(fetched.take(room))
+        }
+        synchronized(handoffLock) {
+            if (!shouldPublishHandoff(activeHandoffScope, scope, generation)) return
+            nativeHandoffCandidates.updateProbe(candidate.url, candidate.capturedAtMs) {
+                it.copy(
+                    subtitleSegmentUrls = it.subtitleSegmentUrls + segments,
+                    renditionEvidenceResolved = complete,
+                    renditionEvidenceIncomplete = !complete,
+                )
+            }
+        }
+    }
+
+    /**
+     * One rendition playlist fetch with the same transport policy as
+     * the master probe: per-hop gates (HTTP, ad-block, blocked media
+     * path), headers scoped to the destination (Cookie only when the
+     * existing credential policy allows this origin vs the master),
+     * bounded manual redirects re-validated per hop, and the call
+     * registered with the scope so invalidation cancels it.
+     */
+    private fun fetchRenditionSegmentUrls(
+        scope: NativeHandoffScope,
+        generation: Long,
+        candidate: StreamCandidateScorer.StreamCandidate,
+        initialUrl: String,
+        masterFinalUrl: String,
+        deadlineNanos: Long,
+    ): Set<String>? {
+        var currentUrl = initialUrl
+        var referer = masterFinalUrl
+        var redirectsRemaining = 3
+        while (true) {
+            if (System.nanoTime() > deadlineNanos) return null
+            if (!isHttpUrl(currentUrl)) return null
+            if (AdBlocker.isStreamAd(
+                    currentUrl,
+                    webAllowedHosts,
+                    extraAdHosts,
+                    excludeMediaPatterns,
+                ) ||
+                StreamCandidateScorer.isBlockedMediaPath(
+                    currentUrl,
+                    excludeMediaPatterns,
+                )
+            ) {
+                return null
+            }
+            val cookie = if (shouldKeepHandoffCredential(masterFinalUrl, currentUrl)) {
+                runCatching {
+                    android.webkit.CookieManager.getInstance().getCookie(currentUrl)
+                }.getOrNull()
+            } else {
+                null
+            }
+            // Referer hygiene: full URL only same-origin; cross-origin
+            // redacts to origin (signed query tokens stay home), and an
+            // https->http downgrade strips it entirely.
+            val schemeOf = { u: String ->
+                runCatching { java.net.URI(u).scheme?.lowercase() }.getOrNull()
+            }
+            val hopReferer = when {
+                schemeOf(referer) == "https" && schemeOf(currentUrl) == "http" -> null
+                isSameOrigin(referer, currentUrl) -> referer
+                else -> deriveOrigin(referer)
+            }
+            val hopHeaders = buildHandoffHeaders(
+                streamUrl = currentUrl,
+                referer = hopReferer,
+                userAgent = candidate.userAgent?.takeIf { it.isNotBlank() }
+                    ?: activeWebUserAgent,
+                cookie = cookie,
+            )
+            val request = okhttp3.Request.Builder().url(currentUrl).apply {
+                hopHeaders.forEach { (key, value) -> header(key, value) }
+            }.build()
+            val call = handoffProbeClient.newCall(request)
+            val registered = synchronized(handoffLock) {
+                shouldPublishHandoff(activeHandoffScope, scope, generation) &&
+                    scope.tryRegisterProbeCall(generation, call)
+            }
+            if (!registered) return null
+            // Shared deadline applies to THIS call too, not just loop
+            // entry: remaining budget becomes the call timeout, and the
+            // result is re-verified against the deadline before being
+            // accepted as complete evidence.
+            val remainingNanos = deadlineNanos - System.nanoTime()
+            if (remainingNanos <= 0) {
+                scope.unregisterProbeCall(call)
+                return null
+            }
+            call.timeout().timeout(remainingNanos, java.util.concurrent.TimeUnit.NANOSECONDS)
+            try {
+                call.execute().use { res ->
+                    if (res.code in 300..399 && redirectsRemaining > 0) {
+                        val location = res.header("Location")?.trim()
+                        val resolved = location?.let {
+                            runCatching {
+                                java.net.URI(currentUrl).resolve(it).toString()
+                            }.getOrNull()
+                        }
+                        if (resolved == null || !isHttpUrl(resolved)) return null
+                        referer = currentUrl
+                        currentUrl = resolved
+                        redirectsRemaining--
+                        return@use null
+                    }
+                    // Partial (206) or error responses are never complete
+                    // evidence; neither is a body cut at the read cap
+                    // (sentinel byte) or a non-playlist payload.
+                    if (!res.isSuccessful || res.code == 206) return null
+                    if (System.nanoTime() > deadlineNanos) return null
+                    val bytes = readBoundedBytes(
+                        res.body,
+                        HANDOFF_PROBE_MAX_BYTES + 1,
+                    )
+                    if (System.nanoTime() > deadlineNanos) return null
+                    return StreamCandidateScorer.parseCompleteRenditionSegments(
+                        baseUrl = currentUrl,
+                        bytes = bytes,
+                        capBytes = HANDOFF_PROBE_MAX_BYTES,
+                    )
+                }
+            } catch (e: Exception) {
+                return null
+            } finally {
+                scope.unregisterProbeCall(call)
+            }
         }
     }
 
@@ -2610,9 +3310,17 @@ class VideoPlayerActivity : AppCompatActivity() {
                             progressivePrefixBytes = if (candidate.kind == "progressive") rawBytes else null,
                             requireProgressiveSignature = candidate.kind == "progressive",
                         )
+                        // Probe commit, generation validation and ownership
+                        // sidecar publication commit atomically under ONE
+                        // handoffLock acquisition: a prior-generation probe
+                        // can neither release a newer fence nor refill a
+                        // cleared store, and ownership confirms only when
+                        // this update actually applied to a probe-valid
+                        // candidate.
+                        var probeApplied = false
                         synchronized(handoffLock) {
                             if (!shouldPublishHandoff(activeHandoffScope, scope, generation)) return
-                            nativeHandoffCandidates.updateProbe(
+                            probeApplied = nativeHandoffCandidates.updateProbe(
                                 candidate.url,
                                 candidate.capturedAtMs,
                             ) {
@@ -2626,8 +3334,50 @@ class VideoPlayerActivity : AppCompatActivity() {
                                         ?: it.durationSec,
                                     maxHeight = hlsInfo?.maxHeight ?: it.maxHeight,
                                     childPlaylistUrls = hlsInfo?.childPlaylistUrls ?: emptySet(),
+                                    subtitleRenditionUrls =
+                                        hlsInfo?.subtitleRenditionUrls
+                                            ?: it.subtitleRenditionUrls,
                                 )
                             }
+                            // Transition confirmation is gated on an actual
+                            // switch: ordinary no-switch probes never
+                            // populate the fence (rendition exclusions come
+                            // from probed candidates independently), so a
+                            // legitimate late external VTT is not rejected
+                            // by a confirmed-mode filter. Only a MASTER
+                            // probe confirms ownership; non-master
+                            // probe-valid routes settle explicitly with
+                            // themselves as owner.
+                            if (probeApplied && rejectReason == null) {
+                                val fenceState = handoffTransitionFence.captureState()
+                                if (fenceState.switchOccurred) {
+                                    if (hlsInfo?.isMaster == true) {
+                                        val declared = hlsInfo.subtitleRenditionUrls
+                                        handoffTransitionFence.confirmOwnership(
+                                            candidateUrl = candidate.url,
+                                            declaredSubtitleUrls = declared,
+                                            restrictToDeclared = declared.isNotEmpty(),
+                                        ).forEach { handoffSubtitles.admit(it) }
+                                    } else if (fenceState.pending) {
+                                        handoffTransitionFence.settleWithoutOwnership()
+                                    }
+                                }
+                            }
+                        }
+                        // Fetch declared rendition contents (outside the
+                        // lock) so segment membership evidence is stored
+                        // before the pill can offer this candidate.
+                        if (probeApplied && rejectReason == null &&
+                            hlsInfo?.isMaster == true &&
+                            hlsInfo.subtitleRenditionUrls.isNotEmpty()
+                        ) {
+                            fetchAndPersistRenditionSegments(
+                                scope = scope,
+                                generation = generation,
+                                candidate = candidate,
+                                renditionUrls = hlsInfo.subtitleRenditionUrls,
+                                masterFinalUrl = requestUrl,
+                            )
                         }
                         scheduleHandoffPillRefresh(scope, generation)
                     }
@@ -2716,6 +3466,9 @@ class VideoPlayerActivity : AppCompatActivity() {
             prev?.detach()
             activeHandoffScope = newScope
             nativeHandoffCandidates.clear()
+            handoffSubtitles.clear()
+            handoffTransitionFence.reset()
+            handoffSwitchInFlight = false
             cancelPendingHandoffUiRefreshLocked()
             calls
         }
@@ -2735,6 +3488,9 @@ class VideoPlayerActivity : AppCompatActivity() {
             scope.bump()
             val newGen = scope.generation()
             nativeHandoffCandidates.clear()
+            handoffSubtitles.clear()
+            handoffTransitionFence.reset()
+            handoffSwitchInFlight = false
             cancelPendingHandoffUiRefreshLocked()
             scope.snapshotCallsBefore(newGen)
         } ?: return
@@ -2753,6 +3509,9 @@ class VideoPlayerActivity : AppCompatActivity() {
             prev?.detach()
             activeHandoffScope = null
             nativeHandoffCandidates.clear()
+            handoffSubtitles.clear()
+            handoffTransitionFence.reset()
+            handoffSwitchInFlight = false
             cancelPendingHandoffUiRefreshLocked()
             calls
         }
@@ -2763,6 +3522,66 @@ class VideoPlayerActivity : AppCompatActivity() {
         dismissHandoffPicker()
         handoffPillFlashedForScope = null
         nativeHandoffPill?.visibility = View.GONE
+    }
+
+    /** Settle the in-flight switch attempt (no-op if superseded/settled). */
+    private fun settleHandoffSwitchAttempt(attempt: Long) {
+        synchronized(handoffLock) {
+            if (handoffSwitchAttempt == attempt) {
+                handoffSwitchInFlight = false
+            }
+        }
+    }
+
+    /**
+     * Undo a failed in-page switch attempt (target vanished between the
+     * preflight check and the click) as ONE committed snapshot restore
+     * under a single handoffLock acquisition: tentative post-boundary
+     * candidates are fenced by the store clear (their probe completions
+     * then fail the sequence check), prior candidates/subtitles and the
+     * prior fence state return, and sidecars quarantined during the
+     * attempt re-admit — the stream that never switched away is still
+     * live. Unprobed restored candidates re-probe afterwards under the
+     * current generation (the probe path re-fences itself).
+     */
+    private fun rollbackHandoffSwitchAttempt(
+        priorCandidates: List<StreamCandidateScorer.StreamCandidate>,
+        priorSubs: List<String>,
+        priorFenceState: HandoffTransitionFence.State,
+        attempt: Long,
+    ) {
+        val scope = synchronized(handoffLock) { activeHandoffScope } ?: return
+        var restored: List<StreamCandidateScorer.StreamCandidate> = emptyList()
+        synchronized(handoffLock) {
+            if (handoffSwitchAttempt != attempt) return
+            val attemptQuarantined = handoffTransitionFence.quarantineSnapshot()
+            // Bump + cancel tentative work FIRST: intercepts/probes that
+            // entered under the tentative generation can no longer publish
+            // into the restored stores (generation check), and in-flight
+            // tentative probe calls are cancelled by the invalidation.
+            invalidateHandoffScope(scope)
+            handoffTransitionFence.restoreState(priorFenceState)
+            restored = priorCandidates.map { nativeHandoffCandidates.addCandidate(it) }
+            priorSubs.forEach { handoffSubtitles.admit(it) }
+            // Tentative sidecars reclassify through the RESTORED fence's
+            // single routing rule — the same rule the intercept path
+            // applies — never merge directly into the collector.
+            attemptQuarantined.forEach { sub ->
+                when (handoffTransitionFence.routeSubtitle(sub)) {
+                    HandoffTransitionFence.Route.QUARANTINE ->
+                        handoffTransitionFence.quarantineSubtitle(sub)
+                    HandoffTransitionFence.Route.DROP -> Unit
+                    HandoffTransitionFence.Route.ADMIT ->
+                        handoffSubtitles.admit(sub)
+                }
+            }
+            handoffSwitchInFlight = false
+        }
+        val generation = scope.generation()
+        restored.filter { !it.probed }.forEach { stored ->
+            probeNativeHandoffCandidate(scope, generation, stored)
+        }
+        scheduleHandoffPillRefresh(scope, generation)
     }
 
     private fun cancelPendingHandoffUiRefreshLocked() {
@@ -2811,6 +3630,39 @@ class VideoPlayerActivity : AppCompatActivity() {
             referer = resolvedRef,
             userAgent = candidate.userAgent ?: activeWebUserAgent,
         )
+        // Snapshot BEFORE detachHandoffScope() below clears the collector:
+        // subtitles sniffed after this candidate was captured (the player
+        // often requests its .vtt after the .m3u8) must still ride along.
+        val liveSubtitles = synchronized(handoffLock) { handoffSubtitles.snapshot() }
+        // Per-chosen-candidate assembly (see assembleHandoffSubtitles):
+        // retained fence evidence joins only through this candidate's
+        // provenance, and declared rendition playlists never externalize.
+        val fenceState = synchronized(handoffLock) {
+            handoffTransitionFence.captureState()
+        }
+        val otherDeclared = fenceState.confirmedByCandidate.entries
+            .filter { it.key != candidate.url }
+            .flatMap { it.value }
+            .toSet()
+        val storedDeclaredRenditions = synchronized(handoffLock) {
+            nativeHandoffCandidates.snapshotAll().flatMapTo(mutableSetOf()) {
+                it.subtitleRenditionUrls + it.subtitleSegmentUrls
+            }
+        }
+        val allDeclaredRenditions = fenceState.confirmedByCandidate.values
+            .flatMap { it }
+            .toSet() + candidate.subtitleRenditionUrls +
+            candidate.subtitleSegmentUrls + storedDeclaredRenditions
+        val entrySubtitles = assembleHandoffSubtitles(
+            candidateSubtitles = candidate.subtitles,
+            liveSubtitles = liveSubtitles,
+            fenceEvidenceSubtitles = fenceState.quarantineSubtitles,
+            chosenDeclaredUrls = candidate.subtitleRenditionUrls,
+            otherDeclaredUrls = otherDeclared,
+            allDeclaredRenditionUrls = allDeclaredRenditions,
+            routeSwitched = fenceState.switchOccurred,
+            chosenEvidenceIncomplete = candidate.renditionEvidenceIncomplete,
+        )
         val entry = VideoStreamEntry(
             id = HANDOFF_SOURCE_ID_PREFIX,
             label = "Play Native",
@@ -2818,6 +3670,7 @@ class VideoPlayerActivity : AppCompatActivity() {
             kind = kind,
             referer = resolvedRef,
             headers = headers,
+            subtitles = entrySubtitles.map { VideoSubtitleEntry(url = it) },
             isTransientHandoff = true,
         )
         retireTransientHandoff()
@@ -3070,6 +3923,12 @@ class VideoPlayerActivity : AppCompatActivity() {
     private var activeWebPageUrl: String? = null
     private var qualityLevels: List<VideoQualityLevel> = emptyList()
     private var selectedQualityHeight: Int? = null
+    // P0b one-shot gate: embedded-text auto-select already installed for
+    // the current source load. Reset in playNativeSource only when the
+    // source entry changes; user Off/pick states live in
+    // TrackSelectionParameters and are honored by
+    // planAutoSelectTextTrack regardless of this gate.
+    private val textAutoSelectGate = TextAutoSelectGate()
     private var nativeErrorStrikes = mutableMapOf<String, Int>()
     private var stallWatchdog = StalledPlaybackWatchdog()
     private var stallRecoveryInFlight = false
@@ -3373,6 +4232,7 @@ class VideoPlayerActivity : AppCompatActivity() {
 
         val listener = object : Player.Listener {
                 override fun onTracksChanged(tracks: Tracks) {
+                    maybeAutoSelectTextTrack(tracks)
                     refreshQualityMenu()
                 }
 
@@ -3627,7 +4487,14 @@ class VideoPlayerActivity : AppCompatActivity() {
         entry: VideoStreamEntry,
         resumePositionMs: Long,
         playWhenReady: Boolean,
+        // True only for same-entry recovery rebuilds (refreshNativeSource):
+        // subtitle gate/overrides survive exactly like the manual quality
+        // pick, including for transient handoff entries.
+        sameEntryRecovery: Boolean = false,
     ) {
+        // Captured before currentSource is replaced below: distinguishes
+        // a fresh source load from a same-entry rebuild (P0b reset rule).
+        val previousSourceId = currentSource?.id
         teardownWebView()
         // Item 237 — detach the exact previous source listener before
         // replacing the installed source (no diagnostics player calls).
@@ -3653,6 +4520,24 @@ class VideoPlayerActivity : AppCompatActivity() {
         // A new URL starts from Auto: drop any stale manual height override.
         selectedQualityHeight = null
         clearVideoOverride(player)
+        // P0b: a DIFFERENT source entry re-arms the one-shot text
+        // auto-select and drops stale text overrides naming the previous
+        // source's TrackGroups. Same-entry rebuilds (stall refresh via
+        // refreshNativeSource) keep both: an explicit user subtitle
+        // choice whose group still exists previously survived the
+        // re-prepare and must keep surviving. User Off state is encoded
+        // in ignoredTextSelectionFlags/disabled types, which clearing
+        // overrides never touches, so an explicit Off still wins.
+        // Transient handoff entries all share HANDOFF_SOURCE_ID_PREFIX
+        // across unrelated Web Page sessions, so a new handoff counts as
+        // a fresh source even though the id matches the retired one —
+        // unless this load is an explicit same-entry recovery.
+        if (!sameEntryRecovery &&
+            (previousSourceId != entry.id || entry.id == HANDOFF_SOURCE_ID_PREFIX)
+        ) {
+            textAutoSelectGate.reset()
+            clearTextTrackOverrides(player)
+        }
 
         // Sanitize once, before either factory installs defaults: a
         // malformed value must never reach OkHttp request building.
@@ -3864,14 +4749,50 @@ class VideoPlayerActivity : AppCompatActivity() {
      */
     private fun applySubtitleTextPreference(player: ExoPlayer) {
         val normalized = normalizeSubtitleLanguageTag(sessionSubtitlePreferredLanguage())
+        // Never resurrect a language the user turned off: Media3 "None"
+        // cleared the preferred language, and restoring it here would let
+        // the default selector re-select a matching track on this very
+        // prepare despite the ignored-selection-flags off state.
+        val restoreLanguage = normalized.isNotEmpty() &&
+            !isUserTextOff(player.trackSelectionParameters)
         player.trackSelectionParameters =
             player.trackSelectionParameters.buildUpon().apply {
-                if (normalized.isNotEmpty()) {
+                if (restoreLanguage) {
                     setPreferredTextLanguage(normalized)
                 } else {
                     setPreferredTextLanguages()
                 }
             }.build()
+    }
+
+    /**
+     * P0b — install the one-shot auto-selected text track override, if
+     * [planAutoSelectTextTrack] plans one for the current parameters.
+     * Marks the shot fired only when an override was actually installed,
+     * so a tracks update with no text group yet retries on the next one.
+     * Runs on the player listener thread (main), same as every other
+     * track-selection write in this Activity.
+     */
+    private fun maybeAutoSelectTextTrack(tracks: Tracks) {
+        val player = exoPlayer ?: return
+        val plan = planAutoSelectTextTrack(
+            tracks = tracks,
+            params = player.trackSelectionParameters,
+            preferredLanguage = sessionSubtitlePreferredLanguage(),
+            alreadyFired = textAutoSelectGate.isFired(),
+        ) ?: return
+        textAutoSelectGate.markFired()
+        player.trackSelectionParameters =
+            player.trackSelectionParameters.buildUpon()
+                .setOverrideForType(plan)
+                .build()
+    }
+
+    private fun clearTextTrackOverrides(player: ExoPlayer) {
+        player.trackSelectionParameters =
+            player.trackSelectionParameters.buildUpon()
+                .clearOverridesOfType(C.TRACK_TYPE_TEXT)
+                .build()
     }
 
     private fun clearVideoOverride(player: ExoPlayer) {
@@ -4469,6 +5390,18 @@ class VideoPlayerActivity : AppCompatActivity() {
                 view: WebView?,
                 request: WebResourceRequest?,
             ): WebResourceResponse? {
+                // Sample this client's scope generation at ACTUAL entry,
+                // before every filter below: both sniff publishes recheck
+                // against it under handoffLock, so a callback that
+                // entered before a navigation cannot publish into the
+                // next document by adopting its generation.
+                val handoffGenerationAtEntry = synchronized(handoffLock) {
+                    if (activeHandoffScope === handoffScope) {
+                        handoffScope.generation()
+                    } else {
+                        -1L
+                    }
+                }
                 if (AdBlocker.isStreamAd(
                         request?.url?.toString(),
                         allowedHosts,
@@ -4544,6 +5477,22 @@ class VideoPlayerActivity : AppCompatActivity() {
                         referer = referer,
                         userAgent = ua,
                         allowedHosts = allowedHosts,
+                        capturedGeneration = handoffGenerationAtEntry,
+                    )
+                }
+                // Dialogue subtitle sniff for the same native handoff:
+                // observe-only (super below lets the page keep playing),
+                // same guards as the media sniff above (ad-blocked hosts
+                // already returned empty). Uses the entry-captured
+                // generation token; candidate rules are
+                // ProxyWebViewHandler's — no duplicated regex/allowlist here.
+                if (candidateUrl != null) {
+                    noteHandoffSubtitleCandidate(
+                        scope = handoffScope,
+                        url = candidateUrl,
+                        method = request?.method,
+                        isForMainFrame = request?.isForMainFrame == true,
+                        capturedGeneration = handoffGenerationAtEntry,
                     )
                 }
                 return super.shouldInterceptRequest(view, request)
@@ -5301,11 +6250,113 @@ class VideoPlayerActivity : AppCompatActivity() {
                         shouldInjectDomShims(activeWebPageUrl)
                     ) {
                         val idx = webOpt.index
-                        webView?.evaluateJavascript(
-                            "(function(){var el=document.querySelector('[data-kuron-src=\"$idx\"]');if(el)el.click();})();",
-                            null,
-                        )
-                        webSources = webSources.map { it.copy(selected = it.index == idx) }
+                        if (!webOpt.selected) {
+                            // Checked row: true no-op — no JS dispatched, so
+                            // site handlers cannot reload the active stream
+                            // and candidates/subtitles stay untouched.
+                            //
+                            // Other rows are serialized: at most one switch
+                            // attempt in flight (a tap during one is ignored
+                            // until it settles). Claim the attempt, confirm
+                            // the target exists BEFORE any state transition
+                            // (read-only JS), then run the boundary atomically
+                            // under handoffLock (snapshot prior stores +
+                            // fence state, invalidate = bump + clear + hide
+                            // pill, install pending fence) BEFORE the click
+                            // dispatch can make the new stream issue
+                            // requests. The click callback settles the
+                            // attempt on every path: confirmed click moves
+                            // selection, a vanished target rolls the prior
+                            // snapshot back atomically, stale guards settle
+                            // without touching stores.
+                            val attempt = synchronized(handoffLock) {
+                                if (handoffSwitchInFlight) {
+                                    -1L
+                                } else {
+                                    handoffSwitchInFlight = true
+                                    ++handoffSwitchAttempt
+                                }
+                            }
+                            if (attempt >= 0) {
+                                val existsJs =
+                                    "!!document.querySelector('[data-kuron-src=\"$idx\"]');"
+                                webView?.evaluateJavascript(existsJs) { exists ->
+                                    val guardsHold =
+                                        webScanGeneration == pickerScanGeneration &&
+                                            activeWebPageUrl == pickerPageUrl
+                                    if (exists != "true" || !guardsHold) {
+                                        settleHandoffSwitchAttempt(attempt)
+                                        return@evaluateJavascript
+                                    }
+                                    var priorCandidates:
+                                        List<StreamCandidateScorer.StreamCandidate> =
+                                        emptyList()
+                                    var priorSubs: List<String> = emptyList()
+                                    var priorFenceState:
+                                        HandoffTransitionFence.State? = null
+                                    synchronized(handoffLock) {
+                                        if (handoffSwitchAttempt == attempt) {
+                                            priorCandidates =
+                                                nativeHandoffCandidates.snapshotAll()
+                                            priorSubs = handoffSubtitles.snapshot()
+                                            priorFenceState =
+                                                handoffTransitionFence.captureState()
+                                            activeHandoffScope?.let {
+                                                invalidateHandoffScope(it)
+                                            }
+                                            handoffTransitionFence.installPending(
+                                                deniedMediaUrls =
+                                                    priorCandidates.map { it.url },
+                                            )
+                                            // Invalidate cleared the flag as a
+                                            // scope transition; this attempt
+                                            // still owns the flight slot.
+                                            handoffSwitchInFlight = true
+                                        }
+                                    }
+                                    val fenceState = priorFenceState
+                                    if (fenceState == null) {
+                                        settleHandoffSwitchAttempt(attempt)
+                                        return@evaluateJavascript
+                                    }
+                                    val clickJs =
+                                        "(function(){var el=document.querySelector('[data-kuron-src=\"$idx\"]');" +
+                                            "if(el){el.click();return true;}return false;})();"
+                                    webView?.evaluateJavascript(clickJs) { clicked ->
+                                        val clickGuardsHold =
+                                            webScanGeneration == pickerScanGeneration &&
+                                                activeWebPageUrl == pickerPageUrl
+                                        val attemptCurrent = synchronized(handoffLock) {
+                                            handoffSwitchAttempt == attempt
+                                        }
+                                        if (clicked == "true" && clickGuardsHold &&
+                                            attemptCurrent
+                                        ) {
+                                            // Selection writes only for the
+                                            // validated latest attempt.
+                                            webSources = webSources.map {
+                                                it.copy(selected = it.index == idx)
+                                            }
+                                            settleHandoffSwitchAttempt(attempt)
+                                        } else if (clickGuardsHold && attemptCurrent) {
+                                            // Explicit recovery for every
+                                            // non-confirmed result ("false"
+                                            // or undefined/non-Boolean): the
+                                            // boundary already ran, so the
+                                            // prior snapshot must return.
+                                            rollbackHandoffSwitchAttempt(
+                                                priorCandidates = priorCandidates,
+                                                priorSubs = priorSubs,
+                                                priorFenceState = fenceState,
+                                                attempt = attempt,
+                                            )
+                                        } else {
+                                            settleHandoffSwitchAttempt(attempt)
+                                        }
+                                    }
+                                }
+                            }
+                        }
                     }
                 },
             )
@@ -6077,7 +7128,12 @@ class VideoPlayerActivity : AppCompatActivity() {
     ) {
         pendingQualityRestoreHeight = selectedQualityHeight
         switchGeneration++
-        playNativeSource(entry, positionMs, playWhenReady)
+        playNativeSource(
+            entry,
+            positionMs,
+            playWhenReady,
+            sameEntryRecovery = true,
+        )
         selectedQualityRestoreGuard()
     }
 
