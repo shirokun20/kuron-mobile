@@ -201,7 +201,7 @@ Map<String, Object?> _normalizeRecord(Map entry) {
     'poster_url': (entry['poster_url'] ?? '').toString(),
     'brand': (entry['brand'] ?? '').toString(),
     'tags': tags,
-    'created': _firstNum(entry, const ['created_at', 'updated_at', 'created']),
+    'created': _createdSeconds(entry),
     'favorites': _firstNum(entry, const [
       'favorites',
       'likes',
@@ -209,6 +209,43 @@ Map<String, Object?> _normalizeRecord(Map entry) {
       'total_views',
     ]),
   };
+}
+
+/// Release/upload epoch seconds for a raw record.
+///
+/// Live records carry `released_at_unix` + `created_at_unix` (seconds)
+/// alongside ISO `released_at`/`created_at` strings — the previous
+/// numeric-only read of the ISO fields always yielded 0. Unix fields
+/// win; ISO strings are parsed next; numeric legacy fields (`created_at`
+/// as an int in fixtures, `created`) remain accepted.
+int _createdSeconds(Map entry) {
+  for (final key in const ['released_at_unix', 'created_at_unix']) {
+    final seconds = _epochSeconds(entry[key]);
+    if (seconds != null) return seconds;
+  }
+  for (final key in const ['released_at', 'created_at', 'updated_at']) {
+    final seconds = _epochSeconds(entry[key]);
+    if (seconds != null) return seconds;
+  }
+  return _firstNum(entry, const ['created']);
+}
+
+int? _epochSeconds(Object? value) {
+  if (value is num) {
+    final seconds = value.toInt();
+    return seconds > 0 ? seconds : null;
+  }
+  if (value is String) {
+    final trimmed = value.trim();
+    if (trimmed.isEmpty) return null;
+    final numeric = int.tryParse(trimmed);
+    if (numeric != null) return numeric > 0 ? numeric : null;
+    final parsed = DateTime.tryParse(trimmed);
+    if (parsed == null) return null;
+    final seconds = parsed.toUtc().millisecondsSinceEpoch ~/ 1000;
+    return seconds > 0 ? seconds : null;
+  }
+  return null;
 }
 
 int _firstNum(Map entry, List<String> keys) {

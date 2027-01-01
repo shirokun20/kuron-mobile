@@ -66,6 +66,13 @@ class DetailTagQueryResolver {
           when nhentaiQueryValue.isNotEmpty) {
         query = nhentaiQueryValue;
       }
+    } else if (actualSourceId == 'hanime' &&
+        (tagType ?? '').toLowerCase().trim() == 'studio' &&
+        normalizedTagName.isNotEmpty) {
+      // The hanime catalog adapter filters brands inherently via the
+      // `studio:` prefix (exact brand name, spaces preserved — the
+      // catalog compares lowercased names, so slugifying would miss).
+      query = 'studio:$normalizedTagName';
     } else {
       final genreQuery = _buildGenreQuery(
         navigation: navigation,
@@ -322,6 +329,13 @@ class DetailTagQueryResolver {
       return _isUsableBrowsePattern(patterns, selectedKey ?? 'search');
     }
     final type = (tagType ?? '').toLowerCase().trim();
+    if (sourceId.trim().toLowerCase() == 'hanime' &&
+        type == 'studio' &&
+        query.toLowerCase().startsWith('studio:')) {
+      // Adapter-inherent like `raw:`: HanimeAdapter honors `studio:`
+      // against the cached catalog, no scraper pattern required.
+      return true;
+    }
     if (type.isEmpty || !query.toLowerCase().startsWith('$type:')) {
       return true;
     }

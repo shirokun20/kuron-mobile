@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 
 import 'package:dio/dio.dart';
@@ -6,6 +7,7 @@ import 'package:http_mock_adapter/http_mock_adapter.dart';
 import 'package:kuron_core/kuron_core.dart';
 import 'package:kuron_special/src/hanime/hanime_adapter.dart';
 import 'package:kuron_special/src/hanime/hanime_catalog.dart';
+import 'package:kuron_special/src/hanime/hanime_duration.dart';
 import 'package:kuron_special/src/hanime/hanime_source_factory.dart';
 import 'package:logger/logger.dart';
 
@@ -22,11 +24,16 @@ void main() {
 
     Map<String, dynamic> record(
       int i, {
+      String? slug,
       String? name,
       String? brand,
       List<String>? tags,
       String? searchTitles,
       String? description,
+      Object? createdAt,
+      Object? releasedAt,
+      Object? releasedAtUnix,
+      Object? createdAtUnix,
     }) {
       final brandName =
           brand ??
@@ -35,7 +42,7 @@ void main() {
           tags ?? ['tag-common', if (i.isEven) 'vanilla' else 'ntr'];
       return {
         'id': 1000 + i,
-        'slug': 'slug-$i',
+        'slug': slug ?? 'slug-$i',
         'name': name ?? 'Test title $i',
         'search_titles': searchTitles ?? 'Test title $i alt',
         'description': description ?? 'Description for title $i',
@@ -44,7 +51,10 @@ void main() {
         'brand': brandName,
         'brand_id': (i % 3) + 1,
         'tags': tagList,
-        'created_at': 1700000000 + i,
+        'created_at': createdAt ?? 1700000000 + i,
+        'released_at': ?releasedAt,
+        'released_at_unix': ?releasedAtUnix,
+        'created_at_unix': ?createdAtUnix,
         'favorites': 100 + i,
       };
     }
@@ -105,10 +115,16 @@ void main() {
       expect(content.sourceId, 'hanime');
       expect(content.title, 'Midnight Bride special');
       expect(content.coverUrl, 'https://cdn.example.com/cover-0.jpg');
-      expect(content.groups, ['Studio A']);
+      expect(content.groups, isEmpty);
+      final studioTags = content.tags.where((t) => t.type == 'studio').toList();
+      expect(studioTags.map((t) => t.name), ['Studio A']);
       expect(
         content.tags.map((t) => t.name),
         containsAll(['tag-common', 'vanilla']),
+      );
+      expect(
+        content.tags.where((t) => t.type == 'tag').map((t) => t.name),
+        isNot(contains('Studio A')),
       );
       expect(content.sourceUrl, 'https://hanime.tv/videos/hentai/slug-0');
       expect(content.url, 'https://hanime.tv/videos/hentai/slug-0');
@@ -298,10 +314,22 @@ void main() {
       );
       expect(fromUrl!.videoUrls, ['https://hanime.tv/videos/hentai/slug-5']);
 
+      // Fixture slugs slug-2/-5/-8/... share stem + brand (Studio C),
+      // so they group as one franchise sorted by episode number.
       final chapters = await adapter.fetchChapters('slug-5', config);
-      expect(chapters.length, 1);
-      expect(chapters.first.id, 'slug-5');
-      expect(chapters.first.url, 'https://hanime.tv/videos/hentai/slug-5');
+      expect(chapters.map((c) => c.id), [
+        'slug-2',
+        'slug-5',
+        'slug-8',
+        'slug-11',
+        'slug-14',
+        'slug-17',
+        'slug-20',
+        'slug-23',
+        'slug-26',
+        'slug-29',
+      ]);
+      expect(chapters[1].url, 'https://hanime.tv/videos/hentai/slug-5');
     });
 
     test('unknown slug detail throws, empty chapter id is null', () async {
@@ -460,5 +488,276 @@ void main() {
         expect(byDuplicateQueryAndTag.totalItems, 16);
       },
     );
+
+    test('strips html description into subTitle', () async {
+      mockCatalog(
+        catalogBody([
+          record(
+            0,
+            description:
+                '<p>Hello &amp; <b>world</b></p>\r\n'
+                '<p>Second&nbsp;line &#65; &lt;tag&gt;</p>',
+          ),
+          record(1, description: '<p>  </p>'),
+        ]),
+      );
+
+      final result = await adapter.search(const SearchFilter(page: 1), config);
+      final byId = {for (final c in result.items) c.id: c};
+      expect(byId['slug-0']!.subTitle, 'Hello & world Second line A <tag>');
+      expect(byId['slug-1']!.subTitle, isNull);
+    });
+
+    test('studio: prefix and studio typed tags filter by brand', () async {
+      mockCatalog(catalogBody(thirtyRecords()));
+
+      final byPrefix = await adapter.search(
+        const SearchFilter(query: 'studio:Studio B', page: 1),
+        config,
+      );
+      expect(byPrefix.totalItems, 10);
+      expect(
+        byPrefix.items.every(
+          (c) => c.tags.any((t) => t.type == 'studio' && t.name == 'Studio B'),
+        ),
+        isTrue,
+      );
+
+      final byTypedTag = await adapter.search(
+        SearchFilter(
+          page: 1,
+          includeTags: const [
+            FilterItem(id: 1, name: 'Studio A', type: 'studio'),
+          ],
+        ),
+        config,
+      );
+      expect(byTypedTag.totalItems, 10);
+    });
+
+    test('unix timestamps win over ISO strings for uploadDate', () async {
+      mockCatalog(
+        catalogBody([
+          record(
+            0,
+            releasedAtUnix: 1700000000,
+            createdAtUnix: 1800000000,
+            createdAt: '2020-01-01T00:00:00.000Z',
+          ),
+          record(
+            1,
+            createdAtUnix: 1800000000,
+            createdAt: '2020-01-01T00:00:00.000Z',
+          ),
+          record(
+            2,
+            createdAt: '2014-05-06T12:56:09.000Z',
+            releasedAt: '2014-04-25T00:00:05.000Z',
+          ),
+        ]),
+      );
+
+      final result = await adapter.search(const SearchFilter(page: 1), config);
+      final byId = {for (final c in result.items) c.id: c};
+      DateTime epoch(int s) =>
+          DateTime.fromMillisecondsSinceEpoch(s * 1000, isUtc: true);
+      expect(byId['slug-0']!.uploadDate, epoch(1700000000));
+      expect(byId['slug-1']!.uploadDate, epoch(1800000000));
+      expect(
+        byId['slug-2']!.uploadDate,
+        DateTime.parse('2014-04-25T00:00:05.000Z').toUtc(),
+      );
+    });
+
+    test(
+      'franchise chapters group by stem+brand and sort numerically',
+      () async {
+        mockCatalog(
+          catalogBody([
+            record(0, slug: 'franchise-10', brand: 'Studio A'),
+            record(1, slug: 'franchise-2', brand: 'Studio A'),
+            record(2, slug: 'franchise', brand: 'Studio A'),
+            record(3, slug: 'franchise-3', brand: 'Studio B'),
+            record(4, slug: 'franchise-extra-1', brand: 'Studio A'),
+            record(5, slug: 'unrelated-1', brand: 'Studio A'),
+          ]),
+        );
+
+        final chapters = await adapter.fetchChapters('franchise-2', config);
+        expect(chapters.map((c) => c.id), [
+          'franchise',
+          'franchise-2',
+          'franchise-10',
+        ]);
+
+        // No same-brand siblings: single episode, as before.
+        final single = await adapter.fetchChapters('unrelated-1', config);
+        expect(single.map((c) => c.id), ['unrelated-1']);
+      },
+    );
+
+    test('year and id suffixes never group as episodes', () async {
+      mockCatalog(
+        catalogBody([
+          record(0, slug: 'show-2024', brand: 'Studio A'),
+          record(1, slug: 'show-2025', brand: 'Studio A'),
+          record(2, slug: 'futabu-1-6439', brand: 'Studio A'),
+          record(3, slug: 'futabu-2-6439', brand: 'Studio A'),
+        ]),
+      );
+
+      expect(
+        (await adapter.fetchChapters('show-2024', config)).map((c) => c.id),
+        ['show-2024'],
+      );
+      expect(
+        (await adapter.fetchChapters('futabu-1-6439', config)).map((c) => c.id),
+        ['futabu-1-6439'],
+      );
+    });
+
+    test('duration parser reads ISO, colon, and MIN badge shapes', () {
+      expect(
+        parseHanimeDurationSeconds('{"duration":"PT29M50S"}'),
+        29 * 60 + 50,
+      );
+      expect(parseHanimeDurationSeconds('{"duration":"PT1H2M3S"}'), 3723);
+      expect(parseHanimeDurationSeconds('{"duration":"PT45S"}'), 45);
+      expect(parseHanimeDurationSeconds('{"duration":"12:40"}'), 760);
+      expect(parseHanimeDurationSeconds('{"duration":"1:02:15"}'), 3735);
+      expect(parseHanimeDurationSeconds('<div>30 MIN</div>'), 1800);
+      expect(parseHanimeDurationSeconds('no duration here'), isNull);
+      expect(parseHanimeDurationSeconds('{"duration":"PT"}'), isNull);
+      expect(parseHanimeDurationSeconds('{"duration":"PT200H"}'), isNull);
+      expect(parseHanimeDurationSeconds('{"duration":"PT0S"}'), isNull);
+      // A bare PT earlier in the page must not shadow a later duration.
+      expect(parseHanimeDurationSeconds('PT junk PT29M50S'), 1790);
+    });
+
+    test(
+      'duration cache propagates cancel and never negative-caches it',
+      () async {
+        var fetches = 0;
+        final cache = HanimeDurationCache(
+          fetcher: (slug, {CancelToken? cancelToken}) async {
+            fetches++;
+            throw DioException(
+              requestOptions: RequestOptions(path: slug),
+              type: DioExceptionType.cancel,
+            );
+          },
+        );
+
+        await expectLater(
+          cache.durationSeconds('aaaa'),
+          throwsA(
+            isA<DioException>().having(
+              (e) => e.type,
+              'type',
+              DioExceptionType.cancel,
+            ),
+          ),
+        );
+        // Not cached: a retry hits the fetcher again.
+        await expectLater(
+          cache.durationSeconds('aaaa'),
+          throwsA(isA<DioException>()),
+        );
+        expect(fetches, 2);
+      },
+    );
+
+    test('duration cache single-flights concurrent lookups', () async {
+      var fetches = 0;
+      final gate = Completer<void>();
+      final cache = HanimeDurationCache(
+        fetcher: (slug, {CancelToken? cancelToken}) async {
+          fetches++;
+          await gate.future;
+          return 754;
+        },
+      );
+
+      final first = cache.durationSeconds('aaaa');
+      final second = cache.durationSeconds('aaaa');
+      gate.complete();
+      expect(await first, 754);
+      expect(await second, 754);
+      expect(fetches, 1);
+    });
+
+    test('duration cache bounds: TTL, negative cache, LRU eviction', () async {
+      var fetches = 0;
+      final cache = HanimeDurationCache(
+        maxEntries: 2,
+        fetcher: (slug, {CancelToken? cancelToken}) async {
+          fetches++;
+          return slug == 'missing' ? null : slug.length * 60;
+        },
+      );
+
+      expect(await cache.durationSeconds('aaaa'), 240);
+      expect(await cache.durationSeconds('aaaa'), 240);
+      expect(fetches, 1);
+
+      // Negative result is cached briefly, not retried per open.
+      expect(await cache.durationSeconds('missing'), isNull);
+      expect(await cache.durationSeconds('missing'), isNull);
+      expect(fetches, 2);
+
+      // Third distinct slug evicts the least-recently-used entry.
+      expect(await cache.durationSeconds('bb'), 120);
+      expect(fetches, 3);
+      expect(await cache.durationSeconds('aaaa'), 240);
+      expect(fetches, 4);
+    });
+
+    test('duration cache expires entries past TTL', () async {
+      var fetches = 0;
+      final cache = HanimeDurationCache(
+        ttl: Duration.zero,
+        fetcher: (slug, {CancelToken? cancelToken}) async {
+          fetches++;
+          return 60;
+        },
+      );
+
+      await cache.durationSeconds('aaaa');
+      await cache.durationSeconds('aaaa');
+      expect(fetches, 2);
+    });
+
+    test('fetchDetail enriches duration and stays fail-soft', () async {
+      mockCatalog(catalogBody(thirtyRecords()));
+
+      var fetches = 0;
+      final adapterWithDuration = HanimeAdapter.withCatalog(
+        catalog: adapter.catalog,
+        logger: Logger(),
+        durationCache: HanimeDurationCache(
+          fetcher: (slug, {CancelToken? cancelToken}) async {
+            fetches++;
+            return 754;
+          },
+        ),
+      );
+      final detail = await adapterWithDuration.fetchDetail('slug-5', config);
+      expect(detail.content.duration, '12:34');
+      await adapterWithDuration.fetchDetail('slug-5', config);
+      expect(fetches, 1);
+
+      final adapterWithFailure = HanimeAdapter.withCatalog(
+        catalog: adapter.catalog,
+        logger: Logger(),
+        durationCache: HanimeDurationCache(
+          fetcher: (slug, {CancelToken? cancelToken}) async {
+            throw Exception('cloudflare');
+          },
+        ),
+      );
+      final failed = await adapterWithFailure.fetchDetail('slug-5', config);
+      expect(failed.content.id, 'slug-5');
+      expect(failed.content.duration, isNull);
+    });
   });
 }

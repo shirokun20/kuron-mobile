@@ -16,6 +16,7 @@ import 'package:kuron_generic/kuron_generic.dart';
 import 'package:logger/logger.dart';
 
 import 'hanime_catalog.dart';
+import 'hanime_duration.dart';
 import 'hanime_playback_extractor.dart';
 
 class HanimeAdapter implements GenericAdapter {
@@ -29,27 +30,35 @@ class HanimeAdapter implements GenericAdapter {
   /// contract in `hanime_catalog.dart`).
   static const String brandFilterType = 'brand';
 
+  /// Studio pill tag type rendered by `VideoDetailView`.
+  static const String studioTagType = 'studio';
+
   @override
   Duration get detailTimeout => const Duration(seconds: 30);
 
   final HanimeCatalogCache catalog;
   final Logger _logger;
   final HanimePlaybackExtractor? playbackExtractor;
+  final HanimeDurationCache? _durationCache;
 
   HanimeAdapter({
     required Dio dio,
     required Logger logger,
     HanimePlaybackExtractor? playbackExtractor,
+    HanimeDurationCache? durationCache,
   }) : this.withCatalog(
          catalog: HanimeCatalogCache(dio: dio, logger: logger),
          logger: logger,
          playbackExtractor: playbackExtractor,
+         durationCache:
+             durationCache ?? HanimeDurationCache(dio: dio, logger: logger),
        );
 
   HanimeAdapter.withCatalog({
     required this.catalog,
     required this._logger,
     this.playbackExtractor,
+    this._durationCache,
   });
 
   @override
@@ -81,7 +90,9 @@ class HanimeAdapter implements GenericAdapter {
           includeTags.add(value);
           effectiveQuery = '';
         }
-      } else if (lower.startsWith('brand:') || lower.startsWith('group:')) {
+      } else if (lower.startsWith('brand:') ||
+          lower.startsWith('group:') ||
+          lower.startsWith('studio:')) {
         final value = trimmed.substring(trimmed.indexOf(':') + 1).trim();
         if (value.isNotEmpty) {
           includeBrands.add(value);
@@ -129,8 +140,31 @@ class HanimeAdapter implements GenericAdapter {
       _logger.w('hanime: detail miss for "$contentId"');
       throw FormatException('Unknown hanime slug: $contentId');
     }
-    final content = _toContent(record);
+    var content = _toContent(record);
+    content = await _withDuration(content, slug, cancelToken: cancelToken);
     return AdapterDetailResult(content: content, imageUrls: const []);
+  }
+
+  /// Best-effort duration enrichment: a failed/timed-out/blocked page
+  /// fetch returns the catalog content unchanged (duration null).
+  Future<Content> _withDuration(
+    Content content,
+    String slug, {
+    CancelToken? cancelToken,
+  }) async {
+    final cache = _durationCache;
+    if (cache == null) return content;
+    final int? seconds;
+    try {
+      seconds = await cache.durationSeconds(slug, cancelToken: cancelToken);
+    } on DioException catch (e) {
+      if (e.type == DioExceptionType.cancel) rethrow;
+      return content;
+    }
+    if (seconds == null) return content;
+    final formatted = formatContentDuration(seconds);
+    if (formatted == null) return content;
+    return content.copyWith(duration: formatted);
   }
 
   @override
@@ -149,14 +183,75 @@ class HanimeAdapter implements GenericAdapter {
     final records = await catalog.entries(cancelToken: cancelToken);
     final record = _findBySlug(records, slug);
     if (record == null) return const [];
-    final name = (record['name'] as String).trim();
-    return [
-      Chapter(
-        id: slug,
-        title: name.isEmpty ? slug : name,
-        url: episodeUrl(slug),
-      ),
-    ];
+    return _franchiseChapters(records, record)
+        .map((entry) {
+          final entrySlug = entry['slug'] as String;
+          final name = (entry['name'] as String).trim();
+          return Chapter(
+            id: entrySlug,
+            title: name.isEmpty ? entrySlug : name,
+            url: episodeUrl(entrySlug),
+          );
+        })
+        .toList(growable: false);
+  }
+
+  /// Franchise siblings of [target]: same brand, same slug stem once the
+  /// trailing episode number is removed, sorted by episode ascending.
+  ///
+  /// Brand is part of the key — live catalog data contains identical
+  /// stems under different brands, which must never merge. A bare slug
+  /// (no number) counts as episode 1 only when numbered siblings exist
+  /// (11 live cases, all starting at `-2`). Trailing 4-digit suffixes
+  /// (years, id suffixes like `-1-6439`) are not episode numbers.
+  static List<Map<String, Object?>> _franchiseChapters(
+    List<Map<String, Object?>> records,
+    Map<String, Object?> target,
+  ) {
+    final targetSlug = (target['slug'] as String).toLowerCase();
+    final targetBrand = (target['brand'] as String).trim().toLowerCase();
+    final parsed = _episodeStem(targetSlug);
+    final stem = parsed?.stem ?? targetSlug;
+
+    final siblings = <({int episode, Map<String, Object?> record})>[];
+    final seenSlugs = <String>{};
+    for (final record in records) {
+      final slug = (record['slug'] as String).toLowerCase();
+      if (!seenSlugs.add(slug)) continue;
+      if ((record['brand'] as String).trim().toLowerCase() != targetBrand) {
+        continue;
+      }
+      final entry = _episodeStem(slug);
+      if (entry != null && entry.stem == stem) {
+        siblings.add((episode: entry.episode, record: record));
+      } else if (entry == null && slug == stem) {
+        // Bare slug: episode 1 when numbered siblings exist.
+        siblings.add((episode: 1, record: record));
+      }
+    }
+    if (siblings.length < 2) return [target];
+
+    siblings.sort((a, b) {
+      final byEpisode = a.episode.compareTo(b.episode);
+      if (byEpisode != 0) return byEpisode;
+      return (a.record['slug'] as String).compareTo(b.record['slug'] as String);
+    });
+    return [for (final sibling in siblings) sibling.record];
+  }
+
+  static final RegExp _episodeSuffix = RegExp(r'^(.+)-(\d{1,3})$');
+
+  /// Splits `some-title-12` into stem + episode, or null when the slug
+  /// has no trailing episode number (years and 4-digit id suffixes
+  /// excluded by the 1–3 digit bound).
+  static ({String stem, int episode})? _episodeStem(String slug) {
+    final match = _episodeSuffix.firstMatch(slug);
+    if (match == null) return null;
+    final stem = match.group(1)!;
+    if (stem.isEmpty || stem.endsWith('-')) return null;
+    final episode = int.tryParse(match.group(2)!);
+    if (episode == null) return null;
+    return (stem: stem, episode: episode);
   }
 
   @override
@@ -265,14 +360,19 @@ class HanimeAdapter implements GenericAdapter {
     );
   }
 
+  static bool _isBrandType(String type) {
+    final normalized = type.toLowerCase();
+    return normalized == brandFilterType || normalized == studioTagType;
+  }
+
   static List<String> _tagNames(List<FilterItem> tags) => [
     for (final tag in tags)
-      if (tag.type.toLowerCase() != brandFilterType) tag.name,
+      if (!_isBrandType(tag.type)) tag.name,
   ];
 
   static List<String> _brandNames(List<FilterItem> tags) => [
     for (final tag in tags)
-      if (tag.type.toLowerCase() == brandFilterType) tag.name,
+      if (_isBrandType(tag.type)) tag.name,
   ];
 
   /// Accepts a bare slug or a full/partial episode URL.
@@ -302,6 +402,45 @@ class HanimeAdapter implements GenericAdapter {
     return null;
   }
 
+  static final RegExp _tagPattern = RegExp(r'<[^>]*>');
+  static final RegExp _entityPattern = RegExp(
+    r'&(#[0-9]+|#[xX][0-9a-fA-F]+|[a-zA-Z]+);',
+  );
+  static const Map<String, String> _namedEntities = {
+    'amp': '&',
+    'lt': '<',
+    'gt': '>',
+    'quot': '"',
+    'apos': "'",
+    'nbsp': ' ',
+  };
+
+  /// Plain-text synopsis from a catalog description: tags stripped,
+  /// basic entities decoded (single pass, so `&lt;b&gt;` stays literal
+  /// text), whitespace collapsed. Null/empty-safe; input and output
+  /// are length-capped so a hostile record cannot grow unbounded text.
+  static String? _stripHtml(String? raw) {
+    if (raw == null) return null;
+    final bounded = raw.length > 20000 ? raw.substring(0, 20000) : raw;
+    final withoutTags = bounded.replaceAll(_tagPattern, ' ');
+    final decoded = withoutTags.replaceAllMapped(_entityPattern, (match) {
+      final body = match.group(1)!;
+      if (body.startsWith('#')) {
+        final code = body.length > 1 && (body[1] == 'x' || body[1] == 'X')
+            ? int.tryParse(body.substring(2), radix: 16)
+            : int.tryParse(body.substring(1));
+        if (code == null || code < 0 || code > 0x10FFFF) return match.group(0)!;
+        return String.fromCharCode(code);
+      }
+      return _namedEntities[body.toLowerCase()] ?? match.group(0)!;
+    });
+    final collapsed = decoded.replaceAll(RegExp(r'\s+'), ' ').trim();
+    if (collapsed.isEmpty) return null;
+    return collapsed.length > 4000
+        ? collapsed.substring(0, 4000).trim()
+        : collapsed;
+  }
+
   static Content _toContent(Map<String, Object?> record) {
     final slug = record['slug'] as String;
     final name = (record['name'] as String).trim();
@@ -317,14 +456,17 @@ class HanimeAdapter implements GenericAdapter {
       sourceId: sourceId,
       title: name.isEmpty ? slug : name,
       coverUrl: cover.isNotEmpty ? cover : poster,
+      subTitle: _stripHtml(record['description'] as String?),
       tags: [
         for (var i = 0; i < tags.length; i++)
           Tag(id: i, name: tags[i], type: TagType.tag, count: 0),
+        if (brand.isNotEmpty)
+          Tag(id: tags.length, name: brand, type: studioTagType, count: 0),
       ],
       artists: const [],
       characters: const [],
       parodies: const [],
-      groups: [if (brand.isNotEmpty) brand],
+      groups: const [],
       language: '',
       pageCount: 0,
       imageUrls: const [],

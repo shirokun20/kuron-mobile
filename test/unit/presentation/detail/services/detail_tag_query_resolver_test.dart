@@ -802,6 +802,42 @@ void main() {
       );
     });
 
+    test('hanime studio tap routes via the studio: adapter prefix', () {
+      final resolved = resolver.resolve(
+        sourceId: 'hanime',
+        tagName: 'NuTech Digital',
+        tagType: 'studio',
+      );
+      expect(resolved.query, 'studio:NuTech Digital');
+      expect(resolved.explicitMappingFailed, isFalse);
+      expect(
+        resolver.canRouteCreatorTag(
+          sourceId: 'hanime',
+          tagName: 'NuTech Digital',
+          tagType: 'studio',
+        ),
+        isTrue,
+      );
+      // Only studio is adapter-inherent for hanime.
+      expect(
+        resolver.canRouteCreatorTag(
+          sourceId: 'hanime',
+          tagName: 'Some Author',
+          tagType: 'author',
+        ),
+        isFalse,
+      );
+      // Non-hanime sources keep the pattern-gated behavior.
+      expect(
+        resolver.canRouteCreatorTag(
+          sourceId: 'somevideo',
+          tagName: 'NuTech Digital',
+          tagType: 'studio',
+        ),
+        isFalse,
+      );
+    });
+
     test('ehentai uploader regression keeps raw f_search query', () {
       final result = resolver.resolve(
         sourceId: 'ehentai',
