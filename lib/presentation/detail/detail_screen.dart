@@ -1714,6 +1714,7 @@ class _DetailScreenState extends State<DetailScreen> {
         tag.name,
         tagId: tag.id != 0 ? tag.id.toString() : tag.slug ?? tag.id.toString(),
         tagType: tag.type,
+        tagSlug: tag.slug,
         sourceId: content.sourceId,
       ),
     );

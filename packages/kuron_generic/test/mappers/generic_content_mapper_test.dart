@@ -918,5 +918,97 @@ void main() {
       expect(taxonomy, hasLength(3));
       expect(taxonomy.map((t) => t.type).toSet(), {'genre', 'category', 'tag'});
     });
+
+    // Regression: materialized Tag objects in rebuilt field maps must keep
+    // their display names — never the literal "Instance of 'Tag'".
+    test('List<Tag> artists map to exact names, empties dropped', () {
+      final result = GenericContentMapper.toListItem({
+        'id': 'x',
+        'title': 'T',
+        'artists': [
+          Tag(
+            id: 7,
+            name: 'Big Breasts',
+            type: 'artist',
+            count: 3,
+            slug: 'big-breasts',
+          ),
+          Tag(id: 0, name: '  ', type: 'artist', count: 0),
+          {'name': 'Map Artist'},
+        ],
+      }, sourceId: sourceId);
+
+      expect(result.artists, ['Big Breasts', 'Map Artist']);
+      expect(result.artists.join(','), isNot(contains('Instance of')));
+    });
+
+    test('List<Tag> tagObjects keep exact names and slugs', () {
+      final result = GenericContentMapper.toDetail('x', {
+        'title': 'T',
+        'tagObjects': [
+          Tag(
+            id: 55,
+            name: 'Big Breasts',
+            type: 'genre',
+            count: 55,
+            slug: 'big-breasts',
+          ),
+          Tag(
+            id: 9,
+            name: 'Some Artist',
+            type: 'artist',
+            count: 1,
+            slug: 'some-artist',
+          ),
+          {'name': 'Map Tag', 'type': 'tag', 'slug': 'map-tag'},
+        ],
+      }, sourceId: sourceId);
+
+      final genre = result.tags.singleWhere((t) => t.type == 'genre');
+      expect(genre.name, 'Big Breasts');
+      expect(genre.slug, 'big-breasts');
+      expect(result.artists, ['Some Artist']);
+      expect(result.tags.map((t) => t.name), contains('Map Tag'));
+      expect(
+        result.tags.map((t) => t.name).join(','),
+        isNot(contains('Instance of')),
+      );
+    });
+
+    test('typed tag-row map with Tag-valued name keeps the real name', () {
+      final result = GenericContentMapper.toDetail('x', {
+        'title': 'T',
+        'genres': [
+          {
+            'name': Tag(id: 0, name: 'Real Genre', type: 'genre', count: 0),
+            'slug': 'real-genre',
+          },
+        ],
+      }, sourceId: sourceId);
+
+      final genre = result.tags.singleWhere((t) => t.type == 'genre');
+      expect(genre.name, 'Real Genre');
+      expect(genre.slug, 'real-genre');
+    });
+
+    test('scalar author/uploader/publisher accept Tag and name maps', () {
+      final result = GenericContentMapper.toDetail('x', {
+        'title': 'T',
+        'author': Tag(id: 0, name: 'Some Author', type: 'author', count: 0),
+        'uploader': {'name': 'Up Loader'},
+        'publisher': Tag(
+          id: 0,
+          name: 'Some Publisher',
+          type: 'publisher',
+          count: 0,
+        ),
+      }, sourceId: sourceId);
+
+      String nameOf(String type) =>
+          result.tags.singleWhere((t) => t.type == type).name;
+      expect(nameOf('author'), 'Some Author');
+      expect(nameOf('uploader'), 'Up Loader');
+      expect(nameOf('publisher'), 'Some Publisher');
+    });
   });
 }

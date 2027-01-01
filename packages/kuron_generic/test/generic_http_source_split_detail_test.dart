@@ -51,6 +51,10 @@ const _detailHtml = '''
     <li class="max-w-full"><a href="/tags/someuser">someuser</a></li>
   </ul></dd>
 </dl>
+<section class="rail">
+  <div class="rail-cell"><a class="card" href="/hentai/rel-one/"><span class="card-thumb"><img class="poster-img" src="https://img.test/r1.jpg"/></span><span class="card-title">Related One</span></a></div>
+  <div class="rail-cell"><a class="card" href="/hentai/rel-two/"><span class="card-thumb"><img class="poster-img" src="https://img.test/r2.jpg"/></span><span class="card-title">Related Two</span></a></div>
+</section>
 </body></html>
 ''';
 
@@ -181,5 +185,41 @@ void main() {
     expect(byType['group'], ['riku no kotoutei']);
     expect(byType['uploader'], ['someuser']);
     expect(detail.tags, hasLength(6));
+  });
+
+  // Hybrid related: no REST related route configured, so the scraped
+  // `selectors.related` rail on the detail page is the related source.
+  // Routing through the REST (search) adapter returned [] immediately.
+  test('getRelated scrapes the detail rail on hybrid configs', () async {
+    final cfg = _config();
+    final scraper = cfg['scraper'] as Map<String, dynamic>;
+    final selectors = Map<String, dynamic>.from(scraper['selectors'] as Map);
+    scraper['selectors'] = selectors;
+    selectors['related'] = <String, dynamic>{
+      'container': '.rail-cell',
+      'fields': {
+        'id': {
+          'selector': 'a.card[href]',
+          'attribute': 'href',
+          'regex': r'/hentai/([^/?#]+)',
+        },
+        'title': {'selector': '.card-title', 'transform': 'cleanText'},
+        'coverUrl': {
+          'selector': '.card-thumb img.poster-img',
+          'attribute': 'src',
+        },
+      },
+    };
+    final dio = Dio(BaseOptions(baseUrl: _base))..httpClientAdapter = fake;
+    final hybrid = GenericHttpSource(
+      rawConfig: cfg,
+      dio: dio,
+      logger: Logger(level: Level.off),
+    );
+
+    final related = await hybrid.getRelated('77809');
+    expect(related.map((c) => c.id), ['rel-one', 'rel-two']);
+    expect(related.map((c) => c.title), ['Related One', 'Related Two']);
+    expect(fake.paths.map((u) => u.path), contains('/g/77809'));
   });
 }

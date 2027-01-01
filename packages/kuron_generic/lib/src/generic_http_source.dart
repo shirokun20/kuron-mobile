@@ -1091,11 +1091,35 @@ class GenericHttpSource implements ContentSource {
     String contentId, {
     OnCancelRegister? onCancel,
   }) async {
-    return _adapter.fetchRelated(
+    // Hybrid REST-primary sources (REST list/search + scraper detail)
+    // keep their detail adapter separate: a `selectors.related` rail on
+    // the detail page is scraped by the detail adapter, while the REST
+    // adapter returns [] immediately when no REST related route is
+    // configured. Route to the detail adapter only in that case; a
+    // configured REST related route (endpoint or `api.related`) wins.
+    final adapter =
+        (!identical(_adapter, _detailAdapter) && !_hasRestRelatedConfig())
+        ? _detailAdapter
+        : _adapter;
+    return adapter.fetchRelated(
       contentId,
       _rawConfig,
       cancelToken: bridgeOnCancel(onCancel),
     );
+  }
+
+  bool _hasRestRelatedConfig() {
+    final api = _rawConfig['api'];
+    if (api is! Map) return false;
+    if (api['related'] is Map) return true;
+    final endpoints = api['endpoints'];
+    if (endpoints is! Map) return false;
+    final related = endpoints['related'];
+    if (related is String) return related.trim().isNotEmpty;
+    if (related is Map) {
+      return (related['path']?.toString().trim() ?? '').isNotEmpty;
+    }
+    return false;
   }
 
   @override

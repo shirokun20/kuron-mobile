@@ -571,6 +571,76 @@ void main() {
       );
     });
 
+    test('preserveCase hybrid config preserves exact genre name', () {
+      final cfg = {
+        'api': {
+          'enabled': true,
+          'endpoints': {'genreSearch': '/api/browse?genres={tag}'},
+        },
+        'scraper': {
+          'urlPatterns': {'detail': '/hentai/{id}/'},
+          'selectors': {
+            'detail': {
+              'fields': {
+                'genres': {'preserveCase': true},
+              },
+            },
+          },
+        },
+      };
+      expect(
+        ContentByTagScreen.shouldPreserveRawTag(
+          'genre:Big Breasts',
+          const {},
+          rawConfig: cfg,
+        ),
+        isTrue,
+      );
+      final split = ContentByTagScreen.splitTagQuery(
+        'genre:Big Breasts',
+        hasTagRoute: ContentByTagScreen.hasTagRouteForConfig(cfg),
+        preserveRaw: ContentByTagScreen.shouldPreserveRawTag(
+          'genre:Big Breasts',
+          const {},
+          rawConfig: cfg,
+        ),
+      );
+      expect(split.tags.single.value, 'Big Breasts');
+      expect(split.tags.single.tagType, 'genre');
+      // Creator prefixes are not taxonomy case-preserved.
+      expect(
+        ContentByTagScreen.shouldPreserveRawTag(
+          'author:Big Breasts',
+          const {},
+          rawConfig: cfg,
+        ),
+        isFalse,
+      );
+    });
+
+    test('scraper slug config without preserveCase still slugifies', () {
+      final cfg = {
+        'scraper': {
+          'urlPatterns': {
+            'genreSearch': {'url': '/genre/{tag}/'},
+          },
+        },
+      };
+      expect(
+        ContentByTagScreen.shouldPreserveRawTag(
+          'genre:big-boobs',
+          const {},
+          rawConfig: cfg,
+        ),
+        isFalse,
+      );
+      final split = ContentByTagScreen.splitTagQuery(
+        'genre:Big Boobs',
+        hasTagRoute: true,
+      );
+      expect(split.tags.single.value, 'big-boobs');
+    });
+
     test('missing source id still blocks misleading searches', () {
       expect(
         ContentByTagScreen.isTagBrowsingUnsupported(

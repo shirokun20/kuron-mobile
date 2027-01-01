@@ -1200,7 +1200,30 @@ class ContentRepositoryImpl implements ContentRepository {
       final pattern = urlPatterns?[patternKey];
       final rawTransform = pattern is Map ? pattern['tagTransform'] : null;
       final transform = rawTransform is String ? rawTransform.trim() : '';
-      return transform == 'urlEncode' || transform == 'base64';
+      if (transform == 'urlEncode' || transform == 'base64') return true;
+      // Exact-case taxonomy configs (`preserveCase` detail field or REST
+      // endpoint) key the taxonomy endpoint on the verbatim display name.
+      if (patternKey != 'genreSearch' && patternKey != 'tagSearch') {
+        return false;
+      }
+      final selectors = (rawConfig?['scraper'] as Map?)?['selectors'];
+      if (selectors is Map) {
+        final fields = (selectors['detail'] as Map?)?['fields'];
+        if (fields is Map) {
+          for (final field in fields.values) {
+            if (field is Map && field['preserveCase'] == true) return true;
+          }
+        }
+      }
+      // Any taxonomy endpoint declaring preserveCase marks the source
+      // exact-case (mirrors resolver + ContentByTagScreen semantics).
+      final endpoints =
+          (rawConfig?['api'] as Map?)?['endpoints'] as Map? ?? const {};
+      for (final key in const ['genreSearch', 'tagSearch']) {
+        final endpoint = endpoints[key];
+        if (endpoint is Map && endpoint['preserveCase'] == true) return true;
+      }
+      return false;
     }
 
     if (mappedQuery.startsWith(genrePrefix)) {

@@ -266,10 +266,12 @@ class ContentByTagScreen extends StatefulWidget {
         (features['contentByTag'] == true && rawConfig?['scraper'] == null);
   }
 
-  static bool _shouldPreserveRawTag(
+  @visibleForTesting
+  static bool shouldPreserveRawTag(
     String tagQuery,
-    Map<String, dynamic> urlPatterns,
-  ) {
+    Map<String, dynamic> urlPatterns, {
+    Map<String, dynamic>? rawConfig,
+  }) {
     final trimmed = tagQuery.trim().toLowerCase();
     String? patternKey;
     if (trimmed.startsWith('author:')) {
@@ -290,10 +292,55 @@ class ContentByTagScreen extends StatefulWidget {
           : 'genreSearch';
     }
     final pattern = urlPatterns[patternKey];
-    if (pattern is! Map) return false;
-    final rawTransform = pattern['tagTransform'];
-    final transform = rawTransform is String ? rawTransform.trim() : '';
-    return transform == 'urlEncode' || transform == 'base64';
+    if (pattern is Map) {
+      final rawTransform = pattern['tagTransform'];
+      final transform = rawTransform is String ? rawTransform.trim() : '';
+      if (transform == 'urlEncode' || transform == 'base64') return true;
+    }
+    // Exact-case taxonomy configs (detail field `preserveCase: true` or a
+    // `preserveCase` REST endpoint): the resolver emits the display name
+    // verbatim and the REST/genre endpoint keys on it, so splitting must
+    // not lowercase+hyphenate it into a slug that matches nothing.
+    if ((patternKey == 'genreSearch' || patternKey == 'tagSearch') &&
+        rawConfig != null &&
+        _configPreservesTaxonomyCase(rawConfig)) {
+      return true;
+    }
+    return false;
+  }
+
+  /// Whether [rawConfig] declares exact-case taxonomy names: any scraper
+  /// detail field with `preserveCase: true`, or a REST taxonomy endpoint
+  /// map carrying `preserveCase: true`.
+  static bool _configPreservesTaxonomyCase(Map<String, dynamic> rawConfig) {
+    final scraper = rawConfig['scraper'];
+    if (scraper is Map) {
+      final selectors = scraper['selectors'];
+      if (selectors is Map) {
+        final detail = selectors['detail'];
+        if (detail is Map) {
+          final fields = detail['fields'];
+          if (fields is Map) {
+            for (final field in fields.values) {
+              if (field is Map && field['preserveCase'] == true) return true;
+            }
+          }
+        }
+      }
+    }
+    final api = rawConfig['api'];
+    if (api is Map) {
+      final endpoints = api['endpoints'];
+      if (endpoints is Map) {
+        for (final key in const ['genreSearch', 'tagSearch']) {
+          final endpoint = endpoints[key];
+          if (endpoint is Map && endpoint['preserveCase'] == true) {
+            return true;
+          }
+        }
+      }
+    }
+    return false;
   }
 }
 
@@ -403,9 +450,10 @@ class _ContentByTagScreenState extends State<ContentByTagScreen> {
         widget.tagQuery,
         hasTagRoute: hasTagRoute,
         preserveRaw:
-            ContentByTagScreen._shouldPreserveRawTag(
+            ContentByTagScreen.shouldPreserveRawTag(
               widget.tagQuery,
               urlPatterns,
+              rawConfig: rawConfig,
             ) ||
             (features['contentByTag'] == true && rawConfig?['scraper'] == null),
       );
@@ -479,9 +527,10 @@ class _ContentByTagScreenState extends State<ContentByTagScreen> {
         widget.tagQuery,
         hasTagRoute: failHasTagRoute,
         preserveRaw:
-            ContentByTagScreen._shouldPreserveRawTag(
+            ContentByTagScreen.shouldPreserveRawTag(
               widget.tagQuery,
               failPatterns,
+              rawConfig: failConfig,
             ) ||
             (failFeatures?['contentByTag'] == true &&
                 failConfig?['scraper'] == null),

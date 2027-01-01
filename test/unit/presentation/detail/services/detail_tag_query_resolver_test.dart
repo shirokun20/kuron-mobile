@@ -190,6 +190,135 @@ void main() {
 
       expect(result.query, 'genre:action-comedy');
     });
+
+    // Hybrid REST-primary + scraper-detail (hentaitv/animeidhentai shape):
+    // no scraper genreSearch pattern, REST api taxonomy endpoints exist,
+    // and the genres detail field declares preserveCase. The endpoints
+    // key on the exact display name, so the href slug must not win.
+    Map<String, dynamic> hybridRestConfig({required bool preserveCase}) => {
+      'api': {
+        'enabled': true,
+        'endpoints': {
+          'genreSearch': '/api/browse?page={page}&genres={tag}',
+          'tagSearch': '/api/browse?page={page}&genres={tag}',
+        },
+      },
+      'scraper': {
+        'urlPatterns': {
+          'detail': '/hentai/{id}/',
+          'chapter': '/hentai/{id}/1/',
+        },
+        'selectors': {
+          'detail': {
+            'fields': {
+              'genres': {
+                'selector': 'a[href*="/genre/"]',
+                'multi': true,
+                'extractTagObjects': true,
+                'tagType': 'genre',
+                if (preserveCase) 'preserveCase': true,
+              },
+            },
+          },
+        },
+      },
+    };
+
+    test('REST preserveCase sends exact display name for genre taps', () {
+      final cfg = hybridRestConfig(preserveCase: true);
+      expect(
+        resolver
+            .resolve(
+              sourceId: 'hentaitv',
+              tagName: 'Big Breasts',
+              tagId: 'big-breasts',
+              tagType: 'genre',
+              tagSlug: 'big-breasts',
+              rawConfig: cfg,
+            )
+            .query,
+        'genre:Big Breasts',
+      );
+      expect(
+        resolver
+            .resolve(
+              sourceId: 'animeidhentai',
+              tagName: 'anal',
+              tagId: 'anal',
+              tagType: 'genre',
+              tagSlug: 'anal',
+              rawConfig: cfg,
+            )
+            .query,
+        'genre:anal',
+      );
+      expect(
+        resolver
+            .resolve(
+              sourceId: 'hentaitv',
+              tagName: 'Big Breasts',
+              tagId: 'big-breasts',
+              tagType: 'tag',
+              tagSlug: 'big-breasts',
+              rawConfig: cfg,
+            )
+            .query,
+        'tag:Big Breasts',
+      );
+    });
+
+    test('REST without preserveCase slugifies the display name', () {
+      expect(
+        resolver
+            .resolve(
+              sourceId: 'some-rest',
+              tagName: 'Big Breasts',
+              tagType: 'genre',
+              rawConfig: hybridRestConfig(preserveCase: false),
+            )
+            .query,
+        'genre:big-breasts',
+      );
+    });
+
+    test('scraper configs keep sending the href slug untouched', () {
+      final cfg = {
+        'scraper': {
+          'urlPatterns': {
+            'genreSearch': {
+              'url': '/genre/{tag}/',
+              'list': {'container': 'div'},
+            },
+          },
+        },
+      };
+      expect(
+        resolver
+            .resolve(
+              sourceId: 'hdongman',
+              tagName: 'Big Boobs',
+              tagId: 'big-boobs',
+              tagType: 'genre',
+              tagSlug: 'big-boobs',
+              rawConfig: cfg,
+            )
+            .query,
+        'genre:big-boobs',
+      );
+      expect(
+        resolver
+            .resolve(
+              sourceId: 'some-scraper',
+              tagName: '2.5D',
+              tagId: '2-5d',
+              tagType: 'genre',
+              tagSlug: '2-5d',
+              rawConfig: cfg,
+            )
+            .query,
+        'genre:2-5d',
+      );
+    });
     test('typed taps reach their own archive, never genreSearch', () {
       // hentai4free: separate /hentai-tag/ vs /hentai-genre/ vs
       // /hentai-author/ vs /hentai-artist/ archives, no navigation block.

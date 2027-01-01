@@ -441,6 +441,43 @@ class DetailTagQueryResolver {
       return transform == 'urlEncode' || transform == 'base64';
     }
 
+    // REST taxonomy routes (`api.endpoints.genreSearch`/`tagSearch`) count
+    // for hybrid REST-primary sources whose scraper block has no taxonomy
+    // pattern (mirrors ContentByTagScreen.hasTagRouteForConfig). Endpoint
+    // values normalize like the adapter: string template, or {path} map.
+    final apiEndpoints = _asMap(apiCfg['endpoints']);
+    bool apiEndpointUsable(String key) {
+      final v = apiEndpoints[key];
+      if (v is String) return v.trim().isNotEmpty;
+      if (v is Map) return (v['path']?.toString().trim() ?? '').isNotEmpty;
+      return false;
+    }
+
+    bool apiEndpointPreservesCase(String key) {
+      final v = apiEndpoints[key];
+      return v is Map && v['preserveCase'] == true;
+    }
+
+    // Config-declared exact-case taxonomy names (detail field
+    // `preserveCase: true`, e.g. genres extracted with exact display-name
+    // casing). The REST taxonomy endpoints of such sources require the
+    // display name verbatim — a lowercased/hyphenated slug matches nothing.
+    bool detailFieldPreservesCase() {
+      final selectors = _asMap(scraper['selectors']);
+      final detail = _asMap(selectors['detail']);
+      final fields = _asMap(detail['fields']);
+      for (final field in fields.values) {
+        if (field is Map && field['preserveCase'] == true) return true;
+      }
+      return false;
+    }
+
+    final detailPreservesCase = detailFieldPreservesCase();
+    final restPreservesCase =
+        detailPreservesCase ||
+        apiEndpointPreservesCase('genreSearch') ||
+        apiEndpointPreservesCase('tagSearch');
+
     String formatTagSlug(String rawName, {required bool preserveRaw}) {
       // Source slug wins over numeric-id slugification (CJK display names
       // do not round-trip); numeric ids remain for raw mappings above.
@@ -453,6 +490,11 @@ class DetailTagQueryResolver {
           ? tagId.trim()
           : rawName.trim();
       if (preserveRaw) return candidate;
+      // A config-declared preserveCase detail field keeps its href slug
+      // verbatim (case included) instead of lowercasing it.
+      if (detailPreservesCase && slugCandidate.isNotEmpty) {
+        return candidate;
+      }
       return candidate
           .toLowerCase()
           .replaceAll(RegExp(r'\s+'), '-')
@@ -467,6 +509,16 @@ class DetailTagQueryResolver {
         preserveRaw: preservesRawTag(directPattern),
       );
       return '$normalizedTagType:$slug';
+    }
+
+    // REST-only direct route (tag type via `api.endpoints.tagSearch`):
+    // preserveCase configs send the exact display name; others slugify.
+    // Creator types never route through REST endpoints (see gate above).
+    if (directPattern == 'tagSearch' && apiEndpointUsable('tagSearch')) {
+      final value = restPreservesCase
+          ? tagName.trim()
+          : formatTagSlug(tagName, preserveRaw: false);
+      if (value.isNotEmpty) return '$normalizedTagType:$value';
     }
 
     // Creator types without their own archive never become genre
@@ -494,7 +546,24 @@ class DetailTagQueryResolver {
         normalizedTagType == 'tag' ||
         normalizedTagType == genreTagType;
 
-    if (!hasGenreSearch || !isGenreLikeTag) {
+    if (!isGenreLikeTag) {
+      return null;
+    }
+
+    // REST-only genre route (hybrid sources): no scraper genreSearch
+    // pattern, but `api.endpoints.genreSearch`/`tagSearch` exists. The
+    // href slug is meaningless to the REST endpoint — preserveCase
+    // configs send the exact display name, others the slugified name.
+    if (!hasGenreSearch &&
+        (apiEndpointUsable('genreSearch') || apiEndpointUsable('tagSearch'))) {
+      final value = restPreservesCase
+          ? tagName.trim()
+          : formatTagSlug(tagName, preserveRaw: false);
+      if (value.isEmpty) return null;
+      return '$genrePrefix$value';
+    }
+
+    if (!hasGenreSearch) {
       return null;
     }
 

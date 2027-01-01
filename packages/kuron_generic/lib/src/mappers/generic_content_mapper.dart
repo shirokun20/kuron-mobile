@@ -335,10 +335,31 @@ class GenericContentMapper {
   // ── Private helpers ────────────────────────────────────────────────────────
 
   static TagSplit _resolveTags(Map<String, dynamic> fields) {
-    // Priority 1: pre-split tagObjects
+    // Priority 1: pre-split tagObjects. Entries may be tag-row maps or
+    // already-materialized [Tag] objects (rebuilt fields); both keep their
+    // display name and slug instead of being dropped by a Map-only filter.
     final rawTagObjects = fields['tagObjects'];
     if (rawTagObjects is List && rawTagObjects.isNotEmpty) {
-      final objects = rawTagObjects.whereType<Map<String, dynamic>>().toList();
+      final objects = <Map<String, dynamic>>[];
+      for (final entry in rawTagObjects) {
+        if (entry is Tag) {
+          objects.add({
+            'id': entry.id,
+            'name': entry.name,
+            'type': entry.type,
+            'count': entry.count,
+            'slug': entry.slug,
+            'url': entry.url,
+          });
+        } else if (entry is Map) {
+          objects.add({
+            for (final e in entry.entries)
+              if (e.key is String) e.key as String: e.value,
+          });
+        } else if (entry is String && entry.trim().isNotEmpty) {
+          objects.add({'name': entry.trim(), 'type': 'tag'});
+        }
+      }
       if (objects.isNotEmpty) return splitTagObjects(objects);
     }
 
@@ -389,8 +410,8 @@ class GenericContentMapper {
         for (final entry in value) {
           if (entry is Tag) {
             out.add(entry.copyWith(type: entry.type.trim().toLowerCase()));
-          } else if (entry is Map<String, dynamic>) {
-            final name = entry['name']?.toString().trim() ?? '';
+          } else if (entry is Map) {
+            final name = _entityNameOf(entry);
             if (name.isEmpty) continue;
             final entryType = entry['type']?.toString().trim();
             final urlValue = entry['url'];
@@ -408,7 +429,7 @@ class GenericContentMapper {
             );
           } else {
             // Mirrors `_strList` normalization for non-String lists.
-            final name = _normalizeEntityName(entry.toString());
+            final name = _entityNameOf(entry);
             if (name.isNotEmpty) {
               out.add(Tag(id: 0, name: name, type: type, count: 0));
             }
@@ -435,7 +456,13 @@ class GenericContentMapper {
       final asString = v.toString();
       return asString.isEmpty ? fallback : asString;
     }
+    if (v is Tag) {
+      final name = normalizeWhitespace(v.name);
+      return name.isNotEmpty ? name : fallback;
+    }
     if (v is Map && v.isNotEmpty) {
+      final named = _entityNameOf(v);
+      if (named.isNotEmpty) return named;
       final firstVal = v.values.first;
       if (firstVal is String && firstVal.isNotEmpty) {
         return normalizeWhitespace(firstVal);
@@ -446,18 +473,34 @@ class GenericContentMapper {
       if (firstVal is String && firstVal.isNotEmpty) {
         return normalizeWhitespace(firstVal);
       }
+      final named = _entityNameOf(firstVal);
+      if (named.isNotEmpty) return named;
     }
     return fallback;
+  }
+
+  // Display name for one entity-ish value: plain strings, materialized
+  // [Tag] objects, and tag-row maps (`{name, slug, ...}`) resolve to their
+  // name. Anything else (arbitrary objects without a `toString` override)
+  // yields '' instead of a literal "Instance of 'Tag'" string.
+  static String _entityNameOf(Object? e) {
+    if (e is String) return _normalizeEntityName(e);
+    if (e is Tag) return _normalizeEntityName(e.name);
+    if (e is Map) {
+      final named = e['name'];
+      if (named is String) return _normalizeEntityName(named);
+      if (named is Tag) return _normalizeEntityName(named.name);
+      return '';
+    }
+    if (e is num || e is bool) return _normalizeEntityName(e.toString());
+    return '';
   }
 
   static List<String> _strList(Map<String, dynamic> f, String key) {
     final v = f[key];
     if (v is List<String>) return v;
     if (v is List) {
-      return v
-          .map((e) => _normalizeEntityName(e.toString()))
-          .where((s) => s.isNotEmpty)
-          .toList();
+      return v.map(_entityNameOf).where((s) => s.isNotEmpty).toList();
     }
     if (v is String && v.isNotEmpty) {
       final normalized = _normalizeEntityName(v);
