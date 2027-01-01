@@ -168,6 +168,7 @@ void main() {
     when(() => remoteConfigService.manifest).thenReturn(null);
     when(() => remoteConfigService.isFeatureEnabled(any(), any()))
         .thenReturn(true);
+    when(() => sourceLoader.isDisabled(any())).thenReturn(false);
     when(() => sourceLoader.isUnderMaintenance(any())).thenReturn(false);
     when(() => sourceLoader.maintenanceSourceIds).thenReturn(const <String>{});
     when(() => sourceAuthService.hasSession(any()))
